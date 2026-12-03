@@ -115,7 +115,14 @@ end
 
 local function refresh_log_label()
   if not ui.log_body then return end
-  ui.log_body:set { text = #log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志" }
+  -- 只显示最后若干行：日志框是固定高度，label 不裁剪的话文字会直接压到
+  -- 下面的 CLEAR 按钮上（真机第一版就是这样）。
+  local n = #log_lines
+  local start = n - LOG_VISIBLE_LINES + 1
+  if start < 1 then start = 1 end
+  local lines = {}
+  for i = start, n do lines[#lines + 1] = log_lines[i] end
+  ui.log_body:set { text = #lines > 0 and table.concat(lines, "\n") or "暂无日志" }
 end
 
 local function set_status(text, color)
@@ -363,15 +370,23 @@ end
 
 -- ===== UI =====
 -- 坐标来自设计稿实测，与 toolchain/assets.py 里被挖空的矩形一一对应。
+--
+-- 关于 y 值：LVGL 的 label y 是**行框顶部**，不是字形顶部，而 MiSans 的行高
+-- 比字号大不少（28px 字约占 37px 行框）。时钟和标题如果只按字形位置摆，两个
+-- 行框会叠在一起 —— 真机上就是两行字糊成一团。所以这里按行框排：
+-- 时钟 0..36，标题 36..76，互不重叠。
 local L = {
-  clock       = { mid = true, y = 6,  size = 28, color = V_TXT3 },
-  title       = { mid = true, y = 35, size = 34, color = V_TXT },
+  clock       = { mid = true, y = 0,  size = 26, color = V_TXT3 },
+  title       = { mid = true, y = 36, size = 32, color = V_TXT },
   card1_sub   = { x = 28, y = 148, size = 28, color = V_TXT3 },
   card2_sub   = { x = 28, y = 268, size = 28, color = V_TXT3 },
   action      = { mid = true, y = 336, size = 32, color = V_TXT },
   auto_status = { x = 28, y = 147, size = 28, color = V_TXT2 },
   log_body    = { x = 30, y = 96, w = 276, size = 20, color = V_TXT },
 }
+
+-- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
+local LOG_VISIBLE_LINES = 10
 
 local CLOCK_LABELS = {}
 
@@ -517,41 +532,48 @@ local function build_ui()
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
   make_label(settings, L.title, "注入设置")
 
-  -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮
-  local function make_switch(y, initial_on, onChange)
+  -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
+  -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
+  local function make_switch(track_y, row_y, row_h, initial_on, onChange)
     local is_on = initial_on
     local track = lvgl.Object(settings, {
-      w = 78, h = 50,
-      radius = 25, border_width = 0, pad_all = 0,
-      bg_opa = lvgl.OPA(100),
-      bg_color = is_on and V_ACC or 0x3A3A3C,
-      align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = y },
+      w = 78, h = 50, radius = 25, border_width = 0, pad_all = 0,
+      align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = track_y },
     })
     track:clear_flag(lvgl.FLAG.SCROLLABLE)
-    track:add_flag(lvgl.FLAG.CLICKABLE)
-    track:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+    track:clear_flag(lvgl.FLAG.CLICKABLE)
+    -- 只在构造 opts 里给颜色，真机上偶发不生效（第一版开关就是灰的），
+    -- 所以构造完再 set 一次。
+    track:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_ACC or 0x3A3A3C })
+
     local knob = lvgl.Object(track, {
       w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
-      bg_opa = lvgl.OPA(100), bg_color = V_TXT,
       align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
                 x_ofs = is_on and -4 or 4, y_ofs = 0 },
     })
     knob:clear_flag(lvgl.FLAG.SCROLLABLE)
-    track:onClicked(function()
-      is_on = not is_on
+    knob:clear_flag(lvgl.FLAG.CLICKABLE)
+
+    local function apply(state_on)
+      is_on = state_on
       track:set { bg_color = is_on and V_ACC or 0x3A3A3C }
       knob:set { align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
                            x_ofs = is_on and -4 or 4, y_ofs = 0 } }
+    end
+
+    make_hit(settings, 12, row_y, 312, row_h, function()
+      apply(not is_on)
       onChange(is_on)
     end)
+    return apply
   end
 
-  make_switch(101, state.inject_settings, function(v)
+  make_switch(101, 89, 74, state.inject_settings, function(v)
     state.inject_settings = v
     append_log("[CFG] 注入到设置=" .. tostring(v))
     refresh_log_label()
   end)
-  make_switch(187, state.inject_launcher, function(v)
+  make_switch(187, 175, 74, state.inject_launcher, function(v)
     state.inject_launcher = v
     append_log("[CFG] 注册到启动器=" .. tostring(v))
     refresh_log_label()
