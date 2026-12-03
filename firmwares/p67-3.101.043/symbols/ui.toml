@@ -114,7 +114,8 @@ address = 0x0C5883D9
 isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void(void *bar, int32_t min, int32_t max)"
-status = "device_proven"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: stock 0x0C4CAC90..0x0C4CAC96 passes object,0,100; veneer targets 0x1C065F99. New Chaos bar has no device validation yet."
 
 [[symbol]]
 name = "lv_bar_set_value"
@@ -122,7 +123,8 @@ address = 0x0C5890A9
 isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void(void *bar, int32_t value, uint32_t anim)"
-status = "device_proven"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: pressure 0x0C62F4B8..0x0C62F4C2 and heart-rate 0x0C6629E8..0x0C6629EC pass bar,value,animate0. New Chaos bar has no device validation yet."
 
 [[symbol]]
 name = "lv_timer_create"

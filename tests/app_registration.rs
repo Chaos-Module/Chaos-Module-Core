@@ -53,6 +53,8 @@ mod homepage {
         assert_eq!(root, core::ptr::dangling_mut());
         MOUNTS.fetch_add(1, Ordering::SeqCst);
     }
+    pub unsafe fn resume() {}
+    pub unsafe fn pause() {}
     pub unsafe fn unmount() { UNMOUNTS.fetch_add(1, Ordering::SeqCst); }
 }
 

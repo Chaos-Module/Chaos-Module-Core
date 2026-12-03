@@ -18,6 +18,8 @@ mod platform {
     use super::*;
     pub const LV_ALIGN_TOP_LEFT: u32 = 1;
     pub const LV_OBJ_FLAG_SCROLLABLE: u32 = 16;
+    pub const LV_OBJ_FLAG_CLICKABLE: u32 = 2;
+    pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x4000;
     pub unsafe fn lv_image_create(parent: *mut c_void) -> *mut c_void {
         CALLS.lock().unwrap().push("create");
         parent
@@ -49,6 +51,14 @@ mod platform {
     pub unsafe fn lvx_object_set_size(_: *mut c_void, _: i32, _: i32) { unreachable!() }
     pub unsafe fn lv_bar_set_range(_: *mut c_void, _: i32, _: i32) { unreachable!() }
     pub unsafe fn lv_bar_set_value(_: *mut c_void, _: i32, _: u32) { unreachable!() }
+    pub unsafe fn lvx_object_add_flag(_: *mut c_void, _: u32) { unreachable!() }
+    pub unsafe fn lv_obj_add_event_cb(_: *mut c_void, _: *const c_void, _: u32, _: *mut c_void) { unreachable!() }
+    pub unsafe fn lv_obj_set_style_bg_opa(_: *mut c_void, _: u8, _: u32) { unreachable!() }
+    pub unsafe fn lv_obj_set_style_bg_color(_: *mut c_void, _: u32, _: u32) { unreachable!() }
+    pub unsafe fn lv_obj_set_style_radius(_: *mut c_void, _: i32, _: u32) { unreachable!() }
+    pub unsafe fn lv_event_get_code(_: *mut c_void) -> u32 { unreachable!() }
+    pub unsafe fn activity_page_back() { unreachable!() }
+    pub unsafe fn realtime_seconds() -> Option<i64> { Some(91680) }
 }
 
 #[test]

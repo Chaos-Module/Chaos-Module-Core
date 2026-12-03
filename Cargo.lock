@@ -7,8 +7,13 @@ name = "chaos-module-resource-monitor"
 version = "0.1.0"
 
 [[package]]
+name = "chaos-ui"
+version = "0.1.0"
+
+[[package]]
 name = "chaos_core"
 version = "0.1.0"
 dependencies = [
  "chaos-module-resource-monitor",
+ "chaos-ui",
 ]

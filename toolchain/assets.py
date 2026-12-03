@@ -89,14 +89,15 @@ HOME_PAGES = {
         # Clears are given in the *design frame* coordinate space; the crop
         # offset is applied when the frame is cut down to the page window.
         #
-        # The progress-bar tracks are deliberately NOT cleared: in the design
-        # they are static rules, and a GL bar painted from scratch would not
-        # match their radius and tone. They become dynamic once a device
-        # information module supplies a real fill ratio.
+        # Runtime CardReadout components now own the progress bars. Clear the
+        # design's 100%-filled samples so unavailable/partial values cannot
+        # leave a misleading full white rule beneath the native bar.
         "clears": [
             {"x": 20, "y": 153, "w": 150, "h": 40, "color": CARD, "clip": {"x": 6, "y": 92, "w": 324, "h": 112, "radius": 36}},
             {"x": 20, "y": 276, "w": 200, "h": 38, "color": CARD, "clip": {"x": 6, "y": 216, "w": 324, "h": 126, "radius": 36}},
             {"x": 20, "y": 413, "w": 200, "h": 38, "color": CARD, "clip": {"x": 6, "y": 353, "w": 324, "h": 126, "radius": 36}},
+            {"x": 20, "y": 318, "w": 300, "h": 16, "color": CARD, "clip": {"x": 6, "y": 216, "w": 324, "h": 126, "radius": 36}},
+            {"x": 20, "y": 455, "w": 300, "h": 16, "color": CARD, "clip": {"x": 6, "y": 353, "w": 324, "h": 126, "radius": 36}},
         ],
     },
 }

@@ -96,15 +96,6 @@ pub fn style_title() -> usize {
 
 // ---- clock --------------------------------------------------------------
 
-#[repr(C)]
-struct Timespec {
-    tv_sec: i64,
-    tv_nsec: i32,
-}
-
-type ClockGettimeFn = unsafe extern "C" fn(clock_id: u32, ts: *mut Timespec) -> i32;
-
-const CLOCK_REALTIME: u32 = 0;
 /// China-market wearable: the system does not expose a timezone to modules, so
 /// the offset is a constant until a settings module owns it in a later phase.
 const TZ_OFFSET_SECS: i64 = 8 * 3600;
@@ -112,13 +103,8 @@ const TZ_OFFSET_SECS: i64 = 8 * 3600;
 /// Write "HH:MM\0" into `out` (needs 6 bytes). Returns false when the clock is
 /// unavailable, leaving the buffer untouched.
 pub fn format_clock(out: &mut [u8; 6]) -> bool {
-    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
-    let f: ClockGettimeFn = unsafe { core::mem::transmute(SYMBOLS.nuttx_clock_gettime) };
-    let rc = unsafe { f(CLOCK_REALTIME, &mut ts) };
-    if rc != 0 || ts.tv_sec <= 0 {
-        return false;
-    }
-    let local = (ts.tv_sec + TZ_OFFSET_SECS) as u32;
+    let Some(seconds) = (unsafe { platform::realtime_seconds() }) else { return false; };
+    let local = (seconds + TZ_OFFSET_SECS) as u32;
     // 32-bit arithmetic on purpose: a 64-bit modulo would drag in
     // __aeabi_ldivmod, which a no_std module cannot rely on here. Seconds since
     // the epoch fit in u32 until 2106.
@@ -132,4 +118,71 @@ pub fn format_clock(out: &mut [u8; 6]) -> bool {
     out[4] = b'0' + (minute % 10) as u8;
     out[5] = 0;
     true
+}
+
+
+unsafe extern "C" fn overlay_text(parent: *mut c_void, text: *const u8, size: i32,
+    opacity: u8, align: u32, x: i32, y: i32) -> *mut c_void {
+    let label = platform::lvx_label_create(parent);
+    if !label.is_null() {
+        let style = if size == 24 { style_body() } else { style_title() };
+        platform::lvx_style_apply(label, style, opacity, 0);
+        platform::lvx_label_set_text(label, text);
+        platform::lv_obj_clear_flag(label, platform::LV_OBJ_FLAG_CLICKABLE | platform::LV_OBJ_FLAG_SCROLLABLE);
+        platform::lvx_object_align(label, align, x, y);
+    }
+    label
+}
+
+unsafe extern "C" fn overlay_text_set(label: *mut c_void, text: *const u8) {
+    platform::lvx_label_set_text(label, text);
+}
+
+unsafe extern "C" fn overlay_hit(parent: *mut c_void, x: i32, y: i32, w: i32, h: i32,
+    callback: unsafe extern "C" fn(*mut c_void)) -> *mut c_void {
+    // An empty label has no container border/theme padding. Its fixed object
+    // bounds are the real hit target above the design's Back_B image.
+    let hit = platform::lvx_label_create(parent);
+    if !hit.is_null() {
+        platform::lvx_label_set_text(hit, b"\0".as_ptr());
+        platform::lv_obj_set_style_bg_opa(hit, 0, 0);
+        platform::lvx_object_set_size(hit, w, h);
+        platform::lvx_object_align(hit, platform::LV_ALIGN_TOP_LEFT, x, y);
+        platform::lv_obj_clear_flag(hit, platform::LV_OBJ_FLAG_SCROLLABLE | platform::LV_OBJ_FLAG_EVENT_BUBBLE);
+        platform::lvx_object_add_flag(hit, platform::LV_OBJ_FLAG_CLICKABLE);
+        platform::lv_obj_add_event_cb(hit, callback as *const () as *const c_void, 7, core::ptr::null_mut());
+    }
+    hit
+}
+
+unsafe extern "C" fn overlay_progress(parent: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> *mut c_void {
+    let bar = platform::lv_bar_create(parent);
+    if !bar.is_null() {
+        platform::lvx_object_set_size(bar, w, h);
+        platform::lv_bar_set_range(bar, 0, 100);
+        platform::lv_obj_clear_flag(bar, platform::LV_OBJ_FLAG_CLICKABLE | platform::LV_OBJ_FLAG_SCROLLABLE);
+        for selector in [0, 0x20000] {
+            platform::lv_obj_set_style_bg_opa(bar, 255, selector);
+            platform::lv_obj_set_style_radius(bar, h / 2, selector);
+        }
+        platform::lv_obj_set_style_bg_color(bar, chaos_ui::THEME.surface_alt, 0);
+        platform::lv_obj_set_style_bg_color(bar, 0xD9D9D9, 0x20000);
+        platform::lvx_object_align(bar, platform::LV_ALIGN_TOP_LEFT, x, y);
+    }
+    bar
+}
+
+unsafe extern "C" fn overlay_progress_set(bar: *mut c_void, percent: u32) {
+    platform::lv_bar_set_value(bar, percent.min(100) as i32, 0);
+}
+
+pub fn overlay_backend() -> chaos_ui::OverlayBackend {
+    chaos_ui::OverlayBackend { text_create: overlay_text, text_set: overlay_text_set,
+        hit_create: overlay_hit, progress_create: overlay_progress, progress_set: overlay_progress_set }
+}
+
+pub unsafe extern "C" fn back_clicked(event: *mut c_void) {
+    if !event.is_null() && platform::lv_event_get_code(event) == 7 {
+        platform::activity_page_back();
+    }
 }
