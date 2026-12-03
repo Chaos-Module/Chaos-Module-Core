@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Chaos asset pipeline: design frames -> device image bins (Apache-2.0).
+
+Every frame is exported from the local design source at its native size, then
+the rectangles that the runtime draws dynamically (clock, numeric readouts,
+progress bars, switches, log body) are flattened to the surface colour they sit
+on.  The result is one image per page whose static pixels are byte-identical to
+the design, plus a small set of runtime labels drawn on top.
+
+Coordinates are the measured design coordinates; each page records them so the
+Rust and Lua front ends place their labels from the same table instead of
+guessing.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from toolchain.imagegen import ImageGenError, encode_png
+
+CARD = (38, 38, 38, 255)
+BLACK = (0, 0, 0, 255)
+BLUE = (36, 120, 245, 255)
+RED = (245, 36, 39, 255)
+
+# Design canvas geometry measured from the exported frames.
+HEADER_H = 80
+CONTENT_H = 897 - HEADER_H  # 817
+SCREEN_W, SCREEN_H = 336, 480
+
+CLOCK = {"x": 118, "y": 6, "w": 100, "h": 34}
+
+LUA_PAGES = {
+    "loader_main": {
+        "source": "Lua加载器.png",
+        "crop": None,
+        "clears": [
+            dict(CLOCK, color=BLACK),
+            {"x": 20, "y": 148, "w": 300, "h": 44, "color": CARD},
+            {"x": 20, "y": 268, "w": 300, "h": 44, "color": CARD},
+            {"x": 20, "y": 330, "w": 296, "h": 60, "color": BLUE},
+        ],
+    },
+    "loader_settings": {
+        "source": "Lua加载器(注入设置页面).png",
+        "crop": None,
+        "clears": [
+            dict(CLOCK, color=BLACK),
+            {"x": 230, "y": 99, "w": 84, "h": 54, "color": CARD},
+            {"x": 230, "y": 185, "w": 84, "h": 54, "color": CARD},
+        ],
+    },
+    "loader_log": {
+        "source": "Lua加载器(注入日志).png",
+        "crop": None,
+        "clears": [dict(CLOCK, color=BLACK)],
+    },
+    "loader_autostart": {
+        "source": "Lua加载器(自启动).png",
+        "crop": None,
+        "clears": [
+            dict(CLOCK, color=BLACK),
+            {"x": 20, "y": 147, "w": 300, "h": 46, "color": CARD},
+        ],
+    },
+    "loader_incompatible": {
+        "source": "Lua加载器(不兼容页面).png",
+        "crop": None,
+        "clears": [dict(CLOCK, color=BLACK)],
+    },
+}
+
+HOME_PAGES = {
+    "home_header": {
+        "source": "主页.png",
+        "crop": (0, 0, SCREEN_W, HEADER_H),
+        "clears": [dict(CLOCK, color=BLACK)],
+    },
+    "home_content": {
+        "source": "主页.png",
+        "crop": (0, HEADER_H, SCREEN_W, 897),
+        "clears": [
+            {"x": 20, "y": 76, "w": 140, "h": 34, "color": CARD},
+            {"x": 20, "y": 199, "w": 190, "h": 32, "color": CARD},
+            {"x": 20, "y": 235, "w": 296, "h": 20, "color": CARD},
+            {"x": 20, "y": 336, "w": 190, "h": 32, "color": CARD},
+            {"x": 20, "y": 372, "w": 296, "h": 20, "color": CARD},
+        ],
+    },
+}
+
+
+def _crop_copy(src: Path, crop, out: Path) -> Path:
+    """Crop a design frame to its page window, keeping exact pixels."""
+    from PIL import Image
+
+    im = Image.open(src)
+    if crop is not None:
+        x0, y0, x1, y1 = crop
+        im = im.crop((x0, y0, x1, y1))
+    im.save(out)
+    return out
+
+
+def build_all(design_dir: Path, out_dir: Path, work_dir: Path, pages: dict) -> list[dict]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    results = []
+    for name, spec in pages.items():
+        src = design_dir / spec["source"]
+        if not src.exists():
+            raise ImageGenError(f"missing design frame: {src}")
+        page_png = _crop_copy(src, spec["crop"], work_dir / f"{name}.png")
+        # Crop offsets shift the clear rectangles with the frame.
+        dx = -(spec["crop"][0]) if spec["crop"] else 0
+        dy = -(spec["crop"][1]) if spec["crop"] else 0
+        clears = [
+            {"x": r["x"] + dx, "y": r["y"] + dy, "w": r["w"], "h": r["h"],
+             "color": r["color"]}
+            for r in spec["clears"]
+        ]
+        stats = encode_png(page_png, out_dir / f"{name}.bin", clears=clears)
+        stats["name"] = name
+        results.append(stats)
+    return results
