@@ -16,7 +16,7 @@ pub type AppInstallFn = unsafe extern "C" fn(
     app_desc: *const c_void,
     pages: *const *const c_void,
     page_count: u32,
-) -> i32;
+);
 
 pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16) -> i32;
 
@@ -31,7 +31,7 @@ pub unsafe fn app_install(
     app_desc: *const c_void,
     pages: *const *const c_void,
     page_count: u32,
-) -> i32 {
+) {
     let f: AppInstallFn = core::mem::transmute(SYMBOLS.app_install);
     f(app_desc, pages, page_count)
 }

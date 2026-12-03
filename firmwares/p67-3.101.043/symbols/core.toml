@@ -7,8 +7,9 @@ name = "app_install"
 address = 0x0CA6A30D
 isa = "thumb"
 calling_convention = "arm-aapcs"
-prototype = "int(const void *app_desc, const void *const *pages, uint32_t page_count)"
+prototype = "void(const void *app_desc, const void *const *pages, uint32_t page_count)"
 status = "static_recovered"
+evidence = "AP 519307...5756ec: 0x0CA6A30C..0x0CA6A454; return paths do not define a status in R0; verify installation through app_lookup"
 
 [[symbol]]
 name = "app_launcher_add"

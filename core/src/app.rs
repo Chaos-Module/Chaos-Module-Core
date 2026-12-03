@@ -124,8 +124,11 @@ extern "C" fn chaos_display_name() -> *const u8 {
 
 // The firmware copies and reads these by fixed offset, so a layout regression
 // has to be a build error rather than a device-side memory corruption.
+#[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<LauncherAppDescriptor>() == 64);
+#[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<FirmwarePageDescriptor>() == 116);
+#[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(core::mem::offset_of!(LauncherAppDescriptor, package_name) == 8);
     assert!(core::mem::offset_of!(LauncherAppDescriptor, launcher_icon_resource) == 12);
@@ -264,16 +267,14 @@ pub fn register() -> i32 {
         page.page_id = CHAOS_PAGE_ID;
 
         let pages: [*const c_void; 1] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>()];
-        let rc = platform::app_install(
+        // This firmware's installer has no status return. R0 after the call
+        // can be a logging result or the input pointer; neither is an errno.
+        // The registry lookup below is the installation acknowledgement.
+        platform::app_install(
             core::ptr::addr_of!(APP_DESC).cast::<c_void>(),
             pages.as_ptr(),
             1,
         );
-        if rc != 0 {
-            REGISTERED.store(false, Ordering::SeqCst);
-            CHOSEN_APP_ID.store(0, Ordering::Release);
-            return rc;
-        }
         // Registering writes the record; whether it *took* is a separate
         // question. The old supervisor verifies with app_lookup before touching
         // the launcher row, because calling app_launcher_add on a record that

@@ -1,0 +1,91 @@
+//! Host regression: execute the production registration and lifecycle code.
+//! rustc --edition=2021 --test tests/app_registration.rs -o /tmp/chaos-app-tests
+#![allow(dead_code)]
+
+use core::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+#[path = "../core/src/app.rs"]
+mod app;
+
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+static ACCEPT_INSTALL: AtomicBool = AtomicBool::new(false);
+static INSTALL_CALLS: AtomicUsize = AtomicUsize::new(0);
+static LAUNCHER_CALLS: AtomicUsize = AtomicUsize::new(0);
+static MOUNTS: AtomicUsize = AtomicUsize::new(0);
+static UNMOUNTS: AtomicUsize = AtomicUsize::new(0);
+
+mod platform {
+    use super::*;
+
+    pub unsafe fn app_lookup(id: u32) -> *mut c_void {
+        // The preferred ID belongs to another app. Never reuse its entry.
+        if id == 0xcd || (id == 0xc8 && INSTALLED.load(Ordering::SeqCst)) {
+            core::ptr::dangling_mut()
+        } else {
+            core::ptr::null_mut()
+        }
+    }
+
+    // Deliberately void, matching the recovered firmware contract.
+    pub unsafe fn app_install(desc: *const c_void, pages: *const *const c_void, count: u32) {
+        INSTALL_CALLS.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(count, 1);
+        let desc = &*desc.cast::<app::LauncherAppDescriptor>();
+        let page = &*(*pages).cast::<app::FirmwarePageDescriptor>();
+        assert_eq!(desc.app_id, 0xc8);
+        assert_eq!(page.app_id, desc.app_id);
+        assert_eq!(page.page_id, 0);
+        INSTALLED.store(ACCEPT_INSTALL.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+
+    pub unsafe fn app_launcher_add(id: u16) -> i32 {
+        assert_eq!(id, 0xc8);
+        assert!(INSTALLED.load(Ordering::SeqCst));
+        LAUNCHER_CALLS.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+}
+
+mod homepage {
+    use super::*;
+    pub unsafe fn mount(root: *mut c_void) {
+        assert_eq!(root, core::ptr::dangling_mut());
+        MOUNTS.fetch_add(1, Ordering::SeqCst);
+    }
+    pub unsafe fn unmount() { UNMOUNTS.fetch_add(1, Ordering::SeqCst); }
+}
+
+#[test]
+fn registration_acknowledgement_and_page_lifetime() {
+    // A refused installation must not publish registration or add a launcher row.
+    assert_eq!(app::register(), -1);
+    assert!(!app::registered());
+    assert_eq!(app::app_id(), 0);
+    assert_eq!(LAUNCHER_CALLS.load(Ordering::SeqCst), 0);
+
+    ACCEPT_INSTALL.store(true, Ordering::SeqCst);
+    assert_eq!(app::register(), 0);
+    assert!(app::registered());
+    assert_eq!(app::app_id(), 0xc8);
+    assert_eq!(app::register(), 0);
+    assert_eq!(INSTALL_CALLS.load(Ordering::SeqCst), 2);
+    assert_eq!(LAUNCHER_CALLS.load(Ordering::SeqCst), 1);
+
+    let page = unsafe { &*app::page_descriptor().cast::<app::FirmwarePageDescriptor>() };
+    let descriptor = core::ptr::from_ref(page).cast_mut().cast::<c_void>();
+    let root = core::ptr::dangling_mut();
+    for expected in 1..=2 {
+        page.on_create.unwrap()(descriptor, root, core::ptr::null_mut());
+        assert!(app::page_is_live());
+        assert_eq!(MOUNTS.load(Ordering::SeqCst), expected - 1);
+        page.on_resume.unwrap()(descriptor);
+        page.on_resume.unwrap()(descriptor);
+        assert_eq!(MOUNTS.load(Ordering::SeqCst), expected);
+        page.on_ui_destroy.unwrap()(descriptor);
+        assert!(!app::page_is_live());
+        assert_eq!(UNMOUNTS.load(Ordering::SeqCst), expected);
+        page.on_resume.unwrap()(descriptor);
+        assert_eq!(MOUNTS.load(Ordering::SeqCst), expected);
+    }
+}
