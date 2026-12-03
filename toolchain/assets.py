@@ -63,10 +63,17 @@ LUA_PAGES = {
             {"x": 20, "y": 147, "w": 300, "h": 46, "color": CARD},
         ],
     },
+    # The incompatible-device frame is a full page in its own right: same
+    # layout, red action button, firmware line showing what was detected.
     "loader_incompatible": {
         "source": "Lua加载器(不兼容页面).png",
         "crop": None,
-        "clears": [dict(CLOCK, color=BLACK)],
+        "clears": [
+            dict(CLOCK, color=BLACK),
+            {"x": 20, "y": 148, "w": 300, "h": 44, "color": CARD},
+            {"x": 20, "y": 268, "w": 300, "h": 44, "color": CARD},
+            {"x": 20, "y": 330, "w": 296, "h": 60, "color": RED},
+        ],
     },
 }
 
