@@ -53,3 +53,42 @@
 | CH-SYSTEM-003 | 页24 → 设备名称26 | 关于页设备名称预设/自定义 | 模块名称配置 | 043 关于页 | SystemCustomization / 文本Hook、配置 | S/N0/V0 | `supervisor/src/device_name.rs`；`page/system.rs:139` | 与手机蓝牙广播名是不同功能 |
 | CH-SYSTEM-004 | 页24 → 型号27 | 关于页型号预设/自定义 | 模块型号配置 | 043 关于页 | SystemCustomization / 文本Hook、配置 | S/N0/V0 | `supervisor/src/device_model.rs`；`page/system.rs:177` | 不改变真实硬件身份 |
 | CH-SYSTEM-005 | 实验35 → 蓝牙名63 | 自定义开关、UTF-8名≤31字节、恢复默认；网络worker应用并重启后补发 | `/data/chaos/bt_name.txt` | 043 BR/EDR adapter/worker | BluetoothSettings / 蓝牙名、异步结果、配置 | E/N0/V0 | `supervisor/src/page/btname.rs:125`；`supervisor/src/bt_name.rs` | 系统设备名称可能先广播，几秒后重发；无线效果待真机 |
+
+## C. 字体、图标、背景、桌面与全局交互
+
+| 旧功能 ID | 旧版入口 | 行为与边界 | 配置 / 数据 | 设备依赖 | 新仓库（规划） / 必要 SDK | 状态 | 证据 | 已知差异 / 待验证 |
+|---|---|---|---|---|---|---|---|---|
+| CH-FONT-001 | 字体5 | 官方字体+最多8个自定义槽，刷新清单、切换/热替换；保护在用字体与进行中的切换 | `/data/chaos/font/st<n>.ttf`、`index.txt`、当前槽/字体face | 043 freetype/样式/资源生命周期 | FontManagement / 字体枚举、切换、UI owner、配置 | S/N0/V0 | `supervisor/src/font_list.rs`、`font_apply.rs`、`font_hot.rs`；`page/beautify.rs:266` | 需证明全局生效及旧face回收；不能覆盖仍被使用的文件 |
+| CH-FONT-002 | 再点已选字体 → 删除确认 | 原生确认框、切换/删除请求与状态刷新；官方项保护 | 字体槽及128字节清单 | 043 文件/字体所有权 | FontManagement / 确认、删除与句柄失效 | S/N0/V0 | `supervisor/src/font_list.rs:459`；`page/beautify.rs` | 旧说明称两次点击，实际确认框路径需按源码验收 |
+| CH-FONT-003 | 独立字体投递Lua | 验证字体、选择空闲槽、清单更新与IPC通知；主容器只带占位说明 | 字体文件、index、IPC槽位 | 043 容器/VFS/字体注册 | FontManagement（业务）+ Installer / 校验、资源安装 | S/N0/V0 | `installer/font_pack.lua`；`installer/font_moved.txt`；`ipc.rs:336` | 不复制投递Lua；Android投递另列CH-CONNECT-010 |
+| CH-ICON-001 | 桌面图标6 | 图标包枚举、切换与系统原图标恢复；逐拍应用 | `/data/chaos/icons/<NN>/`、`index.txt` | 043 launcher资源/缓存 | IconManagement / 图标包、资源引用、UI owner | S/N0/V0 | `supervisor/src/icon_apply.rs`；`page/beautify.rs:349` | 新版不复用旧Hook；恢复不能释放仍被固件引用的字符串 |
+| CH-ICON-002 | 再点已选图标包 | 确认后删除包、更新清单及当前状态 | 图标资源与128字节清单 | 043 VFS/资源所有权 | IconManagement / 安全删除、确认、配置 | S/N0/V0 | `supervisor/src/icon_apply.rs:775`、`:912` | 删除期间晚到回调、部分失败待真机 |
+| CH-ICON-003 | 动态包自动播放 | 静态/动态混合，可见图标播放，离桌面/息屏暂停，保留原时序 | 动画索引/帧与当前包 | 043 launcher可见性、时钟、内存 | IconManagement / 图像、定时器、可见性 | S/N0/V0 | `supervisor/src/icon_pack_animation.rs`；`docs/ICON-PACKS.md` | 不承诺真机帧率或任意GIF兼容 |
+| CH-ICON-004 | 设置应用图标43 | Chaos自身四套96×96图标、默认动态、选择持久化；动态193帧5.2秒、按下/离桌面暂停 | `/data/chaos/app-icon.cfg`、应用图标素材 | 043 launcher自有条目 | IconManagement / 自有应用图标、动画生命周期 | S/N0/V0 | `supervisor/src/page/app_icon.rs`；`dynamic_icon.rs`；`docs/DYNAMIC-ICON.md` | 图形素材没有获得新项目分发许可，需独立制作或授权 |
+| CH-ICON-005 | CIPK投递Lua/构建工具 | 制作/安装静态及动画图标包，封面、短名、索引及旧格式兼容 | CIPK容器、图标/动画文件 | 043 Lua容器/VFS | IconManagement（业务）+ Installer/Toolchain / 包校验 | S/N0/V0 | `installer/icon_pack.lua`；`tools/build_icon_pack.py`；`docs/ICON-PACKS.md` | 记录格式事实，不复制打包脚本、Lua或第三方资源 |
+| CH-BEAUTY-001 | 系统模糊4 / Android27 | 系统背景、V2、V3单选；远程目录另可选择省电原生滤波 | `/data/chaos/blur_algo.cfg`；旧blur_v2/corona配置迁移 | 043 多场景绘制/采样/Hook | SystemAppearance / 受控Hook、图像、场景、配置 | S/N0/V0 | `page/beautify.rs:182`；`corona_blur.rs:18`；`control_catalog.rs:33` | USAGE引擎说明落后；算法与许可来源风险高，须独立实现/审查 |
+| CH-BEAUTY-002 | 区域15 | 四大背景区域及控制中心/启动器按钮独立开关，关闭恢复官方绘制；按钮默认关闭 | `blur_regions.cfg`、`blur_cc_buttons.cfg`、`blur_launcher_button.cfg` | 043 launcher/控制中心/小部件/通知 | SystemAppearance / 场景资源owner、恢复 | S/N0/V0 | `page/beautify.rs:460`；`cc_buttons_config.rs`、`launcher_buttons_config.rs` | 不能照文档只记四区；原生按钮样式需还原最新设计 |
+| CH-BEAUTY-003 | 参数52 → 背景55/按钮56 | 两组共21数值：强度0–40、亮度/饱和/对比0–200%、不透明度、RGB/染色比例、100–5000ms采集；分组重置 | `/data/chaos/blur_v2_params.cfg`，BVP1/2→BVP3 | 043 图像合成、配置/owner调度 | SystemAppearance / 参数校验、迁移、数字输入 | S/N0/V0 | `supervisor/src/blur_params.rs:3`；`page/blur_params.rs` | V2/V3共享；省电滤波不应用这些参数，区分底色与玻璃透明 |
+| CH-BEAUTY-004 | 旧选项7 | 静态表盘背景、自动截取替图、手动更新；新模糊关闭后才生效 | `background.cfg`、`bg_realtime.cfg`、生成背景 | 043 表盘采集/显示缓存 | SystemAppearance / 截图、场景资源、配置 | S/N0/V0 | `page/beautify.rs:234`；`background_home.rs` | 与V2/V3并存配置但不叠加应用 |
+| CH-BEAUTY-005 | 旧选项7透明背景 | 完全透明背景开关 | 同旧背景模式 | 043 层次/合成 | SystemAppearance / 场景透明与恢复 | E/N0/V0 | `page/beautify.rs:238` | 旧版自身标实验；不能计为已稳定功能 |
+| CH-BEAUTY-006 | 通知区域随模糊启停 | 通知无消息图标去黑底；关区域或恢复系统背景撤销 | 区域掩码、原资源引用 | 043 通知创建/销毁Hook | SystemAppearance / 资源替换、生命周期、恢复 | S/N0/V0 | `supervisor/src/notification_icon.rs`；`docs/NOTIFICATION-ICON-ABI.md` | UI之外的系统副作用必须单独验收 |
+| CH-BEAUTY-007 | 美化13两个重启恢复开关 | 分别保存并恢复字体/图标选择与模糊启用，后台逐拍恢复 | `beautify-a.dat`、`beautify-b.dat`、`hook.cfg` | 043 开机UI owner及资源链 | SystemAppearance / 公共资源恢复、配置 | S/N0/V0 | `page/beautify.rs:67`；`beautify_restore.rs`；`res_hook.rs:214` | 新模块之间经SDK资源注册协作，不依赖对方私有源码 |
+| CH-LAUNCH-001 | 应用列表28 | RW6缩放/排距/内缩三项，立即应用并保存 | `/data/chaos/applist.cfg` | 043 网格布局/仿射表 | LauncherExtensions / 布局Adapter、配置 | S/N0/V0 | `supervisor/src/desktop_scale.rs:60`；`page/beautify.rs:113` | 不将RW6参数/实现当作可复制素材；与蜂窝互斥 |
+| CH-LAUNCH-002 | 页28蜂窝视图 | 双向拖动/惯性、边缘调距/缩放、边界返回、长按系统编辑/删除；最多128应用，超限保留原生 | `honeycomb.cfg`；缩放/间距运行态 | 043 原生列表/输入 | LauncherExtensions / 输入、布局、事件owner | E/N0/V0 | `supervisor/src/honeycomb.rs`；`docs/HONEYCOMB.md:9` | 开关已持久化，USAGE每次手动开启说法过时；完整显示/帧率待验 |
+| CH-LAUNCH-003 | 美化13 s541按钮 | 三种官方列表样式选择，关闭恢复原按钮；蜂窝时暂停，启用时退蜂窝 | `s541-launcher.cfg`、固件布局偏好 | 043 官方launcher、参考资源 | LauncherExtensions / 布局偏好、UI | S/N0/V0 | `supervisor/src/s541_launcher.rs`；`docs/S541-LAUNCHER.md` | 旧素材来自其他固件/项目，不分发；独立绘制并核对设计 |
+| CH-QUICK-001 | 快应用动画46 | 独立开启动画开关及快应用启动/创建效果 | `quickapp-animation.cfg` | 043 quickapp前台/创建 | QuickAppEnhancements / 启动事件、动画 | S/N0/V0 | `page/quickapp.rs:13`；`quickapp_animation.rs`、`quickapp_splash.rs` | 异常退出/屏幕翻转/停用后恢复待验 |
+| CH-QUICK-002 | 页46关闭动画 | 独立关闭动画开关与退出转场 | `quickapp-close-animation.cfg` | 043 quickapp退出/导航 | QuickAppEnhancements / 退出事件、动画owner | S/N0/V0 | `page/quickapp.rs:14`；`quickapp_exit.rs`；`docs/QUICKAPP-ANIMATION.md` | 不把开启/关闭合为单一配置 |
+| CH-FLOAT-001 | 灵动点58/大小59 | 默认关闭，全局浮层、32–72六档、5档透明、长按拖动贴边/恢复右上、保存位置、电量环 | `floating-ball.cfg` | 043 顶层UI、输入、电池 | FloatingBall / 全局浮层owner、输入、电量 | S/N0/V0 | `page/floating_ball.rs:117`；`floating_ball/model.rs`；`docs/FLOATING-BALL.md` | 与其他应用并存、息屏隐藏/唤醒恢复待设备验收 |
+| CH-FLOAT-002 | 功能选择60 / 弧带 | 三槽九种快捷项、重复项交换、空白收起；时间/亮度逐nit/截图/常亮/回表盘/震动/自动亮度/录屏/翻转 | 同配置，临时菜单状态 | 043 公共系统服务 | FloatingBall / SDK公共服务、菜单导航 | S/N0/V0 | `page/floating_ball.rs:123`；`floating_ball.rs`；`docs/FLOATING-BALL.md` | 截屏先隐藏浮层，不能调用其他模块私有实现 |
+| CH-FLOAT-003 | 常亮快捷项 | 5/10/15分钟临时借用timeout，同项再次选择提前结束，关闭/主动息屏恢复 | RAM借用的原timeout、截止时间 | 043 屏幕服务/单调钟 | FloatingBall / 临时常亮句柄、取消、时钟 | S/N0/V0 | `floating_ball/model.rs:11`；`docs/FLOATING-BALL.md` | 到期与用户改设置竞态、资源撤销须证明 |
+| CH-POINTER-001 | 触控点61 | 转腕移动、停稳确认点击、碰边同向滑动、实体触摸接管、息屏暂停、切页回中暂停 | `gyro-pointer.cfg`；灵敏度25–300%、300–5000ms、1–30px、0–10s | 043 陀螺仪/虚拟输入/显示事件 | GyroPointer / 传感器订阅、虚拟输入owner、配置 | S/N0/V0 | `page/gyro_pointer.rs:81`；`gyro_pointer/logic.rs`；`docs/GYRO-POINTER.md` | 默认切页暂停2秒；方向、点击误触和解绑待真机 |
+| CH-POWER-001 | 实验35极致省电 | 默认关闭，延长静置维护/模糊自愈/通知轮询；临时停按钮模糊，有工作仍快节拍 | `power_saver.cfg` | 043 维护与合成负载 | PowerSettings / 公共调度偏好、配置 | E/N0/V0 | `supervisor/src/power_mode.rs`；`btpan.rs:710` | 功耗降低是待复测目标，不能仅凭节拍承诺节能 |
+
+## D. 截图与录屏
+
+| 旧功能 ID | 旧版入口 | 行为与边界 | 配置 / 数据 | 设备依赖 | 新仓库（规划） / 必要 SDK | 状态 | 证据 | 已知差异 / 待验证 |
+|---|---|---|---|---|---|---|---|---|
+| CH-CAP-001 | 截屏录屏38遮盖截屏 | 布防后等OFF/AOD，重按取消、60秒超时；默认PNG可关为BMP；独立存储选择 | `capture.cfg`；media/offlinelog；日期序号文件 | 043 framebuffer布局、VFS、息屏事件 | ScreenCapture / 截图、显示事件、异步任务、文件 | S/N0/V0 | `docs/CAPTURE.md:3`；`capture.rs`、`capture_settings.rs` | 新旧命名均可管理；无有效日期用00000000；真实息屏画面待验 |
+| CH-CAP-002 | 页38开始/结束录屏 | 后台录GIF目标15fps/APNG目标60fps；静止帧合并，息屏暂停；≤5分钟/约16MiB；采样率显示 | `.part`→完成文件，双目录，索引调色板 | 043 framebuffer/vsync/task/闪存 | ScreenRecording / 捕获任务、时钟、受控VFS | S/N0/V0 | `capture.rs`、`capture_format.rs`、`capture_apng.rs`；`docs/CAPTURE.md` | 无声音；60fps是目标，非实测；忙/空间/写入失败需清理 |
+| CH-CAP-003 | 录屏39 / 截图40 / 设置41、42 | 双目录汇总、8项分页/刷新；录屏两击删除；录制格式和两类路径分别保存，下次操作生效 | CAP2→CAP3、用户媒体与遗留part | 043 VFS、确认、UI | ScreenCapture/ScreenRecording / 共享媒体目录服务 | S/N0/V0 | `supervisor/src/page/capture.rs:64`；`capture_settings.rs` | 两业务独立仓库共享SDK媒体能力；不得相互依赖私有源码 |
+| CH-CAP-004 | 截图40 → 预览62 | 仅进入预览才解码BMP/PNG，损坏/不支持提示；原生确认删除并返回 | 图片缓冲、当前文件、CRC/解压 | 043 图像对象及生命周期 | ScreenCapture / 图像解码、内存owner、确认 | S/N0/V0 | `page/capture.rs:403`；`capture_decode.rs`；`docs/CAPTURE.md` | 不代表本机文件管理器已有通用图片查看器；miniz等依赖须独立审查 |
