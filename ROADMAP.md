@@ -130,3 +130,6 @@ git check-ignore Cargo.lock
 | `eac819a` | docs: add project overview and P0 scope |
 | `77d7089` | docs: define staged roadmap and P1 acceptance tasks |
 | `87614a5` | docs: mark P0 static baseline complete |
+
+
+最终复核补充：验收记录提交后发现工作树`.gitignore`比已提交版本多两个末尾空行（仅格式，来源未确认）。保留该并发/任务外改动，不代用户暂存或清理。此前提交内容的空白检查已通过；当前工作树不能称为干净，`git diff --check`会报告末尾空行，P0文档与静态盘点结果不变。该改动不影响Research/秘密/产物的忽略规则。
