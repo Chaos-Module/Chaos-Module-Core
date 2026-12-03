@@ -14,6 +14,7 @@ pub const ADDR_NUTTX_CLOCK_GETTIME: usize = 0x0C201FE1;
 pub const ADDR_NUTTX_OPEN: usize = 0x0C1D0A29;
 pub const ADDR_NUTTX_READ: usize = 0x0C1D129D;
 pub const ADDR_NUTTX_CLOSE: usize = 0x0C1B9D81;
+pub const ADDR_NUTTX_WRITE: usize = 0x0C1D2641;
 pub const ADDR_ACTIVITY_PAGE_FINISH: usize = 0x0CA6B9E9;
 pub const ADDR_LVX_PAGE_CONTENT_CREATE: usize = 0x0CA67245;
 pub const ADDR_LVX_LABEL_CREATE: usize = 0x0C588F31;

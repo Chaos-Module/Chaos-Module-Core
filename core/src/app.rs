@@ -20,8 +20,10 @@ use crate::platform;
 /// the range the firmware accepts, and 0xC8 (200) is the value the old Chaos
 /// supervisor settled on after on-device testing (0xCD also works).
 pub const CHAOS_APP_ID: u16 = 0xC8;
-/// Composite navigation key: (app_id << 16) | page_id.
-pub const CHAOS_PAGE_ID: u16 = 0x0001;
+/// Page index inside the app. The old supervisor numbers pages from 0 and the
+/// launcher opens the app at page 0 — starting at 1 leaves the app with no
+/// entry page at all, which shows up as a blank screen after tapping the icon.
+pub const CHAOS_PAGE_ID: u16 = 0x0000;
 
 pub type PageCreateFn =
     extern "C" fn(page: *mut c_void, root: *mut c_void, data: *mut c_void) -> i32;

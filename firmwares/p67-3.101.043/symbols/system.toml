@@ -39,3 +39,12 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "int(int fd)"
 status = "static"
+
+# Write side, used only to report injection outcome to the loader's log page.
+[[symbol]]
+name = "nuttx_write"
+address = 0x0C1D2641
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(int fd, const void *buf, uint32_t len)"
+status = "static"

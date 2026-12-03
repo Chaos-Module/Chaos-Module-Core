@@ -238,6 +238,34 @@ pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, value: u8, selector: u32
     f(obj, value, selector);
 }
 
+// ---- file access -------------------------------------------------------
+
+pub const O_WRONLY: i32 = 0x0001;
+pub const O_CREAT: i32 = 0x0100;
+pub const O_TRUNC: i32 = 0x0200;
+
+pub type OpenFn = unsafe extern "C" fn(path: *const u8, flags: i32, mode: i32) -> i32;
+pub type WriteFn = unsafe extern "C" fn(fd: i32, buf: *const c_void, len: u32) -> i32;
+pub type CloseFn = unsafe extern "C" fn(fd: i32) -> i32;
+
+#[inline(always)]
+pub unsafe fn fs_open(path: *const u8, flags: i32, mode: i32) -> i32 {
+    let f: OpenFn = core::mem::transmute(ADDR_NUTTX_OPEN);
+    f(path, flags, mode)
+}
+
+#[inline(always)]
+pub unsafe fn fs_write(fd: i32, buf: *const c_void, len: u32) -> i32 {
+    let f: WriteFn = core::mem::transmute(ADDR_NUTTX_WRITE);
+    f(fd, buf, len)
+}
+
+#[inline(always)]
+pub unsafe fn fs_close(fd: i32) -> i32 {
+    let f: CloseFn = core::mem::transmute(ADDR_NUTTX_CLOSE);
+    f(fd)
+}
+
 // ---- LVGL constants used above -----------------------------------------
 
 pub const LV_ALIGN_TOP_LEFT: u32 = 1;

@@ -55,6 +55,26 @@ pub unsafe extern "C" fn chaos_fs_read(path: *const u8, out: *mut u8, cap: u32) 
     }
 }
 
+/// Write a byte string to `path`, truncating. Used to report module state back
+/// to the loader's log page — without a channel like this, a failed injection is
+/// indistinguishable from one the user never asked for.
+///
+/// # Safety
+/// `path` must be NUL-terminated.
+pub unsafe fn fs_write_file(path: *const u8, bytes: &[u8]) -> bool {
+    let fd = platform_fs_open(path, platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC, 0o644);
+    if fd < 0 {
+        return false;
+    }
+    let n = platform_fs_write(fd, bytes.as_ptr().cast::<c_void>(), bytes.len() as u32);
+    platform_fs_close(fd);
+    n == bytes.len() as i32
+}
+
+use crate::platform;
+use crate::platform::{fs_close as platform_fs_close, fs_open as platform_fs_open,
+                     fs_write as platform_fs_write};
+
 // ---- metrics registry ---------------------------------------------------
 
 static CPU_VALID: AtomicBool = AtomicBool::new(false);
