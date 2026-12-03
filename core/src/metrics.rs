@@ -8,72 +8,9 @@
 
 #![allow(dead_code)]
 
-use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
-use crate::generated_symbols::*;
-
-// ---- file access --------------------------------------------------------
-
-const O_RDONLY: i32 = 0;
-
-type OpenFn = unsafe extern "C" fn(path: *const u8, flags: i32) -> i32;
-type ReadFn = unsafe extern "C" fn(fd: i32, buf: *mut c_void, len: u32) -> i32;
-type CloseFn = unsafe extern "C" fn(fd: i32) -> i32;
-
-/// Read up to `cap` bytes from `path`. Returns the byte count, or a negative
-/// value on any failure. Used by modules; not part of the public SDK yet.
-///
-/// # Safety
-/// `path` must be NUL-terminated and `out` must be valid for `cap` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn chaos_fs_read(path: *const u8, out: *mut u8, cap: u32) -> i32 {
-    if path.is_null() || out.is_null() || cap == 0 {
-        return -1;
-    }
-    let open: OpenFn = core::mem::transmute(SYMBOLS.nuttx_open);
-    let read: ReadFn = core::mem::transmute(SYMBOLS.nuttx_read);
-    let close: CloseFn = core::mem::transmute(SYMBOLS.nuttx_close);
-
-    let fd = open(path, O_RDONLY);
-    if fd < 0 {
-        return -1;
-    }
-    let mut total: u32 = 0;
-    while total < cap {
-        let n = read(fd, out.add(total as usize).cast::<c_void>(), cap - total);
-        if n <= 0 {
-            break;
-        }
-        total += n as u32;
-    }
-    close(fd);
-    if total == 0 {
-        -1
-    } else {
-        total as i32
-    }
-}
-
-/// Write a byte string to `path`, truncating. Used to report module state back
-/// to the loader's log page — without a channel like this, a failed injection is
-/// indistinguishable from one the user never asked for.
-///
-/// # Safety
-/// `path` must be NUL-terminated.
-pub unsafe fn fs_write_file(path: *const u8, bytes: &[u8]) -> bool {
-    let fd = platform_fs_open(path, platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC, 0o644);
-    if fd < 0 {
-        return false;
-    }
-    let n = platform_fs_write(fd, bytes.as_ptr().cast::<c_void>(), bytes.len() as u32);
-    platform_fs_close(fd);
-    n == bytes.len() as i32
-}
-
-use crate::platform;
-use crate::platform::{fs_close as platform_fs_close, fs_open as platform_fs_open,
-                     fs_write as platform_fs_write};
+pub use crate::io::{chaos_fs_read, fs_write_file};
 
 // ---- metrics registry ---------------------------------------------------
 

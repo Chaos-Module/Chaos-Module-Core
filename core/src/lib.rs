@@ -15,6 +15,7 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 pub mod app;
 pub mod generated_symbols;
 pub mod homepage;
+pub mod io;
 pub mod mem;
 pub mod metrics;
 pub mod platform;

@@ -242,11 +242,13 @@ pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, value: u8, selector: u32
 
 // ---- file access -------------------------------------------------------
 
-pub const O_WRONLY: i32 = 0x0001;
-pub const O_CREAT: i32 = 0x0100;
-pub const O_TRUNC: i32 = 0x0200;
+pub const O_RDONLY: i32 = FS_O_RDONLY;
+pub const O_WRONLY: i32 = FS_O_WRONLY;
+pub const O_CREAT: i32 = FS_O_CREAT;
+pub const O_TRUNC: i32 = FS_O_TRUNC;
 
 pub type OpenFn = unsafe extern "C" fn(path: *const u8, flags: i32, mode: i32) -> i32;
+pub type ReadFn = unsafe extern "C" fn(fd: i32, buf: *mut c_void, len: u32) -> i32;
 pub type WriteFn = unsafe extern "C" fn(fd: i32, buf: *const c_void, len: u32) -> i32;
 pub type CloseFn = unsafe extern "C" fn(fd: i32) -> i32;
 
@@ -259,6 +261,12 @@ pub unsafe fn fs_open(path: *const u8, flags: i32, mode: i32) -> i32 {
 #[inline(always)]
 pub unsafe fn fs_write(fd: i32, buf: *const c_void, len: u32) -> i32 {
     let f: WriteFn = core::mem::transmute(SYMBOLS.nuttx_write);
+    f(fd, buf, len)
+}
+
+#[inline(always)]
+pub unsafe fn fs_read(fd: i32, buf: *mut c_void, len: u32) -> i32 {
+    let f: ReadFn = core::mem::transmute(SYMBOLS.nuttx_read);
     f(fd, buf, len)
 }
 
