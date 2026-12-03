@@ -366,10 +366,10 @@ end
 local L = {
   clock       = { mid = true, y = 6,  size = 28, color = V_TXT3 },
   title       = { mid = true, y = 35, size = 34, color = V_TXT },
-  card1_sub   = { x = 28, y = 146, size = 28, color = V_TXT3 },
-  card2_sub   = { x = 28, y = 266, size = 28, color = V_TXT3 },
+  card1_sub   = { x = 28, y = 148, size = 28, color = V_TXT3 },
+  card2_sub   = { x = 28, y = 268, size = 28, color = V_TXT3 },
   action      = { mid = true, y = 336, size = 32, color = V_TXT },
-  auto_status = { x = 28, y = 145, size = 28, color = V_TXT2 },
+  auto_status = { x = 28, y = 147, size = 28, color = V_TXT2 },
   log_body    = { x = 30, y = 96, w = 276, size = 20, color = V_TXT },
 }
 
