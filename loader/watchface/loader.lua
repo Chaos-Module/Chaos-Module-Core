@@ -301,8 +301,8 @@ if ok_lvgl and lvgl then
         bg_opa = 255,
         border_width = 0,
         pad_all = 0,
+        hidden = true,
     })
-    log_page:addFlag(lvgl.FLAG.HIDDEN)
     make_time_header(log_page, "注入日志")
 
     local log_box = log_page:Object({
@@ -356,14 +356,14 @@ if ok_lvgl and lvgl then
 
     log_btn:onClicked(function()
         refresh_logs()
-        main_page:addFlag(lvgl.FLAG.HIDDEN)
-        log_page:clearFlag(lvgl.FLAG.HIDDEN)
+        main_page:set({ hidden = true })
+        log_page:set({ hidden = false })
     end)
 
     clear_btn:onClicked(function()
         state.logs = {}
         refresh_logs()
-        log_page:addFlag(lvgl.FLAG.HIDDEN)
-        main_page:clearFlag(lvgl.FLAG.HIDDEN)
+        log_page:set({ hidden = true })
+        main_page:set({ hidden = false })
     end)
 end
