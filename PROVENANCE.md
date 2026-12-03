@@ -19,6 +19,8 @@
 |---|---|---|---|
 | R-CHAOS supervisor、module、installer、tools、bridge、network、UI | 根 `LICENSE` 为 AGPL-3.0 文本；具体文件与依赖有额外来源 | 阅读行为、接口、配置、安装恢复和构建约束；不编译、不导入 | 无兼容许可及必要权利人授权时禁止复制、翻译、机械改写；逐文件例外尚未批准 |
 | 旧 Chaos `supervisor/corona_vendor` | 目录 LICENSE 为 AGPL-3.0；旧关于页也列有 Corona / TUNMODULE / SysPatch 来源 | 仅确认功能与来源风险 | 模糊、资源 Hook、原生注册、Loader、Lua 容器和构建后处理均需独立实现与专门审查 |
+| 旧 Chaos `settings_entry` / Shell++兼容帧 | `supervisor/src/settings_entry.rs:1` 自述移植自Shell++；`ipc.rs`接收相关兼容请求；独立来源与许可未登记 | 读取入口与兼容行为，未采用实现 | 必须补Shell++原仓库、版本与权利；不能因外层旧Chaos有LICENSE就转为Apache |
+| 旧 Chaos s541/RW6/RW7图形与拼音数据 | `docs/S541-LAUNCHER.md`列其他项目及固件资源来源；`keyboard.rs`使用离线生成表 | 记录功能与来源风险，未导入素材/数据 | 视觉可独立绘制；旧资源、字体、拼音表分别审查，不能把图片/生成表视作无许可约束 |
 | 旧 Chaos lwIP | `supervisor/network/third_party/lwip/COPYING` 中的宽松条件及各文件头待逐项审查 | 只读许可；未引入 | 不从混合 fork 直接搬运；如有实际需要，登记独立上游、版本、修改史及声明后再审 |
 | 旧 Chaos TinyPAN | `supervisor/network/third_party/tinypan/LICENSE` 为 MIT | 只读许可；未引入 | MIT 不覆盖旧项目的网络 glue/固件绑定；以后按独立组件审查 |
 | R-CANOPUS 框架与接口 | 根 LICENSE 与 README：AGPL-3.0-only，有限模块豁免 | 阅读架构/目标/加载/生命周期文档及许可 | 豁免不视为将框架、SDK、模板或 Lua 实现变更为 Apache-2.0 的授权；无代码导入 |
@@ -31,7 +33,7 @@
 
 本次研究和编写 P0 文档的是同一 Agent，已接触受限制实现，**不声称严格净室隔离**。
 
-- R-CHAOS：README、docs 专项说明与许可证；读取页面注册表、主页/设置/应用/表盘/美化/关于/连接/截图等菜单及处理分支；检查配置、生命周期、IPC、桥接协议、远程控制目录、HTTP 路由和安装器的相关实现；扫描全部受版本管理文件路径与源码关键字。读取固定提交对象，排除工作树 `web_index.h` 的本地修改。
+- R-CHAOS：README、docs 专项说明与许可证；读取页面注册表、主页/设置/应用/表盘/美化/关于/连接/截图等菜单及处理分支；检查配置、生命周期、IPC、桥接协议、远程控制目录、HTTP 路由和安装器的相关实现；扫描全部受版本管理文件路径与源码关键字。读取固定提交对象，排除工作树 `web_index.h` 的本地修改。后续扩展接触：p65/RW6的README、STATUS及主实现的渲染/事件/日志/震动/文件残留；`chaos-fetch`与capatch文档；桥接的安装/终端include和HTTP服务/前端路由；原生API封装的部分结构/调用注释；Shell++设置请求兼容路径。已扫描174个相关源码文本，不把这些实现作为未来代码模板。
 - R-CANOPUS：README、LICENSE、目标编写、安全模型、外部模块迁移、IO 安装和进度文档。未采用其 SDK、模板、Manager、Loader 或其他实现。
 - R-MINECRAFT：README、THIRD_PARTY.md、migration-source.json 和许可路径清单；未采用游戏源码、Lua 安装器、资源或发行包。
 - 固件：P0 仅算 AP 摘要、比对副本，不恢复地址、不执行机器码、不产生绑定。R-OTHER 为二手接口线索，尚未独立复现。
