@@ -28,7 +28,7 @@ HEADER_H = 80
 CONTENT_H = 897 - HEADER_H  # 817
 SCREEN_W, SCREEN_H = 336, 480
 
-CLOCK = {"x": 118, "y": 2, "w": 100, "h": 36}
+CLOCK = {"x": 118, "y": 2, "w": 100, "h": 36, "mode": "fill"}
 
 LUA_PAGES = {
     "loader_main": {
@@ -147,9 +147,11 @@ def build_all(design_dir: Path, out_dir: Path, work_dir: Path, pages: dict) -> l
         # Crop offsets shift the clear rectangles with the frame.
         dx = -(spec["crop"][0]) if spec["crop"] else 0
         dy = -(spec["crop"][1]) if spec["crop"] else 0
+        # Crop offsets shift the clear rectangles with the frame. Everything
+        # else (colour, mode) has to survive this rebuild — dropping `mode`
+        # silently downgrades a flat fill to threshold erasing.
         clears = [
-            {"x": r["x"] + dx, "y": r["y"] + dy, "w": r["w"], "h": r["h"],
-             "color": r["color"]}
+            {**r, "x": r["x"] + dx, "y": r["y"] + dy}
             for r in spec["clears"]
         ]
         stats = encode_png(page_png, out_dir / f"{name}.bin", clears=clears)

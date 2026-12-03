@@ -265,8 +265,16 @@ def encode_png(png_path: Path, out_path: Path, *, clears: list[dict] | None = No
     buf = bytearray(rgba)
     erased = 0
     for rect in clears or ():
-        erased += erase_region(buf, w, h, rect["x"], rect["y"], rect["w"], rect["h"],
-                               tuple(rect.get("color", (0, 0, 0, 255))))
+        color = tuple(rect.get("color", (0, 0, 0, 255)))
+        if rect.get("mode") == "fill":
+            # No rounded edge inside this rect, so a flat fill is both simpler
+            # and cleaner: threshold-based erasing leaves the faintest
+            # anti-aliasing on a pure-black background.
+            fill_rect(buf, w, h, rect["x"], rect["y"], rect["w"], rect["h"], color)
+            erased += rect["w"] * rect["h"]
+        else:
+            erased += erase_region(buf, w, h, rect["x"], rect["y"],
+                                   rect["w"], rect["h"], color)
     blob, stats = encode_i8(bytes(buf), w, h, compress=compress)
 
     if verify:
