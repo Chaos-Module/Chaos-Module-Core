@@ -1,61 +1,209 @@
-//! Native application registration and lifecycle for Chaos.
+//! Native application registration for Chaos.
+//!
+//! The descriptor layouts here are the firmware's own, recovered from the exact
+//! 3.101.043 image:
+//!
+//!   launcher_app_descriptor   64 bytes  (app_id @16, package name @8, icon @12)
+//!   firmware_page_descriptor 116 bytes  (lifecycle callbacks @76..100)
+//!
+//! An earlier revision of this file used a 14-byte struct with a made-up field
+//! order. `app_install` copies 64 bytes, so that would have handed the registry
+//! garbage. Nothing here is guessed.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, Ordering};
+
+use crate::homepage;
 use crate::platform;
 
-static REGISTERED: AtomicBool = AtomicBool::new(false);
-static ACTIVE_PAGE: AtomicBool = AtomicBool::new(false);
+/// Registry key. Firmware built-ins stay in the low numbers, so Chaos sits above them.
+pub const CHAOS_APP_ID: u16 = 0x0100;
+/// Composite navigation key: (app_id << 16) | page_id.
+pub const CHAOS_PAGE_ID: u16 = 0x0001;
 
-pub const CHAOS_APP_ID: u16 = 0x4348; // "CH"
+pub type PageCreateFn = extern "C" fn(page: *mut c_void, root: *mut c_void, data: *mut c_void);
+pub type PageFn = extern "C" fn(page: *mut c_void);
 
 #[repr(C)]
-pub struct AppDescriptor {
+pub struct LauncherAppDescriptor {
+    /// Written by `app_install` with intrusive registry links after copying.
+    pub registry_links: [u32; 2],
+    /// Deep-copied by `app_install`; required non-null.
+    pub package_name: *const u8,
+    /// Deep-copied when non-null; `load_app_info` rejects a zero here.
+    pub launcher_icon_resource: *const u8,
+    /// u16 registry key; duplicates are rejected by `app_install`.
+    pub app_id: u16,
+    /// bit2 = cannot be uninstalled.
+    pub flags: u8,
+    pub _reserved_19: u8,
+    pub owned_string_20: *const u8,
+    pub owned_string_24: *const u8,
+    pub launcher_metadata_callback: *const c_void,
+    pub _reserved_32: [u8; 16],
+    /// Assigned by `app_install`: the allocated page registry.
+    pub page_registry: *const c_void,
+    pub _reserved_52: [u8; 8],
+    /// bit0 = hidden; cleared by `app_install` on success.
+    pub hidden_flags: u8,
+    pub _reserved_61: [u8; 3],
+}
+
+#[repr(C)]
+pub struct FirmwarePageDescriptor {
+    pub parent_descriptor: *const c_void,
+    pub _reserved_04: [u8; 12],
+    pub page_name: *const u8,
+    pub page_id: u16,
     pub app_id: u16,
     pub flags: u16,
-    pub name: *const u8,
-    pub on_create: extern "C" fn(*mut c_void),
-    pub on_destroy: extern "C" fn(*mut c_void),
+    pub _reserved_26: [u8; 2],
+    /// Registration initialises to INT_MAX.
+    pub scheduler_deadline: i32,
+    pub scheduler_priority: i32,
+    pub async_destroy_state: u32,
+    /// Registration defaults zero to 4.
+    pub lifecycle_state: u8,
+    /// Registration defaults zero to 4.
+    pub layer: u8,
+    /// Registration defaults zero to 2; quickapp uses 3.
+    pub page_kind: u8,
+    pub _reserved_43: u8,
+    pub activity_context: *const c_void,
+    pub root_object: *mut c_void,
+    pub on_signal: *const c_void,
+    pub runtime_default_56: *const c_void,
+    pub _reserved_60: [u8; 4],
+    pub registry_prev: *const c_void,
+    pub registry_next: *const c_void,
+    pub runtime_parent: *const c_void,
+    /// Invoked as (page, root_object, start_data).
+    pub on_create: Option<PageCreateFn>,
+    /// Invoked with page after the root exists.
+    pub on_resume: Option<PageFn>,
+    pub on_foreground_data: *const c_void,
+    pub on_start: Option<PageFn>,
+    pub on_pause: Option<PageFn>,
+    pub on_stop: Option<PageFn>,
+    /// Dispatched before the runtime deletes and clears root_object.
+    pub on_ui_destroy: Option<PageFn>,
+    pub extension_104: *const c_void,
+    pub extension_108: *const c_void,
+    pub _reserved_112: [u8; 4],
 }
 
-unsafe impl Sync for AppDescriptor {}
+pub const PACKAGE_NAME: &[u8] = b"chaos\0";
+pub const PAGE_NAME: &[u8] = b"chaos_main\0";
+pub const LAUNCHER_ICON: &[u8] = b"/data/chaos/assets/chaos_icon.bin\0";
 
-extern "C" fn chaos_on_create(root: *mut c_void) {
-    ACTIVE_PAGE.store(true, Ordering::SeqCst);
-    crate::homepage::mount(root);
-}
-
-extern "C" fn chaos_on_destroy(root: *mut c_void) {
-    crate::homepage::unmount(root);
-    ACTIVE_PAGE.store(false, Ordering::SeqCst);
-}
-
-static CHAOS_DESC: AppDescriptor = AppDescriptor {
-    app_id: CHAOS_APP_ID,
-    flags: 0,
-    name: b"Chaos\0".as_ptr(),
-    on_create: chaos_on_create,
-    on_destroy: chaos_on_destroy,
+// The firmware copies and reads these by fixed offset, so a layout regression
+// has to be a build error rather than a device-side memory corruption.
+const _: () = assert!(core::mem::size_of::<LauncherAppDescriptor>() == 64);
+const _: () = assert!(core::mem::size_of::<FirmwarePageDescriptor>() == 116);
+const _: () = {
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, package_name) == 8);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, launcher_icon_resource) == 12);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, app_id) == 16);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, hidden_flags) == 60);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, page_name) == 16);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, page_id) == 20);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, app_id) == 22);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, root_object) == 48);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_create) == 76);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_pause) == 92);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_ui_destroy) == 100);
 };
 
-pub fn register_chaos_app() -> i32 {
+static REGISTERED: AtomicBool = AtomicBool::new(false);
+static PAGE_LIVE: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn chaos_on_create(page: *mut c_void, root: *mut c_void, _data: *mut c_void) {
+    PAGE_LIVE.store(true, Ordering::SeqCst);
+    unsafe { homepage::mount(root) };
+    let _ = page;
+}
+
+extern "C" fn chaos_on_ui_destroy(page: *mut c_void) {
+    unsafe { homepage::unmount() };
+    PAGE_LIVE.store(false, Ordering::SeqCst);
+    let _ = page;
+}
+
+static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
+    registry_links: [0, 0],
+    package_name: PACKAGE_NAME.as_ptr(),
+    launcher_icon_resource: LAUNCHER_ICON.as_ptr(),
+    app_id: CHAOS_APP_ID,
+    flags: 0,
+    _reserved_19: 0,
+    owned_string_20: core::ptr::null(),
+    owned_string_24: core::ptr::null(),
+    launcher_metadata_callback: core::ptr::null(),
+    _reserved_32: [0; 16],
+    page_registry: core::ptr::null(),
+    _reserved_52: [0; 8],
+    hidden_flags: 0,
+    _reserved_61: [0; 3],
+};
+
+static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    parent_descriptor: core::ptr::null(),
+    _reserved_04: [0; 12],
+    page_name: PAGE_NAME.as_ptr(),
+    page_id: CHAOS_PAGE_ID,
+    app_id: CHAOS_APP_ID,
+    flags: 0,
+    _reserved_26: [0; 2],
+    scheduler_deadline: i32::MAX,
+    scheduler_priority: i32::MAX,
+    async_destroy_state: 0,
+    lifecycle_state: 0,
+    layer: 0,
+    page_kind: 0,
+    _reserved_43: 0,
+    activity_context: core::ptr::null(),
+    root_object: core::ptr::null_mut(),
+    on_signal: core::ptr::null(),
+    runtime_default_56: core::ptr::null(),
+    _reserved_60: [0; 4],
+    registry_prev: core::ptr::null(),
+    registry_next: core::ptr::null(),
+    runtime_parent: core::ptr::null(),
+    on_create: Some(chaos_on_create),
+    on_resume: None,
+    on_foreground_data: core::ptr::null(),
+    on_start: None,
+    on_pause: None,
+    on_stop: None,
+    on_ui_destroy: Some(chaos_on_ui_destroy),
+    extension_104: core::ptr::null(),
+    extension_108: core::ptr::null(),
+    _reserved_112: [0; 4],
+};
+
+pub fn register() -> i32 {
     if REGISTERED.swap(true, Ordering::SeqCst) {
         return 0;
     }
-    let pages: [*const c_void; 0] = [];
     unsafe {
+        let pages: [*const c_void; 1] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>()];
         let rc = platform::app_install(
-            (&CHAOS_DESC as *const AppDescriptor).cast::<c_void>(),
+            core::ptr::addr_of!(APP_DESC).cast::<c_void>(),
             pages.as_ptr(),
-            0,
+            1,
         );
         if rc != 0 {
+            REGISTERED.store(false, Ordering::SeqCst);
             return rc;
         }
         platform::app_launcher_add(CHAOS_APP_ID)
     }
 }
 
-pub fn is_page_active() -> bool {
-    ACTIVE_PAGE.load(Ordering::Acquire)
+pub fn page_is_live() -> bool {
+    PAGE_LIVE.load(Ordering::Acquire)
+}
+
+pub unsafe fn page_descriptor() -> *mut c_void {
+    core::ptr::addr_of_mut!(PAGE_DESC).cast::<c_void>()
 }
