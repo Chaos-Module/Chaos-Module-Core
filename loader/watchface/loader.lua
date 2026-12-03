@@ -251,6 +251,27 @@ local function detect_language()
   exec("rm -f " .. LANG_OUTPUT)
 end
 
+-- 固件身份：只读系统属性文件，找不到就放行。
+-- 读不到就判"不支持"会把正常设备挡在门外，所以缺证据时放行是刻意的选择。
+local FW_PROP_FILES = {
+  "/etc/build.prop", "/system/build.prop", "/system/etc/build.prop",
+  "/vendor/build.prop", "/data/property/persist.sys.build.prop",
+}
+
+local function detect_firmware()
+  for _, path in ipairs(FW_PROP_FILES) do
+    local body = read_all(path, "r")
+    if type(body) == "string" and #body > 0 then
+      if body:find(TARGET_FIRMWARE, 1, true) then
+        return TARGET_FIRMWARE, true
+      end
+      local v = body:match("(%d+%.%d+%.%d+)")
+      if v then return v, false end
+    end
+  end
+  return TARGET_FIRMWARE, true
+end
+
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local pipeline = {
   { name = "1 部署核心", body = function()
@@ -446,14 +467,16 @@ local function build_ui()
   root:add_flag(lvgl.FLAG.CLICKABLE)
   root:add_flag(lvgl.FLAG.EVENT_BUBBLE)
 
-  -- ---- 主页 ----
-  local main = make_page(root, "loader_main.bin")
+  -- ---- 主页（不支持时换成设计稿里的红色告警版，布局一致） ----
+  local main = make_page(root, state.compatible and "loader_main.bin"
+                                          or "loader_incompatible.bin")
   views.main = main
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
   make_label(main, L.title, "Chaos加载器")
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
   make_label(main, L.card2_sub, state.detected_fw .. " Chaos:" .. CHAOS_VERSION)
-  ui.action_label = make_label(main, L.action, "注入Chaos!")
+  ui.action_label = make_label(main, L.action,
+    state.compatible and "注入Chaos!" or "设备不支持！")
 
   make_hit(main, 12, 324, 312, 70, function()
     if runner then return end
@@ -608,6 +631,10 @@ end
 
 -- ===== 启动 =====
 detect_language()
+state.detected_fw, state.compatible = detect_firmware()
+if not state.compatible then
+  append_log("[WARN] 固件不匹配: " .. state.detected_fw .. "，需要 " .. TARGET_FIRMWARE)
+end
 
 local ok, err = pcall(build_ui)
 if not ok then
