@@ -192,19 +192,30 @@ if ok_lvgl and lvgl then
         pad_all = 0,
     })
 
-    local function make_time_header(parent, title_text)
+    local function make_time_header(parent, title_text, on_back)
         parent:Label({
             text = os.date("%H:%M"),
             text_color = C_SUB,
             text_font = F_SM,
             align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 10 },
         })
-        parent:Label({
+        local title_lbl = parent:Label({
             text = title_text,
             text_color = C_TXT,
             text_font = F_LG,
             align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 38 },
         })
+        if on_back then
+            local hit = parent:Object({
+                x = 40,
+                y = 24,
+                w = 256,
+                h = 52,
+                bg_opa = 0,
+                border_width = 0,
+            })
+            hit:onClicked(on_back)
+        end
     end
 
     -- Page switcher helper (move off-screen/on-screen for universal LVGL compatibility)
@@ -226,7 +237,7 @@ if ok_lvgl and lvgl then
     })
     log_page:set({ hidden = true })
     table.insert(pages, log_page)
-    make_time_header(log_page, "注入日志")
+    make_time_header(log_page, "注入日志", function() show_page(settings_page) end)
 
     local log_box = log_page:Object({
         x = 12,
@@ -275,7 +286,7 @@ if ok_lvgl and lvgl then
     })
     autostart_page:set({ hidden = true })
     table.insert(pages, autostart_page)
-    make_time_header(autostart_page, "自启动")
+    make_time_header(autostart_page, "自启动", function() show_page(settings_page) end)
 
     local as_status_card = autostart_page:Object({
         x = 12,
@@ -347,7 +358,7 @@ if ok_lvgl and lvgl then
     })
     settings_page:set({ hidden = true })
     table.insert(pages, settings_page)
-    make_time_header(settings_page, "注入设置")
+    make_time_header(settings_page, "注入设置", function() show_page(main_page) end)
 
     local function make_switch_row(parent, y, label_text, initial_on, on_toggle)
         local row = parent:Object({
