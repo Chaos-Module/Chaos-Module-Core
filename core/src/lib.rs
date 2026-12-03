@@ -27,34 +27,34 @@ fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
 
-static RETRY_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static REGISTER_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
-/// Registration touches the app registry and the launcher list. `insmod` runs
-/// init on the module loader's thread, which is not guaranteed to be the
-/// registry owner, so a failed attempt is retried once from an LVGL timer —
-/// timers fire on the UI thread.
-extern "C" fn retry_register(timer: *mut c_void) {
+/// Register from an LVGL timer, never from `insmod`'s init thread.
+///
+/// `app_install` allocates and splices into the app registry, and `app_lookup`
+/// walks it. The old supervisor's notes are blunt about this: registration has
+/// to run on the UI thread, and doing it from a write/init context corrupts the
+/// heap badly enough to take the system down on the next watchface switch.
+/// `insmod` runs init on the module loader thread, which is exactly the wrong
+/// place — hence the timer.
+extern "C" fn register_on_ui_thread(timer: *mut c_void) {
     if !timer.is_null() {
         unsafe { platform::lv_timer_del(timer) };
     }
-    RETRY_TIMER.store(ptr::null_mut(), Ordering::Release);
+    REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
     let _ = app::register();
 }
 
 /// Entry point run by NuttX `insmod` through the `.init_array` section.
+///
+/// Deliberately does nothing but schedule work. Touching the registry here is
+/// what crashed the first on-device attempt.
 #[no_mangle]
 pub extern "C" fn chaos_core_init() {
     chaos_module_resource_monitor::chaos_module_init();
-    if app::register() == 0 {
-        return;
-    }
     unsafe {
-        let timer = platform::lv_timer_create(retry_register, 50, ptr::null_mut());
-        if timer.is_null() {
-            // No timer available: the direct attempt above is all we get.
-            return;
-        }
-        RETRY_TIMER.store(timer, Ordering::Release);
+        let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());
+        REGISTER_TIMER.store(timer, Ordering::Release);
     }
 }
 
