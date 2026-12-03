@@ -1,3 +1,6 @@
 [submodule "modules/Chaos-Module-ResourceMonitor"]
 	path = modules/Chaos-Module-ResourceMonitor
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module-ResourceMonitor
+[submodule "modules/Chaos-UI-Components"]
+	path = modules/Chaos-UI-Components
+	url = /Users/ikun_cxkpro/Projects/Chaos-UI-Components
