@@ -117,8 +117,9 @@ def fill_rect(rgba: bytearray, width: int, height: int,
               x: int, y: int, rw: int, rh: int, color: tuple[int, int, int, int]) -> None:
     """Overwrite a rectangle with a flat colour.
 
-    Used to clear the pixels that a dynamic label or bar will cover, so the
-    runtime text sits on the same flat fill the designer drew under it.
+    Only used where the target area is known to be entirely inside a flat
+    surface. Prefer `erase_region` for text: a hard rectangle eats the rounded
+    corners that the design frame has.
     """
     x0, y0 = max(0, x), max(0, y)
     x1, y1 = min(width, x + rw), min(height, y + rh)
@@ -128,6 +129,45 @@ def fill_rect(rgba: bytearray, width: int, height: int,
     for yy in range(y0, y1):
         base = (yy * width + x0) * 4
         rgba[base:base + len(row)] = row
+
+
+def erase_region(rgba: bytearray, width: int, height: int,
+                 x: int, y: int, rw: int, rh: int,
+                 bg: tuple[int, int, int, int],
+                 threshold: int = 40, keep_below: int = 12) -> int:
+    """Erase drawn text to the surface colour, leaving the surface itself alone.
+
+    A flat rectangle is wrong here: the design's cards have rounded corners, and
+    painting the full rectangle turns the corner's dark falloff into card
+    colour — the "square corner" artefact. So instead:
+
+      * pixels darker than `keep_below` are treated as page background and kept
+        (that is what the corner falloff is made of);
+      * pixels already close to `bg` are kept;
+      * everything else inside the rect is text and gets flattened to `bg`.
+
+    Returns the number of pixels changed.
+    """
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(width, x + rw), min(height, y + rh)
+    changed = 0
+    br, bgc, bb, ba = bg
+    for yy in range(y0, y1):
+        base = yy * width
+        for xx in range(x0, x1):
+            i = (base + xx) * 4
+            r, g, b, a = rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]
+            if r < keep_below and g < keep_below and b < keep_below and a > 200:
+                continue  # page background / corner falloff
+            delta = max(abs(r - br), abs(g - bgc), abs(b - bb))
+            if delta <= threshold:
+                continue  # already the surface colour
+            rgba[i] = br
+            rgba[i + 1] = bgc
+            rgba[i + 2] = bb
+            rgba[i + 3] = ba
+            changed += 1
+    return changed
 
 
 def encode_i8(rgba: bytes, width: int, height: int, compress: bool = True) -> tuple[bytes, dict]:
@@ -216,14 +256,17 @@ def encode_png(png_path: Path, out_path: Path, *, clears: list[dict] | None = No
                compress: bool = True, verify: bool = True) -> dict:
     """Convert one design PNG into a device image bin.
 
-    clears: rectangles to flatten before encoding, each
+    clears: text regions to flatten before encoding, each
             {"x":..,"y":..,"w":..,"h":..,"color":[r,g,b,a]}
+            Flattening keeps the surface colour and page background, so rounded
+            corners survive (see erase_region).
     """
     rgba, w, h = load_rgba(png_path)
     buf = bytearray(rgba)
+    erased = 0
     for rect in clears or ():
-        fill_rect(buf, w, h, rect["x"], rect["y"], rect["w"], rect["h"],
-                  tuple(rect.get("color", (0, 0, 0, 255))))
+        erased += erase_region(buf, w, h, rect["x"], rect["y"], rect["w"], rect["h"],
+                               tuple(rect.get("color", (0, 0, 0, 255))))
     blob, stats = encode_i8(bytes(buf), w, h, compress=compress)
 
     if verify:
@@ -236,4 +279,5 @@ def encode_png(png_path: Path, out_path: Path, *, clears: list[dict] | None = No
     stats["png"] = str(png_path)
     stats["out"] = str(out_path)
     stats["bytes"] = len(blob)
+    stats["erased_px"] = erased
     return stats
