@@ -51,20 +51,26 @@ def build_installer_package(
     loader_path: Path,
     resources: list[tuple[str, bytes]],
     out_path: Path,
-    preview_path: Path | None = None,
+    preview_blob: bytes | None = None,
+    resource_prefix: str = "_lua/_Lua/",
     wf_id: bytes = b"979820260926",
     style_name: str = "Chaos",
 ) -> dict:
     """Build the .bin watchface container.
 
-    resources: (name, payload) pairs; the loader script itself is added as
-    `main.lua` automatically. `preview_path` is the PNG shown in the watchface
-    list; without one the container still loads but shows no thumbnail.
-    """
-    files: list[tuple[str, bytes]] = [("main.lua", loader_path.read_bytes())]
-    files += list(resources)
+    resources: (name, payload) pairs, stored under `resource_prefix`. That path
+    is not cosmetic: stock watchfaces keep the Lua entry point and its images
+    under `_lua/_Lua/`, and the runtime looks there.
 
-    preview = preview_path.read_bytes() if preview_path else _minimal_preview()
+    preview_blob: already-encoded preview image (see toolchain/preview.py).
+    A PNG will not work — the slot is decoded as an image, not read as a file.
+    """
+    files: list[tuple[str, bytes]] = [
+        (f"{resource_prefix}main.lua", loader_path.read_bytes())
+    ]
+    files += [(f"{resource_prefix}{name}", data) for name, data in resources]
+
+    preview = preview_blob if preview_blob is not None else _minimal_preview()
 
     n = len(files)
     props_off = SCRIPT_OFF + n * DEF_SIZE

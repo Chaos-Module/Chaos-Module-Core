@@ -229,16 +229,21 @@ def build_target(target_id: str, regen_assets: bool) -> None:
     package_resources.append(("chaos_core.bin", ko_out.read_bytes()))
 
     from installer.package import build_installer_package
+    from toolchain.preview import write_preview
+
+    # The preview slot is a decoded image, not a file: encode the loader's own
+    # first page into it so the watchface list shows what actually runs.
+    preview_path = dist_target / "preview.bin"
+    preview_stats = write_preview(assets_out / "loader_main.bin", preview_path)
 
     installer_out = dist_target / "chaos-installer.bin"
-    preview = ASSET_SRC / "preview.png"
     build_installer_package(
         target_id=target_id,
         fw_profile=fw_profile,
         loader_path=loader_out,
         resources=package_resources,
         out_path=installer_out,
-        preview_path=preview if preview.exists() else None,
+        preview_blob=preview_path.read_bytes(),
     )
 
     report = {
@@ -254,6 +259,7 @@ def build_target(target_id: str, regen_assets: bool) -> None:
             "sha256": sha256_file(installer_out),
             "size_bytes": installer_out.stat().st_size,
         },
+        "preview": preview_stats,
         "assets": [
             {"name": n, "sha256": sha256_file(assets_out / n),
              "size_bytes": (assets_out / n).stat().st_size}

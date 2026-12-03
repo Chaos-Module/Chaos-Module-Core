@@ -78,13 +78,36 @@ def verify_container(target_dir: Path) -> None:
     records = parse_container(path.read_bytes())
     names = [r["name"] for r in records]
     print(f"  container resources ({len(names)}): {', '.join(names)}")
-    for required in ("main.lua", "chaos_core.bin", "loader_main.bin",
-                     "home_header.bin", "chaos_icon.bin"):
+    # Stock watchfaces put the entry point and its images under _lua/_Lua/, and
+    # the runtime looks there. A bare name is a container the device will load
+    # but never run.
+    for required in ("_lua/_Lua/main.lua", "_lua/_Lua/chaos_core.bin",
+                     "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
+                     "_lua/_Lua/chaos_icon.bin"):
         check(required in names, f"container missing '{required}'")
-    core = next((r for r in records if r["name"] == "chaos_core.bin"), None)
+    check(all(n.startswith("_lua/_Lua/") for n in names),
+          "every resource must live under _lua/_Lua/")
+    core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
-    script = next((r for r in records if r["name"] == "main.lua"), None)
+    # Preview slot must be a decodable image, not a PNG file dropped in.
+    blob = path.read_bytes()
+    preview_off = struct.unpack_from("<I", blob, 0x20)[0]
+    first_off = min(r_off for r_off in
+                    [struct.unpack_from("<I", blob, SCRIPT_OFF + i * DEF_SIZE + 8)[0]
+                     for i in range(len(records))])
+    prev = blob[preview_off:first_off]
+    check(len(prev) >= 16, "preview slot is empty or truncated")
+    if len(prev) >= 16:
+        pmagic, _z, pw, ph, total = struct.unpack_from("<HHHHI", prev, 0)
+        check(pmagic == 0x0410, f"preview magic 0x{pmagic:04X} != 0x0410")
+        check((pw, ph) == (336, 480), f"preview size {pw}x{ph} != 336x480")
+        check(prev[12:16] == bytes.fromhex("e021a55a"), "preview missing RLE marker")
+        check(12 + total == len(prev),
+              f"preview length field {total} does not match slot {len(prev) - 12}")
+        print(f"  preview              {pw}x{ph} {len(prev)} bytes (RLE)")
+
+    script = next((r for r in records if r["name"] == "_lua/_Lua/main.lua"), None)
     if script:
         check(b"Chaos Watchface Lua Loader" in script["payload"] or
               b"chaos-loader" in script["payload"], "main.lua payload looks wrong")
