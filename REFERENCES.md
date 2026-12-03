@@ -1,0 +1,57 @@
+# 研究清单
+
+登记日期：2026-12-04。所有本地位置相对项目根目录，外部私人路径仅保存在被忽略的 `.local/REFERENCES.original.md`（原清单逐字备份）。原清单中的 `/Research/...` 记法已核实为本项目 `Research/...`，不是操作系统根目录。
+
+本清单记录研究输入，不构成代码、资源再分发授权或真机验证。`Research/` 默认只读、不参与正式构建、不入 Git。研究读取固定提交使用 `git -C Research/<repo> show <commit>:<path>`；不 checkout、不清理、不修改原仓库。功能证据见 [FEATURE-PARITY.md](FEATURE-PARITY.md)，许可与接触范围见 [PROVENANCE.md](PROVENANCE.md)。
+
+## 项目与规范来源
+
+| ID | 项目 / URL | 固定版本 / Commit | 类型 | 本地位置 | 许可 / 授权状态 | 本次用途与边界 |
+|---|---|---|---|---|---|---|
+| R-CHAOS | [旧 Chaos](https://github.com/WenHuaYiYang/Chaos-Module) | `b2dcd6b9315552d5becce52a2181cc322f8f9a51` | Module / Tool / Documentation | `Research/Chaos-Module/` | 根 LICENSE 为 AGPL-3.0；only/or-later 及逐文件例外需逐项审查；未取得 Apache 再利用授权 | 固定功能基线；研究 README、全部页面登记、菜单、配置、安装、IPC、远程路由、测试边界和构建约束；不导入实现 |
+| R-CANOPUS | [Canopus](https://github.com/AstralSightStudios/Canopus) | `1c95d3c06b6bee38077a7de908e65da7334a1c9a` | Module / Tool / Documentation | `Research/Canopus/` | README 声明 AGPL-3.0-only 与有限模块豁免；豁免不是框架的 Apache 重授权 | 阅读 README、target-authoring、安全模型、外部模块迁移、IO 安装及进度；比较目标证据/加载/生命周期约束；不复用 SDK、模板、Manager 或 Loader |
+| R-MINECRAFT | [Minecraft](https://github.com/ZXXHCJ/Minecraft) | `999109ae9fd0ed3387995310333d84d7880d29ac` | Module / Tool / Documentation | `Research/Minecraft/` | 未发现覆盖全仓的统一根 LICENSE；混合来源，见 THIRD_PARTY.md；含 GPL、AGPL Lua、Apache/LLVM exception 与未获开放许可资源 | 研究 README、THIRD_PARTY.md、migration-source.json 的平台/加载/许可边界；当前 README 是 q66 4.100.188，不作为 p67 可用性证据 |
+| R-APACHE | [Apache License 2.0 官方文本](https://www.apache.org/licenses/LICENSE-2.0.txt) | Version 2.0, January 2004；2026-12-04 获取 | Documentation | `LICENSE` | 官方许可文本原样保留 | 新仓库 Apache-2.0 许可证；不替第三方材料变更许可 |
+
+初始研究副本状态：R-CHAOS 有已跟踪本地改动 `supervisor/network/web/web_index.h`，本次功能基线只读提交对象；R-CANOPUS 工作树干净；R-MINECRAFT 有两个未跟踪 Python 缓存文件。均保持原状。以上为研究仓库，不是新项目业务 submodule；新项目没有远端、没有子仓库。
+
+## 固件与本地文档
+
+| ID | 项目 / URL | 版本 / 身份 | 类型 | 本地位置 | 许可 | 本次用途与核验状态 |
+|---|---|---|---|---|---|---|
+| R-P67-043 | Xiaomi p67 AP；原下载 URL 未登记 | `miwear.watch.p67tc_v3.101.043_full_a4ce8564`；AP SHA-256 见下 | Firmware | `Research/Firmware/10p-p67/3.101.043/miwear.watch.p67tc_v3.101.043_full_a4ce8564/vela_ap.bin` | 专有固件；未取得再分发授权 | 实际读取大小与 SHA-256；原清单外部 AP 与本地副本逐字节摘要一致；硬件/运行时身份、ABI 与设备加载尚未验证 |
+| R-P67-043-EXT | p67 外部解包与逆向资料；URL 未登记 | 同名 3.101.043 目录；四份 AP 与 R-P67-043 摘要一致 | Firmware / Documentation | 外部目录，位置见本地原清单第二个 p67 路径 | 专有/来源混合，逐文件待审 | 只核验目录及 AP 身份；不迁移、不提交逆向数据库，不据目录名批准绑定 |
+| R-N67-190 | Xiaomi n67 AP；原下载 URL 未登记 | `out190_miwear.watch.n67cn_v3.1.190_full_77174e6a`；AP SHA-256 见下 | Firmware | 外部目录，位置见本地原清单 n67 路径；AP 在 `extracted/data/ota/app/vela_ap.bin` | 专有固件；未取得再分发授权 | 已发现真实文件并计算摘要；仅第二目标候选，未核验硬件/ABI/加载方式，不授予兼容性 |
+| R-OTHER | 本地导航与 Hook 文档；原发布 URL、作者及许可未登记 | 三份内容摘要见下；标题声明 p67 3.101.043 | Documentation | `Research/OtherDocs/`；原清单另有外部副本 | 来源与再分发许可待补 | 阅读导航/Hook 事实、候选与 pending 声明；证据 JSON 未随三份文档提供，不把表中地址提升为正式绑定 |
+| R-DESIGN | 用户现有 Chaos 设计参考；Figma URL / 修订号未登记 | 未固定版本 | Documentation / Asset | 现存 `Chaos-Module/Chaos-Module.fig`、`Chaos-Module/Chaos/` | 未取得资源再分发授权；用户仅授权浏览研究 | 保留且忽略，不迁移到规划中的 `design/Chaos/`；P0 未读取图稿内容；P1 UI 前通过 Figma+EX 查看最新页面及组件 |
+
+R-P67-043 AP：13,795,728 字节，SHA-256：
+
+```text
+519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec
+```
+
+该摘要与旧 Chaos 固定提交的 NSH / 截屏 / Android 研究文档所指 AP 相同，仅证明镜像内容相符；`10p` / `10pro` 命名不自动注册为本项目 Target 别名。项目首发 ID 仍为 `p67-3.101.043`，尚无正式 Target 配置。
+
+R-N67-190 AP：7,775,288 字节，SHA-256：
+
+```text
+3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f
+```
+
+R-OTHER 文档指纹（SHA-256，本次实际计算）：
+
+| 文件 | SHA-256 |
+|---|---|
+| `navigation-page-candidates-xiaomi-band-10-pro-3.101.043.md` | `ed5975d7641ef12b240041135244e5f070716bceb7051549649628e77622fb52` |
+| `hook-points-xiaomi-band-10-pro-3.101.043.md` | `70d64a49747fb7f1d13b0a75b13b863f0e4b618aaf021540e215c9b99035050e` |
+| `navigation-page-ids-xiaomi-band-10-pro-3.101.043.md` | `3bc152a2a8eae4b9f05edfa01bb56b8c418697d9f51e494073029b60c042ec52` |
+
+## 研究结论与下一步输入
+
+- 旧 Chaos 页面注册源码为 64 页（0–63），USAGE/ARCHITECTURE 中部分页数、模糊及授权描述已落后；以固定提交源码与专项文档交叉核对，冲突保留到功能台账。
+- 旧构建文档记载 ARM ELF32 ET_REL、段合并/布局修正和零未定义符号检查；新项目只将其作为待独立复验的约束，不复用旧脚本、链接器实现或产物。
+- Canopus 的外部模块文档指出 p67 原厂加载路径不传 portable 服务上下文。这是研究线索，尚未证明本项目不能使用独立 KO + 注册桥；P1/P2 必须实测。
+- Minecraft 当前仓库的设备、混合许可与派生安装器不能证明新项目的 p67 加载器可用，不能用其代码绕过许可或 P2 门禁。
+- 需补充：固件原始获取出处与运行时身份映射、可连接的 p67 真机及恢复通道、R-OTHER 原作者/许可/原证据、最新 Figma 文件链接/修订、第二目标条件。
+- P1 再按需求登记实际采用的 Rust/LLVM/NuttX 官方资料与精确版本；P0 未引入构建依赖、未固定未经实测的工具链或加载后端。
