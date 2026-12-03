@@ -54,6 +54,11 @@ pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, cal
     f(page_key, start_data, param, callbacks)
 }
 
+pub unsafe fn activity_page_back() {
+    let f: unsafe extern "C" fn() = core::mem::transmute(SYMBOLS.activity_page_back);
+    f();
+}
+
 #[inline(always)]
 pub unsafe fn lv_event_get_code(event: *mut c_void) -> u32 {
     let f: LvEventGetCodeFn = core::mem::transmute(SYMBOLS.lv_event_get_code);
@@ -195,7 +200,7 @@ pub unsafe fn lv_timer_del(timer: *mut c_void) {
 pub type LvSetScrollDirFn = unsafe extern "C" fn(obj: *mut c_void, dir: u32);
 pub type LvSetScrollbarModeFn = unsafe extern "C" fn(obj: *mut c_void, mode: u32);
 
-pub const LV_DIR_VER: u32 = 0x02;
+pub const LV_DIR_VER: u32 = 0x0C;
 pub const LV_SCROLLBAR_MODE_OFF: u32 = 0;
 
 #[inline(always)]
@@ -240,6 +245,28 @@ pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, value: u8, selector: u32
     f(obj, value, selector);
 }
 
+pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, color: u32, selector: u32) {
+    let f: unsafe extern "C" fn(*mut c_void, u32, u32) = core::mem::transmute(SYMBOLS.lv_obj_set_style_bg_color);
+    f(obj, color, selector);
+}
+
+pub unsafe fn lv_obj_set_style_radius(obj: *mut c_void, radius: i32, selector: u32) {
+    let f: unsafe extern "C" fn(*mut c_void, i32, u32) = core::mem::transmute(SYMBOLS.lv_obj_set_style_radius);
+    f(obj, radius, selector);
+}
+
+#[repr(C)]
+struct Timespec {
+    seconds: i64,
+    nanoseconds: i32,
+}
+
+pub unsafe fn realtime_seconds() -> Option<i64> {
+    let f: unsafe extern "C" fn(u32, *mut Timespec) -> i32 = core::mem::transmute(SYMBOLS.nuttx_clock_gettime);
+    let mut time = Timespec { seconds: 0, nanoseconds: 0 };
+    if f(0, &mut time) == 0 && time.seconds > 0 { Some(time.seconds) } else { None }
+}
+
 // ---- file access -------------------------------------------------------
 
 pub const O_RDONLY: i32 = FS_O_RDONLY;
@@ -280,10 +307,10 @@ pub unsafe fn fs_close(fd: i32) -> i32 {
 
 pub const LV_ALIGN_TOP_LEFT: u32 = 1;
 pub const LV_ALIGN_TOP_MID: u32 = 2;
-pub const LV_ALIGN_LEFT_MID: u32 = 8;
+pub const LV_ALIGN_LEFT_MID: u32 = 7;
 pub const LV_ALIGN_CENTER: u32 = 9;
 
 pub const LV_OBJ_FLAG_HIDDEN: u32 = 0x0001;
 pub const LV_OBJ_FLAG_CLICKABLE: u32 = 0x0002;
 pub const LV_OBJ_FLAG_SCROLLABLE: u32 = 0x0010;
-pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x0400;
+pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x4000;

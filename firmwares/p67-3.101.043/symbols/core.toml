@@ -53,11 +53,39 @@ status = "static_recovered"
 
 [[symbol]]
 name = "lv_obj_set_style_bg_opa"
-address = 0x0C108375
+address = 0x0C5883F9
 isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void(void *obj, uint8_t value, uint32_t selector)"
 status = "static_recovered"
+evidence = "AP 519307...5756ec: stock heart-rate bar caller 0x0C662992..0x0C662998 passes object,255,0; veneer targets 0x002BE509"
+
+[[symbol]]
+name = "lv_obj_set_style_bg_color"
+address = 0x0C588CB9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t packed_color, uint32_t selector)"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: stock 0x0C4C826C..0x0C4C827C constructs packed RGB bytes and calls object,color,0; bar main selector0,indicator0x20000"
+
+[[symbol]]
+name = "lv_obj_set_style_radius"
+address = 0x0C588501
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t radius, uint32_t selector)"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: heart-rate bar callers 0x0C6629B6..0x0C6629C8 set radius6 on main and indicator0x20000"
+
+[[symbol]]
+name = "activity_page_back"
+address = 0x0CA76FB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void)"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: stock header 0x0C4CA6A8..0x0C4CA6B0 calls without arguments; constructs event0x4A, dispatched by 0x0CA6D12A..0x0CA6D188 to the previous page"
 
 # Registry slot probe. app_install rejects a duplicate app_id, and the launcher
 # only scans ids that resolve to a live record, so the id has to be confirmed

@@ -101,11 +101,12 @@ status = "device_proven"
 
 [[symbol]]
 name = "lv_bar_create"
-address = 0x0C588B91
+address = 0x0C5880D1
 isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void *(void *parent)"
-status = "device_proven"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: stock pressure 0x0C62F438..0x0C62F43C and heart-rate 0x0C662968..0x0C66296A create bar with R0=parent; veneer targets 0x1C065DE9. Previous 0x0C588B91 was slider(parent,options)."
 
 [[symbol]]
 name = "lv_bar_set_range"
