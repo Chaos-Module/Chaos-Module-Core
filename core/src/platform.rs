@@ -32,38 +32,38 @@ pub unsafe fn app_install(
     pages: *const *const c_void,
     page_count: u32,
 ) -> i32 {
-    let f: AppInstallFn = core::mem::transmute(ADDR_APP_INSTALL);
+    let f: AppInstallFn = core::mem::transmute(SYMBOLS.app_install);
     f(app_desc, pages, page_count)
 }
 
 #[inline(always)]
 pub unsafe fn app_launcher_add(app_id: u16) -> i32 {
-    let f: AppLauncherAddFn = core::mem::transmute(ADDR_APP_LAUNCHER_ADD);
+    let f: AppLauncherAddFn = core::mem::transmute(SYMBOLS.app_launcher_add);
     f(app_id)
 }
 
 #[inline(always)]
 pub unsafe fn activity_page_finish(page_desc: *mut c_void) -> i32 {
-    let f: ActivityPageFinishFn = core::mem::transmute(ADDR_ACTIVITY_PAGE_FINISH);
+    let f: ActivityPageFinishFn = core::mem::transmute(SYMBOLS.activity_page_finish);
     f(page_desc)
 }
 
 #[inline(always)]
 pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) -> i32 {
-    let f: ActivityPageGotoFn = core::mem::transmute(ADDR_ACTIVITY_PAGE_GOTO);
+    let f: ActivityPageGotoFn = core::mem::transmute(SYMBOLS.activity_page_goto);
     f(page_key, start_data, param, callbacks)
 }
 
 #[inline(always)]
 pub unsafe fn lv_event_get_code(event: *mut c_void) -> u32 {
-    let f: LvEventGetCodeFn = core::mem::transmute(ADDR_LV_EVENT_GET_CODE);
+    let f: LvEventGetCodeFn = core::mem::transmute(SYMBOLS.lv_event_get_code);
     f(event)
 }
 
 /// Resolve an app id to its live registry record. Null means the slot is free.
 #[inline(always)]
 pub unsafe fn app_lookup(app_id: u32) -> *mut c_void {
-    let f: AppLookupFn = core::mem::transmute(ADDR_APP_LOOKUP);
+    let f: AppLookupFn = core::mem::transmute(SYMBOLS.app_lookup);
     f(app_id)
 }
 
@@ -80,50 +80,50 @@ pub type LvxStyleApplyFn =
 
 #[inline(always)]
 pub unsafe fn lvx_page_content_create(parent: *mut c_void) -> *mut c_void {
-    let f: LvxCreateFn = core::mem::transmute(ADDR_LVX_PAGE_CONTENT_CREATE);
+    let f: LvxCreateFn = core::mem::transmute(SYMBOLS.lvx_page_content_create);
     f(parent)
 }
 
 #[inline(always)]
 pub unsafe fn lvx_label_create(parent: *mut c_void) -> *mut c_void {
-    let f: LvxCreateFn = core::mem::transmute(ADDR_LVX_LABEL_CREATE);
+    let f: LvxCreateFn = core::mem::transmute(SYMBOLS.lvx_label_create);
     f(parent)
 }
 
 #[inline(always)]
 pub unsafe fn lvx_label_set_text(label: *mut c_void, text: *const u8) {
-    let f: LvxLabelSetTextFn = core::mem::transmute(ADDR_LVX_LABEL_SET_TEXT);
+    let f: LvxLabelSetTextFn = core::mem::transmute(SYMBOLS.lvx_label_set_text);
     f(label, text)
 }
 
 #[inline(always)]
 pub unsafe fn lvx_object_set_size(obj: *mut c_void, w: i32, h: i32) {
-    let f: LvxSetSizeFn = core::mem::transmute(ADDR_LVX_OBJECT_SET_SIZE);
+    let f: LvxSetSizeFn = core::mem::transmute(SYMBOLS.lvx_object_set_size);
     f(obj, w, h)
 }
 
 #[inline(always)]
 pub unsafe fn lvx_object_align(obj: *mut c_void, align: u32, x: i32, y: i32) {
-    let f: LvxAlignFn = core::mem::transmute(ADDR_LVX_OBJECT_ALIGN);
+    let f: LvxAlignFn = core::mem::transmute(SYMBOLS.lvx_object_align);
     f(obj, align, x, y)
 }
 
 #[inline(always)]
 pub unsafe fn lvx_object_add_flag(obj: *mut c_void, flag: u32) {
-    let f: LvxAddFlagFn = core::mem::transmute(ADDR_LVX_OBJECT_ADD_FLAG);
+    let f: LvxAddFlagFn = core::mem::transmute(SYMBOLS.lvx_object_add_flag);
     f(obj, flag)
 }
 
 #[inline(always)]
 pub unsafe fn lvx_object_delete(obj: *mut c_void) {
-    let f: LvxDeleteFn = core::mem::transmute(ADDR_LVX_OBJECT_DELETE);
+    let f: LvxDeleteFn = core::mem::transmute(SYMBOLS.lvx_object_delete);
     f(obj)
 }
 
 /// Apply one of the firmware's own style objects (MiSans font sizes) to an object.
 #[inline(always)]
 pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, sel: u32, extra: u32) -> i32 {
-    let f: LvxStyleApplyFn = core::mem::transmute(ADDR_LVX_STYLE_APPLY);
+    let f: LvxStyleApplyFn = core::mem::transmute(SYMBOLS.lvx_style_apply);
     f(obj, style as *const c_void, sel, extra)
 }
 
@@ -135,13 +135,13 @@ pub type LvImageSetSrcFn = unsafe extern "C" fn(image: *mut c_void, src: *const 
 
 #[inline(always)]
 pub unsafe fn lv_image_create(parent: *mut c_void, src: *const c_void) -> *mut c_void {
-    let f: LvImageCreateFn = core::mem::transmute(ADDR_LV_IMAGE_CREATE);
+    let f: LvImageCreateFn = core::mem::transmute(SYMBOLS.lv_image_create);
     f(parent, src)
 }
 
 #[inline(always)]
 pub unsafe fn lv_image_set_src(image: *mut c_void, src: *const c_void) {
-    let f: LvImageSetSrcFn = core::mem::transmute(ADDR_LV_IMAGE_SET_SRC);
+    let f: LvImageSetSrcFn = core::mem::transmute(SYMBOLS.lv_image_set_src);
     f(image, src)
 }
 
@@ -153,19 +153,19 @@ pub type LvBarSetValueFn = unsafe extern "C" fn(bar: *mut c_void, value: i32, an
 
 #[inline(always)]
 pub unsafe fn lv_bar_create(parent: *mut c_void) -> *mut c_void {
-    let f: LvBarCreateFn = core::mem::transmute(ADDR_LV_BAR_CREATE);
+    let f: LvBarCreateFn = core::mem::transmute(SYMBOLS.lv_bar_create);
     f(parent)
 }
 
 #[inline(always)]
 pub unsafe fn lv_bar_set_range(bar: *mut c_void, min: i32, max: i32) {
-    let f: LvBarSetRangeFn = core::mem::transmute(ADDR_LV_BAR_SET_RANGE);
+    let f: LvBarSetRangeFn = core::mem::transmute(SYMBOLS.lv_bar_set_range);
     f(bar, min, max)
 }
 
 #[inline(always)]
 pub unsafe fn lv_bar_set_value(bar: *mut c_void, value: i32, anim: u32) {
-    let f: LvBarSetValueFn = core::mem::transmute(ADDR_LV_BAR_SET_VALUE);
+    let f: LvBarSetValueFn = core::mem::transmute(SYMBOLS.lv_bar_set_value);
     f(bar, value, anim)
 }
 
@@ -178,13 +178,13 @@ pub type LvTimerDelFn = unsafe extern "C" fn(timer: *mut c_void);
 
 #[inline(always)]
 pub unsafe fn lv_timer_create(cb: LvTimerCb, period: u32, user_data: *mut c_void) -> *mut c_void {
-    let f: LvTimerCreateFn = core::mem::transmute(ADDR_LV_TIMER_CREATE);
+    let f: LvTimerCreateFn = core::mem::transmute(SYMBOLS.lv_timer_create);
     f(cb, period, user_data)
 }
 
 #[inline(always)]
 pub unsafe fn lv_timer_del(timer: *mut c_void) {
-    let f: LvTimerDelFn = core::mem::transmute(ADDR_LV_TIMER_DEL);
+    let f: LvTimerDelFn = core::mem::transmute(SYMBOLS.lv_timer_del);
     f(timer)
 }
 
@@ -198,13 +198,13 @@ pub const LV_SCROLLBAR_MODE_OFF: u32 = 0;
 
 #[inline(always)]
 pub unsafe fn lv_obj_set_scroll_dir(obj: *mut c_void, dir: u32) {
-    let f: LvSetScrollDirFn = core::mem::transmute(ADDR_LV_OBJ_SET_SCROLL_DIR);
+    let f: LvSetScrollDirFn = core::mem::transmute(SYMBOLS.lv_obj_set_scroll_dir);
     f(obj, dir)
 }
 
 #[inline(always)]
 pub unsafe fn lv_obj_set_scrollbar_mode(obj: *mut c_void, mode: u32) {
-    let f: LvSetScrollbarModeFn = core::mem::transmute(ADDR_LV_OBJ_SET_SCROLLBAR_MODE);
+    let f: LvSetScrollbarModeFn = core::mem::transmute(SYMBOLS.lv_obj_set_scrollbar_mode);
     f(obj, mode)
 }
 
@@ -221,20 +221,20 @@ pub unsafe fn lv_obj_add_event_cb(
     code: u32,
     user_data: *mut c_void,
 ) {
-    let f: LvObjAddEventCbFn = core::mem::transmute(ADDR_LV_OBJ_ADD_EVENT_CB);
+    let f: LvObjAddEventCbFn = core::mem::transmute(SYMBOLS.lv_obj_add_event_cb);
     f(obj, cb, code, user_data);
 }
 pub type LvObjSetStyleBgOpaFn = unsafe extern "C" fn(obj: *mut c_void, value: u8, selector: u32);
 
 #[inline(always)]
 pub unsafe fn lv_obj_clear_flag(obj: *mut c_void, flag: u32) {
-    let f: LvObjClearFlagFn = core::mem::transmute(ADDR_LV_OBJ_CLEAR_FLAG);
+    let f: LvObjClearFlagFn = core::mem::transmute(SYMBOLS.lv_obj_clear_flag);
     f(obj, flag);
 }
 
 #[inline(always)]
 pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, value: u8, selector: u32) {
-    let f: LvObjSetStyleBgOpaFn = core::mem::transmute(ADDR_LV_OBJ_SET_STYLE_BG_OPA);
+    let f: LvObjSetStyleBgOpaFn = core::mem::transmute(SYMBOLS.lv_obj_set_style_bg_opa);
     f(obj, value, selector);
 }
 
@@ -250,19 +250,19 @@ pub type CloseFn = unsafe extern "C" fn(fd: i32) -> i32;
 
 #[inline(always)]
 pub unsafe fn fs_open(path: *const u8, flags: i32, mode: i32) -> i32 {
-    let f: OpenFn = core::mem::transmute(ADDR_NUTTX_OPEN);
+    let f: OpenFn = core::mem::transmute(SYMBOLS.nuttx_open);
     f(path, flags, mode)
 }
 
 #[inline(always)]
 pub unsafe fn fs_write(fd: i32, buf: *const c_void, len: u32) -> i32 {
-    let f: WriteFn = core::mem::transmute(ADDR_NUTTX_WRITE);
+    let f: WriteFn = core::mem::transmute(SYMBOLS.nuttx_write);
     f(fd, buf, len)
 }
 
 #[inline(always)]
 pub unsafe fn fs_close(fd: i32) -> i32 {
-    let f: CloseFn = core::mem::transmute(ADDR_NUTTX_CLOSE);
+    let f: CloseFn = core::mem::transmute(SYMBOLS.nuttx_close);
     f(fd)
 }
 

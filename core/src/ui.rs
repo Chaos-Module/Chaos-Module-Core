@@ -86,11 +86,11 @@ pub unsafe fn add_bar(
 }
 
 pub fn style_body() -> usize {
-    ADDR_STYLE_MISANS_MEDIUM_24
+    SYMBOLS.style_misans_medium_24
 }
 
 pub fn style_title() -> usize {
-    ADDR_STYLE_MISANS_MEDIUM_28
+    SYMBOLS.style_misans_medium_28
 }
 
 // ---- clock --------------------------------------------------------------
@@ -112,7 +112,7 @@ const TZ_OFFSET_SECS: i64 = 8 * 3600;
 /// unavailable, leaving the buffer untouched.
 pub fn format_clock(out: &mut [u8; 6]) -> bool {
     let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
-    let f: ClockGettimeFn = unsafe { core::mem::transmute(ADDR_NUTTX_CLOCK_GETTIME) };
+    let f: ClockGettimeFn = unsafe { core::mem::transmute(SYMBOLS.nuttx_clock_gettime) };
     let rc = unsafe { f(CLOCK_REALTIME, &mut ts) };
     if rc != 0 || ts.tv_sec <= 0 {
         return false;

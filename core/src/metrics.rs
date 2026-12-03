@@ -31,9 +31,9 @@ pub unsafe extern "C" fn chaos_fs_read(path: *const u8, out: *mut u8, cap: u32) 
     if path.is_null() || out.is_null() || cap == 0 {
         return -1;
     }
-    let open: OpenFn = core::mem::transmute(ADDR_NUTTX_OPEN);
-    let read: ReadFn = core::mem::transmute(ADDR_NUTTX_READ);
-    let close: CloseFn = core::mem::transmute(ADDR_NUTTX_CLOSE);
+    let open: OpenFn = core::mem::transmute(SYMBOLS.nuttx_open);
+    let read: ReadFn = core::mem::transmute(SYMBOLS.nuttx_read);
+    let close: CloseFn = core::mem::transmute(SYMBOLS.nuttx_close);
 
     let fd = open(path, O_RDONLY);
     if fd < 0 {
