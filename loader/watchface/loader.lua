@@ -26,6 +26,18 @@ local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
 -- 系统设置页那一行由 Core 的 settings_entry 注入，这个文件是它的开关。
 local SETTINGS_ENTRY_CFG = CHAOS_DIR .. "/settings.cfg"
+local SETTINGS_STATE = CHAOS_DIR .. "/settings.state"
+
+-- Core 写回设置注入的结果：0 成功 / 1 版本不符 / 2 页面重建中 / 3 未注册 / 9 其他
+local SETTINGS_STATE_TEXT = {
+  [0] = "成功", [1] = "结构不符", [2] = "等待重建", [3] = "未注册", [9] = "失败",
+}
+local function settings_state_text()
+  if not state.inject_settings then return "已关闭" end
+  local raw = read_all(SETTINGS_STATE, "rb")
+  if type(raw) ~= "string" or #raw < 1 then return "未执行" end
+  return SETTINGS_STATE_TEXT[raw:byte(1)] or "未知"
+end
 local RC_PATH = "/data/rc.d/chaos.sh"
 
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。

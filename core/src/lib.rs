@@ -65,6 +65,9 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
         return;
     }
     let rc = unsafe { settings_entry::install() };
+    // Report the outcome where the loader's log page can read it. Without this
+    // a refused injection looks exactly like one the user never asked for.
+    report_settings_state(rc);
     // -301: the vtable is not what we expect on this firmware — never retry.
     // -303: the page is mid-rebuild — retry next tick.
     if rc == 0 || rc == -301 || rc == -102 || tries >= 8 {
@@ -72,6 +75,22 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
             unsafe { platform::lv_timer_del(timer) };
         }
         SETTINGS_TIMER.store(ptr::null_mut(), Ordering::Release);
+    }
+}
+
+const STATE_PATH: &[u8] = b"/data/chaos/settings.state\0";
+
+fn report_settings_state(rc: i32) {
+    // 0 ok, 1 vtable mismatch, 2 page mid-rebuild, 3 not registered, 9 other
+    let code: u8 = match rc {
+        0 => 0,
+        -301 => 1,
+        -303 => 2,
+        -102 => 3,
+        _ => 9,
+    };
+    unsafe {
+        crate::metrics::fs_write_file(STATE_PATH.as_ptr(), &[code]);
     }
 }
 
