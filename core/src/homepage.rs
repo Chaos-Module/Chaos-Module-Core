@@ -5,27 +5,31 @@
 //! section labels — is those images. This module only adds the pieces that
 //! change at runtime, at the exact coordinates the build pipeline flattened:
 //!
-//!   CPU value      x 28   y  82     Memory value   x 28   y 205
-//!   Memory bar     x 26   y 239    Storage value  x 28   y 342
-//!   Storage bar    x 26   y 376
+//!   CPU value      x 28   y  82
+//!   Memory value   x 28   y 205
+//!   Storage value  x 28   y 342
 //!
-//! Values are placeholders until the device-information module exists; showing
-//! invented numbers would be worse than showing none.
+//! The numbers come from the resource-monitor module through the metrics
+//! registry. When the module has nothing usable to say, the readout stays "--".
 
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
+use crate::metrics;
 use crate::platform;
 use crate::ui;
 
 static CLOCK_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static CLOCK_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static CPU_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static MEM_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static METRICS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 const CLOCK_TEXT: &[u8] = b"00:00\0";
 
-/// Placeholder for readouts that no module provides yet. Rendered as two dashes
-/// so it reads as "not wired up", never as a fake measurement.
+/// Shown when a module has not published a usable sample yet. Two dashes read
+/// as "not wired up"; a fabricated number would read as a measurement.
 const NO_DATA: &[u8] = b"--\0";
 
 unsafe extern "C" fn clock_tick(_timer: *mut c_void) {
@@ -38,6 +42,33 @@ unsafe extern "C" fn clock_tick(_timer: *mut c_void) {
     let mut buf = [0u8; 6];
     if ui::format_clock(&mut buf) {
         platform::lvx_label_set_text(label, buf.as_ptr());
+    }
+}
+
+unsafe extern "C" fn metrics_tick(_timer: *mut c_void) {
+    // Drive the module, then render whatever it published.
+    chaos_module_resource_monitor::chaos_module_tick();
+    let snap = metrics::snapshot();
+
+    let cpu = CPU_LABEL.load(Ordering::Acquire);
+    if !cpu.is_null() {
+        let mut buf = [0u8; 8];
+        match snap.cpu_pct.and_then(|p| metrics::format_percent(&mut buf, p)) {
+            Some(text) => platform::lvx_label_set_text(cpu, text.as_ptr()),
+            None => platform::lvx_label_set_text(cpu, NO_DATA.as_ptr()),
+        }
+    }
+
+    let mem = MEM_LABEL.load(Ordering::Acquire);
+    if !mem.is_null() {
+        match (snap.mem_used_mb, snap.mem_total_mb) {
+            (Some(used), Some(total)) => {
+                let mut buf = [0u8; 24];
+                let text = metrics::format_usage(&mut buf, used, total);
+                platform::lvx_label_set_text(mem, text.as_ptr());
+            }
+            _ => platform::lvx_label_set_text(mem, NO_DATA.as_ptr()),
+        }
     }
 }
 
@@ -74,40 +105,33 @@ pub unsafe fn mount(root: *mut c_void) {
 
         ui::add_image(list, ui::ASSET_CONTENT, 0, 0);
 
-        ui::add_label(
-            list,
-            NO_DATA.as_ptr(),
-            ui::style_body(),
-            platform::LV_ALIGN_TOP_LEFT,
-            28,
-            82,
+        let cpu = ui::add_label(
+            list, NO_DATA.as_ptr(), ui::style_body(), platform::LV_ALIGN_TOP_LEFT, 28, 82,
         );
-        ui::add_label(
-            list,
-            NO_DATA.as_ptr(),
-            ui::style_body(),
-            platform::LV_ALIGN_TOP_LEFT,
-            28,
-            205,
+        CPU_LABEL.store(cpu, Ordering::Release);
+
+        let mem = ui::add_label(
+            list, NO_DATA.as_ptr(), ui::style_body(), platform::LV_ALIGN_TOP_LEFT, 28, 205,
         );
-        // The bar tracks stay as the design drew them: static rules under the
-        // readouts. They get a live fill once a device-information module can
-        // supply one; drawing an empty GL bar here would replace a matching
-        // design element with a mismatched one.
+        MEM_LABEL.store(mem, Ordering::Release);
+
+        // Storage has no provider yet: the design's track stays as drawn and the
+        // readout stays "--" rather than claiming a usage figure.
         ui::add_label(
-            list,
-            NO_DATA.as_ptr(),
-            ui::style_body(),
-            platform::LV_ALIGN_TOP_LEFT,
-            28,
-            342,
+            list, NO_DATA.as_ptr(), ui::style_body(), platform::LV_ALIGN_TOP_LEFT, 28, 342,
         );
     }
 
-    // --- clock ---
+    // --- clocks and sampling ---
     let timer = platform::lv_timer_create(clock_tick, 15_000, ptr::null_mut());
     CLOCK_TIMER.store(timer, Ordering::Release);
     clock_tick(ptr::null_mut());
+
+    let m_timer = platform::lv_timer_create(metrics_tick, 2_000, ptr::null_mut());
+    METRICS_TIMER.store(m_timer, Ordering::Release);
+    // First pass has no previous sample, so the CPU readout deliberately shows
+    // "--" until the second tick two seconds later.
+    metrics_tick(ptr::null_mut());
 }
 
 /// Release everything mount() created that the page framework does not own.
@@ -115,10 +139,14 @@ pub unsafe fn mount(root: *mut c_void) {
 /// # Safety
 /// Must be called from `on_ui_destroy`, before the runtime deletes the root.
 pub unsafe fn unmount() {
-    let timer = CLOCK_TIMER.swap(ptr::null_mut(), Ordering::AcqRel);
-    if !timer.is_null() {
-        platform::lv_timer_del(timer);
+    for slot in [&CLOCK_TIMER, &METRICS_TIMER] {
+        let timer = slot.swap(ptr::null_mut(), Ordering::AcqRel);
+        if !timer.is_null() {
+            platform::lv_timer_del(timer);
+        }
     }
     // Labels and images belong to the root tree, which the runtime deletes.
-    CLOCK_LABEL.store(ptr::null_mut(), Ordering::Release);
+    for slot in [&CLOCK_LABEL, &CPU_LABEL, &MEM_LABEL] {
+        slot.store(ptr::null_mut(), Ordering::Release);
+    }
 }
