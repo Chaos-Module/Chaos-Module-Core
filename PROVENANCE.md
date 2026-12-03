@@ -43,3 +43,13 @@
 ## 新组件登记要求
 
 每个实际引入的组件追加：组件与仓库、精确 Commit/版本、原始 URL、逐文件许可证及版权、修改内容、使用方式（研究/链接/复制/资源）、可复核证据、授权状态与审查者。未知来源或冲突项保持不进入构建/发布。证据可公开索引与摘要，私人路径/凭据留在忽略的 `.local/`，原始资料继续保留只读。
+
+## 阶段一新增组件（2026-12-04）
+
+| 组件 | 来源 | 使用方式 | 授权 / 边界 |
+|---|---|---|---|
+| `loader/watchface/assets/*.bin`、`preview.png` | 由用户现有设计稿 `design/Chaos/*.png` 在主机侧编码生成（`toolchain/imagegen.py`、`toolchain/assets.py`） | 作为构建输入随仓库提交 | 设计稿为用户资产，再分发授权未单独登记；本仓库仅内部使用，不随发行包对外分发前需用户确认 |
+| `loader/watchface/assets/chaos_icon.bin` | 由 `toolchain/assets.py::generate_app_icon` 程序化绘制 | 构建输入 | 自行生成，无第三方来源 |
+| `firmwares/p67-3.101.043/symbols/*.toml` | 目标固件符号证据（经 Canopus p67-3.101.043 证据库交叉核对，地址为该固件可调用地址） | 生成绑定常量 | 地址是事实性接口数据，非实现代码；每条标注 proven/static，未验证项不得宣称已通真机 |
+| `toolchain/module.ld`、`toolchain/imagegen.py`、`installer/package.py` | 独立编写 | 构建链 | 格式事实（ELF 段、LVGL v9 bin、`0x1234A55A` 容器）来自固件与现有产物的结构分析，实现为本仓库自写，未复制参考项目代码 |
+| `loader/watchface/loader.lua` | 独立编写 UI 与页面；部署原语（分块复制、回读校验、协程分拍、日志上限、语言探测）沿用旧 Chaos 安装器的既有逻辑 | 运行时脚本 | 旧 Chaos 为 AGPL-3.0；当前为各阶段持续改写中的中间状态，**发布前须将沿用部分改写为本仓库独立实现或取得授权**，此项为明确未完成义务 |

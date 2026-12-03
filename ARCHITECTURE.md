@@ -74,6 +74,35 @@ Link 是否需要独立服务，取决于实际 BT owner、IPC 与生命周期�
 
 设备侧 Rust 为主，必要时 C/ASM/Lua；主机构建 Python 优先。根据实际探针固定 Rust/LLVM 版本、依赖锁、no_std/ISA/浮点 ABI/运行库/入口和段格式；不继承旧项目浮动 nightly。
 
-未来统一入口 `build.py --list-targets` / `--target ... --core` / `--module ...` / `--all-modules` / `--profile ...`，本仓库当前没有这些命令。构建自动发现目标，隔离目标/ABI/工具链缓存，正式构建不依赖 Research。显式不支持的模块请求失败；all-modules 报告排除项。
+阶段一实际只实现了 `build.py --list-targets` / `--target ... [--core|--clean|--regen-assets]`；`--module` / `--all-modules` / `--profile` 尚无实现。构建自动发现目标，隔离目标/ABI/工具链缓存，正式构建不依赖 Research。显式不支持的模块请求失败；all-modules 报告排除项。
+
+## ADR-009：页面外观以设计稿整页图为准（P1 采用）
+
+手搓 LVGL 对象永远差设计稿一截：圆角、字号、字距、抗锯齿都由固件主题决定，无法逐像素对齐。因此页面被拆成两层：
+
+- **静态层**：设计稿导出的整页 PNG，在主机侧编码成 LVGL v9 I8 bin（`0x19` 魔数、调色板无损、RLE 压缩）。设计稿颜色数均 < 256，所以这一步是逐字节无损的。
+- **动态层**：图片上被"挖空"的矩形（时钟、数值、进度条、开关、日志区）由运行时 label / bar 覆盖。挖空坐标在 `toolchain/assets.py` 与前端代码之间共用同一张表，不靠目测。
+
+代价与边界：
+
+- 图片是构建输入，随仓库提交；`design/` 仍是本地只读参考，普通构建不需要它，`--regen-assets` 才读。
+- 文字换行、超长文本无法靠图片处理，日志页等区域仍需 label，字体回落到系统 MiSans。
+- 该方案不处理主题切换与动态配色；P1 只有一套深色主题。
+
+验证方式：`tests/verify_artifacts.py` 把每张 bin 解码回 RGBA，与设计稿逐像素比对（跳过挖空区），差异必须为 0。
+
+## ADR-010：注册 ABI 与模块布局（P1 实测确定）
+
+`app_install` 按固定偏移读取，结构体尺寸不能猜：
+
+| 结构 | 尺寸 | 关键偏移 |
+|---|---|---|
+| `launcher_app_descriptor` | 64 | package_name 8、icon 12、app_id 16、hidden 60 |
+| `firmware_page_descriptor` | 116 | page_name 16、page_id 20、root_object 48、on_create 76、on_ui_destroy 100 |
+
+两处用 `const _: () = assert!(size_of / offset_of)` 在编译期锁死，布局回归变成构建失败而不是设备内存损坏。
+
+模块产物契约：ELF32 / little endian / ET_REL / EM_ARM，段合并为 `.text/.rodata/.data/.init_array/.bss`，丢弃 `.ARM.exidx`（本加载契约无 unwind 消费者），未定义符号必须为 0。
+
 
 验证层次独立记录：未验证 → 主机通过 → 静态产物检查通过 → 真机通过；多目标与发布恢复另设门禁。每个实际修改独立 Conventional Commit；仅提交任务文件，不自动推送。阶段任务与证据见 [ROADMAP.md](ROADMAP.md)。

@@ -23,7 +23,7 @@
 
 P0验收口径：完成新仓库、许可与资料治理、固定参考提交、全部可识别源码入口的功能/边界台账、架构及分阶段路线。当前没有真机和外部客户端源码，实际运行行为与这些外部项目的完整源码复核保留为明确待验证项；不宣称达成旧功能等效或设备加载成功。
 
-## P1：最小原生加载与HelloWorld链路（主机/静态产物已完成，真机待验证）
+## P1：最小原生加载与主页（主机/静态产物已完成，真机待验证）
 
 按下列顺序推进；一次只扩大最小探针所需范围：
 
@@ -36,7 +36,33 @@ P0验收口径：完成新仓库、许可与资料治理、固定参考提交、
 7. **真机验收**：精确p67手动加载、桌面入口、进出页面、异常/重复加载、息屏唤醒和基本资源占用；记录产物摘要、动作、结果与恢复通道。没有设备继续主机构建与静态审查，真机保持未验证。
 8. **阶段交付**：更新来源、Feature ID（CH-DEV-001及公共注册链），保存实际构建命令/工具链/Commit/摘要/产物位置与验证等级。P1门禁没有通过时不把后端视为定型。
 
-P1实际入口按需实现：`python3 build.py --list-targets`、`python3 build.py --target p67-3.101.043 --core`。目前均不存在，不应执行或对外宣称支持。
+P1实际入口：
+
+```bash
+python3 build.py --list-targets
+python3 build.py --target p67-3.101.043
+python3 build.py --target p67-3.101.043 --core
+python3 build.py --target p67-3.101.043 --clean
+python3 build.py --target p67-3.101.043 --regen-assets   # 需要本地 design/Chaos/
+python3 tests/verify_artifacts.py p67-3.101.043
+```
+
+### P1实际结果（2026-12-04，主机/静态）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| Device/Target 配置 | 完成 | `devices/p67/device.toml`、`firmwares/p67-3.101.043/{profile,capabilities}.toml` |
+| Symbol/ABI 绑定 | 完成（注册链 + UI + 时钟，共 26 条） | `symbols/{core,ui,system}.toml`，地址取自 Canopus p67-3.101.043 证据库，逐条标注 proven/static |
+| 交叉编译 | 完成 | Rust 1.99.0 / thumbv8m.main-none-eabi，`relocation-model=static`，`force-unwind-tables=no` |
+| 段合并与后处理 | 完成 | `toolchain/module.ld` → `.text/.rodata/.data/.init_array/.bss`，无 `.ARM.exidx`，0 未定义符号 |
+| Core 最小运行框架 | 完成（静态） | `core/`：init_array 入口、64B app descriptor、116B page descriptor、主页挂载与卸载 |
+| 原生应用注册 | 完成（静态） | `app_install` + `app_launcher_add`，app_id 0x0100 |
+| Chaos 主页 | 完成（像素级还原设计稿） | 两张设计稿导出的整页图 + 4 个运行时 label + 2 个 bar |
+| Watchface Lua Loader | 完成（静态） | 5 页设计稿整图、部署原语沿用旧 Chaos、固件身份检测 |
+| 安装包 | 完成 | `chaos-installer.bin` 150,908 字节，10 个资源 |
+| 真机 | **未验证** | 无 p67 真机连接与恢复证据 |
+
+主页动态数值（CPU/内存/存储）当前显示 `--`：设备信息模块属 P5，P1 不造数据。
 
 ## P2–P9门禁（均未开始）
 
