@@ -101,7 +101,7 @@ def build_core(target_id: str) -> None:
         "--",
         "--emit=obj",
         "-C",
-        "relocation-model=pic",
+        "relocation-model=static",
     ]
     subprocess.run(cmd, cwd=ROOT, check=True)
 
@@ -114,7 +114,8 @@ def build_core(target_id: str) -> None:
 
     elf_out = dist_target_dir / "chaos_core.elf"
     ko_out = dist_target_dir / "chaos_core.ko"
-    shutil.copy2(raw_obj, elf_out)
+    ld_lld = shutil.which("ld.lld") or "/opt/homebrew/bin/ld.lld"
+    subprocess.run([ld_lld, "-r", "-o", str(elf_out), str(raw_obj)], check=True)
 
     from toolchain.elf_postprocess import validate_and_postprocess
 
