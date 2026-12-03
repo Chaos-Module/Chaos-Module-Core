@@ -2,45 +2,94 @@
 // Do not edit: change the toml and rebuild.
 #![allow(dead_code)]
 
-pub const ADDR_APP_INSTALL: usize = 0x0CA6A30D;
-pub const ADDR_APP_LAUNCHER_ADD: usize = 0x0C513A45;
-pub const ADDR_LV_DISPLAY_GET_HORIZONTAL_RESOLUTION: usize = 0x0C13CD55;
-pub const ADDR_LV_DISPLAY_GET_VERTICAL_RESOLUTION: usize = 0x0C13CD75;
-pub const ADDR_LV_OBJ_ADD_EVENT_CB: usize = 0x0C5883F1;
-pub const ADDR_LV_OBJ_CLEAR_FLAG: usize = 0x0C5891B1;
-pub const ADDR_LV_OBJ_SET_STYLE_BG_OPA: usize = 0x0C108375;
-pub const ADDR_APP_LOOKUP: usize = 0x0CA69935;
-pub const ADDR_NUTTX_CLOCK_GETTIME: usize = 0x0C201FE1;
-pub const ADDR_NUTTX_OPEN: usize = 0x0C1D0A29;
-pub const ADDR_NUTTX_READ: usize = 0x0C1D129D;
-pub const ADDR_NUTTX_CLOSE: usize = 0x0C1B9D81;
-pub const ADDR_NUTTX_WRITE: usize = 0x0C1D2641;
-pub const ADDR_ACTIVITY_PAGE_FINISH: usize = 0x0CA6B9E9;
-pub const ADDR_LVX_PAGE_CONTENT_CREATE: usize = 0x0CA67245;
-pub const ADDR_LVX_LABEL_CREATE: usize = 0x0C588F31;
-pub const ADDR_LVX_LABEL_SET_TEXT: usize = 0x0C589491;
-pub const ADDR_LVX_OBJECT_SET_SIZE: usize = 0x0C588629;
-pub const ADDR_LVX_OBJECT_ALIGN: usize = 0x0C589189;
-pub const ADDR_LVX_OBJECT_ADD_FLAG: usize = 0x0CAC00C1;
-pub const ADDR_LVX_OBJECT_DELETE: usize = 0x0C588DE9;
-pub const ADDR_LVX_STYLE_APPLY: usize = 0x0C4BF899;
-pub const ADDR_LV_IMAGE_CREATE: usize = 0x1C06CAC1;
-pub const ADDR_LV_IMAGE_SET_SRC: usize = 0x1C06CEB5;
-pub const ADDR_LV_BAR_CREATE: usize = 0x0C588B91;
-pub const ADDR_LV_BAR_SET_RANGE: usize = 0x0C5883D9;
-pub const ADDR_LV_BAR_SET_VALUE: usize = 0x0C5890A9;
-pub const ADDR_LV_TIMER_CREATE: usize = 0x0C587ED1;
-pub const ADDR_LV_TIMER_DEL: usize = 0x0C588129;
-pub const ADDR_LV_OBJ_SET_SCROLL_DIR: usize = 0x1C02CBE9;
-pub const ADDR_LV_OBJ_SET_SCROLLBAR_MODE: usize = 0x1C02CBBD;
-pub const ADDR_STYLE_MISANS_MEDIUM_24: usize = 0x2010CEE0;
-pub const ADDR_STYLE_MISANS_MEDIUM_28: usize = 0x2010CEF8;
-pub const ADDR_ACTIVITY_PAGE_GOTO: usize = 0x0CA6C359;
-pub const ADDR_LV_EVENT_GET_CODE: usize = 0x0C588211;
-pub const ADDR_SETTINGS_ROW_CREATE: usize = 0x0C4C8515;
-pub const ADDR_SETTINGS_ROW_CONFIG: usize = 0x0C4C8561;
-pub const ADDR_SETTINGS_ROW_UPDATE: usize = 0x0C4C8905;
-pub const ADDR_SETTINGS_LIST_REFRESH: usize = 0x0CA5BCC9;
-pub const ADDR_SETTINGS_VTABLE: usize = 0x200D3514;
-pub const ADDR_SETTINGS_LIST_HEAD: usize = 0x201130A8;
-pub const ADDR_SETTINGS_LIST_SHADOW: usize = 0x201130A0;
+pub const TARGET_ID: &str = "p67-3.101.043";
+
+pub struct Symbols {
+    pub app_install: usize,
+    pub app_launcher_add: usize,
+    pub lv_display_get_horizontal_resolution: usize,
+    pub lv_display_get_vertical_resolution: usize,
+    pub lv_obj_add_event_cb: usize,
+    pub lv_obj_clear_flag: usize,
+    pub lv_obj_set_style_bg_opa: usize,
+    pub app_lookup: usize,
+    pub nuttx_clock_gettime: usize,
+    pub nuttx_open: usize,
+    pub nuttx_read: usize,
+    pub nuttx_close: usize,
+    pub nuttx_write: usize,
+    pub activity_page_finish: usize,
+    pub lvx_page_content_create: usize,
+    pub lvx_label_create: usize,
+    pub lvx_label_set_text: usize,
+    pub lvx_object_set_size: usize,
+    pub lvx_object_align: usize,
+    pub lvx_object_add_flag: usize,
+    pub lvx_object_delete: usize,
+    pub lvx_style_apply: usize,
+    pub lv_image_create: usize,
+    pub lv_image_set_src: usize,
+    pub lv_bar_create: usize,
+    pub lv_bar_set_range: usize,
+    pub lv_bar_set_value: usize,
+    pub lv_timer_create: usize,
+    pub lv_timer_del: usize,
+    pub lv_obj_set_scroll_dir: usize,
+    pub lv_obj_set_scrollbar_mode: usize,
+    pub style_misans_medium_24: usize,
+    pub style_misans_medium_28: usize,
+    pub activity_page_goto: usize,
+    pub lv_event_get_code: usize,
+    pub settings_row_create: usize,
+    pub settings_row_config: usize,
+    pub settings_row_update: usize,
+    pub settings_list_refresh: usize,
+    pub settings_vtable: usize,
+    pub settings_list_head: usize,
+    pub settings_list_shadow: usize,
+}
+
+pub static SYMBOLS: Symbols = Symbols {
+    app_install: 0x0CA6A30D,
+    app_launcher_add: 0x0C513A45,
+    lv_display_get_horizontal_resolution: 0x0C13CD55,
+    lv_display_get_vertical_resolution: 0x0C13CD75,
+    lv_obj_add_event_cb: 0x0C5883F1,
+    lv_obj_clear_flag: 0x0C5891B1,
+    lv_obj_set_style_bg_opa: 0x0C108375,
+    app_lookup: 0x0CA69935,
+    nuttx_clock_gettime: 0x0C201FE1,
+    nuttx_open: 0x0C1D0A29,
+    nuttx_read: 0x0C1D129D,
+    nuttx_close: 0x0C1B9D81,
+    nuttx_write: 0x0C1D2641,
+    activity_page_finish: 0x0CA6B9E9,
+    lvx_page_content_create: 0x0CA67245,
+    lvx_label_create: 0x0C588F31,
+    lvx_label_set_text: 0x0C589491,
+    lvx_object_set_size: 0x0C588629,
+    lvx_object_align: 0x0C589189,
+    lvx_object_add_flag: 0x0CAC00C1,
+    lvx_object_delete: 0x0C588DE9,
+    lvx_style_apply: 0x0C4BF899,
+    lv_image_create: 0x1C06CAC1,
+    lv_image_set_src: 0x1C06CEB5,
+    lv_bar_create: 0x0C588B91,
+    lv_bar_set_range: 0x0C5883D9,
+    lv_bar_set_value: 0x0C5890A9,
+    lv_timer_create: 0x0C587ED1,
+    lv_timer_del: 0x0C588129,
+    lv_obj_set_scroll_dir: 0x1C02CBE9,
+    lv_obj_set_scrollbar_mode: 0x1C02CBBD,
+    style_misans_medium_24: 0x2010CEE0,
+    style_misans_medium_28: 0x2010CEF8,
+    activity_page_goto: 0x0CA6C359,
+    lv_event_get_code: 0x0C588211,
+    settings_row_create: 0x0C4C8515,
+    settings_row_config: 0x0C4C8561,
+    settings_row_update: 0x0C4C8905,
+    settings_list_refresh: 0x0CA5BCC9,
+    settings_vtable: 0x200D3514,
+    settings_list_head: 0x201130A8,
+    settings_list_shadow: 0x201130A0,
+};

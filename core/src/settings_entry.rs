@@ -102,13 +102,13 @@ unsafe extern "C" fn row_create(list: u32, index: u32, ctx: u32) -> *mut c_void 
     }
 
     let create_row: unsafe extern "C" fn(u32) -> *mut c_void =
-        core::mem::transmute(ADDR_SETTINGS_ROW_CREATE);
+        core::mem::transmute(SYMBOLS.settings_row_create);
     let row = create_row(list);
     if row.is_null() {
         return row;
     }
     let configure: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8, u8) =
-        core::mem::transmute(ADDR_SETTINGS_ROW_CONFIG);
+        core::mem::transmute(SYMBOLS.settings_row_config);
     configure(row, ICON.as_ptr(), LABEL.as_ptr(), core::ptr::null(), 0, 0, 10);
     platform::lv_obj_add_event_cb(row, row_click as *const () as *const c_void, 7, core::ptr::null_mut());
     row
@@ -125,7 +125,7 @@ unsafe extern "C" fn row_bind(list: u32, row: u32, index: u32, ctx: u32) {
         f(list, row, index, ctx);
     } else if plausible(n) && index == n {
         let update: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8) -> i32 =
-            core::mem::transmute(ADDR_SETTINGS_ROW_UPDATE);
+            core::mem::transmute(SYMBOLS.settings_row_update);
         update(row as *mut c_void, ICON.as_ptr(), LABEL.as_ptr(), core::ptr::null(), 0, 1);
     }
 }
@@ -154,7 +154,7 @@ pub unsafe fn install() -> i32 {
     if !app::registered() {
         return -102;
     }
-    let table = ADDR_SETTINGS_VTABLE as u32;
+    let table = SYMBOLS.settings_vtable as u32;
 
     if !INSTALLED.load(Ordering::Acquire) {
         let mut current = [0u32; 10];
@@ -181,8 +181,8 @@ pub unsafe fn install() -> i32 {
         return -301;
     }
 
-    let list = read_volatile(ADDR_SETTINGS_LIST_HEAD as *const u32);
-    let shadow = read_volatile(ADDR_SETTINGS_LIST_SHADOW as *const u32);
+    let list = read_volatile(SYMBOLS.settings_list_head as *const u32);
+    let shadow = read_volatile(SYMBOLS.settings_list_shadow as *const u32);
     if list != shadow {
         return -303; // page is mid-rebuild; try again next tick
     }
@@ -213,7 +213,7 @@ pub unsafe fn install() -> i32 {
     INSTALLED.store(true, Ordering::Release);
 
     if live != 0 {
-        let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(ADDR_SETTINGS_LIST_REFRESH);
+        let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(SYMBOLS.settings_list_refresh);
         refresh(list);
     }
     0
