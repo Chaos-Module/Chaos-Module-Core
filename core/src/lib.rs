@@ -2,7 +2,11 @@
 
 use core::panic::PanicInfo;
 
+pub mod app;
 pub mod generated_symbols;
+pub mod homepage;
+pub mod platform;
+pub mod ui;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -11,7 +15,7 @@ fn panic(_info: &PanicInfo) -> ! {
 
 #[no_mangle]
 pub extern "C" fn chaos_core_init() {
-    // Entry point invoked via .init_array on insmod
+    let _ = app::register_chaos_app();
 }
 
 #[used]
