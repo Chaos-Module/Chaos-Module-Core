@@ -166,3 +166,74 @@ name = "style_misans_medium_28"
 address = 0x2010CEF8
 isa = "data"
 status = "device_proven"
+
+# ---- system settings page injection ----
+# The settings page is a container whose four row callbacks (kind / create /
+# bind / count) live in a global vtable. Appending one row means wrapping those
+# four, not adding a page.
+[[symbol]]
+name = "activity_page_goto"
+address = 0x0CA6C359
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t page_key, uint32_t start_data, uint32_t param, uint32_t callbacks)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_event_get_code"
+address = 0x0C588211
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *event)"
+status = "device_proven"
+
+[[symbol]]
+name = "settings_row_create"
+address = 0x0C4C8515
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *list)"
+status = "static"
+
+[[symbol]]
+name = "settings_row_config"
+address = 0x0C4C8561
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row, const char *icon, const char *primary, const char *secondary, int32_t badge, uint8_t flag_a, uint8_t flag_b)"
+status = "static"
+
+[[symbol]]
+name = "settings_row_update"
+address = 0x0C4C8905
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void *row, const char *icon, const char *primary, const char *secondary, int32_t badge, uint8_t selected)"
+status = "static"
+
+[[symbol]]
+name = "settings_list_refresh"
+address = 0x0CA5BCC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *list)"
+status = "static"
+
+# Global settings-row vtable and the live list head it is mirrored into.
+[[symbol]]
+name = "settings_vtable"
+address = 0x200D3514
+isa = "data"
+status = "static"
+
+[[symbol]]
+name = "settings_list_head"
+address = 0x201130A8
+isa = "data"
+status = "static"
+
+[[symbol]]
+name = "settings_list_shadow"
+address = 0x201130A0
+isa = "data"
+status = "static"

@@ -18,6 +18,7 @@ pub mod homepage;
 pub mod mem;
 pub mod metrics;
 pub mod platform;
+pub mod settings_entry;
 pub mod ui;
 
 #[panic_handler]
@@ -42,7 +43,41 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         unsafe { platform::lv_timer_del(timer) };
     }
     REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
-    let _ = app::register();
+    if app::register() == 0 {
+        unsafe { schedule_settings_entry() };
+    }
+}
+
+static SETTINGS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static SETTINGS_TRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The settings page rebuilds itself as it becomes visible, so installing the
+/// extra row is retried a few times rather than attempted once and lost.
+extern "C" fn install_settings_entry(timer: *mut c_void) {
+    let tries = SETTINGS_TRIES.fetch_add(1, Ordering::AcqRel) + 1;
+    // The loader writes this file from the "注入到设置" switch. No file means
+    // the user has not asked for the row, so leave the settings page alone.
+    if !unsafe { settings_entry::enabled() } {
+        if !timer.is_null() {
+            unsafe { platform::lv_timer_del(timer) };
+        }
+        SETTINGS_TIMER.store(ptr::null_mut(), Ordering::Release);
+        return;
+    }
+    let rc = unsafe { settings_entry::install() };
+    // -301: the vtable is not what we expect on this firmware — never retry.
+    // -303: the page is mid-rebuild — retry next tick.
+    if rc == 0 || rc == -301 || rc == -102 || tries >= 8 {
+        if !timer.is_null() {
+            unsafe { platform::lv_timer_del(timer) };
+        }
+        SETTINGS_TIMER.store(ptr::null_mut(), Ordering::Release);
+    }
+}
+
+unsafe fn schedule_settings_entry() {
+    let timer = platform::lv_timer_create(install_settings_entry, 400, ptr::null_mut());
+    SETTINGS_TIMER.store(timer, Ordering::Release);
 }
 
 /// Entry point run by NuttX `insmod` through the `.init_array` section.

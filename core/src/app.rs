@@ -11,7 +11,7 @@
 //! garbage. Nothing here is guessed.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::homepage;
 use crate::platform;
@@ -23,8 +23,9 @@ pub const CHAOS_APP_ID: u16 = 0xC8;
 /// Composite navigation key: (app_id << 16) | page_id.
 pub const CHAOS_PAGE_ID: u16 = 0x0001;
 
-pub type PageCreateFn = extern "C" fn(page: *mut c_void, root: *mut c_void, data: *mut c_void);
-pub type PageFn = extern "C" fn(page: *mut c_void);
+pub type PageCreateFn =
+    extern "C" fn(page: *mut c_void, root: *mut c_void, data: *mut c_void) -> i32;
+pub type PageFn = extern "C" fn(page: *mut c_void) -> i32;
 
 #[repr(C)]
 pub struct LauncherAppDescriptor {
@@ -126,17 +127,42 @@ const _: () = {
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static PAGE_LIVE: AtomicBool = AtomicBool::new(false);
+static PAGE_BUILT: AtomicBool = AtomicBool::new(false);
+static PAGE_ROOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
-extern "C" fn chaos_on_create(page: *mut c_void, root: *mut c_void, _data: *mut c_void) {
+/// Stash the root and return; do not build here.
+///
+/// The old supervisor learned this the hard way: at `on_create` time the page
+/// runtime has not finished handing the page its root, and an object tree built
+/// on it comes out empty. The tree belongs in `on_resume`, which runs once the
+/// root is live and is also where a screen-off wake-up expects to re-render.
+extern "C" fn chaos_on_create(page: *mut c_void, root: *mut c_void, _data: *mut c_void) -> i32 {
+    PAGE_ROOT.store(root, Ordering::Release);
+    PAGE_BUILT.store(false, Ordering::Release);
     PAGE_LIVE.store(true, Ordering::SeqCst);
-    unsafe { homepage::mount(root) };
     let _ = page;
+    0
 }
 
-extern "C" fn chaos_on_ui_destroy(page: *mut c_void) {
+extern "C" fn chaos_on_resume(page: *mut c_void) -> i32 {
+    let _ = page;
+    if !PAGE_BUILT.load(Ordering::Acquire) {
+        let root = PAGE_ROOT.load(Ordering::Acquire);
+        if !root.is_null() {
+            unsafe { homepage::mount(root) };
+            PAGE_BUILT.store(true, Ordering::Release);
+        }
+    }
+    0
+}
+
+extern "C" fn chaos_on_ui_destroy(page: *mut c_void) -> i32 {
     unsafe { homepage::unmount() };
+    PAGE_BUILT.store(false, Ordering::Release);
+    PAGE_ROOT.store(core::ptr::null_mut(), Ordering::Release);
     PAGE_LIVE.store(false, Ordering::SeqCst);
     let _ = page;
+    0
 }
 
 static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
@@ -180,7 +206,7 @@ static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     registry_next: core::ptr::null(),
     runtime_parent: core::ptr::null(),
     on_create: Some(chaos_on_create),
-    on_resume: None,
+    on_resume: Some(chaos_on_resume),
     on_foreground_data: core::ptr::null(),
     on_start: None,
     on_pause: None,
@@ -231,6 +257,10 @@ pub fn register() -> i32 {
         platform::app_launcher_add(CHAOS_APP_ID);
         0
     }
+}
+
+pub fn registered() -> bool {
+    REGISTERED.load(Ordering::Acquire)
 }
 
 pub fn page_is_live() -> bool {

@@ -22,6 +22,9 @@ pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16) -> i32;
 
 pub type ActivityPageFinishFn = unsafe extern "C" fn(page_desc: *mut c_void) -> i32;
 pub type AppLookupFn = unsafe extern "C" fn(app_id: u32) -> *mut c_void;
+pub type ActivityPageGotoFn =
+    unsafe extern "C" fn(page_key: u32, start_data: u32, param: u32, callbacks: u32) -> i32;
+pub type LvEventGetCodeFn = unsafe extern "C" fn(event: *mut c_void) -> u32;
 
 #[inline(always)]
 pub unsafe fn app_install(
@@ -43,6 +46,18 @@ pub unsafe fn app_launcher_add(app_id: u16) -> i32 {
 pub unsafe fn activity_page_finish(page_desc: *mut c_void) -> i32 {
     let f: ActivityPageFinishFn = core::mem::transmute(ADDR_ACTIVITY_PAGE_FINISH);
     f(page_desc)
+}
+
+#[inline(always)]
+pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) -> i32 {
+    let f: ActivityPageGotoFn = core::mem::transmute(ADDR_ACTIVITY_PAGE_GOTO);
+    f(page_key, start_data, param, callbacks)
+}
+
+#[inline(always)]
+pub unsafe fn lv_event_get_code(event: *mut c_void) -> u32 {
+    let f: LvEventGetCodeFn = core::mem::transmute(ADDR_LV_EVENT_GET_CODE);
+    f(event)
 }
 
 /// Resolve an app id to its live registry record. Null means the slot is free.
@@ -195,7 +210,20 @@ pub unsafe fn lv_obj_set_scrollbar_mode(obj: *mut c_void, mode: u32) {
 
 // ---- existing style helpers --------------------------------------------
 
+pub type LvObjAddEventCbFn =
+    unsafe extern "C" fn(obj: *mut c_void, cb: *const c_void, code: u32, user_data: *mut c_void);
 pub type LvObjClearFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
+
+#[inline(always)]
+pub unsafe fn lv_obj_add_event_cb(
+    obj: *mut c_void,
+    cb: *const c_void,
+    code: u32,
+    user_data: *mut c_void,
+) {
+    let f: LvObjAddEventCbFn = core::mem::transmute(ADDR_LV_OBJ_ADD_EVENT_CB);
+    f(obj, cb, code, user_data);
+}
 pub type LvObjSetStyleBgOpaFn = unsafe extern "C" fn(obj: *mut c_void, value: u8, selector: u32);
 
 #[inline(always)]
