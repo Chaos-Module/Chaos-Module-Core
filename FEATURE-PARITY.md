@@ -119,3 +119,40 @@
 | CH-CONNECT-009 | Android设置目录0x70–0x73 | LIST/WRITE/RESULT/APPLY；UI owner执行、实际值/关联补丁、会话token；固定目录与稳定应用/表盘快照 | 目录项及实际配置、应用1000..1063/表盘2000..2023 | 043 公共业务服务与UI调度 | ChaosConnect / 模块注册控制路由、权限、任务结果 | S/N0/V0 | `control_catalog.rs`；`chaos_files.c:973`；`docs/CHAOSCONNECT-SETTINGS.md` | 不是任意地址写入；不允许改ChaosConnect自身或权限，插件不支持 |
 | CH-CONNECT-010 | Android安装投递包0x60–0x66 | BEGIN/STATUS/OPEN/WRITE/END/COMMIT/ABORT；逐包确认，字体/CIPK资源；CRC及暂存后提交 | 独立安装策略；资源清单；总资源≤32MiB，缓存≤48MiB，≤256图标文件 | 043 VFS/资源槽与会话owner | FontManagement/IconManagement（资源业务）+ ChaosConnect/Installer / 资源安装事务 | S/N0/V0 | `bridge/chaos_package.inc`；`docs/CHAOSCONNECT-DELIVERY.md` | 不执行Lua/KO/原容器；无业务模块市场或新版独立KO安装能力 |
 | CH-CONNECT-011 | 连接日志17 | 32KiB内存环形日志；每页12条、刷新/翻页/长文滚动、两次确认清空；不记内容 | RAM，重启清空 | owner日志/原生UI | ChaosConnect / 有界日志、分页 | S/N0/V0 | `connect_log.rs`、`connect_log_buffer.rs`、`page/connect_log.rs`；`docs/24-FILE-BRIDGE.md:86` | 同一读取命令不能区分预览/下载；旧闪存运行日志已删除 |
+
+## F. 安装、系统入口、恢复、诊断与工具
+
+| 旧功能 ID | 旧版入口 | 行为与边界 | 配置 / 数据 | 设备依赖 | 新仓库（规划） / 必要 SDK | 状态 | 证据 | 已知差异 / 待验证 |
+|---|---|---|---|---|---|---|---|---|
+| CH-INSTALL-001 | Lua安装器运行 | 分拍部署KO/图标/fetch/证书、64KiB比较/复制/回读，已相同跳写；旧模块存在则要求重启；insmod后握手 | `/data/chaos/sup.ko`、图标、SSL资源、状态 | 043 原生Lua容器、IO、loader | Installer公共交付 / 目标校验、部署事务、状态 | S/N0/V0 | `installer/chaos_installer.lua:680`；`docs/INSTALL.md` | 旧路径没有新项目要求的可信包/目标身份门禁；不得原样照搬 |
+| CH-INSTALL-002 | 安装器注册/发布及本机入口 | 模块注册/dev/chaos、维护timer、原生页面/app入口和安装通知；命令1/2仅标记发布 | 固件页面/app注册链、驻留回调 | 043 原生loader/UI线程 | Core/Loader公共基础 + NativeEntry业务扩展 / 注册、owner、错误 | S/N0/V0 | `supervisor/src/lib.rs:128`；`ipc.rs:313`；`installer/chaos_installer.lua:725` | 注册链不可安全热卸载；新版Core不包含其他业务 |
+| CH-INSTALL-003 | 注入设置自启动安装/删除 | 管理/data/rc.d脚本，与外部autorun管理器协作；旧入口清理、提示到管理器重建 | `/data/rc.d/chaos.sh`、legacy rc配置 | 043 启动脚本执行环境 | Installer公共交付 / 自启动配置与恢复 | S/N0/V0 | `installer/chaos_installer.lua:545`、`:1061` | 新版P1仅手动非持久化；自动启动要先通过失败回退 |
+| CH-INSTALL-004 | 注入设置三类入口开关 | settings注入、系统更新页附加Chaos入口、应用列表显示；运行前选择并保存 | `settings.cfg`、`system_update.cfg`、`launcher.cfg` | 043 settings/系统更新/launcher注册 | NativeEntry / 公共导航、受控Hook、配置 | S/N0/V0 | `installer/chaos_installer.lua:1077`；`settings_entry.rs`、`system_update_entry.rs`、`launcher_entry.rs` | settings实现头注明Shell++来源，许可另审；不能复制；远程目录8仅控制launcher |
+| CH-INSTALL-005 | fetch自启动开关 | 默认关闭，与Chaos自启动独立；部署fetch/CA/capatch及脚本，当前会话不加载；开启/关闭重启生效 | `fetch.cfg`、`/data/rc.d/chaos-fetch.sh` | 043 早期启动/DNS/TLS | Installer + NetworkTools / 启动意图、资源部署 | S/N0/V0 | `installer/chaos_installer.lua:669`、`:1110`；`docs/INSTALL.md` | 停用不热卸载已载fetch，不把帮助页19当开关 |
+| CH-INSTALL-006 | 安装器清除重置 | 两次确认，删除Chaos/fetch自启动脚本，清除/data/chaos，提示重启再运行 | 所有Chaos用户配置/字体/图标/媒体可能受影响 | 043 VFS与外部管理器 | Installer公共交付 / 危险操作确认、范围、恢复 | S/N0/V0 | `installer/chaos_installer.lua:1036` | docs称无一键卸载；此按钮清文件而不释放驻留代码，不等于安全卸载，数据边界须用户决定 |
+| CH-INSTALL-007 | 覆盖升级/旧包回退/故障恢复 | 磁盘替换后重启换代码；旧包重装回退；移除启动脚本或恢复出厂是文档恢复手段 | 配置保留、脚本、旧产物 | 043 重启/恢复通道 | Installer公共交付 / 重启意图、安全回退 | S/N0/V0 | `docs/INSTALL.md`；`installer/chaos_installer.lua:688` | 本次没有做设备恢复；新版必须先证明可达恢复入口 |
+| CH-INSTALL-008 | 安装日志页 | 运行中可看分步路径/错误，最多96行、8行分页，内存日志与状态卡 | 安装器会话RAM | Lua UI/timer | Installer公共交付 / 有界日志、进度 | S/N0/V0 | `installer/chaos_installer.lua:109`、`:1126` | 与CH-CONNECT-011日志不同，不写闪存 |
+| CH-INSTALL-009 | 安装器语言探测 | 读语言属性，中文/英文IPC；无可识别值默认中文 | 临时lang/allprop文件、LANG状态 | getprop、Lua IO | Installer + Framework本地化 / 属性读取、语言 | S/N0/V0 | `installer/chaos_installer.lua:192`、`:704`；`ipc.rs:325` | 命令存在不代表所有页面已完整双语；新版需另行核对 |
+| CH-INSTALL-010 | /dev/chaos IPC | 状态读取、16字节命令、注册/通知/入口/语言/字体/槽统计，防写重入；大read另有通道 | CHS2状态、slot/调试字段 | 043 fops/内存与线程 | Core/Installer公共控制面 / 版本ABI、长度检查 | S/N0/V0 | `supervisor/src/ipc.rs:313`、`:446`；`docs/ARCHITECTURE.md` | 旧单体内部协议不冻结为新SDK；未识别命令不能推定有副作用 |
+| CH-DEBUG-001 | 关于版本连点5次 | 当次隐藏调试模式：四个圆环矩阵/构造参数、导出512KiB LVGL对象dump | `/data/chaos/lvgl_dump.bin`、RAM调试态 | 043 LVGL对象布局 | Diagnostics / 授权诊断导出、原生UI | S/N0/V0 | `supervisor/src/page/about.rs:67`、`:220` | 返回主页清调试态；不把私有布局扩散到业务 |
+| CH-DEBUG-002 | 隐藏调试 → 37/45 | 可滚动系统/内存/注册/背景诊断与模糊状态文本，返回再进入刷新 | RAM快照 | 043 系统/Hook诊断接口 | Diagnostics / 只读诊断、滚动文本 | S/N0/V0 | `supervisor/src/debug_info.rs`；`page/debug.rs:41` | 诊断不提供任意内存写或可靠性保证 |
+| CH-DEBUG-003 | simlite.cfg / IPC0x51 | 模拟器安全模式保留页面框架，跳过部分系统Hook/后台服务 | `/data/chaos/simlite.cfg`、SIM_LITE | 特定模拟环境 | Core/Platform测试设施 / 能力隔离 | E/N0/V0 | `supervisor/src/lib.rs:157`；`ipc.rs:327` | 模拟器成功不证明真机注册/后台功能正常 |
+| CH-DEV-001 | 旧module示例 | 最小module_main/constructor写标记验证加载/exec，无业务UI | 固定scratch标记、状态 | 旧固件实验地址 | HelloWorld（未来真实子仓库）/ SDK日志、原生UI | E/N0/V0 | `module/src/lib.rs:1` | 示例不是已验证独立跨KO SDK，更不能复制scratch地址 |
+| CH-BUILD-001 | tools/build.py及打包器 | 编译/链接、段合并、布局修正、符号检查、资源/容器打包、目标隔离与报告 | ELF/KO、容器、摘要/build-report | 旧浮动nightly/LLVM/Python/Node | Toolchain公共构建 / 独立ELF验证与打包 | S/N0/V0 | `docs/BUILD.md`；`tools/build_ko.sh`、`fix_ko_layout.py`、`verify_chaos_ko.py` | 本次只研究，不执行旧构建；新工具链与格式在P1/P2实测 |
+
+## G. 其他平台、历史项与未确认能力
+
+RW6 不是p67的别名。以下来自同一固定提交的 `ports/rw6/`，目标为Redmi Watch 6/p65，不能继承到首发Target。状态快照是旧项目自述，本次未运行其模拟器或真机测试。
+
+| 旧功能 ID | 旧版入口 | 行为与边界 | 配置 / 数据 | 设备依赖 | 新仓库（规划） / 必要 SDK | 状态 | 证据 | 已知差异 / 待验证 |
+|---|---|---|---|---|---|---|---|---|
+| CH-RW6-001 | RW6页0/1/2/3/4/5/7/8/9/10/11/12 | 14页分支中已有主页/关于/应用、分拍缓存清理、亮度、时间/日期、震动、表盘切换和设置；对应A/B/C已有功能ID | p65私有配置、procfs、表盘 | p65 3.100.043独立地址/容器 | 对应既有规划模块 / p65 Adapter、Presentation | E/N0/V0 | `ports/rw6/README.md`；`docs/STATUS.md`（相对此目录）；`work/p65_chaos/src/lib.rs:3018` | 保留独立行为差异，不采用旧单文件分支，不宣布p65受支持 |
+| CH-RW6-002 | RW6震动页7 | 标准/增强强度显示/操作、滑动震动与测试 | 运行态强度/请求 | p65 haptics私有ABI | VibrationSettings / 能力查询、预设强度 | E/N0/V0 | `ports/rw6/work/p65_chaos/src/lib.rs:1303`、`:3055` | p67当前菜单未见相同强度项；不能伪造通用支持 |
+| CH-RW6-003 | RW6运行日志13 | 8条RAM环形日志、旧/新翻页、刷新、两次确认清空 | RAM日志，不等同p67日志17 | p65 UI | Diagnostics / 有界日志、分页 | E/N0/V0 | `ports/rw6/work/p65_chaos/src/lib.rs:1398`、`:3251` | p67通用闪存日志虽移除，RW6此入口仍存在，不能全局删除需求 |
+| CH-RW6-004 | RW6内置心情表盘Lua投递 | 独立原生容器/播种与旧tar路径，手动安装；重启后需重跑 | 内置Lua槽、p65容器/图标/KO | p65 可写内置槽/loader；外部样本缺失 | Installer公共交付 / p65后端、恢复 | E/N0/V0 | `ports/rw6/README.md`；`scripts/build_chaos_p65_watchface.py`（相对此目录） | 自动启动、字体全局/TTF、模糊后端、图标素材、摇动、表盘删除未接通 |
+| CH-RW6-005 | RW6字体/背景/图标菜单6、11 | 字体/图标清单和背景/区域开关骨架，部分选择记录；核心后端有明确阻塞 | `beautify.cfg`、font/icons清单 | p65 缺对应验证能力 | FontManagement/IconManagement/SystemAppearance / 待验证适配 | P/N0/V0 | `ports/rw6/docs/STATUS.md`；`work/p65_chaos/src/lib.rs:3039` | 不因有菜单或API返回0判功能完成；不取消未来等效目标 |
+| CH-HISTORY-001 | 旧文件桥/CPC2 | CanopusConnect兼容/fake context旧机制已移除，由CCN1替代 | 历史协议 | 历史载波 | ChaosConnect / 仅保存差异 | H/N0/V0 | `docs/24-FILE-BRIDGE.md:3`；`docs/25-REMOTE-SCREEN-FEASIBILITY.md` | 远控可行性文档仍引用已移除链路，不当当前规格 |
+| CH-HISTORY-002 | 插件终端 | 插件0.3.3后移除入口/轮询/NSH指令，Android独立终端保留 | 旧NSH位兼容读但无效 | 插件载波 | Terminal/ChaosConnect / 拒绝未支持能力 | H/N0/V0 | `docs/CHAOSCONNECT-PLUGIN-NSH-ACCESS.md`；`chaos_files.c:972` | 不能把旧权限位当可用插件终端 |
+| CH-HISTORY-003 | p67旧运行日志/旧corona开关 | 通用闪存日志已移除；旧独立corona UI入口已退役，兼容配置仍处理 | 旧日志/旧corona配置 | 旧持久化/模糊链 | Diagnostics/SystemAppearance / 配置迁移需求 | H/N0/V0 | `docs/USAGE.md`；`page/settings.rs`、`page/beautify.rs` | 与现有内存日志、模糊模式及RW6日志分开记录 |
+| CH-UNCONFIRMED-001 | 全系统远程画面/触摸 | 文档为可行性分析/预估，无当前screen路由与完整实现证据 | 提议中的屏幕流/输入协议 | framebuffer与虚拟输入尚待验证 | RemoteScreen（保留候选）/ 待明确需求 | U/N0/V0 | `docs/25-REMOTE-SCREEN-FEASIBILITY.md`；`chaos_files.c:984` | 不把预测fps/工期计为已有功能，不在P0开发 |
+| CH-UNCONFIRMED-002 | 通用图片/独立HEX查看、录音/日志下载 | 本机文件只有文本/HEX前缀预览，截图有专用图片页；未见通用图片入口，网页明确不提供录音/日志下载 | 设计/未来需求；无实现数据契约 | 未确认 | FileManagement/Diagnostics候选 / 待核验 | U/N0/V0 | `docs/USAGE.md`；`docs/WEB-SERVER.md`；`page/file_manager.rs` | 本次未阅读设计图内容；后续设计确认与旧真实行为分别记录 |
