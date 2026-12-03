@@ -118,10 +118,17 @@ function chaos_loader_load(src_dir)
         return false, msg
     end
 
-    local rc = os.execute("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)
-    if rc ~= 0 and rc ~= true then
+    local log_path = CHAOS_DIR .. "/insmod.log"
+    local ok_exec, why, code = os.execute("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME .. " > " .. log_path .. " 2>&1")
+    if ok_exec ~= true and ok_exec ~= 0 then
+        local err_msg = ""
+        local lf = io.open(log_path, "r")
+        if lf then
+            err_msg = (lf:read("*a") or ""):gsub("%s+$", "")
+            lf:close()
+        end
         state.status = "Load Error"
-        state.detail = "insmod failed (" .. tostring(rc) .. ")"
+        state.detail = "insmod failed (" .. tostring(code or why or ok_exec) .. ")" .. (err_msg ~= "" and (": " .. err_msg) or "")
         add_log("[ERR] " .. state.detail)
         return false, state.detail
     end
