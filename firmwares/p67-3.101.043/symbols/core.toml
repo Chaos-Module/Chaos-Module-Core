@@ -1,0 +1,59 @@
+# Core & UI verified symbols for p67-3.101.043
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "app_install"
+address = 0x0CA6A30D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const void *app_desc, const void *const *pages, uint32_t page_count)"
+status = "static_recovered"
+
+[[symbol]]
+name = "app_launcher_add"
+address = 0x0C513A45
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint16_t app_id)"
+status = "static_recovered"
+
+[[symbol]]
+name = "lv_display_get_horizontal_resolution"
+address = 0x0C13CD55
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t disp)"
+status = "static_recovered"
+
+[[symbol]]
+name = "lv_display_get_vertical_resolution"
+address = 0x0C13CD75
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t disp)"
+status = "static_recovered"
+
+[[symbol]]
+name = "lv_obj_add_event_cb"
+address = 0x0C5883F1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, void *cb, uint32_t filter, void *user_data)"
+status = "static_recovered"
+
+[[symbol]]
+name = "lv_obj_clear_flag"
+address = 0x0C5891B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, uint32_t flag)"
+status = "static_recovered"
+
+[[symbol]]
+name = "lv_obj_set_style_bg_opa"
+address = 0x0C108375
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, uint8_t value, uint32_t selector)"
+status = "static_recovered"
