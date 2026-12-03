@@ -90,9 +90,10 @@ pub unsafe fn mount(root: *mut c_void) {
             28,
             205,
         );
-        // Zero-length bars: the design's track is already in the image, so an
-        // empty indicator reads as "0%" rather than a fabricated fill level.
-        ui::add_bar(list, 26, 239, 284, 13, 0);
+        // The bar tracks stay as the design drew them: static rules under the
+        // readouts. They get a live fill once a device-information module can
+        // supply one; drawing an empty GL bar here would replace a matching
+        // design element with a mismatched one.
         ui::add_label(
             list,
             NO_DATA.as_ptr(),
@@ -101,7 +102,6 @@ pub unsafe fn mount(root: *mut c_void) {
             28,
             342,
         );
-        ui::add_bar(list, 26, 376, 284, 13, 0);
     }
 
     // --- clock ---
