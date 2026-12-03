@@ -179,6 +179,14 @@ if ok_lvgl and lvgl then
     local C_TXT = 0xFFFFFF
     local C_SUB = 0x8E8E93
 
+    local function make_font(sz)
+        local ok_f, f = pcall(lvgl.Font, "MiSans-Regular", sz)
+        return ok_f and f or nil
+    end
+    local F_SM = make_font(20)
+    local F_MD = make_font(24)
+    local F_LG = make_font(28)
+
     local root = lvgl.Object(nil, {
         w = 336,
         h = 480,
@@ -192,15 +200,66 @@ if ok_lvgl and lvgl then
         parent:Label({
             text = os.date("%H:%M"),
             text_color = C_SUB,
+            text_font = F_SM,
             align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 10 },
         })
         parent:Label({
             text = title_text,
             text_color = C_TXT,
+            text_font = F_LG,
             align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 38 },
         })
     end
 
+    -- Log Page created first (behind main_page) and hidden
+    local log_page = root:Object({
+        w = 336,
+        h = 480,
+        bg_color = C_BG,
+        bg_opa = 255,
+        border_width = 0,
+        pad_all = 0,
+    })
+    log_page:set({ hidden = true })
+    make_time_header(log_page, "注入日志")
+
+    local log_box = log_page:Object({
+        x = 12,
+        y = 84,
+        w = 312,
+        h = 296,
+        radius = 36,
+        bg_color = C_LOG_BG,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    local log_lbl = log_box:Label({
+        x = 20,
+        y = 20,
+        w = 272,
+        text = "",
+        text_color = C_TXT,
+        text_font = F_SM,
+    })
+
+    local clear_btn = log_page:Object({
+        x = 12,
+        y = 396,
+        w = 312,
+        h = 72,
+        radius = 36,
+        bg_color = C_CARD,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    clear_btn:Label({
+        text = "CLEAR",
+        text_color = C_TXT,
+        text_font = F_MD,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    -- Main Page created last so it is on top
     local main_page = root:Object({
         w = 336,
         h = 480,
@@ -227,12 +286,14 @@ if ok_lvgl and lvgl then
         y = 18,
         text = "支持机型",
         text_color = C_TXT,
+        text_font = F_MD,
     })
     card1:Label({
         x = 24,
         y = 58,
         text = TARGET_DEVICE .. "-" .. TARGET_FIRMWARE,
         text_color = C_SUB,
+        text_font = F_SM,
     })
 
     -- Card 2: 设备固件和模块版本
@@ -251,12 +312,14 @@ if ok_lvgl and lvgl then
         y = 18,
         text = "设备固件和模块版本",
         text_color = C_TXT,
+        text_font = F_MD,
     })
     local ver_lbl = card2:Label({
         x = 24,
         y = 58,
         text = state.detected_fw .. " Chaos:" .. CHAOS_VERSION,
         text_color = C_SUB,
+        text_font = F_SM,
     })
 
     -- Primary Button: 注入Chaos! / 设备不支持！
@@ -273,6 +336,7 @@ if ok_lvgl and lvgl then
     local inject_lbl = inject_btn:Label({
         text = state.compatible and (state.loaded and "已注入Chaos" or "注入Chaos!") or "设备不支持！",
         text_color = C_TXT,
+        text_font = F_MD,
         align = { type = lvgl.ALIGN.CENTER },
     })
 
@@ -290,52 +354,7 @@ if ok_lvgl and lvgl then
     log_btn:Label({
         text = "注入设置/注入日志",
         text_color = C_TXT,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    -- Log Page (design/Chaos/Lua加载器(注入日志).png)
-    local log_page = root:Object({
-        w = 336,
-        h = 480,
-        bg_color = C_BG,
-        bg_opa = 255,
-        border_width = 0,
-        pad_all = 0,
-        hidden = true,
-    })
-    make_time_header(log_page, "注入日志")
-
-    local log_box = log_page:Object({
-        x = 12,
-        y = 84,
-        w = 312,
-        h = 296,
-        radius = 36,
-        bg_color = C_LOG_BG,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    local log_lbl = log_box:Label({
-        x = 20,
-        y = 20,
-        w = 272,
-        text = "",
-        text_color = C_TXT,
-    })
-
-    local clear_btn = log_page:Object({
-        x = 12,
-        y = 396,
-        w = 312,
-        h = 72,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    clear_btn:Label({
-        text = "CLEAR",
-        text_color = C_TXT,
+        text_font = F_MD,
         align = { type = lvgl.ALIGN.CENTER },
     })
 
