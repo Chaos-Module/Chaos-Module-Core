@@ -52,5 +52,20 @@ Thumbs.db
 *.swo
 *~
 
-# Archived research Markdown; intentionally excluded from the main repository.
-/docs/
+
+/*.MD
+/*.md
+
+AGENTS.md
+
+ARCHITECTURE.md
+
+FEATURE-PARITY.md
+
+PROVENANCE.md
+
+REFERENCES.md
+
+ROADMAP.md
+
+.workbuddy/
