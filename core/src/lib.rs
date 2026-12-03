@@ -49,12 +49,11 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
 }
 
 static SETTINGS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static SETTINGS_TRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The settings page rebuilds itself as it becomes visible, so installing the
-/// extra row is retried a few times rather than attempted once and lost.
+/// extra row waits for a stable list without a deadline. Opening settings may
+/// happen long after loading Core; a temporary rebuild must not lose the row.
 extern "C" fn install_settings_entry(timer: *mut c_void) {
-    let tries = SETTINGS_TRIES.fetch_add(1, Ordering::AcqRel) + 1;
     // The loader writes this file from the "注入到设置" switch. No file means
     // the user has not asked for the row, so leave the settings page alone.
     if !unsafe { settings_entry::enabled() } {
@@ -70,7 +69,7 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
     report_settings_state(rc);
     // -301: the vtable is not what we expect on this firmware — never retry.
     // -303: the page is mid-rebuild — retry next tick.
-    if rc == 0 || rc == -301 || rc == -102 || tries >= 8 {
+    if !settings_entry::retry_after(rc) {
         if !timer.is_null() {
             unsafe { platform::lv_timer_del(timer) };
         }
@@ -79,6 +78,8 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
 }
 
 const STATE_PATH: &[u8] = b"/data/chaos/settings.state\0";
+static REPORTED_SETTINGS_STATE: core::sync::atomic::AtomicU8 =
+    core::sync::atomic::AtomicU8::new(255);
 
 fn report_settings_state(rc: i32) {
     // 0 ok, 1 vtable mismatch, 2 page mid-rebuild, 3 not registered, 9 other
@@ -89,8 +90,15 @@ fn report_settings_state(rc: i32) {
         -102 => 3,
         _ => 9,
     };
+    // A rebuild can last arbitrarily long. Persist transitions rather than
+    // rewriting flash on every retry tick; retry a failed write next time.
+    if REPORTED_SETTINGS_STATE.load(Ordering::Acquire) == code {
+        return;
+    }
     unsafe {
-        crate::metrics::fs_write_file(STATE_PATH.as_ptr(), &[code]);
+        if crate::metrics::fs_write_file(STATE_PATH.as_ptr(), &[code]) {
+            REPORTED_SETTINGS_STATE.store(code, Ordering::Release);
+        }
     }
 }
 

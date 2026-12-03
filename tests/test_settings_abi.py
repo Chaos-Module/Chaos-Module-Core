@@ -1,0 +1,65 @@
+"""Target settings evidence must fail closed before emitting bindings.
+
+    python3 -m unittest discover -s tests -p test_settings_abi.py
+"""
+import copy
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import build
+
+
+class SettingsAbiTests(unittest.TestCase):
+    def setUp(self):
+        self.target = "p67-3.101.043"
+        self.abi = tomllib.loads((build.FIRMWARES_DIR / self.target / "abi/settings.toml").read_text())
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.abi_path = self.root / self.target / "abi/settings.toml"
+        self.abi_path.parent.mkdir(parents=True)
+        self.out = self.root / "bindings.rs"
+
+    def generate(self, abi):
+        with patch.object(build, "FIRMWARES_DIR", self.root), patch.object(build.tomllib, "load", return_value=abi):
+            self.abi_path.touch()
+            build.generate_bindings([{"name": "app_install", "address": 0xca6a30d}], self.target, self.out)
+
+    def test_verified_target_emits_exact_fingerprint(self):
+        self.generate(self.abi)
+        output = self.out.read_text()
+        self.assertIn("SETTINGS_ORIGINAL_VTABLE: [u32; 10]", output)
+        self.assertIn("0x0C5663A9", output)
+        self.assertIn("SETTINGS_LIVE_VTABLE_OFFSET: u32 = 0x5C", output)
+
+    def test_invalid_evidence_never_creates_bindings(self):
+        mutations = [
+            ("target_id", "p67-other"), ("schema", 2),
+            ("original_vtable", [0] * 10), ("original_vtable", [1] * 9),
+            ("live_vtable_offset", 3), ("ram_start", 0),
+            ("ram_start", 0x21000000), ("ram_end", 0xfffffffc),
+            ("min_rows", 11), ("max_rows", 0xffffffff),
+            ("max_rows", True), ("max_rows", "10"),
+        ]
+        for key, value in mutations:
+            with self.subTest(key=key, value=value):
+                abi = copy.deepcopy(self.abi)
+                abi[key] = value
+                with self.assertRaises(SystemExit):
+                    self.generate(abi)
+                self.assertFalse(self.out.exists())
+
+    def test_missing_target_evidence_is_rejected(self):
+        with patch.object(build, "FIRMWARES_DIR", self.root):
+            with self.assertRaises(SystemExit):
+                build.generate_bindings([], self.target, self.out)
+        self.assertFalse(self.out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

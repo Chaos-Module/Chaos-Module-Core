@@ -5,7 +5,7 @@
 //! is no "add a row" API. To appear in the list you wrap all four and report one
 //! extra row, which is what the old supervisor did and what this module does.
 //!
-//! Two things make this safe enough to ship:
+//! Preconditions for the host-side hook (device validation is still pending):
 //!
 //! * before touching anything, the vtable must still hold exactly the function
 //!   pointers we recorded. A different firmware build leaves it untouched
@@ -26,33 +26,26 @@ const SLOT_CREATE: usize = 2;
 const SLOT_BIND: usize = 3;
 const SLOT_COUNT: usize = 5;
 
-/// Settings pages have between 9 and 32 rows. Anything outside that means we are
-/// looking at a different container, and appending would be wrong.
-const MIN_ROWS: u32 = 9;
-const MAX_ROWS: u32 = 32;
-
 const ICON: &[u8] = b"/data/chaos/assets/chaos_icon.bin\0";
 const LABEL: &[u8] = b"Chaos\0";
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-static mut ORIGINAL: [u32; 10] = [0; 10];
-
-unsafe fn read_slot(table: u32, index: usize) -> u32 {
-    read_volatile((table as usize + index * 4) as *const u32)
+unsafe fn read_slot(table: usize, index: usize) -> u32 {
+    read_volatile((table + index * 4) as *const u32)
 }
 
-unsafe fn write_slot(table: u32, index: usize, value: u32) {
-    write_volatile((table as usize + index * 4) as *mut u32, value)
+unsafe fn write_slot(table: usize, index: usize, value: u32) {
+    write_volatile((table + index * 4) as *mut u32, value)
 }
 
 unsafe fn original_count(list: u32, ctx: u32) -> u32 {
-    let f: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(ORIGINAL[SLOT_COUNT] as usize);
+    let f: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_COUNT] as usize);
     f(list, ctx)
 }
 
 fn plausible(n: u32) -> bool {
-    (MIN_ROWS..=MAX_ROWS).contains(&n)
+    (SETTINGS_MIN_ROWS..=SETTINGS_MAX_ROWS).contains(&n)
 }
 
 unsafe extern "C" fn row_count(list: u32, ctx: u32) -> u32 {
@@ -67,7 +60,7 @@ unsafe extern "C" fn row_kind(list: u32, index: u32, ctx: u32) -> u32 {
     }
     if index < n {
         let f: unsafe extern "C" fn(u32, u32, u32) -> u32 =
-            core::mem::transmute(ORIGINAL[SLOT_KIND] as usize);
+            core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_KIND] as usize);
         return f(list, index, ctx);
     }
     0xff
@@ -94,7 +87,7 @@ unsafe extern "C" fn row_create(list: u32, index: u32, ctx: u32) -> *mut c_void 
     }
     if index < n {
         let f: unsafe extern "C" fn(u32, u32, u32) -> *mut c_void =
-            core::mem::transmute(ORIGINAL[SLOT_CREATE] as usize);
+            core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_CREATE] as usize);
         return f(list, index, ctx);
     }
     if !plausible(n) || index != n {
@@ -121,7 +114,7 @@ unsafe extern "C" fn row_bind(list: u32, row: u32, index: u32, ctx: u32) {
     }
     if index < n {
         let f: unsafe extern "C" fn(u32, u32, u32, u32) =
-            core::mem::transmute(ORIGINAL[SLOT_BIND] as usize);
+            core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_BIND] as usize);
         f(list, row, index, ctx);
     } else if plausible(n) && index == n {
         let update: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8) -> i32 =
@@ -130,8 +123,43 @@ unsafe extern "C" fn row_bind(list: u32, row: u32, index: u32, ctx: u32) {
     }
 }
 
-unsafe fn vtable_matches(table: u32, expect: &[u32; 10]) -> bool {
-    (0..10).all(|i| read_slot(table, i) == expect[i])
+unsafe fn read_table(address: usize) -> [u32; 10] {
+    let mut words = [0; 10];
+    for (i, word) in words.iter_mut().enumerate() {
+        *word = read_slot(address, i);
+    }
+    words
+}
+
+fn replacement_table() -> [u32; 10] {
+    let mut table = SETTINGS_ORIGINAL_VTABLE;
+    table[SLOT_KIND] = row_kind as *const () as usize as u32 | 1;
+    table[SLOT_CREATE] = row_create as *const () as usize as u32 | 1;
+    table[SLOT_BIND] = row_bind as *const () as usize as u32 | 1;
+    table[SLOT_COUNT] = row_count as *const () as usize as u32 | 1;
+    table
+}
+
+// Decide every write before changing either table. An unknown live table can
+// be a page in transition; an unknown global table belongs to another owner.
+fn preflight(global: &[u32; 10], live: Option<&[u32; 10]>, installed: bool) -> Result<bool, i32> {
+    let replacement = replacement_table();
+    let expected = if installed { &replacement } else { &SETTINGS_ORIGINAL_VTABLE };
+    if global != expected {
+        return Err(-301);
+    }
+    match live {
+        None => Ok(false),
+        Some(table) if table == &SETTINGS_ORIGINAL_VTABLE => Ok(true),
+        Some(table) if installed && table == &replacement => Ok(false),
+        Some(_) => Err(-303),
+    }
+}
+
+/// Only a list in transition is retryable. Success and a foreign owner stop
+/// the timer. There is deliberately no attempt limit for a transition.
+pub fn retry_after(result: i32) -> bool {
+    result == -303
 }
 
 const CFG_PATH: &[u8] = b"/data/chaos/settings.cfg\0";
@@ -154,67 +182,78 @@ pub unsafe fn install() -> i32 {
     if !app::registered() {
         return -102;
     }
-    let table = SYMBOLS.settings_vtable as u32;
-
-    if !INSTALLED.load(Ordering::Acquire) {
-        let mut current = [0u32; 10];
-        for (i, slot) in current.iter_mut().enumerate() {
-            *slot = read_slot(table, i);
-        }
-        // The four callbacks we wrap must be real thumb pointers.
-        for i in [SLOT_KIND, SLOT_CREATE, SLOT_BIND, SLOT_COUNT] {
-            if current[i] == 0 || current[i] & 1 == 0 {
-                return -301;
-            }
-        }
-        ORIGINAL = current;
-    }
-
-    let mut replacement = ORIGINAL;
-    replacement[SLOT_KIND] = row_kind as *const () as u32 | 1;
-    replacement[SLOT_CREATE] = row_create as *const () as u32 | 1;
-    replacement[SLOT_BIND] = row_bind as *const () as u32 | 1;
-    replacement[SLOT_COUNT] = row_count as *const () as u32 | 1;
-
-    let expected: &[u32; 10] = if INSTALLED.load(Ordering::Acquire) { &replacement } else { &ORIGINAL };
-    if !vtable_matches(table, expected) {
-        return -301;
+    let table = SYMBOLS.settings_vtable;
+    let installed = INSTALLED.load(Ordering::Acquire);
+    let global = read_table(table);
+    // Refuse a foreign global hook even if the live page is rebuilding.
+    if let Err(code) = preflight(&global, None, installed) {
+        return code;
     }
 
     let list = read_volatile(SYMBOLS.settings_list_head as *const u32);
     let shadow = read_volatile(SYMBOLS.settings_list_shadow as *const u32);
     if list != shadow {
-        return -303; // page is mid-rebuild; try again next tick
+        return -303;
     }
-
-    let mut live = 0u32;
-    if list != 0 {
-        if list & 3 != 0 || list >> 24 != 0x20 || list & 0xffffff > 0xfff000 {
+    let live = if list == 0 {
+        None
+    } else {
+        if list & 3 != 0 || list < SETTINGS_RAM_START || list > SETTINGS_RAM_END {
             return -303;
         }
-        let mirrored = list + 0x5c;
-        if vtable_matches(mirrored, &replacement) {
-            if !INSTALLED.load(Ordering::Acquire) {
-                return -303;
-            }
-        } else if vtable_matches(mirrored, &ORIGINAL) {
-            live = mirrored;
-        } else {
-            return -303;
-        }
-    }
-
-    for i in [SLOT_KIND, SLOT_CREATE, SLOT_BIND, SLOT_COUNT] {
-        write_slot(table, i, replacement[i]);
-        if live != 0 {
-            write_slot(live, i, replacement[i]);
+        Some(read_table((list + SETTINGS_LIVE_VTABLE_OFFSET) as usize))
+    };
+    let refresh_live = match preflight(&global, live.as_ref(), installed) {
+        Ok(refresh) => refresh,
+        Err(code) => return code,
+    };
+    let replacement = replacement_table();
+    for slot in [SLOT_KIND, SLOT_CREATE, SLOT_BIND, SLOT_COUNT] {
+        write_slot(table, slot, replacement[slot]);
+        if refresh_live {
+            write_slot((list + SETTINGS_LIVE_VTABLE_OFFSET) as usize, slot, replacement[slot]);
         }
     }
     INSTALLED.store(true, Ordering::Release);
-
-    if live != 0 {
+    if refresh_live {
         let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(SYMBOLS.settings_list_refresh);
         refresh(list);
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_owner_is_rejected_before_any_write() {
+        let mut foreign = SETTINGS_ORIGINAL_VTABLE;
+        foreign[SLOT_COUNT] += 2; // still Thumb, but not the verified callback
+        assert_eq!(preflight(&foreign, None, false), Err(-301));
+        assert_eq!(preflight(&foreign, Some(&SETTINGS_ORIGINAL_VTABLE), false), Err(-301));
+        let mut foreign_live = SETTINGS_ORIGINAL_VTABLE;
+        foreign_live[0] = 4; // even an unwrapped slot must match
+        assert_eq!(preflight(&SETTINGS_ORIGINAL_VTABLE, Some(&foreign_live), false), Err(-303));
+    }
+
+    #[test]
+    fn absent_live_and_already_patched_lists_have_distinct_plans() {
+        assert_eq!(preflight(&SETTINGS_ORIGINAL_VTABLE, None, false), Ok(false));
+        assert_eq!(preflight(&SETTINGS_ORIGINAL_VTABLE, Some(&SETTINGS_ORIGINAL_VTABLE), false), Ok(true));
+        let patched = replacement_table();
+        assert_eq!(preflight(&patched, Some(&patched), true), Ok(false));
+        assert_eq!(preflight(&patched, Some(&SETTINGS_ORIGINAL_VTABLE), true), Ok(true));
+        assert_eq!(preflight(&patched, None, false), Err(-301));
+    }
+
+    #[test]
+    fn a_long_rebuild_still_gets_a_chance_to_install() {
+        for _ in 0..40 { assert!(retry_after(-303)); }
+        for result in [0, -301, -102, -1] { assert!(!retry_after(result)); }
+        assert!(plausible(9));
+        assert!(plausible(10));
+        assert!(!plausible(8));
+        assert!(!plausible(11));
+    }
 }
