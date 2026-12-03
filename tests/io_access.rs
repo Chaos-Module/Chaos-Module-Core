@@ -6,6 +6,12 @@ use std::sync::Mutex;
 
 #[path = "../core/src/io.rs"] mod io;
 #[path = "../core/src/generated_symbols.rs"] mod generated_symbols;
+#[path = "../core/src/settings_entry.rs"] mod settings_entry;
+mod metrics { pub use crate::io::chaos_fs_read; }
+mod app {
+    pub fn app_id() -> u16 { unreachable!() }
+    pub fn registered() -> bool { unreachable!() }
+}
 
 #[derive(Default)]
 struct File {
@@ -51,6 +57,9 @@ mod platform {
         FILE.lock().unwrap().closes += 1;
         0
     }
+    pub unsafe fn lv_event_get_code(_: *mut c_void) -> u32 { unreachable!() }
+    pub unsafe fn activity_page_goto(_: u32, _: u32, _: u32, _: u32) -> i32 { unreachable!() }
+    pub unsafe fn lv_obj_add_event_cb(_: *mut c_void, _: *const c_void, _: u32, _: *mut c_void) { unreachable!() }
 }
 
 #[test]
@@ -58,8 +67,7 @@ fn settings_option_and_state_use_target_permissions_and_close_every_file() {
     FILE.lock().unwrap().bytes = vec![1];
     let mut byte = [0; 8];
     unsafe {
-        assert_eq!(io::chaos_fs_read(b"/data/chaos/settings.cfg\0".as_ptr(), byte.as_mut_ptr(), 1), 1);
-        assert_eq!(byte[0], 1);
+        assert!(settings_entry::enabled(), "the real settings gate must observe the saved option");
         assert_eq!(FILE.lock().unwrap().flags, 1);
         assert!(io::fs_write_file(b"/data/chaos/settings.state\0".as_ptr(), b"state"));
         assert_eq!(FILE.lock().unwrap().flags, 0x26);

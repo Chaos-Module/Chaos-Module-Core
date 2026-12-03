@@ -12,3 +12,4 @@ crate-type = ["staticlib"]
 # chaos_* symbols this crate exports.
 [dependencies]
 chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor" }
+chaos-ui = { path = "../modules/Chaos-UI-Components" }

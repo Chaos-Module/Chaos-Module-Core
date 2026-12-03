@@ -169,7 +169,14 @@ extern "C" fn chaos_on_resume(page: *mut c_void) -> i32 {
             unsafe { homepage::mount(root) };
             PAGE_BUILT.store(true, Ordering::Release);
         }
+    } else {
+        unsafe { homepage::resume() };
     }
+    0
+}
+
+extern "C" fn chaos_on_pause(_page: *mut c_void) -> i32 {
+    unsafe { homepage::pause() };
     0
 }
 
@@ -226,8 +233,8 @@ static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_resume: Some(chaos_on_resume),
     on_foreground_data: core::ptr::null(),
     on_start: None,
-    on_pause: None,
-    on_stop: None,
+    on_pause: Some(chaos_on_pause),
+    on_stop: Some(chaos_on_pause),
     on_ui_destroy: Some(chaos_on_ui_destroy),
     extension_104: core::ptr::null(),
     extension_108: core::ptr::null(),
