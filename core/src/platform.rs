@@ -1,7 +1,16 @@
-//! Firmware-specific symbol call wrappers for p67-3.101.043.
+//! Firmware binding layer for p67-3.101.043.
+//!
+//! Every address in here comes from `firmwares/<target>/symbols/*.toml`, which
+//! is generated from the target's recovered symbol evidence. No address is
+//! guessed, and nothing from another model or firmware is reused.
+
+#![allow(dead_code)]
 
 use core::ffi::c_void;
+
 use crate::generated_symbols::*;
+
+// ---- app registry -------------------------------------------------------
 
 pub type AppInstallFn = unsafe extern "C" fn(
     app_desc: *const c_void,
@@ -11,15 +20,7 @@ pub type AppInstallFn = unsafe extern "C" fn(
 
 pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16) -> i32;
 
-pub type LvObjAddEventCbFn = unsafe extern "C" fn(
-    obj: *mut c_void,
-    cb: *const c_void,
-    filter: u32,
-    user_data: *mut c_void,
-);
-
-pub type LvObjClearFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
-pub type LvObjSetStyleBgOpaFn = unsafe extern "C" fn(obj: *mut c_void, value: u8, selector: u32);
+pub type ActivityPageFinishFn = unsafe extern "C" fn(page_desc: *mut c_void) -> i32;
 
 #[inline(always)]
 pub unsafe fn app_install(
@@ -38,15 +39,156 @@ pub unsafe fn app_launcher_add(app_id: u16) -> i32 {
 }
 
 #[inline(always)]
-pub unsafe fn lv_obj_add_event_cb(
-    obj: *mut c_void,
-    cb: *const c_void,
-    filter: u32,
-    user_data: *mut c_void,
-) {
-    let f: LvObjAddEventCbFn = core::mem::transmute(ADDR_LV_OBJ_ADD_EVENT_CB);
-    f(obj, cb, filter, user_data);
+pub unsafe fn activity_page_finish(page_desc: *mut c_void) -> i32 {
+    let f: ActivityPageFinishFn = core::mem::transmute(ADDR_ACTIVITY_PAGE_FINISH);
+    f(page_desc)
 }
+
+// ---- LVX containers and labels -----------------------------------------
+
+pub type LvxCreateFn = unsafe extern "C" fn(parent: *mut c_void) -> *mut c_void;
+pub type LvxLabelSetTextFn = unsafe extern "C" fn(label: *mut c_void, text: *const u8);
+pub type LvxSetSizeFn = unsafe extern "C" fn(obj: *mut c_void, w: i32, h: i32);
+pub type LvxAlignFn = unsafe extern "C" fn(obj: *mut c_void, align: u32, x: i32, y: i32);
+pub type LvxAddFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
+pub type LvxDeleteFn = unsafe extern "C" fn(obj: *mut c_void);
+pub type LvxStyleApplyFn =
+    unsafe extern "C" fn(obj: *mut c_void, style: *const c_void, sel: u32, extra: u32) -> i32;
+
+#[inline(always)]
+pub unsafe fn lvx_page_content_create(parent: *mut c_void) -> *mut c_void {
+    let f: LvxCreateFn = core::mem::transmute(ADDR_LVX_PAGE_CONTENT_CREATE);
+    f(parent)
+}
+
+#[inline(always)]
+pub unsafe fn lvx_label_create(parent: *mut c_void) -> *mut c_void {
+    let f: LvxCreateFn = core::mem::transmute(ADDR_LVX_LABEL_CREATE);
+    f(parent)
+}
+
+#[inline(always)]
+pub unsafe fn lvx_label_set_text(label: *mut c_void, text: *const u8) {
+    let f: LvxLabelSetTextFn = core::mem::transmute(ADDR_LVX_LABEL_SET_TEXT);
+    f(label, text)
+}
+
+#[inline(always)]
+pub unsafe fn lvx_object_set_size(obj: *mut c_void, w: i32, h: i32) {
+    let f: LvxSetSizeFn = core::mem::transmute(ADDR_LVX_OBJECT_SET_SIZE);
+    f(obj, w, h)
+}
+
+#[inline(always)]
+pub unsafe fn lvx_object_align(obj: *mut c_void, align: u32, x: i32, y: i32) {
+    let f: LvxAlignFn = core::mem::transmute(ADDR_LVX_OBJECT_ALIGN);
+    f(obj, align, x, y)
+}
+
+#[inline(always)]
+pub unsafe fn lvx_object_add_flag(obj: *mut c_void, flag: u32) {
+    let f: LvxAddFlagFn = core::mem::transmute(ADDR_LVX_OBJECT_ADD_FLAG);
+    f(obj, flag)
+}
+
+#[inline(always)]
+pub unsafe fn lvx_object_delete(obj: *mut c_void) {
+    let f: LvxDeleteFn = core::mem::transmute(ADDR_LVX_OBJECT_DELETE);
+    f(obj)
+}
+
+/// Apply one of the firmware's own style objects (MiSans font sizes) to an object.
+#[inline(always)]
+pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, sel: u32, extra: u32) -> i32 {
+    let f: LvxStyleApplyFn = core::mem::transmute(ADDR_LVX_STYLE_APPLY);
+    f(obj, style as *const c_void, sel, extra)
+}
+
+// ---- images -------------------------------------------------------------
+
+pub type LvImageCreateFn =
+    unsafe extern "C" fn(parent: *mut c_void, src: *const c_void) -> *mut c_void;
+pub type LvImageSetSrcFn = unsafe extern "C" fn(image: *mut c_void, src: *const c_void);
+
+#[inline(always)]
+pub unsafe fn lv_image_create(parent: *mut c_void, src: *const c_void) -> *mut c_void {
+    let f: LvImageCreateFn = core::mem::transmute(ADDR_LV_IMAGE_CREATE);
+    f(parent, src)
+}
+
+#[inline(always)]
+pub unsafe fn lv_image_set_src(image: *mut c_void, src: *const c_void) {
+    let f: LvImageSetSrcFn = core::mem::transmute(ADDR_LV_IMAGE_SET_SRC);
+    f(image, src)
+}
+
+// ---- bars ---------------------------------------------------------------
+
+pub type LvBarCreateFn = unsafe extern "C" fn(parent: *mut c_void) -> *mut c_void;
+pub type LvBarSetRangeFn = unsafe extern "C" fn(bar: *mut c_void, min: i32, max: i32);
+pub type LvBarSetValueFn = unsafe extern "C" fn(bar: *mut c_void, value: i32, anim: u32);
+
+#[inline(always)]
+pub unsafe fn lv_bar_create(parent: *mut c_void) -> *mut c_void {
+    let f: LvBarCreateFn = core::mem::transmute(ADDR_LV_BAR_CREATE);
+    f(parent)
+}
+
+#[inline(always)]
+pub unsafe fn lv_bar_set_range(bar: *mut c_void, min: i32, max: i32) {
+    let f: LvBarSetRangeFn = core::mem::transmute(ADDR_LV_BAR_SET_RANGE);
+    f(bar, min, max)
+}
+
+#[inline(always)]
+pub unsafe fn lv_bar_set_value(bar: *mut c_void, value: i32, anim: u32) {
+    let f: LvBarSetValueFn = core::mem::transmute(ADDR_LV_BAR_SET_VALUE);
+    f(bar, value, anim)
+}
+
+// ---- timers -------------------------------------------------------------
+
+pub type LvTimerCb = unsafe extern "C" fn(timer: *mut c_void);
+pub type LvTimerCreateFn =
+    unsafe extern "C" fn(cb: LvTimerCb, period: u32, user_data: *mut c_void) -> *mut c_void;
+pub type LvTimerDelFn = unsafe extern "C" fn(timer: *mut c_void);
+
+#[inline(always)]
+pub unsafe fn lv_timer_create(cb: LvTimerCb, period: u32, user_data: *mut c_void) -> *mut c_void {
+    let f: LvTimerCreateFn = core::mem::transmute(ADDR_LV_TIMER_CREATE);
+    f(cb, period, user_data)
+}
+
+#[inline(always)]
+pub unsafe fn lv_timer_del(timer: *mut c_void) {
+    let f: LvTimerDelFn = core::mem::transmute(ADDR_LV_TIMER_DEL);
+    f(timer)
+}
+
+// ---- scrolling ----------------------------------------------------------
+
+pub type LvSetScrollDirFn = unsafe extern "C" fn(obj: *mut c_void, dir: u32);
+pub type LvSetScrollbarModeFn = unsafe extern "C" fn(obj: *mut c_void, mode: u32);
+
+pub const LV_DIR_VER: u32 = 0x02;
+pub const LV_SCROLLBAR_MODE_OFF: u32 = 0;
+
+#[inline(always)]
+pub unsafe fn lv_obj_set_scroll_dir(obj: *mut c_void, dir: u32) {
+    let f: LvSetScrollDirFn = core::mem::transmute(ADDR_LV_OBJ_SET_SCROLL_DIR);
+    f(obj, dir)
+}
+
+#[inline(always)]
+pub unsafe fn lv_obj_set_scrollbar_mode(obj: *mut c_void, mode: u32) {
+    let f: LvSetScrollbarModeFn = core::mem::transmute(ADDR_LV_OBJ_SET_SCROLLBAR_MODE);
+    f(obj, mode)
+}
+
+// ---- existing style helpers --------------------------------------------
+
+pub type LvObjClearFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
+pub type LvObjSetStyleBgOpaFn = unsafe extern "C" fn(obj: *mut c_void, value: u8, selector: u32);
 
 #[inline(always)]
 pub unsafe fn lv_obj_clear_flag(obj: *mut c_void, flag: u32) {
@@ -59,3 +201,15 @@ pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, value: u8, selector: u32
     let f: LvObjSetStyleBgOpaFn = core::mem::transmute(ADDR_LV_OBJ_SET_STYLE_BG_OPA);
     f(obj, value, selector);
 }
+
+// ---- LVGL constants used above -----------------------------------------
+
+pub const LV_ALIGN_TOP_LEFT: u32 = 1;
+pub const LV_ALIGN_TOP_MID: u32 = 2;
+pub const LV_ALIGN_LEFT_MID: u32 = 8;
+pub const LV_ALIGN_CENTER: u32 = 9;
+
+pub const LV_OBJ_FLAG_HIDDEN: u32 = 0x0001;
+pub const LV_OBJ_FLAG_CLICKABLE: u32 = 0x0002;
+pub const LV_OBJ_FLAG_SCROLLABLE: u32 = 0x0010;
+pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x0400;
