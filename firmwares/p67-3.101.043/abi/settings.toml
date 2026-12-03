@@ -1,0 +1,9 @@
+schema = 1
+target_id = "p67-3.101.043"
+evidence = "AP SHA-256 519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec; startup 0x0C0C0034..0x0C0C004C copies LMA 0x2CDC40E8 to RAM 0x200C7A70..0x200EB9AC; AP offset 0xD0FB8C maps to settings_vtable 0x200D3514; count body 0x0C5663A8 returns 10 minus a boolean"
+original_vtable = [0, 0x0C56634D, 0x0C566B75, 0x0C566429, 0, 0x0C5663A9, 0x0C5665F5, 0x0C566605, 0, 0]
+live_vtable_offset = 0x5c
+ram_start = 0x20000000
+ram_end = 0x20fff000
+min_rows = 9
+max_rows = 10
