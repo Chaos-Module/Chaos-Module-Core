@@ -39,7 +39,7 @@ def build_installer_package(
     out_path: Path,
 ) -> None:
     files = [
-        ("loader.lua", loader_path.read_bytes()),
+        ("main.lua", loader_path.read_bytes()),
         ("chaos_core.ko", ko_path.read_bytes()),
     ]
     preview = _minimal_preview()
