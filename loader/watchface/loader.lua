@@ -374,10 +374,10 @@ end
 -- 关于 y 值：LVGL 的 label y 是**行框顶部**，不是字形顶部，而 MiSans 的行高
 -- 比字号大不少（28px 字约占 37px 行框）。时钟和标题如果只按字形位置摆，两个
 -- 行框会叠在一起 —— 真机上就是两行字糊成一团。所以这里按行框排：
--- 时钟 0..36，标题 36..76，互不重叠。
+-- 时钟 0..32，标题 38..78，中间留 6px，互不重叠。
 local L = {
-  clock       = { mid = true, y = 0,  size = 26, color = V_TXT3 },
-  title       = { mid = true, y = 36, size = 32, color = V_TXT },
+  clock       = { mid = true, y = 0,  size = 24, color = V_TXT3 },
+  title       = { mid = true, y = 38, size = 30, color = V_TXT },
   card1_sub   = { x = 28, y = 148, size = 28, color = V_TXT3 },
   card2_sub   = { x = 28, y = 268, size = 28, color = V_TXT3 },
   action      = { mid = true, y = 336, size = 32, color = V_TXT },
