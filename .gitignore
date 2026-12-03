@@ -34,6 +34,11 @@ __pycache__/
 *.bndb
 *.core
 
+# Design-derived page images are build inputs, not captured firmware. They have
+# to survive a clean checkout because /design is a local, uncommitted reference.
+!loader/watchface/assets/
+!loader/watchface/assets/*.bin
+
 # Local credentials and environment.
 .env
 .env.*
