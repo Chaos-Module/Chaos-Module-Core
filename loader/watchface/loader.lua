@@ -24,6 +24,8 @@ local ASSETS_DIR = CHAOS_DIR .. "/assets"
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
+-- 系统设置页那一行由 Core 的 settings_entry 注入，这个文件是它的开关。
+local SETTINGS_ENTRY_CFG = CHAOS_DIR .. "/settings.cfg"
 local RC_PATH = "/data/rc.d/chaos.sh"
 
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
@@ -37,6 +39,19 @@ local V_ACC = 0x2478F5
 local V_OK = 0x30D158
 local V_ERR = 0xFF453A
 local F_REGULAR = "MiSans-Regular"
+
+-- 真机教训：默认主题会给 image / label 挂上 shadow 与 outline，
+-- 表现为每个字下面都有一层偏移 2~3px 的灰影，看起来像"字重影"。
+-- 所有自建对象一律显式清零，不要依赖主题默认值。
+local FLAT = {
+  outline_width = 0,
+  border_width = 0,
+  pad_all = 0,
+  shadow_width = 0,
+  shadow_opa = 0,
+  shadow_ofs_x = 0,
+  shadow_ofs_y = 0,
+}
 
 -- ===== 状态 =====
 local state = {
@@ -299,7 +314,13 @@ local pipeline = {
       return true
     end },
   { name = "3 保存选项", body = function()
-      return write_file(SETTINGS_CFG, string.char(state.inject_settings and 1 or 0))
+      local ok, err = write_file(SETTINGS_CFG, string.char(state.inject_settings and 1 or 0))
+      if not ok then return false, err end
+      -- Core 读这个文件决定要不要往系统设置页插一行 Chaos。
+      local ok2, err2 = write_file(SETTINGS_ENTRY_CFG,
+        string.char(state.inject_settings and 1 or 0))
+      if not ok2 then return false, err2 end
+      return true
     end },
   { name = "4 检查当前模块", body = function()
       if module_loaded() then
@@ -402,6 +423,9 @@ local function make_label(parent, spec, text)
     text = text or "",
     text_color = spec.color or V_TXT,
     text_font = font(spec.size),
+    outline_width = 0, border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0,
+    text_opa = lvgl.OPA(100),
   }
   if spec.mid then
     opts.align = { type = lvgl.ALIGN.TOP_MID, x_ofs = 0, y_ofs = spec.y }
@@ -419,6 +443,7 @@ local function make_page(root, image_name, offset_y)
   local o = lvgl.Object(root, {
     w = 336, h = 480,
     outline_width = 0, border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0,
     bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
     align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = offset_y or 3000 },
   })
@@ -430,6 +455,8 @@ local function make_page(root, image_name, offset_y)
       x = 0, y = 0,
       src = SCRIPT_PATH .. image_name,
       zoom = lvgl.IMG_ZOOM_NONE,
+      outline_width = 0, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0,
     })
   end)
   if not ok or not img then
@@ -446,6 +473,7 @@ local function make_hit(parent, x, y, w, h, onClicked)
   local o = lvgl.Object(parent, {
     w = w, h = h,
     bg_opa = lvgl.OPA(0), border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0, outline_width = 0,
     align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = x, y_ofs = y },
   })
   o:clear_flag(lvgl.FLAG.SCROLLABLE)
@@ -477,6 +505,7 @@ local function build_ui()
   local root = lvgl.Object(nil, {
     w = 336, h = 480,
     outline_width = 0, border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0,
     bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
   })
   root:clear_flag(lvgl.FLAG.SCROLLABLE)
@@ -523,6 +552,8 @@ local function build_ui()
       x = 0, y = 0,
       src = SCRIPT_PATH .. "loader_settings.bin",
       zoom = lvgl.IMG_ZOOM_NONE,
+      outline_width = 0, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0,
     })
   end)
   if ok_img and settings_img then
@@ -537,6 +568,7 @@ local function build_ui()
     local is_on = initial_on
     local track = lvgl.Object(settings, {
       w = 78, h = 50, radius = 25, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0, outline_width = 0,
       align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = track_y },
     })
     track:clear_flag(lvgl.FLAG.SCROLLABLE)
@@ -547,6 +579,7 @@ local function build_ui()
 
     local knob = lvgl.Object(track, {
       w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0, outline_width = 0,
       align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
                 x_ofs = is_on and -4 or 4, y_ofs = 0 },
     })

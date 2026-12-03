@@ -118,20 +118,16 @@ def ensure_assets(regen: bool) -> list[dict]:
     if not DESIGN_DIR.exists():
         raise SystemExit(f"Error: --regen-assets needs {DESIGN_DIR}")
 
-    from toolchain.assets import (
-        HOME_PAGES, LUA_PAGES, build_all, generate_app_icon,
-    )
+    from toolchain.assets import HOME_PAGES, LUA_PAGES, build_all
     from toolchain.imagegen import decode_for_verify, encode_png
     from PIL import Image
 
     results = build_all(DESIGN_DIR, ASSET_SRC, BUILD_DIR / "assets-work",
                         {**LUA_PAGES, **HOME_PAGES})
 
-    icon_png = BUILD_DIR / "assets-work" / "chaos_icon.png"
-    generate_app_icon(icon_png, 112)
-    stats = encode_png(icon_png, ASSET_SRC / "chaos_icon.bin")
-    stats["name"] = "chaos_icon"
-    results.append(stats)
+    # chaos_icon.bin is a checked-in brand asset (the old Chaos launcher icon).
+    # It is deliberately NOT regenerated here: --regen-assets must not overwrite
+    # a hand-tracked resource with a placeholder drawing.
 
     # Watchface-list thumbnail: the loader's own main page, straight back out of
     # the encoded bin so the preview cannot drift from what the device shows.
