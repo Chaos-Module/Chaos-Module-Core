@@ -24,6 +24,7 @@ static CLOCK_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static CLOCK_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static CPU_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static MEM_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static STORAGE_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static METRICS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 const CLOCK_TEXT: &[u8] = b"00:00\0";
@@ -53,21 +54,21 @@ unsafe extern "C" fn metrics_tick(_timer: *mut c_void) {
     let cpu = CPU_LABEL.load(Ordering::Acquire);
     if !cpu.is_null() {
         let mut buf = [0u8; 8];
-        match snap.cpu_pct.and_then(|p| metrics::format_percent(&mut buf, p)) {
+        match snap.cpu_tenths.and_then(|p| metrics::format_percent(&mut buf, p)) {
             Some(text) => platform::lvx_label_set_text(cpu, text.as_ptr()),
             None => platform::lvx_label_set_text(cpu, NO_DATA.as_ptr()),
         }
     }
 
-    let mem = MEM_LABEL.load(Ordering::Acquire);
-    if !mem.is_null() {
-        match (snap.mem_used_mb, snap.mem_total_mb) {
-            (Some(used), Some(total)) => {
-                let mut buf = [0u8; 24];
-                let text = metrics::format_usage(&mut buf, used, total);
-                platform::lvx_label_set_text(mem, text.as_ptr());
-            }
-            _ => platform::lvx_label_set_text(mem, NO_DATA.as_ptr()),
+    for (slot, usage) in [(&MEM_LABEL, snap.memory_kib), (&STORAGE_LABEL, snap.storage_kib)] {
+        let label = slot.load(Ordering::Acquire);
+        if !label.is_null() {
+            let mut buf = [0u8; 24];
+            let text = match usage {
+                Some((used, total)) => metrics::format_usage(&mut buf, used, total),
+                None => NO_DATA,
+            };
+            platform::lvx_label_set_text(label, text.as_ptr());
         }
     }
 }
@@ -115,11 +116,10 @@ pub unsafe fn mount(root: *mut c_void) {
         );
         MEM_LABEL.store(mem, Ordering::Release);
 
-        // Storage has no provider yet: the design's track stays as drawn and the
-        // readout stays "--" rather than claiming a usage figure.
-        ui::add_label(
+        let storage = ui::add_label(
             list, NO_DATA.as_ptr(), ui::style_body(), platform::LV_ALIGN_TOP_LEFT, 28, 342,
         );
+        STORAGE_LABEL.store(storage, Ordering::Release);
     }
 
     // --- clocks and sampling ---
@@ -127,10 +127,9 @@ pub unsafe fn mount(root: *mut c_void) {
     CLOCK_TIMER.store(timer, Ordering::Release);
     clock_tick(ptr::null_mut());
 
-    let m_timer = platform::lv_timer_create(metrics_tick, 2_000, ptr::null_mut());
+    let m_timer = platform::lv_timer_create(metrics_tick, 1_000, ptr::null_mut());
     METRICS_TIMER.store(m_timer, Ordering::Release);
-    // First pass has no previous sample, so the CPU readout deliberately shows
-    // "--" until the second tick two seconds later.
+    // NuttX already computes CPU load; all three metrics can fill immediately.
     metrics_tick(ptr::null_mut());
 }
 
@@ -146,7 +145,7 @@ pub unsafe fn unmount() {
         }
     }
     // Labels and images belong to the root tree, which the runtime deletes.
-    for slot in [&CLOCK_LABEL, &CPU_LABEL, &MEM_LABEL] {
+    for slot in [&CLOCK_LABEL, &CPU_LABEL, &MEM_LABEL, &STORAGE_LABEL] {
         slot.store(ptr::null_mut(), Ordering::Release);
     }
 }

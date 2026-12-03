@@ -15,56 +15,47 @@ pub use crate::io::{chaos_fs_read, fs_write_file};
 // ---- metrics registry ---------------------------------------------------
 
 static CPU_VALID: AtomicBool = AtomicBool::new(false);
-static CPU_PCT: AtomicI32 = AtomicI32::new(-1);
+static CPU_TENTHS: AtomicI32 = AtomicI32::new(-1);
 static MEM_USED_KB: AtomicU32 = AtomicU32::new(0);
 static MEM_TOTAL_KB: AtomicU32 = AtomicU32::new(0);
+static STORAGE_USED_KB: AtomicU32 = AtomicU32::new(0);
+static STORAGE_TOTAL_KB: AtomicU32 = AtomicU32::new(0);
 
-/// Published by the resource-monitor module. A negative `cpu_pct` or a zero
-/// memory total means "this sample has nothing usable" and the UI shows `--`.
-///
-/// # Safety
-/// Plain FFI entry point; safe to call from the UI thread.
+/// P1 host contract: CPU in tenths of a percent, capacities in KiB. Only the
+/// resource module owns sampling; this registry validates and stores samples.
 #[no_mangle]
-pub unsafe extern "C" fn chaos_metrics_publish(cpu_pct: i32, mem_used_kb: u32, mem_total_kb: u32) {
-    if cpu_pct >= 0 {
-        CPU_PCT.store(cpu_pct, Ordering::Release);
-        CPU_VALID.store(true, Ordering::Release);
-    } else {
-        CPU_VALID.store(false, Ordering::Release);
-    }
-    if mem_total_kb > 0 {
-        MEM_USED_KB.store(mem_used_kb, Ordering::Release);
-        MEM_TOTAL_KB.store(mem_total_kb, Ordering::Release);
-    } else {
-        MEM_TOTAL_KB.store(0, Ordering::Release);
+pub unsafe extern "C" fn chaos_resource_publish_v1(
+    cpu_tenths: i32, mem_used_kb: u32, mem_total_kb: u32,
+    storage_used_kb: u32, storage_total_kb: u32,
+) {
+    CPU_VALID.store((0..=1000).contains(&cpu_tenths), Ordering::Release);
+    CPU_TENTHS.store(cpu_tenths, Ordering::Release);
+    for (used, total, used_slot, total_slot) in [
+        (mem_used_kb, mem_total_kb, &MEM_USED_KB, &MEM_TOTAL_KB),
+        (storage_used_kb, storage_total_kb, &STORAGE_USED_KB, &STORAGE_TOTAL_KB),
+    ] {
+        used_slot.store(used, Ordering::Release);
+        total_slot.store(if used <= total { total } else { 0 }, Ordering::Release);
     }
 }
 
 pub struct Snapshot {
-    pub cpu_pct: Option<i32>,
-    pub mem_used_mb: Option<u32>,
-    pub mem_total_mb: Option<u32>,
+    pub cpu_tenths: Option<i32>,
+    pub memory_kib: Option<(u32, u32)>,
+    pub storage_kib: Option<(u32, u32)>,
 }
 
 pub fn snapshot() -> Snapshot {
-    let cpu = if CPU_VALID.load(Ordering::Acquire) {
-        Some(CPU_PCT.load(Ordering::Acquire))
-    } else {
-        None
-    };
-    let total_kb = MEM_TOTAL_KB.load(Ordering::Acquire);
-    let (mem_used_mb, mem_total_mb) = if total_kb > 0 {
-        (
-            Some(MEM_USED_KB.load(Ordering::Acquire) / 1024),
-            Some(total_kb / 1024),
-        )
-    } else {
-        (None, None)
-    };
+    fn usage(used: &AtomicU32, total: &AtomicU32) -> Option<(u32, u32)> {
+        let total = total.load(Ordering::Acquire);
+        if total == 0 { None } else { Some((used.load(Ordering::Acquire), total)) }
+    }
     Snapshot {
-        cpu_pct: cpu,
-        mem_used_mb,
-        mem_total_mb,
+        cpu_tenths: if CPU_VALID.load(Ordering::Acquire) {
+            Some(CPU_TENTHS.load(Ordering::Acquire))
+        } else { None },
+        memory_kib: usage(&MEM_USED_KB, &MEM_TOTAL_KB),
+        storage_kib: usage(&STORAGE_USED_KB, &STORAGE_TOTAL_KB),
     }
 }
 
@@ -91,27 +82,34 @@ pub fn write_u32(out: &mut [u8], mut value: u32) -> usize {
     n
 }
 
-/// Build "NN%" into `buf`, returning a NUL-terminated slice.
-pub fn format_percent(buf: &mut [u8; 8], pct: i32) -> Option<&[u8]> {
-    if pct < 0 {
-        return None;
-    }
-    let n = write_u32(buf, pct.min(999) as u32);
-    buf[n] = b'%';
-    buf[n + 1] = 0;
-    Some(&buf[..n + 2])
+/// Preserve the one decimal place supplied by NuttX cpuload.
+pub fn format_percent(buf: &mut [u8; 8], tenths: i32) -> Option<&[u8]> {
+    if !(0..=1000).contains(&tenths) { return None; }
+    let n = write_u32(buf, tenths as u32 / 10);
+    buf[n] = b'.';
+    buf[n + 1] = b'0' + (tenths % 10) as u8;
+    buf[n + 2] = b'%';
+    buf[n + 3] = 0;
+    Some(&buf[..n + 4])
 }
 
-/// Build "usedM/totalM" into `buf`, returning a NUL-terminated slice.
-pub fn format_usage(buf: &mut [u8; 24], used_mb: u32, total_mb: u32) -> &[u8] {
-    let mut n = write_u32(buf, used_mb);
-    buf[n] = b'M';
-    n += 1;
+pub fn format_usage(buf: &mut [u8; 24], used_kib: u32, total_kib: u32) -> &[u8] {
+    fn amount(out: &mut [u8], kib: u32) -> usize {
+        if kib < 1024 {
+            let n = write_u32(out, kib);
+            out[n] = b'K';
+            n + 1
+        } else {
+            let n = write_u32(out, kib / 1024);
+            out[n] = b'.';
+            out[n + 1] = b'0' + ((kib % 1024) * 10 / 1024) as u8;
+            out[n + 2] = b'M';
+            n + 3
+        }
+    }
+    let n = amount(buf, used_kib);
     buf[n] = b'/';
-    n += 1;
-    n += write_u32(&mut buf[n..], total_mb);
-    buf[n] = b'M';
-    n += 1;
-    buf[n] = 0;
-    &buf[..n + 1]
+    let end = n + 1 + amount(&mut buf[n + 1..], total_kib);
+    buf[end] = 0;
+    &buf[..=end]
 }
