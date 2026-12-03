@@ -11,15 +11,28 @@
 //! garbage. Nothing here is guessed.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, Ordering};
 
 use crate::homepage;
 use crate::platform;
 
-/// Registry key. This is NOT a free choice: the launcher only scans ids inside
-/// the range the firmware accepts, and 0xC8 (200) is the value the old Chaos
-/// supervisor settled on after on-device testing (0xCD also works).
-pub const CHAOS_APP_ID: u16 = 0xC8;
+/// Registry key candidates, in preference order.
+///
+/// The launcher only scans ids inside a range the firmware accepts. 0xC8 and
+/// 0xCD are both known-good from on-device testing of the old supervisor — but
+/// 0xC8 is also the id a previously installed Chaos may still hold. A leftover
+/// record makes `app_lookup` return non-null, and treating that as "we are
+/// already registered" is exactly how a launcher entry ends up pointing at
+/// callbacks that no longer exist: the icon is there, tapping it shows a blank
+/// page. So the id is chosen at registration time from the first free slot.
+pub const APP_ID_CANDIDATES: [u16; 4] = [0xCD, 0xC8, 0xCE, 0xCF];
+
+static CHOSEN_APP_ID: AtomicU16 = AtomicU16::new(0);
+
+/// The id actually registered, or 0 before registration.
+pub fn app_id() -> u16 {
+    CHOSEN_APP_ID.load(Ordering::Acquire)
+}
 /// Page index inside the app. The old supervisor numbers pages from 0 and the
 /// launcher opens the app at page 0 — starting at 1 leaves the app with no
 /// entry page at all, which shows up as a blank screen after tapping the icon.
@@ -171,7 +184,7 @@ static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
     registry_links: [0, 0],
     package_name: PACKAGE_NAME.as_ptr(),
     launcher_icon_resource: LAUNCHER_ICON.as_ptr(),
-    app_id: CHAOS_APP_ID,
+    app_id: 0,
     flags: 0,
     _reserved_19: 0,
     owned_string_20: core::ptr::null(),
@@ -189,7 +202,7 @@ static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     _reserved_04: [0; 12],
     page_name: PAGE_NAME.as_ptr(),
     page_id: CHAOS_PAGE_ID,
-    app_id: CHAOS_APP_ID,
+    app_id: 0,
     flags: 0,
     _reserved_26: [0; 2],
     scheduler_deadline: i32::MAX,
@@ -224,17 +237,32 @@ pub fn register() -> i32 {
         return 0;
     }
     unsafe {
-        // app_install rejects a duplicate id outright, and a leftover record
-        // from a previous install would leave Chaos invisible in the launcher
-        // with nothing to show for it. Probe first: a live record means we are
-        // already registered.
-        if !platform::app_lookup(CHAOS_APP_ID as u32).is_null() {
-            REGISTERED.store(true, Ordering::Release);
-            return 0;
+        // Pick the first free slot. A non-null lookup means *someone else's*
+        // record is there — never ours, because we only register once.
+        let mut chosen: u16 = 0;
+        for candidate in APP_ID_CANDIDATES {
+            if platform::app_lookup(candidate as u32).is_null() {
+                chosen = candidate;
+                break;
+            }
+        }
+        if chosen == 0 {
+            // Every candidate is taken. Refusing is correct: overwriting another
+            // app's id or reusing a dead record both end in a launcher row that
+            // opens onto nothing.
+            return -2;
         }
         if REGISTERED.swap(true, Ordering::SeqCst) {
             return 0;
         }
+        CHOSEN_APP_ID.store(chosen, Ordering::Release);
+
+        let app = &mut *core::ptr::addr_of_mut!(APP_DESC);
+        app.app_id = chosen;
+        let page = &mut *core::ptr::addr_of_mut!(PAGE_DESC);
+        page.app_id = chosen;
+        page.page_id = CHAOS_PAGE_ID;
+
         let pages: [*const c_void; 1] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>()];
         let rc = platform::app_install(
             core::ptr::addr_of!(APP_DESC).cast::<c_void>(),
@@ -243,20 +271,22 @@ pub fn register() -> i32 {
         );
         if rc != 0 {
             REGISTERED.store(false, Ordering::SeqCst);
+            CHOSEN_APP_ID.store(0, Ordering::Release);
             return rc;
         }
         // Registering writes the record; whether it *took* is a separate
         // question. The old supervisor verifies with app_lookup before touching
         // the launcher row, because calling app_launcher_add on a record that
         // is not there walks an empty pointer and takes the system down.
-        if platform::app_lookup(CHAOS_APP_ID as u32).is_null() {
+        if platform::app_lookup(chosen as u32).is_null() {
             REGISTERED.store(false, Ordering::SeqCst);
+            CHOSEN_APP_ID.store(0, Ordering::Release);
             return -1;
         }
         // `app_launcher_add` is what the old supervisor calls "init_buffer":
         // registering the record is not enough, the launcher row has to be
         // built from it or the app never appears in the app list.
-        platform::app_launcher_add(CHAOS_APP_ID);
+        platform::app_launcher_add(chosen);
         0
     }
 }
