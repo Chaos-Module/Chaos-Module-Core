@@ -1,0 +1,11 @@
+# Capabilities for p67-3.101.043
+schema = 1
+target_id = "p67-3.101.043"
+
+capabilities = [
+  "identity-guard",
+  "native-app.register",
+  "launcher.entry",
+  "ui.lvgl",
+  "ui.dispatch",
+]
