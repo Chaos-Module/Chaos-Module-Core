@@ -7,7 +7,10 @@
 //! business modules are a later phase; nothing here assumes how they will be
 //! loaded, so a loader backend can be added without restructuring this crate.
 
+use core::ffi::c_void;
 use core::panic::PanicInfo;
+use core::ptr;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub mod app;
 pub mod generated_symbols;
@@ -22,10 +25,34 @@ fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
 
+static RETRY_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+/// Registration touches the app registry and the launcher list. `insmod` runs
+/// init on the module loader's thread, which is not guaranteed to be the
+/// registry owner, so a failed attempt is retried once from an LVGL timer —
+/// timers fire on the UI thread.
+extern "C" fn retry_register(timer: *mut c_void) {
+    if !timer.is_null() {
+        unsafe { platform::lv_timer_del(timer) };
+    }
+    RETRY_TIMER.store(ptr::null_mut(), Ordering::Release);
+    let _ = app::register();
+}
+
 /// Entry point run by NuttX `insmod` through the `.init_array` section.
 #[no_mangle]
 pub extern "C" fn chaos_core_init() {
-    let _ = app::register();
+    if app::register() == 0 {
+        return;
+    }
+    unsafe {
+        let timer = platform::lv_timer_create(retry_register, 50, ptr::null_mut());
+        if timer.is_null() {
+            // No timer available: the direct attempt above is all we get.
+            return;
+        }
+        RETRY_TIMER.store(timer, Ordering::Release);
+    }
 }
 
 #[used]

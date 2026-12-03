@@ -21,6 +21,7 @@ pub type AppInstallFn = unsafe extern "C" fn(
 pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16) -> i32;
 
 pub type ActivityPageFinishFn = unsafe extern "C" fn(page_desc: *mut c_void) -> i32;
+pub type AppLookupFn = unsafe extern "C" fn(app_id: u32) -> *mut c_void;
 
 #[inline(always)]
 pub unsafe fn app_install(
@@ -42,6 +43,13 @@ pub unsafe fn app_launcher_add(app_id: u16) -> i32 {
 pub unsafe fn activity_page_finish(page_desc: *mut c_void) -> i32 {
     let f: ActivityPageFinishFn = core::mem::transmute(ADDR_ACTIVITY_PAGE_FINISH);
     f(page_desc)
+}
+
+/// Resolve an app id to its live registry record. Null means the slot is free.
+#[inline(always)]
+pub unsafe fn app_lookup(app_id: u32) -> *mut c_void {
+    let f: AppLookupFn = core::mem::transmute(ADDR_APP_LOOKUP);
+    f(app_id)
 }
 
 // ---- LVX containers and labels -----------------------------------------
