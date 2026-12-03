@@ -36,9 +36,9 @@ LUA_PAGES = {
         "crop": None,
         "clears": [
             dict(CLOCK, color=BLACK),
-            {"x": 20, "y": 148, "w": 300, "h": 44, "color": CARD},
-            {"x": 20, "y": 268, "w": 300, "h": 44, "color": CARD},
-            {"x": 20, "y": 330, "w": 296, "h": 60, "color": BLUE},
+            {"x": 20, "y": 145, "w": 300, "h": 52, "color": CARD, "clip": {"x": 6, "y": 84, "w": 324, "h": 112, "radius": 36}},
+            {"x": 20, "y": 265, "w": 300, "h": 52, "color": CARD, "clip": {"x": 6, "y": 204, "w": 324, "h": 112, "radius": 36}},
+            {"x": 20, "y": 330, "w": 296, "h": 60, "color": BLUE, "clip": {"x": 12, "y": 324, "w": 312, "h": 70, "radius": 35}},
         ],
     },
     "loader_settings": {
@@ -46,8 +46,8 @@ LUA_PAGES = {
         "crop": None,
         "clears": [
             dict(CLOCK, color=BLACK),
-            {"x": 230, "y": 99, "w": 84, "h": 54, "color": CARD},
-            {"x": 230, "y": 185, "w": 84, "h": 54, "color": CARD},
+            {"x": 230, "y": 97, "w": 84, "h": 58, "color": CARD, "clip": {"x": 6, "y": 89, "w": 324, "h": 74, "radius": 36}},
+            {"x": 230, "y": 183, "w": 84, "h": 58, "color": CARD, "clip": {"x": 6, "y": 175, "w": 324, "h": 74, "radius": 36}},
         ],
     },
     "loader_log": {
@@ -60,7 +60,7 @@ LUA_PAGES = {
         "crop": None,
         "clears": [
             dict(CLOCK, color=BLACK),
-            {"x": 20, "y": 147, "w": 300, "h": 46, "color": CARD},
+            {"x": 20, "y": 143, "w": 300, "h": 56, "color": CARD, "clip": {"x": 6, "y": 85, "w": 324, "h": 112, "radius": 36}},
         ],
     },
     # The incompatible-device frame is a full page in its own right: same
@@ -70,9 +70,9 @@ LUA_PAGES = {
         "crop": None,
         "clears": [
             dict(CLOCK, color=BLACK),
-            {"x": 20, "y": 148, "w": 300, "h": 44, "color": CARD},
-            {"x": 20, "y": 268, "w": 300, "h": 44, "color": CARD},
-            {"x": 20, "y": 330, "w": 296, "h": 60, "color": RED},
+            {"x": 20, "y": 145, "w": 300, "h": 52, "color": CARD, "clip": {"x": 6, "y": 84, "w": 324, "h": 112, "radius": 36}},
+            {"x": 20, "y": 265, "w": 300, "h": 52, "color": CARD, "clip": {"x": 6, "y": 204, "w": 324, "h": 112, "radius": 36}},
+            {"x": 20, "y": 330, "w": 296, "h": 60, "color": RED, "clip": {"x": 12, "y": 324, "w": 312, "h": 70, "radius": 35}},
         ],
     },
 }
@@ -94,9 +94,9 @@ HOME_PAGES = {
         # match their radius and tone. They become dynamic once a device
         # information module supplies a real fill ratio.
         "clears": [
-            {"x": 20, "y": 156, "w": 140, "h": 34, "color": CARD},
-            {"x": 20, "y": 279, "w": 190, "h": 32, "color": CARD},
-            {"x": 20, "y": 416, "w": 190, "h": 32, "color": CARD},
+            {"x": 20, "y": 153, "w": 150, "h": 40, "color": CARD, "clip": {"x": 6, "y": 92, "w": 324, "h": 112, "radius": 36}},
+            {"x": 20, "y": 276, "w": 200, "h": 38, "color": CARD, "clip": {"x": 6, "y": 216, "w": 324, "h": 126, "radius": 36}},
+            {"x": 20, "y": 413, "w": 200, "h": 38, "color": CARD, "clip": {"x": 6, "y": 353, "w": 324, "h": 126, "radius": 36}},
         ],
     },
 }
@@ -148,12 +148,16 @@ def build_all(design_dir: Path, out_dir: Path, work_dir: Path, pages: dict) -> l
         dx = -(spec["crop"][0]) if spec["crop"] else 0
         dy = -(spec["crop"][1]) if spec["crop"] else 0
         # Crop offsets shift the clear rectangles with the frame. Everything
-        # else (colour, mode) has to survive this rebuild — dropping `mode`
-        # silently downgrades a flat fill to threshold erasing.
-        clears = [
-            {**r, "x": r["x"] + dx, "y": r["y"] + dy}
-            for r in spec["clears"]
-        ]
+        # else (colour, mode, the clip silhouette) has to survive this rebuild —
+        # dropping `mode` silently downgrades a flat fill to threshold erasing,
+        # and an un-shifted `clip` fills the wrong area entirely.
+        clears = []
+        for r in spec["clears"]:
+            entry = {**r, "x": r["x"] + dx, "y": r["y"] + dy}
+            if "clip" in r:
+                c = r["clip"]
+                entry["clip"] = {**c, "x": c["x"] + dx, "y": c["y"] + dy}
+            clears.append(entry)
         stats = encode_png(page_png, out_dir / f"{name}.bin", clears=clears)
         stats["name"] = name
         results.append(stats)

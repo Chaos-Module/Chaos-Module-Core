@@ -113,6 +113,43 @@ def load_rgba(png_path: Path) -> tuple[bytes, int, int]:
     return im.tobytes(), im.width, im.height
 
 
+def fill_rect_clipped(rgba: bytearray, width: int, height: int,
+                      x: int, y: int, rw: int, rh: int,
+                      color: tuple[int, int, int, int],
+                      clip: dict) -> int:
+    """Fill a rectangle, but only where it falls inside a rounded card.
+
+    Threshold-based erasing cannot separate two things that live in the same
+    brightness range: the card's corner falloff (0..38 on #262626) and the
+    anti-aliased edge of white text (38..78). Erase leaves the text's grey
+    fringe; flat-fill without clipping squares off the corners.
+
+    So the fill is restricted to the card's own rounded silhouette: inside the
+    card it paints flat, outside the corner radius it does nothing.
+    """
+    cx, cy, cw, ch, radius = clip["x"], clip["y"], clip["w"], clip["h"], clip.get("radius", 0)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(width, x + rw), min(height, y + rh)
+    r = float(radius)
+    changed = 0
+    for yy in range(y0, y1):
+        for xx in range(x0, x1):
+            # Nearest corner circle centre.
+            nx = min(max(xx, cx + r), cx + cw - r)
+            ny = min(max(yy, cy + r), cy + ch - r)
+            dx = xx - nx
+            dy = yy - ny
+            if dx * dx + dy * dy > r * r:
+                continue  # outside the rounded card
+            i = (yy * width + xx) * 4
+            rgba[i] = color[0]
+            rgba[i + 1] = color[1]
+            rgba[i + 2] = color[2]
+            rgba[i + 3] = color[3]
+            changed += 1
+    return changed
+
+
 def fill_rect(rgba: bytearray, width: int, height: int,
               x: int, y: int, rw: int, rh: int, color: tuple[int, int, int, int]) -> None:
     """Overwrite a rectangle with a flat colour.
@@ -266,7 +303,10 @@ def encode_png(png_path: Path, out_path: Path, *, clears: list[dict] | None = No
     erased = 0
     for rect in clears or ():
         color = tuple(rect.get("color", (0, 0, 0, 255)))
-        if rect.get("mode") == "fill":
+        if rect.get("clip"):
+            erased += fill_rect_clipped(buf, w, h, rect["x"], rect["y"],
+                                        rect["w"], rect["h"], color, rect["clip"])
+        elif rect.get("mode") == "fill":
             # No rounded edge inside this rect, so a flat fill is both simpler
             # and cleaner: threshold-based erasing leaves the faintest
             # anti-aliasing on a pure-black background.
