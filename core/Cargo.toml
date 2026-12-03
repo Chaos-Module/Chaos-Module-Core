@@ -6,3 +6,9 @@ license = "Apache-2.0"
 
 [lib]
 crate-type = ["staticlib"]
+
+# Phase 1 links the business module statically: the dynamic loader arrives in
+# phase 2. The module itself is unchanged by that switch — it only talks to the
+# chaos_* symbols this crate exports.
+[dependencies]
+chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor" }

@@ -15,6 +15,8 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 pub mod app;
 pub mod generated_symbols;
 pub mod homepage;
+pub mod mem;
+pub mod metrics;
 pub mod platform;
 pub mod ui;
 
@@ -42,6 +44,7 @@ extern "C" fn retry_register(timer: *mut c_void) {
 /// Entry point run by NuttX `insmod` through the `.init_array` section.
 #[no_mangle]
 pub extern "C" fn chaos_core_init() {
+    chaos_module_resource_monitor::chaos_module_init();
     if app::register() == 0 {
         return;
     }

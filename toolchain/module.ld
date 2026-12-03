@@ -45,7 +45,8 @@ SECTIONS
     *(.ARM.extab*)
     *(.comment)
     *(.ARM.attributes)
-    *(.debug_frame)
+    *(.debug_*)
+    *(.rel.debug_*)
     *(.eh_frame)
     *(.note.GNU-stack)
   }

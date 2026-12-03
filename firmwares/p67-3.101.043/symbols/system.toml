@@ -13,3 +13,29 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "int(uint32_t clock_id, struct { int64_t tv_sec; int32_t tv_nsec; } *)"
 status = "static"
+
+# File access for the resource-monitor module. The module itself never sees an
+# address; Core forwards through these and hands back bytes.
+[[symbol]]
+name = "nuttx_open"
+address = 0x0C1D0A29
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, int flags, ...)"
+status = "static"
+
+[[symbol]]
+name = "nuttx_read"
+address = 0x0C1D129D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(int fd, void *buf, uint32_t len)"
+status = "static"
+
+[[symbol]]
+name = "nuttx_close"
+address = 0x0C1B9D81
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static"
