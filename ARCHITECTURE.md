@@ -1,6 +1,6 @@
 # Chaos 架构与决策
 
-状态：P0 设计约束已记录；运行时代码、构建链、Target Profile 和加载后端均未实现。首发研究目标 `p67-3.101.043` 的 AP 摘要已登记于 [REFERENCES.md](REFERENCES.md)，尚未通过设备身份与 ABI 门禁。
+状态：已具备 P1 Core、构建链与 `p67-3.101.043` Profile 的主机/静态验证；设备身份、实际加载与恢复门禁仍待真机验证，动态加载后端未定型。2026-12-04 入口及图片 ABI 修正见 [运行时证据](firmwares/p67-3.101.043/abi/runtime.md)。早期 ADR 的“未实现”描述保留为决策时背景，当前验收状态以 ROADMAP 最新记录为准。
 
 ## ADR-001：独立重写与业务边界（已确定）
 
@@ -91,7 +91,7 @@ Link 是否需要独立服务，取决于实际 BT owner、IPC 与生命周期�
 
 验证方式：`tests/verify_artifacts.py` 把每张 bin 解码回 RGBA，与设计稿逐像素比对（跳过挖空区），差异必须为 0。
 
-## ADR-010：注册 ABI 与模块布局（P1 实测确定）
+## ADR-010：注册 ABI 与模块布局（P1 静态核验，真机待测）
 
 `app_install` 按固定偏移读取，结构体尺寸不能猜：
 
@@ -101,6 +101,8 @@ Link 是否需要独立服务，取决于实际 BT owner、IPC 与生命周期�
 | `firmware_page_descriptor` | 116 | page_name 16、page_id 20、root_object 48、on_create 76、on_ui_destroy 100 |
 
 两处用 `const _: () = assert!(size_of / offset_of)` 在编译期锁死，布局回归变成构建失败而不是设备内存损坏。
+
+注册函数没有状态返回值；调用后以 `app_lookup` 确认记录存在，再发布应用入口和安排设置注入。页面描述符由注册表保存指针，须保持静态存活。`on_ui_destroy` 在 `+100`，其回调结束后固件删除 root。图片必须按 `create(parent, NULL)` → `set_src(image, source)` 两步设置。设置注入仅接受目标配置中固化的原始十字指纹，未知 owner 拒绝覆盖，列表重建 `-303` 不设短时截止；均仍需真机验证。
 
 模块产物契约：ELF32 / little endian / ET_REL / EM_ARM，段合并为 `.text/.rodata/.data/.init_array/.bss`，丢弃 `.ARM.exidx`（本加载契约无 unwind 消费者），未定义符号必须为 0。
 

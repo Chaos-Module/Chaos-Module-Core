@@ -150,10 +150,9 @@ static PAGE_ROOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 /// Stash the root and return; do not build here.
 ///
-/// The old supervisor learned this the hard way: at `on_create` time the page
-/// runtime has not finished handing the page its root, and an object tree built
-/// on it comes out empty. The tree belongs in `on_resume`, which runs once the
-/// root is live and is also where a screen-off wake-up expects to re-render.
+/// The firmware has already stored root_object before this callback. Keeping
+/// creation and mounting separate is our lifecycle policy: create records the
+/// instance, resume mounts once, and UI destruction cancels its timers.
 extern "C" fn chaos_on_create(page: *mut c_void, root: *mut c_void, _data: *mut c_void) -> i32 {
     PAGE_ROOT.store(root, Ordering::Release);
     PAGE_BUILT.store(false, Ordering::Release);

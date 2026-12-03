@@ -160,3 +160,42 @@ git check-ignore Cargo.lock
 
 
 最终复核补充：验收记录提交后观察到`.gitignore`持续出现任务外改动（先增加末尾空行，随后追加`/*.MD`与`/*.md`规则，来源未确认）。保留未提交，不代用户暂存或清理；根Markdown已被跟踪，不会被新规则从Git移除。此前所有已提交内容的空白检查通过，最后一次工作树`git diff --check`退出0；工作树仍有`.gitignore`修改，不能称为干净。P0文档与静态盘点结果不变，Research/秘密/产物的忽略规则仍通过检查。
+
+## 2026-12-04：设置底部入口与空白主页修复
+
+对应 CH-INSTALL-002、CH-INSTALL-004 的 settings 子项；CH-INFO-001 的主页显示前置条件。修改仅主仓库，两个子仓库 gitlink 不变。
+
+- `858bcf5`：修正 app_install 的 void ABI，通过注册表确认结果后继续发布入口。
+- `1d5502f`：图片按 create(parent,NULL) → set_src 绑定资源，修复主页静态层未加载。
+- `10bf2b5`：固件原始设置表与布局入目标 ABI 配置；全局/live 表写前校验；列表重建等待不再受8次限制；相同状态不反复写闪存。
+- 同步记录精确 AP 调用点、独立审查、研究副本无 Git 元数据及来源接触边界，见 `firmwares/p67-3.101.043/abi/runtime.md`、PROVENANCE、REFERENCES。本记录提交 Hash 由任务报告给出。
+
+实际执行：
+
+```sh
+rustc --edition=2021 --test tests/app_registration.rs -o /tmp/chaos-app-tests
+/tmp/chaos-app-tests
+rustc --edition=2021 --test tests/ui_images.rs -o /tmp/chaos-image-tests
+/tmp/chaos-image-tests
+rustc --edition=2021 --test tests/settings_entry.rs -o /tmp/chaos-settings-tests
+/tmp/chaos-settings-tests
+python3 -m unittest discover -s tests -p test_settings_abi.py
+python3 build.py --target p67-3.101.043
+/tmp/chaos-validation-env/bin/python tests/verify_artifacts.py p67-3.101.043
+/opt/homebrew/opt/lua/bin/luac -p loader/watchface/loader.lua
+/opt/homebrew/opt/lua/bin/lua tests/run_loader.lua dist/p67-3.101.043/assets
+```
+
+| 验证 | 实际结果 |
+|---|---|
+| 注册/生命周期、图片、设置预检/重试、构建配置 | 8项主机测试通过；ABI配置拒绝测试含12类错误输入 |
+| 精确 AP / 设置表 | 重算 AP SHA-256 符合 REFERENCES；offset 0xD0FB8C 十字逐项与配置一致 |
+| 独立固件审查 | void注册契约、create→set_src、页面回调/所有权、设置表均复核；无新增阻塞问题 |
+| ARM 构建 | Rust 1.99.0、thumbv8m.main-none-eabi；ELF32 little-endian ET_REL EM_ARM、init_array存在、0未定义符号；已有4条mem内建函数签名警告保留 |
+| Core / 安装测试包 | `dist/p67-3.101.043/chaos_core.ko` 11,584字节；`chaos-installer.bin` 211,739字节 |
+| 安装包 / 页面资源 | 10项容器资源、preview、ELF静态检查通过；7张页面图在动态区域外逐像素一致 |
+| Lua | 语法检查通过；现有无界面模拟测试37节点、14点击区域通过（不是设备执行） |
+| Git | 主仓细粒度提交，无推送；子仓状态不变 |
+| 真机、第二目标、持久化回退 | 未执行 / 未验证；P1设备门禁和P2后端选择不因此通过 |
+
+临时 Python 验证环境仅装 Pillow 13.0.0 用于现有像素比对，不是设备依赖。新产物为内部手动加载测试包，已有发布许可与恢复门禁仍保留。下一步：设备重启清除旧驻留回调后，使用新测试包手动注入，检查设置底部入口与应用列表入口均显示主页，再验收滚动、返回重进、息屏唤醒及 timer 回收；未知 Hook 必须拒绝，不用热卸载绕过。

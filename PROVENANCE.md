@@ -59,3 +59,20 @@
 | 仓库 | 位置 | 许可 | 远端 | 状态 |
 |---|---|---|---|---|
 | Chaos-Module-ResourceMonitor | `modules/Chaos-Module-ResourceMonitor`（submodule，gitlink `f128583` 起点） | Apache-2.0 | **本地路径** `~/Projects/Chaos-Module-ResourceMonitor` | 需真实远端才能对外递归克隆；未获授权前不推送 |
+
+## 2026-12-04 设置入口 / 空白主页修复
+
+新增修改为本项目错误契约的纠正和预检/重试实现，未复制、翻译或机械改写旧项目函数、脚本、UI、资源或链接器。研究 Agent 接触旧 Chaos `settings_entry.rs`、`ipc.rs`、`ui.rs`、`fw_api/glass.rs` 的局部实现并搜索 gfx/sys 等接口索引；因此不声称严格净室。Canopus 仅读取下列两份图片符号记录的接口事实。本次独立审查 Agent 未读取上述旧实现，直接从精确 AP 核实注册、生命周期、图片调用规范和设置表，再复核修改及主机测试。
+
+Research 副本无自身 Git 元数据，本次以实际文件 SHA-256 标识接触输入，不能据向上查找到的主仓 HEAD 冒称旧版 Commit：
+
+| 研究输入（相对其 Research 仓库副本） | SHA-256 |
+|---|---|
+| Chaos-Module `supervisor/src/settings_entry.rs` | `231c39ef608490286fd2cf82fc9759e4919128388ae197212ddf17ed29470dd8` |
+| Chaos-Module `supervisor/src/ipc.rs` | `f5bfa336dffd265f98d77bc90812fa2798a668efede16af7876a3e466409ebdb` |
+| Chaos-Module `supervisor/src/ui.rs` | `a53eedb36215e6111df0f3fc57e1d32115eb317522b6efd0cd890214695aa971` |
+| Chaos-Module `supervisor/src/fw_api/glass.rs` | `507b0ec4b17e3241d9c67bc1024c736aaedded604c0ffd28abae738e6dd922d4` |
+| Canopus `targets/xiaomi-band-10-pro-3.101.043/symbols/xiaomi-band-10-pro-3.101.043.ui.lv_image_create.json` | `14a5bff72b3ba72ed7127929a9525fc38e5871a096946fa1611152939fe23a3f` |
+| 同目录 `xiaomi-band-10-pro-3.101.043.ui.lv_image_set_src.json` | `b541b92e59ff5e3be46ced321119f27b5e994d7e19b362949c7490be99266270` |
+
+原始 AP 未再分发；只记录事实性接口、指纹与证据位置。已存在的 Loader 部署逻辑及 logo/设计资源许可待办不因本次修复而获得授权，仍不是正式对外发行包。
