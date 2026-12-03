@@ -1,624 +1,607 @@
 -- Chaos Watchface Lua Loader (Apache-2.0)
--- Target: Xiaomi Smart Band 10 Pro (p67-3.101.043)
+-- Target: Xiaomi Smart Band 10 Pro, firmware 3.101.043 (p67-3.101.043)
+--
+-- 页面外观由设计稿导出的整页图片承担（design/Chaos/Lua加载器*.png ->
+-- LVGL v9 bin），本脚本只做三件事：
+--   1. 把静态画面铺出去（lvgl.Image）；
+--   2. 在图片被"挖空"的位置叠动态文字（时钟、固件版本、状态、日志、开关）；
+--   3. 部署并加载 chaos_core.ko。
+--
+-- 为什么整图：手搓 LVGL 对象永远差设计稿一截，而设计稿本来就是按这块
+-- 336x480 屏幕导出的，整图铺屏才能做到像素一致。
+--
+-- 部署原语（分块复制、回读校验、协程分拍、日志上限、语言探测）沿用旧 Chaos
+-- 安装器那套经过真机验证的逻辑 —— 那些坑都是真机坑，不该重踩。
+
+local lvgl = require("lvgl")
 
 local TARGET_DEVICE = "p67"
 local TARGET_FIRMWARE = "3.101.043"
 local CHAOS_VERSION = "2.0.0"
 local CHAOS_DIR = "/data/chaos"
-local CORE_DIR = CHAOS_DIR .. "/core"
-local CORE_KO_PATH = CORE_DIR .. "/chaos_core.ko"
+local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local MODULE_NAME = "chaos_core"
+local DEVICE_PATH = "/dev/chaos"
+local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
+local RC_PATH = "/data/rc.d/chaos.sh"
 
+local V_DEEP = 0x000000
+local V_TXT = 0xFFFFFF
+local V_TXT2 = 0xA8A8A8
+local V_TXT3 = 0x999999
+local V_ACC = 0x2478F5
+local V_OK = 0x30D158
+local V_ERR = 0xFF453A
+local F_REGULAR = "MiSans-Regular"
+
+-- ===== 状态 =====
 local state = {
-    status = "Ready",
-    detail = "3.101.043 Chaos:" .. CHAOS_VERSION,
-    detected_fw = TARGET_FIRMWARE,
-    compatible = true,
-    loaded = false,
-    inject_settings = true,
-    inject_launcher = true,
-    autostart_registered = false,
-    logs = {},
+  loaded = false,
+  compatible = true,
+  detected_fw = TARGET_FIRMWARE,
+  inject_settings = true,
+  inject_launcher = true,
+}
+local log_lines = {}
+local ui = {}                 -- UI 句柄表，build_ui 填充
+local runner, active_step, active_index
+
+-- ===== 基础 IO =====
+
+local function read_all(path, mode)
+  if type(io) ~= "table" then return nil end
+  local fh = io.open(path, mode or "rb")
+  if not fh then return nil end
+  local body = fh:read("*a")
+  fh:close()
+  return body
+end
+
+local function exec(cmd)
+  print("[chaos-loader] " .. cmd)
+  local rc = os.execute(cmd)
+  return rc == true or rc == 0
+end
+
+local function write_file(path, body)
+  if read_all(path) == body then return true end
+  local f = io.open(path, "wb")
+  if not f then return false, "无法写入 " .. path end
+  local ok, value = pcall(f.write, f, body)
+  local closed, result = pcall(f.close, f)
+  if not ok or value == false or not closed or result == false then
+    return false, "写入失败 " .. path
+  end
+  if read_all(path) ~= body then return false, "回读核对失败 " .. path end
+  return true
+end
+
+local function quote_arg(value)
+  local pieces = { "'" }
+  for ch in tostring(value):gmatch(".") do
+    if ch == "'" then
+      pieces[#pieces + 1] = "'\\''"
+    else
+      pieces[#pieces + 1] = ch
+    end
+  end
+  pieces[#pieces + 1] = "'"
+  return table.concat(pieces)
+end
+
+-- 日志：按显示宽度拆行（中文算 2 个单位），最多保留 96 行。
+local append_log
+function append_log(message)
+  local text = tostring(message):gsub("[\r\n]", " ")
+  local first, i, units, rows = 1, 1, 0, 0
+  while i <= #text and rows < 12 do
+    local byte = text:byte(i)
+    local length = byte >= 0xF0 and 4 or byte >= 0xE0 and 3 or byte >= 0xC0 and 2 or 1
+    local width = length >= 3 and 2 or 1
+    if units + width > 26 then
+      log_lines[#log_lines + 1] = text:sub(first, i - 1)
+      first, units, rows = i, 0, rows + 1
+    end
+    units = units + width
+    i = i + length
+  end
+  if first < i then log_lines[#log_lines + 1] = text:sub(first, i - 1) end
+  while #log_lines > 96 do table.remove(log_lines, 1) end
+end
+
+local function refresh_log_label()
+  if not ui.log_body then return end
+  ui.log_body:set { text = #log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志" }
+end
+
+local function set_status(text, color)
+  append_log(text)
+  if ui.action_label then
+    ui.action_label:set { text = text, text_color = color or V_TXT }
+  end
+  refresh_log_label()
+end
+
+-- ===== 部署原语 =====
+
+local function cooperate()
+  local thread, main = coroutine.running()
+  if thread and not main then coroutine.yield() end
+end
+
+local COPY_CHUNK = 65536
+
+-- 整份读进 Lua 字符串再整份读回校验，峰值是文件大小的两三倍；模块本体驻留内存时
+-- 这点增量足以把堆顶爆。分块比对 + 内容相同就跳过写盘。
+local function chunked_compare(a_path, b_path)
+  local a = io.open(a_path, "rb")
+  local b = io.open(b_path, "rb")
+  if not a or not b then
+    if a then a:close() end
+    if b then b:close() end
+    return nil
+  end
+  local ok, same = pcall(function()
+    while true do
+      local x, xe = a:read(COPY_CHUNK)
+      local y, ye = b:read(COPY_CHUNK)
+      if xe or ye then return nil end
+      if x ~= y then return false end
+      if x == nil then return true end
+      cooperate()
+    end
+  end)
+  a:close(); b:close()
+  if not ok then error(same) end
+  return same
+end
+
+local function resource_is_elf(path)
+  local f = io.open(path, "rb")
+  if not f then return false end
+  local head = f:read(52) or ""
+  f:close()
+  return #head >= 52 and head:sub(1, 4) == string.char(127) .. "ELF"
+end
+
+local function stage_resource(res, dest)
+  append_log("检查 " .. dest)
+  exec("mkdir -p " .. CHAOS_DIR)
+  if chunked_compare(res, dest) == true then
+    append_log("内容相同，跳过写入")
+    return true
+  end
+  local src = io.open(res, "rb")
+  if not src then return false, "无法读取 " .. res end
+  local out = io.open(dest, "wb")
+  if not out then src:close(); return false, "无法打开 " .. dest end
+  local copied = 0
+  local ok, wrote, why = pcall(function()
+    while true do
+      local chunk, err = src:read(COPY_CHUNK)
+      if err then return false, "读取失败 " .. res end
+      if chunk == nil then break end
+      if not out:write(chunk) then return false, "写入失败 " .. dest end
+      copied = copied + #chunk
+      cooperate()
+    end
+    return true
+  end)
+  local closed, result = pcall(out.close, out)
+  src:close()
+  if not ok then return false, tostring(wrote) end
+  if not wrote or not closed or not result then return false, why or "写入失败" end
+  append_log("回读校验 " .. dest)
+  cooperate()
+  if chunked_compare(res, dest) ~= true then return false, "写入校验失败 " .. dest end
+  append_log("校验通过 " .. copied .. " 字节")
+  return true
+end
+
+-- do 存在即说明核心已驻留。本项目不做 rmmod：卸载会留下悬空的 app 注册链。
+local function module_loaded()
+  local fh = io.open(DEVICE_PATH, "rb")
+  if not fh then return false end
+  fh:close()
+  return true
+end
+
+local function build_rc()
+  local L = {}
+  local function w(s) L[#L + 1] = s end
+  w("set +e")
+  w("echo start > " .. CHAOS_DIR .. "/autostart.log")
+  w("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)
+  w("echo insmod >> " .. CHAOS_DIR .. "/autostart.log")
+  w("echo done >> " .. CHAOS_DIR .. "/autostart.log")
+  return table.concat(L, "\n") .. "\n"
+end
+
+local function autostart_registered()
+  return read_all(RC_PATH) == build_rc()
+end
+
+-- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
+local LANG_OUTPUT = "/data/chaos/lang.txt"
+local lang_zh, lang_seen = false, false
+
+local function detect_language()
+  local candidates = {
+    "persist.locale", "ro.system.language", "persist.sys.language",
+    "persist.sys.locale", "ro.product.locale", "sys.language",
+    "ro.product.language", "persist.sys.language_code", "ro.miwear.language",
+  }
+  for _, k in ipairs(candidates) do
+    exec("getprop " .. k .. " > " .. LANG_OUTPUT)
+    local raw = read_all(LANG_OUTPUT, "r")
+    if type(raw) == "string" and #raw > 0 then
+      local v = raw:gsub("%s+$", "")
+      if #v > 0 then
+        lang_seen = true
+        if not lang_zh and (v:match("zh") or v:match("CN") or v:match("Chinese")) then
+          lang_zh = true
+        end
+      end
+    end
+  end
+  exec("rm -f " .. LANG_OUTPUT)
+end
+
+-- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
+local pipeline = {
+  { name = "1 部署核心", body = function()
+      local res = SCRIPT_PATH .. "chaos_core.bin"
+      if not resource_is_elf(res) then return false, "安装包内核心无效" end
+      return stage_resource(res, CORE_KO_PATH)
+    end },
+  { name = "2 保存选项", body = function()
+      return write_file(SETTINGS_CFG, string.char(state.inject_settings and 1 or 0))
+    end },
+  { name = "3 检查当前模块", body = function()
+      if module_loaded() then
+        state.loaded = true
+        return false, "核心已在运行，请重启后再试"
+      end
+      return true
+    end },
+  { name = "4 加载核心", body = function()
+      if not exec("insmod " .. quote_arg(CORE_KO_PATH) .. " " .. MODULE_NAME) then
+        return false, "insmod 失败（详见注入日志）"
+      end
+      return true
+    end },
+  { name = "5 确认加载", body = function()
+      -- 核心只在 init_array 里注册原生应用，不建字符设备；这里以 insmod 返回码
+      -- 为准，注册结果的真机确认留到 P2。
+      state.loaded = true
+      return true
+    end },
 }
 
-local function add_log(msg)
-    table.insert(state.logs, msg)
-    if #state.logs > 30 then
-        table.remove(state.logs, 1)
-    end
+local function stop_runner(timer, ok, message)
+  timer:delete()
+  if runner == timer then runner = nil end
+  active_step = nil
+  append_log((ok and "[OK] " or "[ERR] ") .. tostring(message))
+  if ok then
+    ui.action_label:set { text = "已注入Chaos", text_color = V_TXT }
+  else
+    ui.action_label:set { text = tostring(message), text_color = V_ERR }
+  end
+  refresh_log_label()
 end
 
-local function file_exists(path)
-    local f = io.open(path, "rb")
-    if f then
-        f:close()
-        return true
-    end
-    return false
+local function run_next_step(timer)
+  local item = pipeline[active_index]
+  if not item then
+    stop_runner(timer, true, "运行完成")
+    return
+  end
+  if not active_step then
+    ui.action_label:set { text = item.name, text_color = V_TXT }
+    active_step = coroutine.create(item.body)
+    return
+  end
+  local ok, result, why = coroutine.resume(active_step)
+  if not ok then stop_runner(timer, false, "失败: " .. tostring(result)); return end
+  if coroutine.status(active_step) ~= "dead" then return end
+  active_step = nil
+  if result == false then stop_runner(timer, false, tostring(why or "失败")); return end
+  active_index = active_index + 1
 end
 
-local function ensure_dir(path)
-    os.execute("mkdir -p " .. path)
+local function start_runner()
+  if runner then return false, "正在运行" end
+  active_index = 1
+  active_step = nil
+  ui.action_label:set { text = "正在准备，请稍候", text_color = V_TXT }
+  local timer = lvgl.Timer {
+    period = 20, repeat_count = -1, paused = true,
+    cb = function(t)
+      local ok, message = pcall(run_next_step, t)
+      if not ok then stop_runner(t, false, "运行失败: " .. tostring(message)) end
+    end,
+  }
+  if not timer then return false, "无法创建定时器" end
+  runner = timer
+  timer:resume()
+  return true
 end
 
-local function is_module_loaded(name)
-    local f = io.open("/proc/modules", "r")
-    if not f then
-        return false
-    end
-    local content = f:read("*a") or ""
-    f:close()
-    for line in content:gmatch("[^\r\n]+") do
-        local mod = line:match("^([%w_]+)")
-        if mod == name then
-            return true
-        end
-    end
-    return false
+-- ===== UI =====
+-- 坐标来自设计稿实测，与 toolchain/assets.py 里被挖空的矩形一一对应。
+local L = {
+  clock       = { mid = true, y = 6,  size = 28, color = V_TXT3 },
+  title       = { mid = true, y = 35, size = 34, color = V_TXT },
+  card1_sub   = { x = 28, y = 146, size = 28, color = V_TXT3 },
+  card2_sub   = { x = 28, y = 266, size = 28, color = V_TXT3 },
+  action      = { mid = true, y = 336, size = 32, color = V_TXT },
+  auto_status = { x = 28, y = 145, size = 28, color = V_TXT2 },
+  log_body    = { x = 30, y = 96, w = 276, size = 20, color = V_TXT },
+}
+
+local CLOCK_LABELS = {}
+
+local function font(size)
+  local ok, f = pcall(lvgl.Font, F_REGULAR, size)
+  if ok then return f end
+  return nil
 end
 
-local function check_target_identity()
-    local f = io.open("/etc/build.prop", "r") or io.open("/system/build.prop", "r")
-    if not f then
-        state.detected_fw = TARGET_FIRMWARE
-        state.compatible = true
-        return true, "Target: " .. TARGET_DEVICE .. "-" .. TARGET_FIRMWARE
-    end
-    local content = f:read("*a") or ""
-    f:close()
-    if not content:find(TARGET_FIRMWARE, 1, true) then
-        local fw = content:match("ro%.build%.version%.incremental=([^\r\n]+)") or "unknown"
-        state.detected_fw = fw
-        state.compatible = false
-        return false, "Firmware mismatch: " .. fw
-    end
-    state.detected_fw = TARGET_FIRMWARE
-    state.compatible = true
-    return true, "Target verified: " .. TARGET_DEVICE .. "-" .. TARGET_FIRMWARE
+local function make_label(parent, spec, text)
+  local opts = {
+    text = text or "",
+    text_color = spec.color or V_TXT,
+    text_font = font(spec.size),
+  }
+  if spec.mid then
+    opts.align = { type = lvgl.ALIGN.TOP_MID, x_ofs = 0, y_ofs = spec.y }
+  else
+    opts.x = spec.x
+    opts.y = spec.y
+  end
+  if spec.w then opts.w = spec.w end
+  return parent:Label(opts)
 end
 
-local function deploy_core(src_dir)
-    local src_ko = (src_dir or ".") .. "/chaos_core.ko"
-    if not file_exists(src_ko) then
-        return false, "Missing chaos_core.ko in package"
-    end
-    ensure_dir(CORE_DIR)
-    local src = io.open(src_ko, "rb")
-    local dst = io.open(CORE_KO_PATH, "wb")
-    if not src or not dst then
-        if src then src:close() end
-        if dst then dst:close() end
-        return false, "Failed to copy chaos_core.ko"
-    end
-    dst:write(src:read("*a"))
-    src:close()
-    dst:close()
-    return true, "Core deployed to " .. CORE_KO_PATH
+-- 满屏层默认带 SCROLLABLE，会吞掉手势 —— 表现是长按表盘进不了表盘选择页。
+-- 只清 SCROLLABLE 不够，还要让触摸事件冒泡回固件的表盘容器。
+local function make_page(root, image_name, offset_y)
+  local o = lvgl.Object(root, {
+    w = 336, h = 480,
+    outline_width = 0, border_width = 0, pad_all = 0,
+    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = offset_y or 3000 },
+  })
+  o:clear_flag(lvgl.FLAG.SCROLLABLE)
+  o:add_flag(lvgl.FLAG.CLICKABLE)
+  o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  local ok, img = pcall(function()
+    return lvgl.Image(o, {
+      x = 0, y = 0,
+      src = SCRIPT_PATH .. image_name,
+      zoom = lvgl.IMG_ZOOM_NONE,
+    })
+  end)
+  if not ok or not img then
+    print("[chaos-loader] 图片加载失败 " .. tostring(image_name))
+  else
+    img:clear_flag(lvgl.FLAG.SCROLLABLE)
+    img:add_flag(lvgl.FLAG.CLICKABLE)
+    img:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  end
+  return o
 end
 
-function chaos_loader_load(src_dir)
-    if is_module_loaded(MODULE_NAME) then
-        state.loaded = true
-        state.status = "Already Loaded"
-        state.detail = "chaos_core is active"
-        add_log("[WARN] " .. state.detail)
-        return true, state.detail
-    end
+local function make_hit(parent, x, y, w, h, onClicked)
+  local o = lvgl.Object(parent, {
+    w = w, h = h,
+    bg_opa = lvgl.OPA(0), border_width = 0, pad_all = 0,
+    align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = x, y_ofs = y },
+  })
+  o:clear_flag(lvgl.FLAG.SCROLLABLE)
+  o:add_flag(lvgl.FLAG.CLICKABLE)
+  o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  o:onClicked(onClicked)
+  return o
+end
 
-    local ok, msg = check_target_identity()
-    add_log("[INFO] " .. msg)
+local views = {}
+local OFF_Y = 3000
+
+local function show_page(name)
+  local target = views[name] or views.main
+  for _, v in pairs(views) do
+    v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
+                      y_ofs = (v == target) and 0 or OFF_Y } }
+  end
+  if name == "log" then refresh_log_label() end
+  if name == "auto" and ui.auto_status then
+    ui.auto_status:set {
+      text = autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）",
+      text_color = V_TXT2,
+    }
+  end
+end
+
+local function build_ui()
+  local root = lvgl.Object(nil, {
+    w = 336, h = 480,
+    outline_width = 0, border_width = 0, pad_all = 0,
+    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+  })
+  root:clear_flag(lvgl.FLAG.SCROLLABLE)
+  root:add_flag(lvgl.FLAG.CLICKABLE)
+  root:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+
+  -- ---- 主页 ----
+  local main = make_page(root, "loader_main.bin")
+  views.main = main
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
+  make_label(main, L.title, "Chaos加载器")
+  make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
+  make_label(main, L.card2_sub, state.detected_fw .. " Chaos:" .. CHAOS_VERSION)
+  ui.action_label = make_label(main, L.action, "注入Chaos!")
+
+  make_hit(main, 12, 324, 312, 70, function()
+    if runner then return end
+    if not state.compatible then return end
+    if state.loaded or module_loaded() then
+      append_log("[WARN] 核心已在运行，请重启后再试")
+      refresh_log_label()
+      return
+    end
+    local ok, err = start_runner()
     if not ok then
-        state.status = "Target Error"
-        state.detail = msg
-        return false, msg
+      append_log("[ERR] " .. tostring(err))
+      refresh_log_label()
     end
+  end)
+  make_hit(main, 12, 402, 312, 70, function() show_page("settings") end)
 
-    ok, msg = deploy_core(src_dir)
-    add_log((ok and "[INFO] " or "[ERR] ") .. msg)
-    if not ok then
-        state.status = "Deploy Error"
-        state.detail = msg
-        return false, msg
-    end
+  -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
+  local settings = lvgl.Object(root, {
+    w = 336, h = 480,
+    outline_width = 0, border_width = 0, pad_all = 0,
+    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = OFF_Y },
+  })
+  settings:add_flag(lvgl.FLAG.CLICKABLE)
+  settings:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  local ok_img, settings_img = pcall(function()
+    return lvgl.Image(settings, {
+      x = 0, y = 0,
+      src = SCRIPT_PATH .. "loader_settings.bin",
+      zoom = lvgl.IMG_ZOOM_NONE,
+    })
+  end)
+  if ok_img and settings_img then
+    settings_img:add_flag(lvgl.FLAG.CLICKABLE)
+  end
+  views.settings = settings
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
+  make_label(settings, L.title, "注入设置")
 
-    local ok_exec, why, code = os.execute("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)
-    if ok_exec ~= true and ok_exec ~= 0 then
-        state.status = "Load Error"
-        state.detail = "insmod failed (" .. tostring(code or why or ok_exec) .. ")"
-        add_log("[ERR] " .. state.detail)
-        return false, state.detail
-    end
+  -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮
+  local function make_switch(y, initial_on, onChange)
+    local is_on = initial_on
+    local track = lvgl.Object(settings, {
+      w = 78, h = 50,
+      radius = 25, border_width = 0, pad_all = 0,
+      bg_opa = lvgl.OPA(100),
+      bg_color = is_on and V_ACC or 0x3A3A3C,
+      align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = y },
+    })
+    track:clear_flag(lvgl.FLAG.SCROLLABLE)
+    track:add_flag(lvgl.FLAG.CLICKABLE)
+    track:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+    local knob = lvgl.Object(track, {
+      w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
+      bg_opa = lvgl.OPA(100), bg_color = V_TXT,
+      align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
+                x_ofs = is_on and -4 or 4, y_ofs = 0 },
+    })
+    knob:clear_flag(lvgl.FLAG.SCROLLABLE)
+    track:onClicked(function()
+      is_on = not is_on
+      track:set { bg_color = is_on and V_ACC or 0x3A3A3C }
+      knob:set { align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
+                           x_ofs = is_on and -4 or 4, y_ofs = 0 } }
+      onChange(is_on)
+    end)
+  end
 
-    state.loaded = true
-    state.status = "Loaded"
-    state.detail = "Chaos Core running (manual)"
-    add_log("[OK] " .. state.detail)
-    return true, state.detail
-end
+  make_switch(101, state.inject_settings, function(v)
+    state.inject_settings = v
+    append_log("[CFG] 注入到设置=" .. tostring(v))
+    refresh_log_label()
+  end)
+  make_switch(187, state.inject_launcher, function(v)
+    state.inject_launcher = v
+    append_log("[CFG] 注册到启动器=" .. tostring(v))
+    refresh_log_label()
+  end)
 
-function chaos_loader_unload()
-    if not is_module_loaded(MODULE_NAME) then
-        state.loaded = false
-        state.status = "Not Loaded"
-        state.detail = "chaos_core is not active"
-        return true, state.detail
-    end
-    local rc = os.execute("rmmod " .. MODULE_NAME)
-    if rc ~= 0 and rc ~= true then
-        state.status = "Unload Error"
-        state.detail = "rmmod failed (" .. tostring(rc) .. ")"
-        return false, state.detail
-    end
+  make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
+  make_hit(settings, 12, 347, 312, 70, function()
+    exec("rm -rf " .. CHAOS_DIR)
     state.loaded = false
-    state.status = "Unloaded"
-    state.detail = "Chaos Core stopped"
-    return true, state.detail
+    log_lines = {}
+    refresh_log_label()
+    append_log("[INFO] 已清除 " .. CHAOS_DIR)
+    show_page("main")
+  end)
+  make_hit(settings, 12, 429, 312, 70, function() show_page("log") end)
+
+  -- ---- 注入日志 ----
+  local log_page = make_page(root, "loader_log.bin")
+  views.log = log_page
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, os.date("%H:%M"))
+  make_label(log_page, L.title, "注入日志")
+  ui.log_body = make_label(log_page, L.log_body, "暂无日志")
+  make_hit(log_page, 12, 399, 312, 70, function()
+    log_lines = {}
+    refresh_log_label()
+  end)
+
+  -- ---- 自启动 ----
+  local auto_page = make_page(root, "loader_autostart.bin")
+  views.auto = auto_page
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
+  make_label(auto_page, L.title, "自启动")
+  ui.auto_status = make_label(auto_page, L.auto_status,
+    autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）")
+
+  make_hit(auto_page, 12, 205, 312, 106, function()
+    exec("mkdir -p /data/rc.d")
+    local ok, err = write_file(RC_PATH, build_rc())
+    if ok then
+      ui.auto_status:set { text = "注册成功 到管理器重建", text_color = V_TXT2 }
+      append_log("[OK] 已写入 " .. RC_PATH)
+    else
+      ui.auto_status:set { text = "写入失败", text_color = V_ERR }
+      append_log("[ERR] 自启动写入失败 " .. tostring(err))
+    end
+    refresh_log_label()
+  end)
+  make_hit(auto_page, 12, 319, 312, 106, function()
+    exec("rm -f " .. RC_PATH)
+    append_log("[INFO] 已移除自启动脚本")
+    ui.auto_status:set { text = "未注册（手动加载）", text_color = V_TXT2 }
+    refresh_log_label()
+  end)
+
+  -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
+  for _, page in pairs({ settings, log_page, auto_page }) do
+    make_hit(page, 0, 0, 336, 80, function() show_page("main") end)
+  end
+  make_hit(main, 0, 0, 60, 56, function()
+    append_log("[INFO] 已在顶层页面")
+    refresh_log_label()
+  end)
+
+  -- ---- 时钟：15 秒一次，够用且不折腾事件循环 ----
+  lvgl.Timer {
+    period = 15000, repeat_count = -1, paused = false,
+    cb = function()
+      local t = os.date("%H:%M")
+      for _, lbl in ipairs(CLOCK_LABELS) do
+        lbl:set { text = t }
+      end
+    end,
+  }
+
+  show_page("main")
 end
 
-function chaos_loader_status()
-    return state
+-- ===== 启动 =====
+detect_language()
+
+local ok, err = pcall(build_ui)
+if not ok then
+  print("[chaos-loader] UI 构建失败: " .. tostring(err))
 end
 
--- LVGL Watchface UI matching design/Chaos/Lua加载器.png (336x480)
-local ok_lvgl, lvgl = pcall(require, "lvgl")
-if ok_lvgl and lvgl then
-    check_target_identity()
-    if is_module_loaded(MODULE_NAME) then
-        state.loaded = true
-    end
-
-    local C_BG = 0x000000
-    local C_CARD = 0x1C1C1E
-    local C_LOG_BG = 0x2C2C2E
-    local C_BLUE = 0x0A84FF
-    local C_RED = 0xFF2D20
-    local C_TXT = 0xFFFFFF
-    local C_SUB = 0x8E8E93
-
-    local function make_font(sz)
-        local ok_f, f = pcall(lvgl.Font, "MiSans-Regular", sz)
-        return ok_f and f or nil
-    end
-    local F_SM = make_font(20)
-    local F_MD = make_font(24)
-    local F_LG = make_font(28)
-
-    local root = lvgl.Object(nil, {
-        w = 336,
-        h = 480,
-        bg_color = C_BG,
-        bg_opa = 255,
-        border_width = 0,
-        pad_all = 0,
-    })
-
-    local function make_time_header(parent, title_text, on_back)
-        parent:Label({
-            text = os.date("%H:%M"),
-            text_color = C_SUB,
-            text_font = F_SM,
-            align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 10 },
-        })
-        local title_lbl = parent:Label({
-            text = title_text,
-            text_color = C_TXT,
-            text_font = F_LG,
-            align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 38 },
-        })
-        if on_back then
-            local hit = parent:Object({
-                x = 40,
-                y = 24,
-                w = 256,
-                h = 52,
-                bg_opa = 0,
-                border_width = 0,
-            })
-            hit:onClicked(on_back)
-        end
-    end
-
-    -- Page switcher helper (move off-screen/on-screen for universal LVGL compatibility)
-    local pages = {}
-    local function show_page(target)
-        for _, p in ipairs(pages) do
-            p:set({ x = (p == target) and 0 or 400 })
-        end
-    end
-
-    -- 1. Log Page (design/Chaos/Lua加载器(注入日志).png)
-    local log_page = root:Object({
-        w = 336,
-        h = 480,
-        bg_color = C_BG,
-        bg_opa = 255,
-        border_width = 0,
-        pad_all = 0,
-    })
-    log_page:set({ hidden = true })
-    table.insert(pages, log_page)
-    make_time_header(log_page, "注入日志", function() show_page(settings_page) end)
-
-    local log_box = log_page:Object({
-        x = 12,
-        y = 84,
-        w = 312,
-        h = 296,
-        radius = 36,
-        bg_color = C_LOG_BG,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    local log_lbl = log_box:Label({
-        x = 20,
-        y = 20,
-        w = 272,
-        text = "",
-        text_color = C_TXT,
-        text_font = F_SM,
-    })
-
-    local clear_btn = log_page:Object({
-        x = 12,
-        y = 396,
-        w = 312,
-        h = 72,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    clear_btn:Label({
-        text = "CLEAR",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    -- 2. Autostart Page (design/Chaos/Lua加载器(自启动).png)
-    local autostart_page = root:Object({
-        w = 336,
-        h = 480,
-        bg_color = C_BG,
-        bg_opa = 255,
-        border_width = 0,
-        pad_all = 0,
-    })
-    autostart_page:set({ hidden = true })
-    table.insert(pages, autostart_page)
-    make_time_header(autostart_page, "自启动", function() show_page(settings_page) end)
-
-    local as_status_card = autostart_page:Object({
-        x = 12,
-        y = 84,
-        w = 312,
-        h = 104,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    as_status_card:Label({
-        x = 24,
-        y = 18,
-        text = "状态",
-        text_color = C_TXT,
-        text_font = F_MD,
-    })
-    local as_status_lbl = as_status_card:Label({
-        x = 24,
-        y = 58,
-        text = state.autostart_registered and "注册成功 到管理器重建" or "未注册（手动加载）",
-        text_color = C_SUB,
-        text_font = F_SM,
-    })
-
-    local as_toggle_btn = autostart_page:Object({
-        x = 12,
-        y = 200,
-        w = 312,
-        h = 104,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    as_toggle_btn:Label({
-        text = "注册/取消注册自启动",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    local as_repair_btn = autostart_page:Object({
-        x = 12,
-        y = 316,
-        w = 312,
-        h = 104,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    as_repair_btn:Label({
-        text = "修复脚本",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    -- 3. Settings Page (design/Chaos/Lua加载器(注入设置页面).png)
-    local settings_page = root:Object({
-        w = 336,
-        h = 480,
-        bg_color = C_BG,
-        bg_opa = 255,
-        border_width = 0,
-        pad_all = 0,
-    })
-    settings_page:set({ hidden = true })
-    table.insert(pages, settings_page)
-    make_time_header(settings_page, "注入设置", function() show_page(main_page) end)
-
-    local function make_switch_row(parent, y, label_text, initial_on, on_toggle)
-        local row = parent:Object({
-            x = 12,
-            y = y,
-            w = 312,
-            h = 68,
-            radius = 34,
-            bg_color = C_CARD,
-            bg_opa = 255,
-            border_width = 0,
-        })
-        row:Label({
-            x = 24,
-            text = label_text,
-            text_color = C_TXT,
-            text_font = F_MD,
-            align = { type = lvgl.ALIGN.LEFT_MID },
-        })
-        local is_on = initial_on
-        local track = row:Object({
-            x = 224,
-            w = 68,
-            h = 38,
-            radius = 19,
-            bg_color = is_on and C_BLUE or 0x3A3A3C,
-            bg_opa = 255,
-            border_width = 0,
-            align = { type = lvgl.ALIGN.RIGHT_MID, x_ofs = -16 },
-        })
-        local knob = track:Object({
-            w = 30,
-            h = 30,
-            radius = 15,
-            bg_color = C_TXT,
-            bg_opa = 255,
-            border_width = 0,
-            align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID, x_ofs = is_on and -4 or 4 },
-        })
-        row:onClicked(function()
-            is_on = not is_on
-            track:set({ bg_color = is_on and C_BLUE or 0x3A3A3C })
-            knob:set({ align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID, x_ofs = is_on and -4 or 4 } })
-            on_toggle(is_on)
-        end)
-    end
-
-    make_switch_row(settings_page, 76, "注入到设置", state.inject_settings, function(v)
-        state.inject_settings = v
-        add_log("[CFG] inject_settings=" .. tostring(v))
-    end)
-
-    make_switch_row(settings_page, 152, "注册到启动器", state.inject_launcher, function(v)
-        state.inject_launcher = v
-        add_log("[CFG] inject_launcher=" .. tostring(v))
-    end)
-
-    local btn_autostart = settings_page:Object({
-        x = 12,
-        y = 228,
-        w = 312,
-        h = 68,
-        radius = 34,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    btn_autostart:Label({
-        text = "自启动",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    local btn_reset = settings_page:Object({
-        x = 12,
-        y = 304,
-        w = 312,
-        h = 68,
-        radius = 34,
-        bg_color = C_RED,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    btn_reset:Label({
-        text = "清除重置",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    local btn_logs = settings_page:Object({
-        x = 12,
-        y = 380,
-        w = 312,
-        h = 68,
-        radius = 34,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    btn_logs:Label({
-        text = "注入日志",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    -- 4. Main Page created last so it is on top (design/Chaos/Lua加载器.png)
-    local main_page = root:Object({
-        w = 336,
-        h = 480,
-        bg_color = C_BG,
-        bg_opa = 255,
-        border_width = 0,
-        pad_all = 0,
-    })
-    table.insert(pages, main_page)
-    make_time_header(main_page, "Chaos加载器")
-
-    -- Card 1: 支持机型
-    local card1 = main_page:Object({
-        x = 12,
-        y = 84,
-        w = 312,
-        h = 104,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    card1:Label({
-        x = 24,
-        y = 18,
-        text = "支持机型",
-        text_color = C_TXT,
-        text_font = F_MD,
-    })
-    card1:Label({
-        x = 24,
-        y = 58,
-        text = TARGET_DEVICE .. "-" .. TARGET_FIRMWARE,
-        text_color = C_SUB,
-        text_font = F_SM,
-    })
-
-    -- Card 2: 设备固件和模块版本
-    local card2 = main_page:Object({
-        x = 12,
-        y = 198,
-        w = 312,
-        h = 104,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    card2:Label({
-        x = 24,
-        y = 18,
-        text = "设备固件和模块版本",
-        text_color = C_TXT,
-        text_font = F_MD,
-    })
-    local ver_lbl = card2:Label({
-        x = 24,
-        y = 58,
-        text = state.detected_fw .. " Chaos:" .. CHAOS_VERSION,
-        text_color = C_SUB,
-        text_font = F_SM,
-    })
-
-    -- Primary Button: 注入Chaos! / 设备不支持！
-    local inject_btn = main_page:Object({
-        x = 12,
-        y = 314,
-        w = 312,
-        h = 72,
-        radius = 36,
-        bg_color = state.compatible and C_BLUE or C_RED,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    local inject_lbl = inject_btn:Label({
-        text = state.compatible and (state.loaded and "已注入Chaos" or "注入Chaos!") or "设备不支持！",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    -- Secondary Button: 注入设置/注入日志
-    local log_btn = main_page:Object({
-        x = 12,
-        y = 396,
-        w = 312,
-        h = 72,
-        radius = 36,
-        bg_color = C_CARD,
-        bg_opa = 255,
-        border_width = 0,
-    })
-    log_btn:Label({
-        text = "注入设置/注入日志",
-        text_color = C_TXT,
-        text_font = F_MD,
-        align = { type = lvgl.ALIGN.CENTER },
-    })
-
-    local function refresh_logs()
-        log_lbl:set({ text = table.concat(state.logs, "\n") })
-    end
-
-    inject_btn:onClicked(function()
-        if not state.compatible then
-            return
-        end
-        local src_dir = (type(SCRIPT_PATH) == "string" and SCRIPT_PATH:gsub("/$", "")) or "."
-        local ok, _ = chaos_loader_load(src_dir)
-        inject_lbl:set({ text = ok and "已注入Chaos" or "注入失败" })
-        ver_lbl:set({ text = state.detected_fw .. " Chaos:" .. CHAOS_VERSION })
-        refresh_logs()
-    end)
-
-    log_btn:onClicked(function()
-        show_page(settings_page)
-    end)
-
-    btn_autostart:onClicked(function()
-        show_page(autostart_page)
-    end)
-
-    btn_logs:onClicked(function()
-        refresh_logs()
-        show_page(log_page)
-    end)
-
-    btn_reset:onClicked(function()
-        os.execute("rm -rf " .. CHAOS_DIR)
-        state.loaded = false
-        state.autostart_registered = false
-        state.logs = { "[INFO] Reset " .. CHAOS_DIR }
-        inject_lbl:set({ text = state.compatible and "注入Chaos!" or "设备不支持！" })
-        as_status_lbl:set({ text = "未注册（手动加载）" })
-        show_page(main_page)
-    end)
-
-    as_toggle_btn:onClicked(function()
-        state.autostart_registered = not state.autostart_registered
-        as_status_lbl:set({ text = state.autostart_registered and "注册成功 到管理器重建" or "未注册（手动加载）" })
-        add_log("[AUTOSTART] registered=" .. tostring(state.autostart_registered))
-    end)
-
-    as_repair_btn:onClicked(function()
-        add_log("[AUTOSTART] repair requested")
-        show_page(settings_page)
-    end)
-
-    clear_btn:onClicked(function()
-        state.logs = {}
-        refresh_logs()
-        show_page(main_page)
-    end)
-end
+return {
+  status = function() return state end,
+}
