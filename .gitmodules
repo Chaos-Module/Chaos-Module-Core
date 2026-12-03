@@ -1,6 +1,6 @@
 [submodule "modules/Chaos-Module-ResourceMonitor"]
 	path = modules/Chaos-Module-ResourceMonitor
-	url = /Users/ikun_cxkpro/Projects/Chaos-Module-ResourceMonitor
+	url = https://github.com/Chaos-Module/Chaos-Module-ResourceMonitor.git
 [submodule "modules/Chaos-UI-Components"]
 	path = modules/Chaos-UI-Components
-	url = /Users/ikun_cxkpro/Projects/Chaos-UI-Components
+	url = https://github.com/Chaos-Module/Chaos-UI-Components.git
