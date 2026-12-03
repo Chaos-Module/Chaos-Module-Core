@@ -1,0 +1,168 @@
+# LVGL / LVX UI bindings for p67-3.101.043.
+#
+# Addresses are the firmware's thumb callable addresses, taken from the target's
+# recovered symbol evidence. `status` records how far each binding is proven:
+#   device_proven  - executed on a real 3.101.043 device (phase 0 evidence)
+#   static         - recovered from the exact firmware image, not yet run here
+# Nothing in this file is inferred from another model or another firmware.
+
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "activity_page_finish"
+address = 0x0CA6B9E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void *page_descriptor)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_page_content_create"
+address = 0x0CA67245
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_label_create"
+address = 0x0C588F31
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_label_set_text"
+address = 0x0C589491
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *label, const char *text)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_object_set_size"
+address = 0x0C588629
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t width, int32_t height)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_object_align"
+address = 0x0C589189
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t align, int32_t x, int32_t y)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_object_add_flag"
+address = 0x0CAC00C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t flag)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_object_delete"
+address = 0x0C588DE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object)"
+status = "device_proven"
+
+[[symbol]]
+name = "lvx_style_apply"
+address = 0x0C4BF899
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *object, const void *style, uint32_t, uint32_t)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_image_create"
+address = 0x1C06CAC1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent, const void *src)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_image_set_src"
+address = 0x1C06CEB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *image, const void *src)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_bar_create"
+address = 0x0C588B91
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_bar_set_range"
+address = 0x0C5883D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *bar, int32_t min, int32_t max)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_bar_set_value"
+address = 0x0C5890A9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *bar, int32_t value, uint32_t anim)"
+status = "device_proven"
+
+[[symbol]]
+name = "lv_timer_create"
+address = 0x0C587ED1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *callback, uint32_t period, void *user_data)"
+status = "static"
+
+[[symbol]]
+name = "lv_timer_del"
+address = 0x0C588129
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static"
+
+[[symbol]]
+name = "lv_obj_set_scroll_dir"
+address = 0x1C02CBE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t direction)"
+status = "static"
+
+[[symbol]]
+name = "lv_obj_set_scrollbar_mode"
+address = 0x1C02CBBD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t mode)"
+status = "static"
+
+# Global style objects owned by the firmware: MiSans Medium at 24 and 28 px.
+# `lvx_style_apply` takes the address of the style, not a font handle.
+[[symbol]]
+name = "style_misans_medium_24"
+address = 0x2010CEE0
+isa = "data"
+status = "device_proven"
+
+[[symbol]]
+name = "style_misans_medium_28"
+address = 0x2010CEF8
+isa = "data"
+status = "device_proven"
