@@ -69,7 +69,7 @@ def build_installer_package(
     struct.pack_into("<HH", buf, 0x1C, 1, 0)
     struct.pack_into("<I", buf, 0x20, preview_off)
 
-    wf_id = f"chaos-{target_id}".encode("ascii")
+    wf_id = b"979820260926"
     buf[0x28:0x34] = _pad(wf_id, 12)
     buf[0x68:0xA4] = _pad(b"Chaos Loader", 60)
     buf[0x100:0x148] = _pad(b"Chaos Loader", 72)
