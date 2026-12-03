@@ -28,7 +28,7 @@ HEADER_H = 80
 CONTENT_H = 897 - HEADER_H  # 817
 SCREEN_W, SCREEN_H = 336, 480
 
-CLOCK = {"x": 118, "y": 6, "w": 100, "h": 34}
+CLOCK = {"x": 118, "y": 2, "w": 100, "h": 36}
 
 LUA_PAGES = {
     "loader_main": {
