@@ -74,7 +74,7 @@ unsafe extern "C" fn row_kind(list: u32, index: u32, ctx: u32) -> u32 {
 }
 
 unsafe extern "C" fn row_click(event: *mut c_void) {
-    if event.is_null() || app::CHAOS_APP_ID == 0 {
+    if event.is_null() || app::app_id() == 0 {
         return;
     }
     if platform::lv_event_get_code(event) != 7 {
@@ -84,7 +84,7 @@ unsafe extern "C" fn row_click(event: *mut c_void) {
         return;
     }
     // (app_id << 16) | 0 is the composite page key: entering Chaos from settings.
-    platform::activity_page_goto((app::CHAOS_APP_ID as u32) << 16, 0, 0, 0);
+    platform::activity_page_goto((app::app_id() as u32) << 16, 0, 0, 0);
 }
 
 unsafe extern "C" fn row_create(list: u32, index: u32, ctx: u32) -> *mut c_void {

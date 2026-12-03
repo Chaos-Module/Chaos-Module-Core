@@ -312,6 +312,19 @@ end
 
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local pipeline = {
+  { name = "0 清理旧版", body = function()
+      -- 旧版 Chaos 的核心叫 chaos_sup.ko。它的记录会占住 app 槽位、它的挂载
+      -- 会占住设置页回调表，导致新版注册上去但点开是空页。文件留着，下次
+      -- 开机又会加载 —— 这里只删文件，不碰当前内存里正在跑的那个。
+      local legacy = CHAOS_DIR .. "/chaos_sup.ko"
+      local f = io.open(legacy, "rb")
+      if f then
+        f:close()
+        exec("rm -f " .. quote_arg(legacy))
+        append_log("[INFO] 已移除旧版核心 chaos_sup.ko")
+      end
+      return true
+    end },
   { name = "1 部署核心", body = function()
       local res = SCRIPT_PATH .. "chaos_core.bin"
       if not resource_is_elf(res) then return false, "安装包内核心无效" end
