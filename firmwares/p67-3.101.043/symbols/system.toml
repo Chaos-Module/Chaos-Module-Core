@@ -1,0 +1,15 @@
+# NuttX / kernel services used by Chaos Core on p67-3.101.043.
+
+schema = 1
+target_id = "p67-3.101.043"
+
+# CLOCK_REALTIME source for the header clock. The output struct is 12 bytes:
+# 64-bit tv_sec at +0, 32-bit tv_nsec at +8. An older 8-byte declaration
+# corrupted caller storage on this target, so the width matters.
+[[symbol]]
+name = "nuttx_clock_gettime"
+address = 0x0C201FE1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t clock_id, struct { int64_t tv_sec; int32_t tv_nsec; } *)"
+status = "static"
