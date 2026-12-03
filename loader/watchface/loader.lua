@@ -32,12 +32,7 @@ local SETTINGS_STATE = CHAOS_DIR .. "/settings.state"
 local SETTINGS_STATE_TEXT = {
   [0] = "成功", [1] = "结构不符", [2] = "等待重建", [3] = "未注册", [9] = "失败",
 }
-local function settings_state_text()
-  if not state.inject_settings then return "已关闭" end
-  local raw = read_all(SETTINGS_STATE, "rb")
-  if type(raw) ~= "string" or #raw < 1 then return "未执行" end
-  return SETTINGS_STATE_TEXT[raw:byte(1)] or "未知"
-end
+
 local RC_PATH = "/data/rc.d/chaos.sh"
 
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
@@ -90,6 +85,13 @@ local function read_all(path, mode)
   local body = fh:read("*a")
   fh:close()
   return body
+end
+
+local function settings_state_text()
+  if not state.inject_settings then return "已关闭" end
+  local raw = read_all(SETTINGS_STATE, "rb")
+  if type(raw) ~= "string" or #raw < 1 then return "未执行" end
+  return SETTINGS_STATE_TEXT[raw:byte(1)] or "未知"
 end
 
 local function exec(cmd)
@@ -517,7 +519,10 @@ local function show_page(name)
     v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
                       y_ofs = (v == target) and 0 or OFF_Y } }
   end
-  if name == "log" then refresh_log_label() end
+  if name == "log" then
+    append_log("[CORE] 设置入口：" .. settings_state_text())
+    refresh_log_label()
+  end
   if name == "auto" and ui.auto_status then
     ui.auto_status:set {
       text = autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）",

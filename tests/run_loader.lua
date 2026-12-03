@@ -18,7 +18,7 @@ os.execute = function(cmd)
   return 0
 end
 
-local files = {}
+local files = { ["/data/chaos/settings.state"] = string.char(0) }
 local real_open = io.open
 io.open = function(path, mode)
   if mode == "wb" then
@@ -33,6 +33,11 @@ io.open = function(path, mode)
     local pos = 1
     return {
       read = function(_, n)
+        if n == "*a" then
+          local rest = body:sub(pos)
+          pos = #body + 1
+          return rest
+        end
         if pos > #body then return nil end
         local chunk = body:sub(pos, pos + (n or 4096) - 1)
         pos = pos + #chunk
@@ -117,6 +122,27 @@ for _, l in ipairs(labels) do
       "unexpected font " .. tostring(l.props.text_font.name))
   end
 end
+
+-- Open the actual settings-page log hit target. This executes the loader's
+-- status reader, catching forward-local/global scope errors and stale logging.
+local settings_page
+for _, img in ipairs(images) do
+  if img.props.src:match("loader_settings%.bin$") then settings_page = img.parent end
+end
+local opened_log = false
+for _, o in ipairs(objects) do
+  if o.parent == settings_page and o.props.align and o.props.align.y_ofs == 429 then
+    o:click()
+    opened_log = true
+    break
+  end
+end
+check(opened_log, "settings log navigation target missing")
+local status_visible = false
+for _, l in ipairs(labels) do
+  if l.props.text:find("设置入口：成功", 1, true) then status_visible = true end
+end
+check(status_visible, "log did not display the Core settings result")
 
 print(string.format("nodes=%d images=%d labels=%d objects=%d timers=%d clickable=%d execs=%d",
   #tree.nodes, #images, #labels, #objects, #timers, clickable, #executed))
