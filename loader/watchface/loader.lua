@@ -15,6 +15,9 @@ local state = {
     detected_fw = TARGET_FIRMWARE,
     compatible = true,
     loaded = false,
+    inject_settings = true,
+    inject_launcher = true,
+    autostart_registered = false,
     logs = {},
 }
 
@@ -211,7 +214,15 @@ if ok_lvgl and lvgl then
         })
     end
 
-    -- Log Page created first (behind main_page) and hidden
+    -- Page switcher helper
+    local pages = {}
+    local function show_page(target)
+        for _, p in ipairs(pages) do
+            p:set({ hidden = (p ~= target) })
+        end
+    end
+
+    -- 1. Log Page (design/Chaos/Lua加载器(注入日志).png)
     local log_page = root:Object({
         w = 336,
         h = 480,
@@ -221,6 +232,7 @@ if ok_lvgl and lvgl then
         pad_all = 0,
     })
     log_page:set({ hidden = true })
+    table.insert(pages, log_page)
     make_time_header(log_page, "注入日志")
 
     local log_box = log_page:Object({
@@ -259,7 +271,199 @@ if ok_lvgl and lvgl then
         align = { type = lvgl.ALIGN.CENTER },
     })
 
-    -- Main Page created last so it is on top
+    -- 2. Autostart Page (design/Chaos/Lua加载器(自启动).png)
+    local autostart_page = root:Object({
+        w = 336,
+        h = 480,
+        bg_color = C_BG,
+        bg_opa = 255,
+        border_width = 0,
+        pad_all = 0,
+    })
+    autostart_page:set({ hidden = true })
+    table.insert(pages, autostart_page)
+    make_time_header(autostart_page, "自启动")
+
+    local as_status_card = autostart_page:Object({
+        x = 12,
+        y = 84,
+        w = 312,
+        h = 104,
+        radius = 36,
+        bg_color = C_CARD,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    as_status_card:Label({
+        x = 24,
+        y = 18,
+        text = "状态",
+        text_color = C_TXT,
+        text_font = F_MD,
+    })
+    local as_status_lbl = as_status_card:Label({
+        x = 24,
+        y = 58,
+        text = state.autostart_registered and "注册成功 到管理器重建" or "未注册（手动加载）",
+        text_color = C_SUB,
+        text_font = F_SM,
+    })
+
+    local as_toggle_btn = autostart_page:Object({
+        x = 12,
+        y = 200,
+        w = 312,
+        h = 104,
+        radius = 36,
+        bg_color = C_CARD,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    as_toggle_btn:Label({
+        text = "注册/取消注册自启动",
+        text_color = C_TXT,
+        text_font = F_MD,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    local as_repair_btn = autostart_page:Object({
+        x = 12,
+        y = 316,
+        w = 312,
+        h = 104,
+        radius = 36,
+        bg_color = C_CARD,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    as_repair_btn:Label({
+        text = "修复脚本",
+        text_color = C_TXT,
+        text_font = F_MD,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    -- 3. Settings Page (design/Chaos/Lua加载器(注入设置页面).png)
+    local settings_page = root:Object({
+        w = 336,
+        h = 480,
+        bg_color = C_BG,
+        bg_opa = 255,
+        border_width = 0,
+        pad_all = 0,
+    })
+    settings_page:set({ hidden = true })
+    table.insert(pages, settings_page)
+    make_time_header(settings_page, "注入设置")
+
+    local function make_switch_row(parent, y, label_text, initial_on, on_toggle)
+        local row = parent:Object({
+            x = 12,
+            y = y,
+            w = 312,
+            h = 68,
+            radius = 34,
+            bg_color = C_CARD,
+            bg_opa = 255,
+            border_width = 0,
+        })
+        row:Label({
+            x = 24,
+            text = label_text,
+            text_color = C_TXT,
+            text_font = F_MD,
+            align = { type = lvgl.ALIGN.LEFT_MID },
+        })
+        local is_on = initial_on
+        local track = row:Object({
+            x = 224,
+            w = 68,
+            h = 38,
+            radius = 19,
+            bg_color = is_on and C_BLUE or 0x3A3A3C,
+            bg_opa = 255,
+            border_width = 0,
+            align = { type = lvgl.ALIGN.RIGHT_MID, x_ofs = -16 },
+        })
+        local knob = track:Object({
+            w = 30,
+            h = 30,
+            radius = 15,
+            bg_color = C_TXT,
+            bg_opa = 255,
+            border_width = 0,
+            align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID, x_ofs = is_on and -4 or 4 },
+        })
+        row:onClicked(function()
+            is_on = not is_on
+            track:set({ bg_color = is_on and C_BLUE or 0x3A3A3C })
+            knob:set({ align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID, x_ofs = is_on and -4 or 4 } })
+            on_toggle(is_on)
+        end)
+    end
+
+    make_switch_row(settings_page, 76, "注入到设置", state.inject_settings, function(v)
+        state.inject_settings = v
+        add_log("[CFG] inject_settings=" .. tostring(v))
+    end)
+
+    make_switch_row(settings_page, 152, "注册到启动器", state.inject_launcher, function(v)
+        state.inject_launcher = v
+        add_log("[CFG] inject_launcher=" .. tostring(v))
+    end)
+
+    local btn_autostart = settings_page:Object({
+        x = 12,
+        y = 228,
+        w = 312,
+        h = 68,
+        radius = 34,
+        bg_color = C_CARD,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    btn_autostart:Label({
+        text = "自启动",
+        text_color = C_TXT,
+        text_font = F_MD,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    local btn_reset = settings_page:Object({
+        x = 12,
+        y = 304,
+        w = 312,
+        h = 68,
+        radius = 34,
+        bg_color = C_RED,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    btn_reset:Label({
+        text = "清除重置",
+        text_color = C_TXT,
+        text_font = F_MD,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    local btn_logs = settings_page:Object({
+        x = 12,
+        y = 380,
+        w = 312,
+        h = 68,
+        radius = 34,
+        bg_color = C_CARD,
+        bg_opa = 255,
+        border_width = 0,
+    })
+    btn_logs:Label({
+        text = "注入日志",
+        text_color = C_TXT,
+        text_font = F_MD,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    -- 4. Main Page created last so it is on top (design/Chaos/Lua加载器.png)
     local main_page = root:Object({
         w = 336,
         h = 480,
@@ -268,6 +472,7 @@ if ok_lvgl and lvgl then
         border_width = 0,
         pad_all = 0,
     })
+    table.insert(pages, main_page)
     make_time_header(main_page, "Chaos加载器")
 
     -- Card 1: 支持机型
@@ -374,15 +579,42 @@ if ok_lvgl and lvgl then
     end)
 
     log_btn:onClicked(function()
+        show_page(settings_page)
+    end)
+
+    btn_autostart:onClicked(function()
+        show_page(autostart_page)
+    end)
+
+    btn_logs:onClicked(function()
         refresh_logs()
-        main_page:set({ hidden = true })
-        log_page:set({ hidden = false })
+        show_page(log_page)
+    end)
+
+    btn_reset:onClicked(function()
+        os.execute("rm -rf " .. CHAOS_DIR)
+        state.loaded = false
+        state.autostart_registered = false
+        state.logs = { "[INFO] Reset " .. CHAOS_DIR }
+        inject_lbl:set({ text = state.compatible and "注入Chaos!" or "设备不支持！" })
+        as_status_lbl:set({ text = "未注册（手动加载）" })
+        show_page(main_page)
+    end)
+
+    as_toggle_btn:onClicked(function()
+        state.autostart_registered = not state.autostart_registered
+        as_status_lbl:set({ text = state.autostart_registered and "注册成功 到管理器重建" or "未注册（手动加载）" })
+        add_log("[AUTOSTART] registered=" .. tostring(state.autostart_registered))
+    end)
+
+    as_repair_btn:onClicked(function()
+        add_log("[AUTOSTART] repair requested")
+        show_page(settings_page)
     end)
 
     clear_btn:onClicked(function()
         state.logs = {}
         refresh_logs()
-        log_page:set({ hidden = true })
-        main_page:set({ hidden = false })
+        show_page(main_page)
     end)
 end
