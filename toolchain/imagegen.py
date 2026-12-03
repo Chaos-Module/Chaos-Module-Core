@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Design PNG -> LVGL v9 image bin encoder for Chaos (Apache-2.0).
+
+Format facts used here were recovered from the target firmware and from image
+assets that ship with it.  The encoder itself is an independent implementation.
+
+LVGL v9 bin layout:
+
+    offset 0   12 bytes  lv_image_header_t
+                  0  magic    = 0x19 (LVGL image header magic)
+                  1  cf       = colour format code (0x0A = I8)
+                  2  flags    = u16, bit 0x0008 = RLE compressed
+                  4  w        = u16
+                  6  h        = u16
+                  8  stride   = u16
+                 10  reserved = u16
+    offset 12  when compressed: 12 more bytes
+                  12 method = u32 (1 = RLE)
+                  16 csize  = u32 compressed stream length
+                  20 dsize  = u32 decompressed payload length
+    then       payload (or compressed stream)
+
+I8 payload = 1024-byte palette (4 bytes per entry, B G R A) + w*h index bytes.
+
+The design frames use fewer than 256 distinct colours, so the palette is built
+from the exact colour set: the encode is lossless and the device renders the
+same pixels the designer exported.
+"""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+LVGL_MAGIC = 0x19
+CF_I8 = 0x0A
+FLAG_COMPRESSED = 0x0008
+METHOD_RLE = 1
+MAX_COLORS = 256
+
+
+class ImageGenError(Exception):
+    pass
+
+
+def rle_encode(data: bytes) -> bytes:
+    """Byte-level LVGL RLE.
+
+    Control byte: high bit set -> literal run of (n & 0x7F) bytes follows.
+    High bit clear -> single byte repeated (n & 0x7F) times.
+    A repeat count below 3 costs more than it saves, so short runs stay literal.
+    """
+    out = bytearray()
+    literal = bytearray()
+    i = 0
+    n = len(data)
+
+    def flush_literal() -> None:
+        while literal:
+            take = literal[:127]
+            del literal[:127]
+            out.append(0x80 | len(take))
+            out.extend(take)
+
+    while i < n:
+        j = i
+        while j < n and data[j] == data[i] and j - i < 127:
+            j += 1
+        run = j - i
+        if run >= 3:
+            flush_literal()
+            out.append(run)
+            out.append(data[i])
+            i = j
+        else:
+            literal.extend(data[i:j])
+            i = j
+            if len(literal) >= 127:
+                flush_literal()
+    flush_literal()
+    return bytes(out)
+
+
+def rle_decode(data: bytes) -> bytes:
+    out = bytearray()
+    pos = 0
+    n = len(data)
+    while pos < n:
+        c = data[pos]
+        pos += 1
+        cnt = c & 0x7F
+        if cnt == 0:
+            continue
+        if c & 0x80:
+            if pos + cnt > n:
+                raise ImageGenError(f"literal run overruns stream at {pos - 1}")
+            out.extend(data[pos:pos + cnt])
+            pos += cnt
+        else:
+            if pos >= n:
+                raise ImageGenError(f"repeat run overruns stream at {pos - 1}")
+            out.extend(bytes((data[pos],)) * cnt)
+            pos += 1
+    return bytes(out)
+
+
+def load_rgba(png_path: Path) -> tuple[bytes, int, int]:
+    try:
+        from PIL import Image
+    except ImportError as exc:  # pragma: no cover - host tooling check
+        raise ImageGenError("Pillow is required: python3 -m pip install pillow") from exc
+    im = Image.open(png_path).convert("RGBA")
+    return im.tobytes(), im.width, im.height
+
+
+def fill_rect(rgba: bytearray, width: int, height: int,
+              x: int, y: int, rw: int, rh: int, color: tuple[int, int, int, int]) -> None:
+    """Overwrite a rectangle with a flat colour.
+
+    Used to clear the pixels that a dynamic label or bar will cover, so the
+    runtime text sits on the same flat fill the designer drew under it.
+    """
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(width, x + rw), min(height, y + rh)
+    if x0 >= x1 or y0 >= y1:
+        return
+    row = bytes(color) * (x1 - x0)
+    for yy in range(y0, y1):
+        base = (yy * width + x0) * 4
+        rgba[base:base + len(row)] = row
+
+
+def encode_i8(rgba: bytes, width: int, height: int, compress: bool = True) -> tuple[bytes, dict]:
+    """RGBA -> LVGL v9 I8 bin. Raises when the frame needs more than 256 colours."""
+    if len(rgba) != width * height * 4:
+        raise ImageGenError(f"rgba length {len(rgba)} != {width}x{height}x4")
+
+    palette: dict[tuple[int, int, int, int], int] = {}
+    order: list[tuple[int, int, int, int]] = []
+    index = bytearray(width * height)
+    for i in range(width * height):
+        px = rgba[i * 4:i * 4 + 4]
+        key = (px[0], px[1], px[2], px[3])
+        slot = palette.get(key)
+        if slot is None:
+            if len(order) >= MAX_COLORS:
+                raise ImageGenError(
+                    f"{width}x{height} frame needs more than {MAX_COLORS} colours; "
+                    "reduce the palette before encoding"
+                )
+            slot = len(order)
+            palette[key] = slot
+            order.append(key)
+        index[i] = slot
+
+    pal = bytearray()
+    for r, g, b, a in order:
+        pal += bytes((b, g, r, a))
+    pal += b"\x00" * (1024 - len(pal))
+
+    payload = bytes(pal) + bytes(index)
+    stride = width
+
+    head = struct.pack("<BBHHHHH", LVGL_MAGIC, CF_I8,
+                       FLAG_COMPRESSED if compress else 0,
+                       width, height, stride, 0)
+    if compress:
+        stream = rle_encode(payload)
+        head += struct.pack("<III", METHOD_RLE, len(stream), len(payload))
+        blob = head + stream
+    else:
+        stream = payload
+        blob = head + payload
+
+    stats = {
+        "width": width,
+        "height": height,
+        "colors": len(order),
+        "raw_payload": len(payload),
+        "stream": len(stream),
+        "compressed": compress,
+        "ratio": round(len(payload) / len(stream), 2) if stream else 0.0,
+    }
+    return blob, stats
+
+
+def decode_for_verify(blob: bytes) -> tuple[bytes, int, int]:
+    """Decode an encoded bin back to RGBA so the builder can prove round-trip equality."""
+    if len(blob) < 12:
+        raise ImageGenError("bin too short")
+    magic, cf, flags, w, h, stride, _resv = struct.unpack_from("<BBHHHHH", blob, 0)
+    if magic != LVGL_MAGIC or cf != CF_I8:
+        raise ImageGenError(f"unexpected header magic=0x{magic:02X} cf=0x{cf:02X}")
+    if flags & FLAG_COMPRESSED:
+        method, csize, dsize = struct.unpack_from("<III", blob, 12)
+        if method != METHOD_RLE:
+            raise ImageGenError(f"unsupported method {method}")
+        payload = rle_decode(blob[24:24 + csize])
+        if len(payload) != dsize:
+            raise ImageGenError(f"decompressed {len(payload)} != dsize {dsize}")
+    else:
+        payload = blob[12:]
+    pal = payload[:1024]
+    idx = payload[1024:1024 + w * h]
+    if len(idx) != w * h:
+        raise ImageGenError("index plane short")
+
+    rgba = bytearray(w * h * 4)
+    for i, s in enumerate(idx):
+        b, g, r, a = pal[s * 4:s * 4 + 4]
+        rgba[i * 4:i * 4 + 4] = bytes((r, g, b, a))
+    return bytes(rgba), w, h
+
+
+def encode_png(png_path: Path, out_path: Path, *, clears: list[dict] | None = None,
+               compress: bool = True, verify: bool = True) -> dict:
+    """Convert one design PNG into a device image bin.
+
+    clears: rectangles to flatten before encoding, each
+            {"x":..,"y":..,"w":..,"h":..,"color":[r,g,b,a]}
+    """
+    rgba, w, h = load_rgba(png_path)
+    buf = bytearray(rgba)
+    for rect in clears or ():
+        fill_rect(buf, w, h, rect["x"], rect["y"], rect["w"], rect["h"],
+                  tuple(rect.get("color", (0, 0, 0, 255))))
+    blob, stats = encode_i8(bytes(buf), w, h, compress=compress)
+
+    if verify:
+        back, bw, bh = decode_for_verify(blob)
+        if (bw, bh) != (w, h) or back != bytes(buf):
+            raise ImageGenError(f"round-trip mismatch for {png_path.name}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(blob)
+    stats["png"] = str(png_path)
+    stats["out"] = str(out_path)
+    stats["bytes"] = len(blob)
+    return stats
