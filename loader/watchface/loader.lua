@@ -121,17 +121,10 @@ function chaos_loader_load(src_dir)
         return false, msg
     end
 
-    local log_path = CHAOS_DIR .. "/insmod.log"
-    local ok_exec, why, code = os.execute("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME .. " > " .. log_path .. " 2>&1")
+    local ok_exec, why, code = os.execute("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)
     if ok_exec ~= true and ok_exec ~= 0 then
-        local err_msg = ""
-        local lf = io.open(log_path, "r")
-        if lf then
-            err_msg = (lf:read("*a") or ""):gsub("%s+$", "")
-            lf:close()
-        end
         state.status = "Load Error"
-        state.detail = "insmod failed (" .. tostring(code or why or ok_exec) .. ")" .. (err_msg ~= "" and (": " .. err_msg) or "")
+        state.detail = "insmod failed (" .. tostring(code or why or ok_exec) .. ")"
         add_log("[ERR] " .. state.detail)
         return false, state.detail
     end
@@ -214,11 +207,11 @@ if ok_lvgl and lvgl then
         })
     end
 
-    -- Page switcher helper
+    -- Page switcher helper (move off-screen/on-screen for universal LVGL compatibility)
     local pages = {}
     local function show_page(target)
         for _, p in ipairs(pages) do
-            p:set({ hidden = (p ~= target) })
+            p:set({ x = (p == target) and 0 or 400 })
         end
     end
 
