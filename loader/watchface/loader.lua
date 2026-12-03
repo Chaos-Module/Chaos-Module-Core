@@ -47,6 +47,10 @@ local state = {
   inject_launcher = true,
 }
 local log_lines = {}
+-- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
+-- 必须在 refresh_log_label 之前声明：Lua 的 local 不是提升的，
+-- 函数体里引用一个尚未声明的 local 会静默变成读全局 nil。
+local LOG_VISIBLE_LINES = 10
 local ui = {}                 -- UI 句柄表，build_ui 填充
 local runner, active_step, active_index
 
@@ -377,7 +381,6 @@ end
 -- 时钟 0..32，标题 38..78，中间留 6px，互不重叠。
 local L = {
   clock       = { mid = true, y = 0,  size = 24, color = V_TXT3 },
-  title       = { mid = true, y = 38, size = 30, color = V_TXT },
   card1_sub   = { x = 28, y = 148, size = 28, color = V_TXT3 },
   card2_sub   = { x = 28, y = 268, size = 28, color = V_TXT3 },
   action      = { mid = true, y = 336, size = 32, color = V_TXT },
@@ -385,8 +388,6 @@ local L = {
   log_body    = { x = 30, y = 96, w = 276, size = 20, color = V_TXT },
 }
 
--- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
-local LOG_VISIBLE_LINES = 10
 
 local CLOCK_LABELS = {}
 
@@ -487,7 +488,6 @@ local function build_ui()
                                           or "loader_incompatible.bin")
   views.main = main
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
-  make_label(main, L.title, "Chaos加载器")
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
   make_label(main, L.card2_sub, state.detected_fw .. " Chaos:" .. CHAOS_VERSION)
   ui.action_label = make_label(main, L.action,
@@ -530,7 +530,6 @@ local function build_ui()
   end
   views.settings = settings
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
-  make_label(settings, L.title, "注入设置")
 
   -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
   -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
@@ -594,7 +593,6 @@ local function build_ui()
   local log_page = make_page(root, "loader_log.bin")
   views.log = log_page
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, os.date("%H:%M"))
-  make_label(log_page, L.title, "注入日志")
   ui.log_body = make_label(log_page, L.log_body, "暂无日志")
   make_hit(log_page, 12, 399, 312, 70, function()
     log_lines = {}
@@ -605,7 +603,6 @@ local function build_ui()
   local auto_page = make_page(root, "loader_autostart.bin")
   views.auto = auto_page
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
-  make_label(auto_page, L.title, "自启动")
   ui.auto_status = make_label(auto_page, L.auto_status,
     autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）")
 
