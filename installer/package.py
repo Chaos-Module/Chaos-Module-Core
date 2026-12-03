@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Xiaomi Vela watchface .bin container packager for Chaos (Apache-2.0)."""
+"""Xiaomi Vela watchface .bin container packager for Chaos (Apache-2.0).
+
+Container layout (little endian), matching what the device already consumes:
+
+    0x000  0xA8   main header (magic 0x1234A55A at +0, preview offset at +0x20)
+    0x0A8  11x8   offset/count pairs
+    0x148  16     base definition record
+    0x158  Nx16   resource definition records, sorted by resource index
+    ...           preview payload, then resource blocks
+
+Each resource block is: u32 (length | name_len << 24), 16 zero bytes, name,
+then the payload.
+"""
 
 import struct
 from pathlib import Path
@@ -12,6 +24,8 @@ BASE_OFF = 0x148
 SCRIPT_OFF = 0x158
 DEF_SIZE = 16
 RES_TYPE_SCRIPT = 5
+MAX_NAME = 0xFF
+MAX_PAYLOAD = 0xFFFFFF
 
 
 def _pad(data: bytes, length: int) -> bytes:
@@ -27,22 +41,30 @@ def _make_def(index: int, res_type: int, offset: int, length: int) -> bytes:
 
 
 def _minimal_preview(width: int = 336, height: int = 480) -> bytes:
-    # Minimal 12-byte preview header (flags=0, width, height, 0)
-    return struct.pack("<IHH I", 0, width, height, 0)
+    """Preview header with no image payload (flags=0, w, h, 0)."""
+    return struct.pack("<IHHI", 0, width, height, 0)
 
 
 def build_installer_package(
     target_id: str,
     fw_profile: dict,
     loader_path: Path,
-    ko_path: Path,
+    resources: list[tuple[str, bytes]],
     out_path: Path,
-) -> None:
-    files = [
-        ("main.lua", loader_path.read_bytes()),
-        ("chaos_core.ko", ko_path.read_bytes()),
-    ]
-    preview = _minimal_preview()
+    preview_path: Path | None = None,
+    wf_id: bytes = b"979820260926",
+    style_name: str = "Chaos",
+) -> dict:
+    """Build the .bin watchface container.
+
+    resources: (name, payload) pairs; the loader script itself is added as
+    `main.lua` automatically. `preview_path` is the PNG shown in the watchface
+    list; without one the container still loads but shows no thumbnail.
+    """
+    files: list[tuple[str, bytes]] = [("main.lua", loader_path.read_bytes())]
+    files += list(resources)
+
+    preview = preview_path.read_bytes() if preview_path else _minimal_preview()
 
     n = len(files)
     props_off = SCRIPT_OFF + n * DEF_SIZE
@@ -52,27 +74,24 @@ def build_installer_package(
     blocks = []
     for name_str, data in files:
         name = name_str.encode("ascii")
-        if len(name) > 0xFF:
+        if len(name) > MAX_NAME:
             raise ValueError(f"Resource name too long: {name_str}")
-        if len(data) > 0xFFFFFF:
+        if len(data) > MAX_PAYLOAD:
             raise ValueError(f"Resource too large: {name_str}")
         header = struct.pack("<I", len(data) | (len(name) << 24)) + b"\x00" * 16 + name
-        block = header + data
-        blocks.append((block, cursor))
-        cursor += len(block)
+        blocks.append((header + data, cursor))
+        cursor += len(header) + len(data)
 
     buf = bytearray(cursor)
-    version_u32 = 0x00010000  # 0.1.0
-    struct.pack_into("<II", buf, 0, WF_MAGIC, version_u32)
+    struct.pack_into("<II", buf, 0, WF_MAGIC, 0x00010000)
     struct.pack_into("<I", buf, 0x10, 0x00000800)
     struct.pack_into("<I", buf, 0x14, 0x00010000)
     struct.pack_into("<HH", buf, 0x1C, 1, 0)
     struct.pack_into("<I", buf, 0x20, preview_off)
 
-    wf_id = b"979820260926"
     buf[0x28:0x34] = _pad(wf_id, 12)
-    buf[0x68:0xA4] = _pad(b"Chaos Loader", 60)
-    buf[0x100:0x148] = _pad(b"Chaos Loader", 72)
+    buf[0x68:0xA4] = _pad(style_name.encode("utf-8"), 60)
+    buf[0x100:0x148] = _pad(style_name.encode("utf-8"), 72)
 
     pairs = [
         (0x80000000, preview_off),
@@ -90,9 +109,9 @@ def build_installer_package(
     for i, (cnt, off) in enumerate(pairs):
         struct.pack_into("<II", buf, PAIR_OFF + i * 8, cnt, off)
 
-    buf[BASE_OFF : BASE_OFF + DEF_SIZE] = _make_def(0, 0, props_off, DEF_SIZE)
+    buf[BASE_OFF:BASE_OFF + DEF_SIZE] = _make_def(0, 0, props_off, DEF_SIZE)
     for i, (block, off) in enumerate(blocks):
-        buf[SCRIPT_OFF + i * DEF_SIZE : SCRIPT_OFF + (i + 1) * DEF_SIZE] = _make_def(
+        buf[SCRIPT_OFF + i * DEF_SIZE:SCRIPT_OFF + (i + 1) * DEF_SIZE] = _make_def(
             i, RES_TYPE_SCRIPT, off, len(block)
         )
 
@@ -100,9 +119,14 @@ def build_installer_package(
     buf[props_off + 2] = 0
     buf[props_off + 3] = RES_TYPE_SCRIPT
 
-    buf[preview_off : preview_off + len(preview)] = preview
+    buf[preview_off:preview_off + len(preview)] = preview
     for block, off in blocks:
-        buf[off : off + len(block)] = block
+        buf[off:off + len(block)] = block
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(buf)
+    return {
+        "resources": [name for name, _ in files],
+        "preview_bytes": len(preview),
+        "total_bytes": len(buf),
+    }

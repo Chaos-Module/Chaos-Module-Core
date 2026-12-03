@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Artifact checks for a built Chaos target.
+
+Verifies three things a compiler cannot:
+
+  1. the .bin container parses and every declared resource is present intact;
+  2. the core module is the right ELF for this loader contract;
+  3. the page images are pixel-identical to the design frames outside the
+     rectangles the runtime paints over.
+
+Run after `python3 build.py --target p67-3.101.043`:
+
+    python3 tests/verify_artifacts.py p67-3.101.043
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from toolchain.imagegen import decode_for_verify  # noqa: E402
+
+WF_MAGIC = 0x1234A55A
+PAIR_OFF = 0xA8
+SCRIPT_OFF = 0x158
+DEF_SIZE = 16
+
+failures: list[str] = []
+
+
+def check(cond: bool, msg: str) -> None:
+    if not cond:
+        failures.append(msg)
+
+
+def parse_container(blob: bytes) -> list[dict]:
+    magic, version = struct.unpack_from("<II", blob, 0)
+    check(magic == WF_MAGIC, f"container magic 0x{magic:08X} != 0x{WF_MAGIC:08X}")
+    preview_off, = struct.unpack_from("<I", blob, 0x20)
+    check(0 < preview_off < len(blob), "preview offset outside container")
+
+    count = None
+    for i in range(11):
+        cnt, off = struct.unpack_from("<II", blob, PAIR_OFF + i * 8)
+        if cnt and cnt != 0x80000000 and off == SCRIPT_OFF:
+            count = cnt
+            break
+    check(count is not None, "resource-count pair not found")
+    count = count or 0
+
+    records = []
+    for i in range(count):
+        base = SCRIPT_OFF + i * DEF_SIZE
+        idx, res_type = struct.unpack_from("<H", blob, base)[0], blob[base + 3]
+        off, length = struct.unpack_from("<II", blob, base + 8)
+        check(idx == i, f"resource {i} declares index {idx}")
+        check(0 < off and off + length <= len(blob), f"resource {i} out of bounds")
+        body = blob[off:off + length]
+        packed, = struct.unpack_from("<I", body, 0)
+        data_len = packed & 0xFFFFFF
+        name_len = packed >> 24
+        name = body[20:20 + name_len].decode("ascii", "replace")
+        payload = body[20 + name_len:20 + name_len + data_len]
+        check(len(payload) == data_len, f"resource '{name}' truncated")
+        records.append({"index": i, "type": res_type, "name": name, "payload": payload})
+    return records
+
+
+def verify_container(target_dir: Path) -> None:
+    path = target_dir / "chaos-installer.bin"
+    check(path.exists(), "chaos-installer.bin missing")
+    if not path.exists():
+        return
+    records = parse_container(path.read_bytes())
+    names = [r["name"] for r in records]
+    print(f"  container resources ({len(names)}): {', '.join(names)}")
+    for required in ("main.lua", "chaos_core.bin", "loader_main.bin",
+                     "home_header.bin", "chaos_icon.bin"):
+        check(required in names, f"container missing '{required}'")
+    core = next((r for r in records if r["name"] == "chaos_core.bin"), None)
+    if core:
+        check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
+    script = next((r for r in records if r["name"] == "main.lua"), None)
+    if script:
+        check(b"Chaos Watchface Lua Loader" in script["payload"] or
+              b"chaos-loader" in script["payload"], "main.lua payload looks wrong")
+
+
+def verify_elf(target_dir: Path) -> None:
+    path = target_dir / "chaos_core.ko"
+    check(path.exists(), "chaos_core.ko missing")
+    if not path.exists():
+        return
+    d = path.read_bytes()
+    check(d[:4] == b"\x7fELF", "core is not an ELF")
+    check(d[4] == 1, f"core EI_CLASS {d[4]} != ELFCLASS32")
+    check(d[5] == 1, f"core EI_DATA {d[5]} != little endian")
+    e_type, e_machine = struct.unpack_from("<HH", d, 16)
+    check(e_type == 1, f"core e_type {e_type} != ET_REL")
+    check(e_machine == 40, f"core e_machine {e_machine} != EM_ARM")
+
+    e_shoff, = struct.unpack_from("<I", d, 32)
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", d, 46)
+    secs = [struct.unpack_from("<IIIIIIIIII", d, e_shoff + i * e_shentsize)
+            for i in range(e_shnum)]
+    sh = secs[e_shstrndx]
+    names = []
+    for s in secs:
+        end = d.find(b"\0", sh[4] + s[0])
+        names.append(d[sh[4] + s[0]:end].decode("ascii", "replace"))
+    for required in (".text", ".data", ".init_array"):
+        check(required in names, f"core missing section {required}")
+    # Exception index sections are not part of this loader contract.
+    check(not any(n.startswith(".ARM.exidx") for n in names),
+          "core still carries .ARM.exidx sections")
+    print(f"  core sections: {', '.join(n for n in names if n)}")
+
+
+def _compare_image(bin_path: Path, png_path: Path, crop, ignore: list[tuple[int, int, int, int]]) -> None:
+    """Compare a device bin against the design frame, skipping runtime-painted rects."""
+    from PIL import Image
+
+    if not bin_path.exists() or not png_path.exists():
+        check(False, f"missing {bin_path.name} or its design source")
+        return
+
+    rgba, w, h = decode_for_verify(bin_path.read_bytes())
+    im = Image.open(png_path).convert("RGBA")
+    if crop:
+        im = im.crop(crop)
+    check(im.size == (w, h), f"{bin_path.name} size {w}x{h} != design {im.size}")
+    if im.size != (w, h):
+        return
+
+    src = im.tobytes()
+    dx = -(crop[0]) if crop else 0
+    dy = -(crop[1]) if crop else 0
+    moved = [(r[0] + dx, r[1] + dy, r[2], r[3]) for r in ignore]
+
+    def skipped(x: int, y: int) -> bool:
+        for rx, ry, rw, rh in moved:
+            if rx <= x < rx + rw and ry <= y < ry + rh:
+                return True
+        return False
+
+    diff = 0
+    first = None
+    for y in range(h):
+        for x in range(w):
+            if skipped(x, y):
+                continue
+            i = (y * w + x) * 4
+            if rgba[i:i + 4] != src[i:i + 4]:
+                diff += 1
+                if first is None:
+                    first = (x, y, rgba[i:i + 4].hex(), src[i:i + 4].hex())
+    check(diff == 0, f"{bin_path.name}: {diff} pixels differ from design, first {first}")
+    print(f"  {bin_path.name:22s} {w}x{h} pixels match design (skipped "
+          f"{sum(r[2] * r[3] for r in moved)} px of live regions)")
+
+
+def verify_images(target_dir: Path) -> None:
+    from toolchain.assets import HOME_PAGES, LUA_PAGES, HEADER_H, CLOCK
+
+    design = ROOT / "design" / "Chaos"
+    assets = target_dir / "assets"
+    if not design.exists():
+        print("  (design source absent; skipping pixel comparison)")
+        return
+
+    for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
+        _compare_image(
+            assets / f"{name}.bin",
+            design / spec["source"],
+            spec["crop"],
+            [(r["x"], r["y"], r["w"], r["h"]) for r in spec["clears"]],
+        )
+
+
+def main() -> int:
+    target = sys.argv[1] if len(sys.argv) > 1 else "p67-3.101.043"
+    target_dir = ROOT / "dist" / target
+    if not target_dir.exists():
+        print(f"no build output at {target_dir}")
+        return 1
+
+    print(f"[1/3] container  {target_dir}")
+    verify_container(target_dir)
+    print(f"[2/3] core module")
+    verify_elf(target_dir)
+    print(f"[3/3] page images")
+    verify_images(target_dir)
+
+    if failures:
+        print("\nFAILURES:")
+        for f in failures:
+            print("  - " + f)
+        return 1
+    print("\nALL ARTIFACT CHECKS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

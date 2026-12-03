@@ -20,10 +20,14 @@ local TARGET_FIRMWARE = "3.101.043"
 local CHAOS_VERSION = "2.0.0"
 local CHAOS_DIR = "/data/chaos"
 local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
+local ASSETS_DIR = CHAOS_DIR .. "/assets"
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
 local RC_PATH = "/data/rc.d/chaos.sh"
+
+-- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
+local CORE_ASSETS = { "home_header.bin", "home_content.bin", "chaos_icon.bin" }
 
 local V_DEEP = 0x000000
 local V_TXT = 0xFFFFFF
@@ -254,23 +258,31 @@ local pipeline = {
       if not resource_is_elf(res) then return false, "安装包内核心无效" end
       return stage_resource(res, CORE_KO_PATH)
     end },
-  { name = "2 保存选项", body = function()
+  { name = "2 部署资源", body = function()
+      exec("mkdir -p " .. ASSETS_DIR)
+      for _, name in ipairs(CORE_ASSETS) do
+        local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name)
+        if not ok then return false, tostring(err) end
+      end
+      return true
+    end },
+  { name = "3 保存选项", body = function()
       return write_file(SETTINGS_CFG, string.char(state.inject_settings and 1 or 0))
     end },
-  { name = "3 检查当前模块", body = function()
+  { name = "4 检查当前模块", body = function()
       if module_loaded() then
         state.loaded = true
         return false, "核心已在运行，请重启后再试"
       end
       return true
     end },
-  { name = "4 加载核心", body = function()
+  { name = "5 加载核心", body = function()
       if not exec("insmod " .. quote_arg(CORE_KO_PATH) .. " " .. MODULE_NAME) then
         return false, "insmod 失败（详见注入日志）"
       end
       return true
     end },
-  { name = "5 确认加载", body = function()
+  { name = "6 确认加载", body = function()
       -- 核心只在 init_array 里注册原生应用，不建字符设备；这里以 insmod 返回码
       -- 为准，注册结果的真机确认留到 P2。
       state.loaded = true
