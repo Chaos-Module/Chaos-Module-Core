@@ -53,3 +53,9 @@
 | `firmwares/p67-3.101.043/symbols/*.toml` | 目标固件符号证据（经 Canopus p67-3.101.043 证据库交叉核对，地址为该固件可调用地址） | 生成绑定常量 | 地址是事实性接口数据，非实现代码；每条标注 proven/static，未验证项不得宣称已通真机 |
 | `toolchain/module.ld`、`toolchain/imagegen.py`、`installer/package.py` | 独立编写 | 构建链 | 格式事实（ELF 段、LVGL v9 bin、`0x1234A55A` 容器）来自固件与现有产物的结构分析，实现为本仓库自写，未复制参考项目代码 |
 | `loader/watchface/loader.lua` | 独立编写 UI 与页面；部署原语（分块复制、回读校验、协程分拍、日志上限、语言探测）沿用旧 Chaos 安装器的既有逻辑 | 运行时脚本 | 旧 Chaos 为 AGPL-3.0；当前为各阶段持续改写中的中间状态，**发布前须将沿用部分改写为本仓库独立实现或取得授权**，此项为明确未完成义务 |
+
+## 子仓库登记
+
+| 仓库 | 位置 | 许可 | 远端 | 状态 |
+|---|---|---|---|---|
+| Chaos-Module-ResourceMonitor | `modules/Chaos-Module-ResourceMonitor`（submodule，gitlink `f128583` 起点） | Apache-2.0 | **本地路径** `~/Projects/Chaos-Module-ResourceMonitor` | 需真实远端才能对外递归克隆；未获授权前不推送 |

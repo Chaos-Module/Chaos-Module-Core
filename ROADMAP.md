@@ -56,13 +56,14 @@ python3 tests/verify_artifacts.py p67-3.101.043
 | 交叉编译 | 完成 | Rust 1.99.0 / thumbv8m.main-none-eabi，`relocation-model=static`，`force-unwind-tables=no` |
 | 段合并与后处理 | 完成 | `toolchain/module.ld` → `.text/.rodata/.data/.init_array/.bss`，无 `.ARM.exidx`，0 未定义符号 |
 | Core 最小运行框架 | 完成（静态） | `core/`：init_array 入口、64B app descriptor、116B page descriptor、主页挂载与卸载 |
-| 原生应用注册 | 完成（静态） | `app_install` + `app_launcher_add`，app_id 0x0100 |
+| 原生应用注册 | 完成（静态） | app_id 0xC8（旧版真机验证值）+ display_name 回调 + app_lookup 前置/后置校验；见 ADR-010 |
+| 资源占用检测子模块 | 完成（静态链接） | `modules/Chaos-Module-ResourceMonitor`（独立仓 + submodule），CPU/内存真实采样 |
 | Chaos 主页 | 完成（像素级还原设计稿） | 两张设计稿导出的整页图 + 4 个运行时 label + 2 个 bar |
 | Watchface Lua Loader | 完成（静态） | 5 页设计稿整图、部署原语沿用旧 Chaos、固件身份检测 |
 | 安装包 | 完成 | `chaos-installer.bin` 150,908 字节，10 个资源 |
 | 真机 | **未验证** | 无 p67 真机连接与恢复证据 |
 
-主页动态数值（CPU/内存/存储）当前显示 `--`：设备信息模块属 P5，P1 不造数据。
+主页 CPU / 内存读数为真实采样（由子模块发布）；存储暂无提供者，保持 `--`。
 
 ## P2–P9门禁（均未开始）
 

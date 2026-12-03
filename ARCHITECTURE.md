@@ -106,3 +106,22 @@ Link 是否需要独立服务，取决于实际 BT owner、IPC 与生命周期�
 
 
 验证层次独立记录：未验证 → 主机通过 → 静态产物检查通过 → 真机通过；多目标与发布恢复另设门禁。每个实际修改独立 Conventional Commit；仅提交任务文件，不自动推送。阶段任务与证据见 [ROADMAP.md](ROADMAP.md)。
+
+## ADR-011：业务功能一律独立子仓，Core 只做宿主（P1 起执行）
+
+功能性的东西——哪怕是"读一下 CPU 占用"——不进 Core。`modules/` 下每个直接子目录
+是真实 Git 仓库并用 submodule 登记，当前实例是 `Chaos-Module-ResourceMonitor`。
+
+模块与系统之间的边界：
+
+| 方向 | 方式 |
+|---|---|
+| 模块 → 系统 | 只能调宿主导出的 `chaos_*` 符号（文件读取、指标发布） |
+| 系统 → 模块 | 宿主调模块导出的 `chaos_module_init` / `chaos_module_tick` |
+| 模块拿不到的 | 固件绝对地址、结构体偏移、寄存器、直接 `transmute` 地址 |
+
+P1 用 path 依赖把模块静态链接进 Core（动态加载器属 P2）。切换时模块源码不动，
+只换符号解析来源——这条边界就是为了这个切换才先立起来的。
+
+`no_std` 副作用：rustc 会为模块生成 `memcmp` / `__aeabi_memclr*` 调用，Core 负责
+提供这些内建符号，否则 `insmod` 会以"未定义符号"拒绝整个模块。
