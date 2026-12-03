@@ -4,7 +4,7 @@
 
 ## P0：初始化与完整静态功能基线
 
-状态：内容已建立，待最终一致性审计；没有正式业务开发、ELF/KO构建或设备加载。
+状态：**P0已完成（文档、资料治理与静态功能基线）并停止；P1未开始。** 没有正式业务开发、ELF/KO构建或设备加载。
 
 | 项目 | 状态 | 证据 / 边界 |
 |---|---|---|
@@ -18,7 +18,7 @@
 | 旧完整仓库功能台账 | 已完成静态基线 | 109条；p67 64/64页、122/122固定控制项、36个CCN1码、RW6 14/14页映射 |
 | 基本入口/配置/安装恢复/通信/实验与历史差异 | 已完成静态盘点 | FEATURE-PARITY A–H；不把README、占位菜单或历史预测当实测 |
 | README与阶段路线 | 已建立 | 明确只有P0文档，无可安装产物 |
-| 文档/功能映射/忽略/Git最终审计 | 待执行 | 通过后在本节补实际结果并提交 |
+| 文档/功能映射/忽略/Git最终审计 | 已通过 | 9文件、13链接、109记录、全部页面/控制/协议映射、207证据定位、12忽略样例与3研究仓库保留检查 |
 | 旧版与新版真机行为 | 未验证 | 未连接设备，旧报告不继承为本项目PASS；不阻塞P0静态清单交付 |
 
 P0验收口径：完成新仓库、许可与资料治理、固定参考提交、全部可识别源码入口的功能/边界台账、架构及分阶段路线。当前没有真机和外部客户端源码，实际运行行为与这些外部项目的完整源码复核保留为明确待验证项；不宣称达成旧功能等效或设备加载成功。
@@ -87,4 +87,46 @@ git check-ignore Research/example build/example dist/example .local/example .env
 git check-ignore Cargo.lock
 ```
 
-`git check-ignore Cargo.lock`预期退出1且无输出，表示未来正式锁文件可纳入版本管理；不是失败。其他最终审计结果待补。
+`git check-ignore Cargo.lock`实际退出1且无输出，表示未来正式锁文件可纳入版本管理；不是失败。最终结果如下。
+
+
+### P0实际验收结果（2026-12-04）
+
+| 检查 / 实际命令类别 | 结果 |
+|---|---|
+| `git ls-files` / Python标准库根文件集合核验 | PASS：恰为规定的9个根文件，无源码、原始资料、资源、gitlink或产物入库 |
+| Python Markdown本地链接检查 | PASS：13个文件链接目标存在 |
+| Python固定Git对象与台账交叉核验 | PASS：109个唯一功能ID且每条含状态；64/64 p67页面；122/122固定控制ID；36/36 CCN1操作码；14/14 RW6页；无漏项/重复控制ID/未定义功能引用 |
+| Python固定源码路径与行号检查 | PASS：207个源码/文档定位存在，行号未越界 |
+| `git check-ignore`正反例 | PASS：12类资料/输出/秘密/缓存样例被忽略，Cargo.lock/README/REFERENCES不忽略 |
+| AP与文档摘要/副本比对 | PASS：p67 AP为519307…5756ec，13,795,728字节；n67候选AP与三份文档完整SHA-256已入REFERENCES；p67外部副本及OtherDocs副本一致 |
+| 三研究仓库`rev-parse HEAD`/`status --porcelain`/`git diff HEAD`摘要 | PASS：与本次只读盘点快照一致；保留旧Chaos单个本地改动和Minecraft两个缓存，Canopus仍干净 |
+| `git diff --check` / 提交前`git diff --cached --check` | PASS：本次各提交均通过 |
+| `git status --porcelain` / `git remote` | 审计时工作树干净，未配置远端，未推送；验收记录提交后再确认 |
+| 新项目构建、ELF/KO、安装、真机 | **未执行 / 无产物 / 未验证**；P0无build.py或工具链，不运行或复用旧项目测试结果 |
+
+审计以Python标准库临时脚本执行，无新依赖/测试框架或正式业务代码；本地结果保存在忽略的`.local/p0-validation.json`，公开可复核基线为本文件、REFERENCES与FEATURE-PARITY索引。P0静态范围没有未完成项；真机与客户端源码、许可、运行时身份和加载风险继续保持上文待解决状态。
+
+### 小粒度提交索引
+
+以下为验收记录提交前的实际Git历史；本节本身的提交由`git log --reverse --oneline`补全，最终Hash见任务报告。子仓库未创建，研究仓库未提交或改写。
+
+| Commit | 内容 |
+|---|---|
+| `31a0fc9` | chore: initialize repository with development rules |
+| `4526408` | chore: exclude research assets and generated files |
+| `82c2df3` | chore: add official Apache-2.0 license |
+| `00c4e6a` | docs: pin research sources and firmware fingerprints |
+| `01e15b6` | docs: establish provenance and independent implementation boundaries |
+| `474e282` | docs: record architecture decisions and loading gates |
+| `720071f` | docs(parity): inventory core device and management behaviors |
+| `ec9c0a0` | docs(parity): inventory appearance input and capture behaviors |
+| `bbfdf53` | docs(parity): inventory terminal network and remote interfaces |
+| `1d31767` | docs(parity): inventory installation recovery and legacy platform limits |
+| `05986aa` | docs(parity): map all native pages and fixed remote controls |
+| `a7810cf` | docs(parity): audit protocols legacy pages and verification gaps |
+| `2dfbde2` | docs: extend research coverage to legacy ports and service components |
+| `2d88213` | docs: record additional source exposure and asset provenance risks |
+| `eac819a` | docs: add project overview and P0 scope |
+| `77d7089` | docs: define staged roadmap and P1 acceptance tasks |
+| `87614a5` | docs: mark P0 static baseline complete |
