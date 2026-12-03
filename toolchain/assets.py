@@ -86,12 +86,17 @@ HOME_PAGES = {
     "home_content": {
         "source": "主页.png",
         "crop": (0, HEADER_H, SCREEN_W, 897),
+        # Clears are given in the *design frame* coordinate space; the crop
+        # offset is applied when the frame is cut down to the page window.
+        #
+        # The progress-bar tracks are deliberately NOT cleared: in the design
+        # they are static rules, and a GL bar painted from scratch would not
+        # match their radius and tone. They become dynamic once a device
+        # information module supplies a real fill ratio.
         "clears": [
-            {"x": 20, "y": 76, "w": 140, "h": 34, "color": CARD},
-            {"x": 20, "y": 199, "w": 190, "h": 32, "color": CARD},
-            {"x": 20, "y": 235, "w": 296, "h": 20, "color": CARD},
-            {"x": 20, "y": 336, "w": 190, "h": 32, "color": CARD},
-            {"x": 20, "y": 372, "w": 296, "h": 20, "color": CARD},
+            {"x": 20, "y": 156, "w": 140, "h": 34, "color": CARD},
+            {"x": 20, "y": 279, "w": 190, "h": 32, "color": CARD},
+            {"x": 20, "y": 416, "w": 190, "h": 32, "color": CARD},
         ],
     },
 }
