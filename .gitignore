@@ -1,0 +1,53 @@
+# Local, read-only research and pre-existing design references (not build inputs).
+/Research/
+/Chaos-Module/
+/design/
+/.local/
+
+# Generated outputs; Cargo.lock remains versioned when introduced.
+/build/
+/dist/
+target/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Raw firmware, reverse-engineering databases and captures.
+*.bin
+*.img
+*.fw
+*.ota
+*.elf
+*.ko
+*.idb
+*.i64
+*.i32
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.gpr
+*.rep/
+*.gzf
+*.bndb
+*.core
+
+# Local credentials and environment.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+
+# System/editor temporary files.
+.DS_Store
+._*
+Thumbs.db
+*.swp
+*.swo
+*~
