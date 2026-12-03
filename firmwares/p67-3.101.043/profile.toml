@@ -1,0 +1,33 @@
+# Firmware Profile: p67-3.101.043
+schema = 1
+target_id = "p67-3.101.043"
+device_id = "p67"
+firmware_version = "3.101.043"
+firmware_build = "CONBINE_LTALM078_T3.101.043_08041658"
+ap_sha256 = "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec"
+os_family = "nuttx-derived"
+module_abi = 1
+
+[loader]
+type = "nuttx-modlib-elf32-rel"
+elf_class = 32
+elf_machine = "ARM"
+elf_type = "ET_REL"
+endianness = "little"
+constructor_discovery = "init_array"
+symbol_imports = "none"
+alignment = 4
+load_command = "insmod <path> <name>"
+unload_command = "rmmod <name>"
+persistent_autoload = false
+accepted_relocations = [
+  "R_ARM_NONE",
+  "R_ARM_ABS32",
+  "R_ARM_REL32",
+  "R_ARM_TARGET1",
+  "R_ARM_PREL31",
+  "R_ARM_THM_MOVW_ABS_NC",
+  "R_ARM_THM_MOVT_ABS",
+  "R_ARM_THM_CALL",
+  "R_ARM_THM_JUMP24",
+]
