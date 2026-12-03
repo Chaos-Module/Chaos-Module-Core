@@ -133,3 +133,56 @@ end
 function chaos_loader_status()
     return state
 end
+
+-- Minimal LVGL watchface UI entry (runs when loaded by Vela watchface runtime)
+local ok_lvgl, lvgl = pcall(require, "lvgl")
+if ok_lvgl and lvgl then
+    local root = lvgl.Object(nil, {
+        w = 336,
+        h = 480,
+        bg_color = 0x1C1C1E,
+        bg_opa = 255,
+        border_width = 0,
+    })
+
+    local title = root:Label({
+        text = "Chaos Loader",
+        text_color = 0xF2F2F2,
+        align = { type = lvgl.ALIGN.TOP_MID, y_ofs = 36 },
+    })
+
+    local status_lbl = root:Label({
+        text = state.status,
+        text_color = 0x0A84FF,
+        align = { type = lvgl.ALIGN.CENTER, y_ofs = -30 },
+    })
+
+    local detail_lbl = root:Label({
+        text = state.detail,
+        text_color = 0xB3B3B3,
+        align = { type = lvgl.ALIGN.CENTER, y_ofs = 10 },
+    })
+
+    local btn = root:Object({
+        w = 240,
+        h = 64,
+        radius = 24,
+        bg_color = 0x2563EB,
+        bg_opa = 255,
+        border_width = 0,
+        align = { type = lvgl.ALIGN.BOTTOM_MID, y_ofs = -48 },
+    })
+
+    btn:Label({
+        text = "Load Chaos Core",
+        text_color = 0xF2F2F2,
+        align = { type = lvgl.ALIGN.CENTER },
+    })
+
+    btn:onClicked(function()
+        local src_dir = (type(SCRIPT_PATH) == "string" and SCRIPT_PATH:gsub("/$", "")) or "."
+        chaos_loader_load(src_dir)
+        status_lbl:set({ text = state.status })
+        detail_lbl:set({ text = state.detail })
+    end)
+end
