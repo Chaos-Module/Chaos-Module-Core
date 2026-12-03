@@ -60,7 +60,7 @@ pub unsafe fn add_label(
     }
     platform::lvx_label_set_text(label, text);
     if style != 0 {
-        platform::lvx_style_apply(label, style, 0, 0);
+        platform::lvx_style_apply(label, style, 255, 0);
     }
     finish(label, align, x, y);
     label

@@ -76,7 +76,7 @@ pub type LvxAlignFn = unsafe extern "C" fn(obj: *mut c_void, align: u32, x: i32,
 pub type LvxAddFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
 pub type LvxDeleteFn = unsafe extern "C" fn(obj: *mut c_void);
 pub type LvxStyleApplyFn =
-    unsafe extern "C" fn(obj: *mut c_void, style: *const c_void, sel: u32, extra: u32) -> i32;
+    unsafe extern "C" fn(obj: *mut c_void, style: *const c_void, opacity: u8, selector: u32) -> i32;
 
 #[inline(always)]
 pub unsafe fn lvx_page_content_create(parent: *mut c_void) -> *mut c_void {
@@ -122,9 +122,9 @@ pub unsafe fn lvx_object_delete(obj: *mut c_void) {
 
 /// Apply one of the firmware's own style objects (MiSans font sizes) to an object.
 #[inline(always)]
-pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, sel: u32, extra: u32) -> i32 {
+pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, opacity: u8, selector: u32) -> i32 {
     let f: LvxStyleApplyFn = core::mem::transmute(SYMBOLS.lvx_style_apply);
-    f(obj, style as *const c_void, sel, extra)
+    f(obj, style as *const c_void, opacity, selector)
 }
 
 // ---- images -------------------------------------------------------------

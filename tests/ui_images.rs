@@ -11,6 +11,7 @@ mod ui;
 mod generated_symbols;
 
 static CALLS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 const SOURCE: &[u8] = b"/data/chaos/assets/home_header.bin\0";
 
 mod platform {
@@ -36,9 +37,14 @@ mod platform {
         assert_eq!((align, x, y), (LV_ALIGN_TOP_LEFT, 0, 80));
         CALLS.lock().unwrap().push("align");
     }
-    pub unsafe fn lvx_label_create(_: *mut c_void) -> *mut c_void { unreachable!() }
-    pub unsafe fn lvx_label_set_text(_: *mut c_void, _: *const u8) { unreachable!() }
-    pub unsafe fn lvx_style_apply(_: *mut c_void, _: usize, _: u32, _: u32) -> i32 { unreachable!() }
+    pub unsafe fn lvx_label_create(parent: *mut c_void) -> *mut c_void { parent }
+    pub unsafe fn lvx_label_set_text(_: *mut c_void, text: *const u8) { assert!(!text.is_null()); }
+    pub unsafe fn lvx_style_apply(_: *mut c_void, style: usize, opacity: u8, selector: u32) -> i32 {
+        assert_ne!(style, 0);
+        assert_eq!((opacity, selector), (255, 0));
+        CALLS.lock().unwrap().push("visible_text");
+        0
+    }
     pub unsafe fn lv_bar_create(_: *mut c_void) -> *mut c_void { unreachable!() }
     pub unsafe fn lvx_object_set_size(_: *mut c_void, _: i32, _: i32) { unreachable!() }
     pub unsafe fn lv_bar_set_range(_: *mut c_void, _: i32, _: i32) { unreachable!() }
@@ -47,6 +53,8 @@ mod platform {
 
 #[test]
 fn image_gets_a_source_only_after_successful_creation() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    CALLS.lock().unwrap().clear();
     unsafe {
         assert!(ui::add_image(core::ptr::null_mut(), SOURCE, 0, 80).is_null());
         assert_eq!(*CALLS.lock().unwrap(), ["create"]);
@@ -56,4 +64,14 @@ fn image_gets_a_source_only_after_successful_creation() {
         assert_eq!(ui::add_image(parent, SOURCE, 0, 80), parent);
         assert_eq!(*CALLS.lock().unwrap(), ["create", "set_src", "clear_scroll", "align"]);
     }
+}
+
+#[test]
+fn runtime_text_is_visible_after_applying_font_style() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    CALLS.lock().unwrap().clear();
+    unsafe {
+        ui::add_label(core::ptr::dangling_mut(), b"09:28\0".as_ptr(), ui::style_body(), 1, 0, 80);
+    }
+    assert_eq!(*CALLS.lock().unwrap(), ["visible_text", "align"]);
 }

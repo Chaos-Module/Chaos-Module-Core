@@ -78,8 +78,9 @@ name = "lvx_style_apply"
 address = 0x0C4BF899
 isa = "thumb"
 calling_convention = "arm-aapcs"
-prototype = "int(void *object, const void *style, uint32_t, uint32_t)"
+prototype = "int(void *object, const void *style, uint8_t opacity, uint32_t selector)"
 status = "device_proven"
+evidence = "AP 519307...5756ec: 0x0C4BF8DE..0x0C4BF8E4 applies incoming R2 as text opacity; stock callers 0x0C4CB1F2..0x0C4CB1F8 and 0x0C4C38BA..0x0C4C38C2 pass R2=255,R3=0"
 
 [[symbol]]
 name = "lv_image_create"
