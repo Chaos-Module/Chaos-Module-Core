@@ -90,6 +90,27 @@ HOME_PAGES = {
 }
 
 
+def generate_app_icon(out: Path, size: int = 112) -> Path:
+    """Draw the Chaos launcher icon.
+
+    The launcher registry requires a non-null icon resource, and the design set
+    has no icon frame yet, so this is a generated mark in the same accent blue
+    the loader's primary button uses. Replace it when the design ships one.
+    """
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=int(size * 0.23),
+                        fill=(36, 120, 245, 255))
+    m = int(size * 0.28)
+    d.arc([m, m, size - 1 - m, size - 1 - m], start=50, end=310,
+          fill=(255, 255, 255, 255), width=max(2, int(size * 0.115)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+    return out
+
+
 def _crop_copy(src: Path, crop, out: Path) -> Path:
     """Crop a design frame to its page window, keeping exact pixels."""
     from PIL import Image
