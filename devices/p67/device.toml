@@ -1,0 +1,22 @@
+# Xiaomi Smart Band 10 Pro (p67) Device Profile
+schema = 1
+device_id = "p67"
+device_name = "Xiaomi Smart Band 10 Pro"
+device_family = "xiaomi-smart-band"
+
+[cpu]
+architecture = "armv8-m.main"
+core = "cortex-m33"
+instruction_set = "thumb2"
+endianness = "little"
+float_abi = "soft"
+rust_target = "thumbv8m.main-none-eabi"
+
+[display]
+width = 336
+height = 480
+shape = "rounded_rect"
+color_depth = 16
+
+[loader]
+family = "nuttx-modlib-elf32-rel"
