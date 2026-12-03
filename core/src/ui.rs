@@ -33,10 +33,11 @@ unsafe fn finish(obj: *mut c_void, align: u32, x: i32, y: i32) {
 
 /// Full-bleed image inside `parent`, anchored at the parent's top-left corner.
 pub unsafe fn add_image(parent: *mut c_void, src: &[u8], x: i32, y: i32) -> *mut c_void {
-    let img = platform::lv_image_create(parent, src.as_ptr().cast::<c_void>());
+    let img = platform::lv_image_create(parent);
     if img.is_null() {
         return img;
     }
+    platform::lv_image_set_src(img, src.as_ptr().cast::<c_void>());
     // A page image is a bitmap, not a scroller: leaving SCROLLABLE set would let
     // it eat the swipe that the system uses for page navigation.
     platform::lv_obj_clear_flag(img, platform::LV_OBJ_FLAG_SCROLLABLE);

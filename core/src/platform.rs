@@ -130,13 +130,15 @@ pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, sel: u32, extra: u
 // ---- images -------------------------------------------------------------
 
 pub type LvImageCreateFn =
-    unsafe extern "C" fn(parent: *mut c_void, src: *const c_void) -> *mut c_void;
+    unsafe extern "C" fn(parent: *mut c_void, options: *const c_void) -> *mut c_void;
 pub type LvImageSetSrcFn = unsafe extern "C" fn(image: *mut c_void, src: *const c_void);
 
 #[inline(always)]
-pub unsafe fn lv_image_create(parent: *mut c_void, src: *const c_void) -> *mut c_void {
+pub unsafe fn lv_image_create(parent: *mut c_void) -> *mut c_void {
     let f: LvImageCreateFn = core::mem::transmute(SYMBOLS.lv_image_create);
-    f(parent, src)
+    // Stock callers clear the initialization-options argument. Resource paths
+    // belong to lv_image_set_src, after creation has returned a live object.
+    f(parent, core::ptr::null())
 }
 
 #[inline(always)]

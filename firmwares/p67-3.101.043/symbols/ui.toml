@@ -86,8 +86,9 @@ name = "lv_image_create"
 address = 0x1C06CAC1
 isa = "thumb"
 calling_convention = "arm-aapcs"
-prototype = "void *(void *parent, const void *src)"
+prototype = "void *(void *parent, const void *options)"
 status = "device_proven"
+evidence = "AP 519307...5756ec: stock callers 0x0C4C8280..0x0C4C828C and 0x0C4CA0F6..0x0C4CA104 pass R1=0 to create, then call lv_image_set_src with the resource path; source is not a constructor argument"
 
 [[symbol]]
 name = "lv_image_set_src"
