@@ -16,8 +16,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::homepage;
 use crate::platform;
 
-/// Registry key. Firmware built-ins stay in the low numbers, so Chaos sits above them.
-pub const CHAOS_APP_ID: u16 = 0x0100;
+/// Registry key. This is NOT a free choice: the launcher only scans ids inside
+/// the range the firmware accepts, and 0xC8 (200) is the value the old Chaos
+/// supervisor settled on after on-device testing (0xCD also works).
+pub const CHAOS_APP_ID: u16 = 0xC8;
 /// Composite navigation key: (app_id << 16) | page_id.
 pub const CHAOS_PAGE_ID: u16 = 0x0001;
 
@@ -94,7 +96,15 @@ pub struct FirmwarePageDescriptor {
 
 pub const PACKAGE_NAME: &[u8] = b"chaos\0";
 pub const PAGE_NAME: &[u8] = b"chaos_main\0";
+pub const DISPLAY_NAME: &[u8] = b"Chaos\0";
 pub const LAUNCHER_ICON: &[u8] = b"/data/chaos/assets/chaos_icon.bin\0";
+
+/// The launcher calls this to obtain the app's display name. The descriptor
+/// slot at +28 must hold a *function*, not a string pointer: the firmware does
+/// `blx [node+0x1C]` on it, so putting a string there jumps into data.
+extern "C" fn chaos_display_name() -> *const u8 {
+    DISPLAY_NAME.as_ptr()
+}
 
 // The firmware copies and reads these by fixed offset, so a layout regression
 // has to be a build error rather than a device-side memory corruption.
@@ -138,7 +148,7 @@ static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
     _reserved_19: 0,
     owned_string_20: core::ptr::null(),
     owned_string_24: core::ptr::null(),
-    launcher_metadata_callback: core::ptr::null(),
+    launcher_metadata_callback: chaos_display_name as *const () as *const c_void,
     _reserved_32: [0; 16],
     page_registry: core::ptr::null(),
     _reserved_52: [0; 8],
@@ -182,10 +192,21 @@ static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
 };
 
 pub fn register() -> i32 {
-    if REGISTERED.swap(true, Ordering::SeqCst) {
+    if REGISTERED.load(Ordering::Acquire) {
         return 0;
     }
     unsafe {
+        // app_install rejects a duplicate id outright, and a leftover record
+        // from a previous install would leave Chaos invisible in the launcher
+        // with nothing to show for it. Probe first: a live record means we are
+        // already registered.
+        if !platform::app_lookup(CHAOS_APP_ID as u32).is_null() {
+            REGISTERED.store(true, Ordering::Release);
+            return 0;
+        }
+        if REGISTERED.swap(true, Ordering::SeqCst) {
+            return 0;
+        }
         let pages: [*const c_void; 1] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>()];
         let rc = platform::app_install(
             core::ptr::addr_of!(APP_DESC).cast::<c_void>(),
@@ -196,7 +217,19 @@ pub fn register() -> i32 {
             REGISTERED.store(false, Ordering::SeqCst);
             return rc;
         }
-        platform::app_launcher_add(CHAOS_APP_ID)
+        // Registering writes the record; whether it *took* is a separate
+        // question. The old supervisor verifies with app_lookup before touching
+        // the launcher row, because calling app_launcher_add on a record that
+        // is not there walks an empty pointer and takes the system down.
+        if platform::app_lookup(CHAOS_APP_ID as u32).is_null() {
+            REGISTERED.store(false, Ordering::SeqCst);
+            return -1;
+        }
+        // `app_launcher_add` is what the old supervisor calls "init_buffer":
+        // registering the record is not enough, the launcher row has to be
+        // built from it or the app never appears in the app list.
+        platform::app_launcher_add(CHAOS_APP_ID);
+        0
     }
 }
 

@@ -57,3 +57,14 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void(void *obj, uint8_t value, uint32_t selector)"
 status = "static_recovered"
+
+# Registry slot probe. app_install rejects a duplicate app_id, and the launcher
+# only scans ids that resolve to a live record, so the id has to be confirmed
+# free before registering.
+[[symbol]]
+name = "app_lookup"
+address = 0x0CA69935
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t app_id)"
+status = "static"
