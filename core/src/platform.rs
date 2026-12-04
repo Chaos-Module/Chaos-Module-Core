@@ -10,6 +10,10 @@ use core::ffi::c_void;
 
 use crate::generated_symbols::*;
 pub mod identity;
+#[cfg(feature = "p2-probe")]
+pub(crate) mod native_modules;
+#[cfg(feature = "p2-probe")]
+pub(crate) mod directory;
 
 pub fn runtime_model(value:&mut[u8;256])->bool {
     identity::read_model(runtime_property,value)

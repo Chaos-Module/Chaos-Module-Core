@@ -30,6 +30,7 @@ pub mod homepage;
 pub mod io;
 pub mod mem;
 pub mod metrics;
+pub mod modules;
 #[cfg(not(chaos_lvgl8))]
 pub mod platform;
 #[cfg(chaos_lvgl8)]
@@ -37,6 +38,8 @@ pub mod platform;
 pub mod platform;
 pub mod settings_entry;
 pub mod ui;
+#[cfg(all(feature = "p2-probe", not(chaos_lvgl8)))]
+mod p2_probe;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -65,6 +68,8 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
     REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
     if app::register() == 0 {
         unsafe { schedule_settings_entry() };
+        #[cfg(feature = "p2-probe")]
+        unsafe { p2_probe::start() };
     }
 }
 

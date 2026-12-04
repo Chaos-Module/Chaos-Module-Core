@@ -9,6 +9,13 @@ os_family = "nuttx-derived"
 module_abi = 1
 ui_abi = "lvgl9"
 
+# Header fields observed in the p67 3.101.043 installer artifacts.
+[installer]
+container_version = 0x00010207
+container_flags = 0x00000800
+watchface_id = "979820260926"
+watchface_title = "Chaos 安装器 10p 3.101.043"
+
 [loader]
 type = "nuttx-modlib-elf32-rel"
 elf_class = 32
@@ -42,3 +49,7 @@ readable_start = 0x0C000000
 readable_end = 0x0D000000
 version_address = 0x0C0C0810
 build_address = 0x0C0C0850
+
+[loader.resident_image]
+text_address_offset = 0x74
+text_size_offset = 0x80

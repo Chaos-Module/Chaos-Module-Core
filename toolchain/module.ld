@@ -13,6 +13,9 @@
 SECTIONS
 {
   .text : {
+    /* The p67 loader's returned handle identifies the read-only allocation.
+       Verified business images start that allocation with their descriptor. */
+    KEEP(*(.rodata.chaos_module_descriptor))
     *(.text)
     *(.text.*)
   }
@@ -48,6 +51,8 @@ SECTIONS
     *(.debug_*)
     *(.rel.debug_*)
     *(.eh_frame)
+    *(.llvmbc)
+    *(.llvmcmd)
     *(.note.GNU-stack)
   }
 }

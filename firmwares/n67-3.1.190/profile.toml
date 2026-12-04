@@ -10,6 +10,13 @@ os_family = "nuttx-derived"
 module_abi = 1
 ui_abi = "lvgl8"
 
+# Header fields observed in the N67 3.1.190 installer.
+[installer]
+container_version = 0x00010000
+container_flags = 0x00000800
+watchface_id = "990000000029"
+watchface_title = "N67 Chaos Installer"
+
 [loader]
 type = "n67-staged-owned-buffer"
 elf_class = 32
