@@ -743,7 +743,7 @@ local function stop_runner(timer, ok, message)
   append_log((ok and "[OK] " or "[ERR] ") .. tostring(message))
   if ok then
     ui.action_label:set { text = success_message, text_color = V_TXT }
-    if ui.auto_status then ui.auto_status:set { text = autostart_text() } end
+    if ui.auto_status then ui.auto_status:set { text = autostart_text(), text_color = V_TXT2 } end
   else
     ui.action_label:set { text = "失败，请查看日志", text_color = V_ERR }
     if ui.auto_status then ui.auto_status:set { text = "失败，请查看日志", text_color = V_ERR } end

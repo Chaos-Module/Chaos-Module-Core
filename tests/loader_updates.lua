@@ -345,6 +345,11 @@ test('explicit Alpha cancellation backs up the registration and permits a staged
   assert(s.files[RC]==alpha and not s.files[BACKUP])
   s.click(319)
   assert(not s.files[RC] and s.files[BACKUP]==alpha)
+  local status
+  for _,label in ipairs(s.tree.nodes) do
+    if label.kind=='label' and label.props.text=='未注册（手动加载）' then status=label end
+  end
+  assert(status and status.props.text_color==0xA8A8A8)
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   assert(s.files['/data/chaos/settings.cfg']=='\0')
   s.click(89);s.click(324)
