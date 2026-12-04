@@ -117,12 +117,17 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
             unsafe { io::chaos_fs_read(REQUEST.as_ptr(), input.as_mut_ptr(), input.len() as u32) };
         if count > 0 && native_modules::unlink_if_present(REQUEST) {
             if let Some((token, action, index)) = parse_request(&input[..count as usize]) {
+                let Some(index) = index else {
+                    write_statuses(token, &slots);
+                    native_modules::delay(POLL_US);
+                    continue;
+                };
                 let module = &APPROVED[index];
                 let mut preview = Preview::EMPTY;
                 let status = match action {
                     Action::Enable => enable_module(module, &mut slots[index], &mut preview),
                     Action::Disable => disable_module(module, &mut slots[index]),
-                    Action::Status => module_status(module, &slots[index], &mut preview),
+                    Action::Status => module_status(module, &slots[index], Some(&mut preview)),
                 };
                 write_result(token, module.id, status, &preview);
             }
@@ -131,7 +136,7 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
     }
 }
 
-fn parse_request(request: &[u8]) -> Option<(&[u8; TOKEN_LEN], Action, usize)> {
+fn parse_request(request: &[u8]) -> Option<(&[u8; TOKEN_LEN], Action, Option<usize>)> {
     let mut fields = request.strip_suffix(b"\n")?.split(|&byte| byte == b' ');
     let token: &[u8; TOKEN_LEN] = fields.next()?.try_into().ok()?;
     if !token
@@ -150,10 +155,13 @@ fn parse_request(request: &[u8]) -> Option<(&[u8; TOKEN_LEN], Action, usize)> {
     if fields.next().is_some() {
         return None;
     }
+    if matches!(action, Action::Status) && id == b"*" {
+        return Some((token, action, None));
+    }
     let index = APPROVED
         .iter()
         .position(|module| module.id.as_bytes() == id)?;
-    Some((token, action, index))
+    Some((token, action, Some(index)))
 }
 
 fn enable_module(module: &Approved, slot: &mut Slot, preview: &mut Preview) -> &'static str {
@@ -223,12 +231,14 @@ fn disable_module(module: &Approved, slot: &mut Slot) -> &'static str {
     }
 }
 
-fn module_status(module: &Approved, slot: &Slot, preview: &mut Preview) -> &'static str {
+fn module_status(module: &Approved, slot: &Slot, preview: Option<&mut Preview>) -> &'static str {
     if matches!(slot.residency, Residency::RestartRequired) {
         return "restart_required";
     }
     if slot.active {
-        *preview = run_on_ui(module.id, Action::Status, ptr::null()).preview;
+        if let Some(preview) = preview {
+            *preview = run_on_ui(module.id, Action::Status, ptr::null()).preview;
+        }
         return "active";
     }
     for path in [module.path, module.stage, module.inbox] {
@@ -407,7 +417,27 @@ fn write_result(token: &[u8; TOKEN_LEN], id: &str, status: &str, preview: &Previ
         record[end..end + bytes.len()].copy_from_slice(bytes);
         end += bytes.len();
     }
-    while !publish_file(RESULT_STAGE, RESULT, &record[..end]) {
+    publish_result(&record[..end]);
+}
+
+fn write_statuses(token: &[u8; TOKEN_LEN], slots: &[Slot]) {
+    const HEADER: &[u8] = b" * statuses\n";
+    let mut record = [0; TOKEN_LEN + HEADER.len() + COUNT * (MAX_ID + 32)];
+    record[..TOKEN_LEN].copy_from_slice(token);
+    record[TOKEN_LEN..TOKEN_LEN + HEADER.len()].copy_from_slice(HEADER);
+    let mut end = TOKEN_LEN + HEADER.len();
+    for (module, slot) in APPROVED.iter().zip(slots) {
+        let status = module_status(module, slot, None);
+        for bytes in [module.id.as_bytes(), b" ", status.as_bytes(), b"\n"] {
+            record[end..end + bytes.len()].copy_from_slice(bytes);
+            end += bytes.len();
+        }
+    }
+    publish_result(&record[..end]);
+}
+
+fn publish_result(contents: &[u8]) {
+    while !publish_file(RESULT_STAGE, RESULT, contents) {
         native_modules::delay(POLL_US);
     }
 }

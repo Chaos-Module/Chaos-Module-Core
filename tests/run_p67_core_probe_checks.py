@@ -254,7 +254,7 @@ def main():
     report = json.loads((args.probe / "build-report.json").read_text(encoding="utf-8"))
     assert report["target_id"] == TARGET and hashlib.sha256(image).hexdigest() == report["ko"]["sha256"]
     probe = report["p2_probe"]
-    assert probe["protocol"] == 1 and probe["ap_sha256"] == profile["ap_sha256"]
+    assert probe["protocol"] == 2 and probe["ap_sha256"] == profile["ap_sha256"]
     assert probe["request"].encode() == REQUEST and probe["result"].encode() == RESULT
     assert probe["catalog"].encode() == CATALOG
     packages = {}
@@ -276,7 +276,7 @@ def main():
     files_preview = b"/data\nphotos/\nnotes.txt"
     loader = CoreProbe(ap, {settings: b"config", user_file: b"user file"}, directory)
     loader.boot(image)
-    catalog_header = f"chaos-core 1 {TARGET} {probe['ap_sha256']}\n"
+    catalog_header = f"chaos-core 2 {TARGET} {probe['ap_sha256']}\n"
     catalog_entries = "".join(f"{item['id']} {item['sha256']}\n" for item in probe["modules"])
     assert loader.files[CATALOG] == (catalog_header + catalog_entries).encode("ascii")
 
@@ -346,6 +346,11 @@ def main():
     assert FILES not in loader.files and loader.deactivate_calls == 2
     assert loader.files[settings] == b"config" and loader.files[user_file] == b"user file"
     assert loader.files[HELLO] == packages[HELLO]
+    token = loader.request(901, b"status", b"*")
+    header, *rows = loader.files[RESULT].splitlines()
+    assert header == token + b" * statuses"
+    assert b"file_management disabled" in rows and b"hello_world active" in rows
+    assert len(rows) == len(probe["modules"])
     loader.expect_result(91, b"status", files_id, b"disabled")
     loader.expect_result(92, b"status", hello_id, b"active", b"Hello, Chaos!")
 
