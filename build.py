@@ -222,7 +222,7 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043") -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
@@ -239,7 +239,10 @@ def render_loader(source: str, core_version: str, asset_dir: str, firmware_build
         if type(size) is not int or size <= 0 or type(checksum) is not int or not 0 <= checksum <= 0xffffffff:
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
-    replacements = {marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", device_id) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", firmware_version):
+        raise ValueError("invalid loader target identity")
+    replacements = {'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
+                    '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
                     'false -- @CHAOS_FIRMWARE_BUILD@':json.dumps(firmware_build),
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
     for token,value in replacements.items():
@@ -310,6 +313,22 @@ def link_module(raw_obj: Path, elf_out: Path) -> None:
     )
 
 
+def prepare_target_assets(target_id: str, ui_abi: str) -> Path:
+    if ui_abi not in ("lvgl8", "lvgl9"):
+        raise ValueError("unsupported UI ABI")
+    output = DIST_DIR / target_id / "assets"
+    output.mkdir(parents=True, exist_ok=True)
+    from toolchain.imagegen import decode_for_verify, encode_lvgl8
+    for name in LOADER_RESOURCES + CORE_RESOURCES:
+        raw = (ASSET_SRC / name).read_bytes()
+        if ui_abi == "lvgl8":
+            rgba, width, height = decode_for_verify(raw)
+            raw = encode_lvgl8(rgba, width, height)
+            assert decode_for_verify(raw) == (rgba, width, height)
+        (output / name).write_bytes(raw)
+    return output
+
+
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
@@ -337,8 +356,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
-    asset_dir = core_asset_directory(target_id)
-    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, fw_profile.get("ui_abi", "lvgl9"))
+    ui_abi = fw_profile.get("ui_abi", "lvgl9")
+    assets_out = prepare_target_assets(target_id, ui_abi)
+    asset_dir = core_asset_directory(target_id, assets_out)
+    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     link_module(raw_obj, elf_out)
@@ -370,19 +391,15 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         return
 
     # Copy the resources the loader ships and the core reads.
-    assets_out = dist_target / "assets"
-    assets_out.mkdir(parents=True, exist_ok=True)
-    resource_bytes: list[tuple[str, bytes]] = []
-    for name in LOADER_RESOURCES + CORE_RESOURCES:
-        src = ASSET_SRC / name
-        shutil.copy2(src, assets_out / name)
-        resource_bytes.append((name, src.read_bytes()))
+    resource_bytes = [(name, (assets_out / name).read_bytes())
+                      for name in LOADER_RESOURCES + CORE_RESOURCES]
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir,
         fw_profile["firmware_build"],{name:{"size":len(body),"adler32":zlib.adler32(body)}
-        for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]}),encoding="utf-8")
+        for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
+        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"]),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.

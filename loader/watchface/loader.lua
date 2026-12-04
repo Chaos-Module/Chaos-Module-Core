@@ -14,8 +14,8 @@
 
 local lvgl = require("lvgl")
 
-local TARGET_DEVICE = "p67"
-local TARGET_FIRMWARE = "3.101.043"
+local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
+local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
