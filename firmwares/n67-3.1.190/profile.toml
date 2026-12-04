@@ -21,7 +21,7 @@ symbol_imports = "none"
 alignment = 4
 persistent_autoload = false
 # Exact AP's NSH command table contains mw/exec, and no insmod/rmmod.
-status = "implementation-in-progress"
+status = "host_checked_device_not_probed"
 
 [boot_identity]
 readable_start = 0x0C080000
