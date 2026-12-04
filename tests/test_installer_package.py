@@ -25,7 +25,7 @@ class InstallerPackageTests(unittest.TestCase):
             container = installer.read_bytes()
             magic, version = struct.unpack_from("<II", container)
             self.assertEqual(magic, 0x1234A55A)
-            self.assertGreater(version, 0x00010207, "P67 must upgrade 1.2.7 Alpha")
+            self.assertGreater(version, 0x0001020A, "P67 must upgrade the 1.2.10 transition installer")
             self.assertEqual(container[0x28:0x35], b"979820260926\0")
             self.assertTrue(container[0x68:].startswith("Chaos 安装器 10p 3.101.043\0".encode()))
             offset, = struct.unpack_from("<I", container, 0x20)

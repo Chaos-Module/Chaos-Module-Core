@@ -85,6 +85,10 @@ def verify_container(target_dir: Path) -> None:
     report = json.loads((target_dir / "build-report.json").read_text(encoding="utf-8"))
     check(report["target_id"] == target, "build report target differs from output target")
     check(report.get("plugin_management_enabled") is True, "Core build omitted plugin management")
+    core_version = tomllib.loads(
+        (ROOT / "core/Cargo.toml").read_text(encoding="utf-8")
+    )["package"]["version"]
+    check(report.get("core_version") == core_version, "build report has a different Core version")
     delivery = report.get("module_delivery", {})
     check(delivery.get("protocol") == 2, "Core build omitted its module delivery catalog")
     check(delivery == report.get("p2_probe"), "legacy delivery report differs from the Core catalog")
@@ -110,8 +114,8 @@ def verify_container(target_dir: Path) -> None:
     check(reported["watchface_id"] == installer["watchface_id"]
           and reported["container_version"] == version, "installer identity differs from the build report")
     if target == "p67-3.101.043":
-        check(blob[0x28:0x34] == b"979820260926" and version > 0x00010207,
-              "P67 installer cannot update the 1.2.7 Alpha watchface")
+        check(blob[0x28:0x34] == b"979820260926" and version > 0x0001020A,
+              "P67 installer cannot update the 1.2.10 transition watchface")
     records = parse_container(blob)
     names = [r["name"] for r in records]
     print(f"  container resources ({len(names)}): {', '.join(names)}")
@@ -125,9 +129,15 @@ def verify_container(target_dir: Path) -> None:
         check(required in names, f"container missing '{required}'")
     check(all(n.startswith("_lua/_Lua/") for n in names),
           "every resource must live under _lua/_Lua/")
+    loader = next((r for r in records if r["name"] == "_lua/_Lua/loader.lua"), None)
+    if loader:
+        expected = ("local CORE_VERSION = " + json.dumps(core_version)).encode()
+        check(expected in loader["payload"].splitlines(), "installer shows a different Core version")
     core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
+        check(("V" + core_version + "\0").encode() in core["payload"],
+              "packaged Core About page has a different version")
         check("插件管理\0".encode() in core["payload"], "packaged Core has no plugin management page")
         check(b"/data/chaos/p2.catalog\0" in core["payload"], "packaged Core has no module delivery service")
     if target == "n67-3.1.190":

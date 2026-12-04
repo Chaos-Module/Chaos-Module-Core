@@ -1,6 +1,6 @@
 # Chaos
 
-面向 Xiaomi Vela / NuttX 穿戴设备的原生框架与模块体系重写。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
+Chaos-Module-Core 是 Chaos 2.0.0 的重构版，为 Xiaomi Vela / NuttX 穿戴设备重建原生框架和模块体系。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
 
 | 机型 | Target | 验证状态 |
 |---|---|---|
@@ -72,7 +72,7 @@ python3 build.py --target n67-3.1.190 \
 ```sh
 python3 tests/run_native_checks.py
 luac -p loader/watchface/loader.lua
-lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0
+lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 2.0.0
 lua tests/loader_updates.lua dist/p67-3.101.043
 ```
 
@@ -101,7 +101,7 @@ N67 另有 `lua tests/loader_updates.lua dist/n67-3.1.190`、`lua tests/n67_back
 
 ## 更新与自启动
 
-P67 表盘安装器沿用 1.2.7 Alpha 的表盘 ID。兼容版的容器版本为 `0x0001020A`，可覆盖 1.2.7 Alpha、1.2.8 和 1.2.9 安装器。表盘容器版本独立于 Core「关于」页的版本，后续发布 P67 表盘安装器时需继续递增。
+P67 的 Chaos 2.0.0 安装器沿用 1.2.7 Alpha 的表盘 ID。容器版本提高到 `0x00020000`，可覆盖 1.2.7 Alpha 和 1.2.8 至 1.2.10 的过渡安装器。安装器主页和手环「关于」页显示 Chaos 2.0.0。后续表盘安装包仍需独立递增容器版本。
 
 从 1.2.7 Alpha 更新并曾开启自启动时，覆盖表盘后打开「注入设置 → 自启动 → 取消注册自启动」。安装器会识别多个旧版片段，并把原文件移到 `/data/chaos/.autorun-chaos.sh.bak`。已有备份时另存编号文件。片段若无法识别，需留在同一页面，按提示在 15 秒内再点一次「取消注册」才能备份。到自启动管理器应用或重建，再返回新版安装器。需要系统设置入口时开启「注入到设置」，然后点「更新模块」。若显示「已更新，请重启」，重启后回到新版安装器手动注入。升级保留旧版用户文件、配置和资源。
 
