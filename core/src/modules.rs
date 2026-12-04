@@ -2,18 +2,20 @@
 //! switching a function off drops its active state and UI text.
 
 use chaos_sdk::{
-    ApiTable, Header, IdentityField, ModuleDescriptor, ABI_MISMATCH, INVALID, MAX_TEXT, NO_SPACE,
-    RESTART_REQUIRED, UNAVAILABLE,
+    ApiTable, DirectoryApiTable, DirectoryEntry, Header, IdentityField, ModuleDescriptor,
+    ABI_MISMATCH, DIRECTORY_PAGE_SIZE, INVALID, MAX_TEXT, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
 };
 use core::{ffi::c_void, slice, str};
 
 pub type ReadIdentity = fn(IdentityField, &mut [u8]) -> Result<usize, i32>;
+pub type ReadDataDirectory = fn(u32, &mut [DirectoryEntry]) -> Result<usize, i32>;
 
 const ALREADY_REGISTERED: i32 = -17;
 
 pub struct Registry<const N: usize> {
     slots: [Option<Module>; N],
     read_identity: ReadIdentity,
+    read_data_directory: Option<ReadDataDirectory>,
 }
 
 struct Module {
@@ -34,13 +36,17 @@ struct ModuleText {
 
 struct Activation<'a> {
     read_identity: ReadIdentity,
+    read_data_directory: Option<ReadDataDirectory>,
     output: &'a mut ModuleText,
 }
 
-static API: ApiTable = ApiTable {
-    header: Header::for_type::<ApiTable>(),
-    read_identity: Some(read_identity),
-    publish_text: Some(publish_text),
+static API: DirectoryApiTable = DirectoryApiTable {
+    base: ApiTable {
+        header: Header::for_type::<DirectoryApiTable>(),
+        read_identity: Some(read_identity),
+        publish_text: Some(publish_text),
+    },
+    read_data_directory: Some(read_data_directory),
 };
 
 impl<const N: usize> Registry<N> {
@@ -48,6 +54,14 @@ impl<const N: usize> Registry<N> {
         Self {
             slots: [const { None }; N],
             read_identity,
+            read_data_directory: None,
+        }
+    }
+
+    pub const fn with_directory(read_identity: ReadIdentity, read_directory: ReadDataDirectory) -> Self {
+        Self {
+            read_data_directory: Some(read_directory),
+            ..Self::new(read_identity)
         }
     }
 
@@ -89,6 +103,7 @@ impl<const N: usize> Registry<N> {
     /// On failure we call teardown to roll back any partially acquired resources.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, i32> {
         let read_identity = self.read_identity;
+        let read_data_directory = self.read_data_directory;
         let module = self.find_mut(id).ok_or(UNAVAILABLE)?;
         if matches!(module.activity, Activity::CleanupFailed) {
             return Err(RESTART_REQUIRED);
@@ -113,9 +128,11 @@ impl<const N: usize> Registry<N> {
         };
         let mut context = Activation {
             read_identity,
+            read_data_directory,
             output: &mut output,
         };
-        let status = unsafe { activate(&API, (&mut context as *mut Activation<'_>).cast()) };
+        let api = core::ptr::addr_of!(API).cast::<ApiTable>();
+        let status = unsafe { activate(api, (&mut context as *mut Activation<'_>).cast()) };
         if status != 0 {
             if unsafe { deactivate() } != 0 {
                 module.activity = Activity::CleanupFailed;
@@ -194,4 +211,25 @@ unsafe extern "C" fn publish_text(context: *mut c_void, text: *const u8, len: u3
     context.output.bytes[..source.len()].copy_from_slice(source);
     context.output.length = source.len();
     0
+}
+
+unsafe extern "C" fn read_data_directory(
+    context: *mut c_void,
+    offset: u32,
+    rows: *mut DirectoryEntry,
+    capacity: u32,
+) -> i32 {
+    if context.is_null() || rows.is_null() || capacity == 0 || capacity as usize > DIRECTORY_PAGE_SIZE {
+        return INVALID;
+    }
+    let context = unsafe { &*context.cast::<Activation<'_>>() };
+    let Some(read_directory) = context.read_data_directory else {
+        return UNAVAILABLE;
+    };
+    let rows = unsafe { slice::from_raw_parts_mut(rows, capacity as usize) };
+    match read_directory(offset, rows) {
+        Ok(count) if count <= rows.len() => count as i32,
+        Err(status) if status < 0 => status,
+        _ => INVALID,
+    }
 }

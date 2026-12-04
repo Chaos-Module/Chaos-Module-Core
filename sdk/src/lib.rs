@@ -9,6 +9,11 @@ use core::{ffi::c_void, mem, str};
 pub const ABI_VERSION: u32 = 2;
 pub const MAX_ID: usize = 31;
 pub const MAX_TEXT: usize = 192;
+pub const DIRECTORY_PAGE_SIZE: usize = 8;
+pub const DIRECTORY_NAME_BYTES: usize = 97;
+pub const ENTRY_OTHER: u8 = 0;
+pub const ENTRY_DIRECTORY: u8 = 1;
+pub const ENTRY_FILE: u8 = 2;
 
 pub const INVALID: i32 = -22;
 pub const UNAVAILABLE: i32 = -19;
@@ -53,6 +58,36 @@ pub struct ApiTable {
     pub read_identity: Option<ReadIdentity>,
     /// Copies the supplied UTF-8 into storage owned by the calling module's host slot.
     pub publish_text: Option<PublishText>,
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct DirectoryEntry {
+    pub kind: u8,
+    /// Raw filesystem name bytes up to the first NUL.
+    pub name: [u8; DIRECTORY_NAME_BYTES],
+}
+
+impl DirectoryEntry {
+    pub const EMPTY: Self = Self {
+        kind: ENTRY_OTHER,
+        name: [0; DIRECTORY_NAME_BYTES],
+    };
+
+    pub fn name_bytes(&self) -> Option<&[u8]> {
+        let end = self.name.iter().position(|&byte| byte == 0)?;
+        (end > 0).then_some(&self.name[..end])
+    }
+}
+
+pub type ReadDataDirectory = unsafe extern "C" fn(*mut c_void, u32, *mut DirectoryEntry, u32) -> i32;
+
+/// Optional ABI 2 host extension. `base.header.size` advertises the full size.
+#[repr(C)]
+pub struct DirectoryApiTable {
+    pub base: ApiTable,
+    /// Reads a page of /data, skipping dot entries, in filesystem order.
+    pub read_data_directory: Option<ReadDataDirectory>,
 }
 
 pub type Activate = unsafe extern "C" fn(*const ApiTable, *mut c_void) -> i32;
@@ -117,23 +152,32 @@ const fn valid_id(id: &[u8]) -> bool {
 pub struct Host<'a> {
     api: &'a ApiTable,
     context: *mut c_void,
+    read_data_directory: Option<ReadDataDirectory>,
 }
 
 impl<'a> Host<'a> {
     /// # Safety
     /// `api` must point to an aligned, readable ABI header and, when that header
-    /// advertises this table, a full valid `ApiTable`. Both pointers must come
-    /// from the same host activation call. The borrow cannot outlive that call.
+    /// advertises a supported table size, that full table with valid fields.
+    /// Both pointers must come from the same host activation call. The borrow
+    /// cannot outlive that call.
     pub unsafe fn from_raw(api: *const ApiTable, context: *mut c_void) -> Result<Self, i32> {
         if api.is_null() || !api.is_aligned() || context.is_null() {
             return Err(INVALID);
         }
-        if !unsafe { api.cast::<Header>().read() }.accepts::<ApiTable>() {
+        let header = unsafe { api.cast::<Header>().read() };
+        if !header.accepts::<ApiTable>() {
             return Err(ABI_MISMATCH);
         }
+        let read_data_directory = if header.accepts::<DirectoryApiTable>() {
+            unsafe { (*api.cast::<DirectoryApiTable>()).read_data_directory }
+        } else {
+            None
+        };
         Ok(Self {
             api: unsafe { &*api },
             context,
+            read_data_directory,
         })
     }
 
@@ -176,11 +220,29 @@ impl<'a> Host<'a> {
             Err(status)
         }
     }
+
+    pub fn read_data_directory(&self, offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+        if rows.is_empty() || rows.len() > DIRECTORY_PAGE_SIZE {
+            return Err(INVALID);
+        }
+        let read = self.read_data_directory.ok_or(UNAVAILABLE)?;
+        let count = unsafe { read(self.context, offset, rows.as_mut_ptr(), rows.len() as u32) };
+        if count < 0 {
+            return Err(count);
+        }
+        let count = count as usize;
+        if count > rows.len() {
+            return Err(INVALID);
+        }
+        Ok(count)
+    }
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::size_of::<Header>() == 8);
     assert!(mem::size_of::<ApiTable>() == 16);
+    assert!(mem::size_of::<DirectoryApiTable>() == 20);
+    assert!(mem::size_of::<DirectoryEntry>() == 98);
     assert!(mem::size_of::<ModuleDescriptor>() == 48);
 };
