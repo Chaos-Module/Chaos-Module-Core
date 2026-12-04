@@ -7,6 +7,11 @@ Use --expect-recursion only to reproduce the original broken artifact.
 """
 import argparse
 import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from toolchain.thumb_relocation import relocate_mov
 
 from elftools.elf.elffile import ELFFile
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
@@ -59,6 +64,11 @@ def load_module(path):
                     addend, = struct.unpack("<I", cpu.mem_read(place, 4))
                     value = target + addend - (place if kind == 3 else 0)
                     cpu.mem_write(place, struct.pack("<I", value & 0xFFFFFFFF))
+                elif kind in (47, 48):
+                    symbol = symbols.get_symbol(relocation["r_info_sym"])
+                    instruction = struct.unpack("<HH", cpu.mem_read(place, 4))
+                    thumb = symbol["st_info"]["type"] == "STT_FUNC" and bool(target & 1)
+                    cpu.mem_write(place, struct.pack("<HH", *relocate_mov(*instruction, target, kind, thumb)))
                 else:
                     raise ValueError(f"Unsupported audit relocation: {kind}")
     return cpu, functions
