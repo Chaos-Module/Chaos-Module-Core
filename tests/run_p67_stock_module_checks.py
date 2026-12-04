@@ -3,9 +3,11 @@
 
 import argparse
 import hashlib
+from inspect import signature
 import io
 from pathlib import Path
 import struct
+import sys
 import tomllib
 
 from elftools.elf.elffile import ELFFile
@@ -15,10 +17,14 @@ from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_AR
 
 
 TARGET = "p67-3.101.043"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from toolchain.elf_postprocess import DESCRIPTOR_ABI
 XIP = 0x0C0C0000
 RAM = 0x20000000
 SCRATCH = 0x21000000
 RETURN = SCRATCH + 0x100
+API, PUBLISH, READ_IDENTITY = SCRATCH + 0x1200, SCRATCH + 0x1300, SCRATCH + 0x1400
 HEAP = 0x30000000
 REGISTERS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 
@@ -36,6 +42,7 @@ class StockLoader:
         self.allocations = {}
         self.image = b""
         self.position = None
+        self.published = {}
         self.services = {
             0x0C1E4180: self.abort,
             0x0C1E45BC: lambda: SCRATCH + 0x200,
@@ -51,22 +58,22 @@ class StockLoader:
             0x0C1F0AB8: self.copy_name,
             0x0C1F06B4: self.duplicate_name,
             0x0C1F0C48: self.compare_names,
-            0x0C1F903C: self.alloc,
+            0x0C1F903C: lambda size: self.alloc(size),
             0x0C1F9064: lambda align, size: self.alloc(size, align),
             0x0C1F9090: self.resize,
-            0x0C1F90BC: self.alloc,
+            0x0C1F90BC: lambda size: self.alloc(size),
             0x0C1F8FF8: self.free,
+            PUBLISH: self.publish,
+            READ_IDENTITY: self.read_identity,
         }
         for address in self.services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
+        self.cpu.mem_write(API, struct.pack("<4I", 16, DESCRIPTOR_ABI, READ_IDENTITY | 1, PUBLISH | 1))
 
     def run_service(self, cpu, address, _size, _data):
-        from inspect import signature
         handler = self.services[address]
         number = len(signature(handler).parameters)
         args = [cpu.reg_read(reg) for reg in REGISTERS[:number]]
-        if address in (0x0C1F903C, 0x0C1F90BC):
-            args = args[:1]  # allocator wrapper takes size, aligned variant is separate
         cpu.reg_write(UC_ARM_REG_R0, handler(*args) & 0xFFFFFFFF)
         cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
@@ -157,6 +164,19 @@ class StockLoader:
         left, right = self.name(first, count), self.name(second, count)
         return (left > right) - (left < right)
 
+    def publish(self, owner, pointer, length):
+        assert owner != 0 and 0 < length <= 192
+        self.published[owner] = bytes(self.cpu.mem_read(pointer, length)).decode("utf-8")
+        return 0
+
+    def read_identity(self, owner, field, output, capacity):
+        assert owner != 0
+        value = {1: b"Xiaomi Smart Band 10 Pro", 2: b"3.101.043"}.get(field)
+        if not value or len(value) > capacity:
+            return -19
+        self.cpu.mem_write(output, value)
+        return len(value)
+
     def load(self, image, identifier):
         self.image = image
         self.cpu.mem_write(SCRATCH + 0x1000, b"/p2/module.ko\0")
@@ -170,15 +190,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
     parser.add_argument("modules", type=Path)
+    parser.add_argument("--extra", type=Path, action="append", default=[], help="also load a third-party module ELF")
     args = parser.parse_args()
-    repo = Path(__file__).resolve().parents[1]
-    profile = tomllib.loads((repo / "firmwares" / TARGET / "profile.toml").read_text(encoding="utf-8"))
+    profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text(encoding="utf-8"))
     ap = args.ap.read_bytes()
     assert hashlib.sha256(ap).hexdigest() == profile["ap_sha256"], "AP does not match p67-3.101.043"
     loader = StockLoader(ap)
     prior = {}
-    for name in ("hello_world", "device_information"):
-        image = (args.modules / name / f"{name}.elf").read_bytes()
+    paths = [args.modules / name / f"{name}.elf" for name in ("hello_world", "device_information")]
+    for owner, path in enumerate([*paths, *args.extra], 1):
+        name = path.stem
+        image = path.read_bytes()
         elf = ELFFile(io.BytesIO(image))
         handle = loader.load(image, name.encode("ascii"))
         assert handle in loader.allocations, (name, handle, bytes(loader.cpu.mem_read(SCRATCH + 0x200, 4)))
@@ -187,9 +209,15 @@ def main():
         assert address in loader.allocations
         descriptor = bytes(loader.cpu.mem_read(address, 48))
         size, abi, identifier, activate, deactivate = struct.unpack("<II32sII", descriptor)
-        assert (size, abi, identifier.rstrip(b"\0")) == (48, 1, name.encode("ascii"))
+        assert (size, abi, identifier.rstrip(b"\0")) == (48, DESCRIPTOR_ABI, name.encode("ascii"))
         assert all(address + size <= callback < address + code_size and callback & 1
                    for callback in (activate, deactivate))
+        assert loader.call(activate, API, owner) == 0
+        expected = {"hello_world": "Hello, Chaos!", "device_information": "Xiaomi Smart Band 10 Pro\n3.101.043"}
+        message = loader.published.pop(owner)
+        assert message == expected[name] if name in expected else message
+        assert loader.call(deactivate) == 0
+        assert loader.call(activate, API, owner) == 0 and loader.published[owner] == message
         assert loader.load(image, name.encode("ascii")) == 0, "native loader accepted duplicate"
         for other_address, other_data in prior.items():
             assert bytes(loader.cpu.mem_read(other_address, len(other_data))) == other_data

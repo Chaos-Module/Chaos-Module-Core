@@ -16,6 +16,7 @@ SHT_REL = 9
 SHN_UNDEF = 0
 STT_FUNC = 2
 STT_FILE = 4
+DESCRIPTOR_ABI = 2
 
 
 def _check_memory_helper_calls(data: bytes, sections: list[dict]) -> int:
@@ -166,7 +167,7 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None) -> di
         start = section["offset"] + value
         if section["name"] != ".text" or size > section["size"] or section["flags"] & 0x7 != 0x6:
             raise ValueError("Module descriptor must begin the executable read-only allocation")
-        if (struct.unpack_from("<II", data, start) != (48, 1)
+        if (struct.unpack_from("<II", data, start) != (48, DESCRIPTOR_ABI)
                 or data[start+8:start+40] != descriptor_id.encode("ascii").ljust(32, b"\0")):
             raise ValueError("Module descriptor ABI or ID differs from the manifest")
         callbacks = set()
