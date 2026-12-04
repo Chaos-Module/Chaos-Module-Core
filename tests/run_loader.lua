@@ -53,7 +53,7 @@ local mock = dofile("tests/mock_lvgl.lua")
 package.loaded["lvgl"] = mock
 
 -- ---- run the loader ----
-local chunk, err = loadfile("loader/watchface/loader.lua")
+local chunk, err = loadfile(arg[2] or "loader/watchface/loader.lua")
 if not chunk then error("load failed: " .. tostring(err)) end
 local ok, result = pcall(chunk)
 if not ok then error("loader raised: " .. tostring(result)) end
@@ -76,6 +76,12 @@ end
 check(#tree.roots == 1, "expected exactly one root object, got " .. #tree.roots)
 check(#images >= 4, "expected >=4 page images, got " .. #images)
 check(#timers >= 1, "expected a clock timer, got " .. #timers)
+local version_visible=false
+for _, item in ipairs(labels) do
+  if item.props.text:find("Core:" .. (arg[3] or "未知"),1,true) then version_visible=true end
+  check(not item.props.text:find("Chaos:",1,true),"old Chaos version label remained")
+end
+check(version_visible,"Core package version label missing")
 
 -- every image source must exist on disk
 for _, img in ipairs(images) do

@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -201,6 +202,13 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         output.write_text(content)
 
 
+def render_loader(source: str, core_version: str) -> str:
+    marker="false -- @CHAOS_CORE_VERSION@"
+    if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
+        raise ValueError("invalid Core version or loader template")
+    return source.replace(marker,json.dumps(core_version))
+
+
 def ensure_assets(regen: bool) -> list[dict]:
     """Make sure every device image exists; optionally re-derive them from design."""
     if not regen:
@@ -297,6 +305,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
           f"{ko_report['sections']} sections)")
 
     report = {
+        "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"],
         "target_id": target_id,
         "device_id": dev_profile["device_id"],
         "firmware_version": fw_profile["firmware_version"],
@@ -323,7 +332,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
-    shutil.copy2(loader_src, loader_out)
+    loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"]),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.

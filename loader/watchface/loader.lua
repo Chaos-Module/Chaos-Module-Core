@@ -17,7 +17,8 @@ local lvgl = require("lvgl")
 
 local TARGET_DEVICE = "p67"
 local TARGET_FIRMWARE = "3.101.043"
-local CHAOS_VERSION = "2.0.0"
+-- build.py inserts the version from the same Cargo package that builds Core.
+local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
 local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = CHAOS_DIR .. "/assets"
@@ -561,7 +562,7 @@ local function build_ui()
   views.main = main
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
-  make_label(main, L.card2_sub, state.detected_fw .. " Chaos:" .. CHAOS_VERSION)
+  make_label(main, L.card2_sub, state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
     state.compatible and "注入Chaos!" or "设备不支持！")
 
