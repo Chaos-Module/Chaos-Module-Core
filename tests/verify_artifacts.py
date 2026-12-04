@@ -239,7 +239,7 @@ def verify_images(target_dir: Path) -> None:
     for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
         _compare_image(
             assets / f"{name}.bin",
-            design / spec["source"],
+            (sources / spec["checked_source"]) if "checked_source" in spec else design / spec["source"],
             spec["crop"],
             [(r["x"], r["y"], r["w"], r["h"]) for r in spec["clears"]],
         )

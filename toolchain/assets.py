@@ -57,6 +57,7 @@ LUA_PAGES = {
     },
     "loader_autostart": {
         "source": "Lua加载器(自启动).png",
+        "checked_source": "loader_autostart.png",
         "crop": None,
         "clears": [
             dict(CLOCK, color=BLACK),
@@ -142,7 +143,7 @@ def build_all(design_dir: Path, out_dir: Path, work_dir: Path, pages: dict) -> l
     work_dir.mkdir(parents=True, exist_ok=True)
     results = []
     for name, spec in pages.items():
-        src = design_dir / spec["source"]
+        src = (out_dir / spec["checked_source"]) if "checked_source" in spec else design_dir / spec["source"]
         if not src.exists():
             raise ImageGenError(f"missing design frame: {src}")
         page_png = _crop_copy(src, spec["crop"], work_dir / f"{name}.png")
