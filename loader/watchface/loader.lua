@@ -22,6 +22,7 @@ local CHAOS_DIR = "/data/chaos"
 local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
+local AUTORUN_SUPPORTED = false -- @CHAOS_AUTORUN_SUPPORTED@
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
@@ -331,7 +332,7 @@ local function autostart_text()
   if err then return "启动片段不可读" end
   if body == build_rc() then return "已注册，去管理器应用" end
   if body then return "同名片段冲突" end
-  return "未注册（手动加载）"
+  return AUTORUN_SUPPORTED and "未注册（手动加载）" or "开机UI接口待验证"
 end
 
 local function unregister_autostart()
@@ -387,6 +388,7 @@ local function installed_bundle_ready()
 end
 
 local function register_autostart()
+  if not AUTORUN_SUPPORTED then return false, "开机UI线程投递尚未验证，暂不能注册" end
   local body, err = read_registration()
   if err then return false, err end
   if body and body ~= build_rc() then return false, "同名片段冲突，请先撤销旧版注册" end
@@ -803,7 +805,8 @@ local function build_ui()
     autostart_text())
 
   local function run_autostart(register)
-    if runner or not state.compatible then return end
+    if runner then return end
+    if register and not state.compatible then set_status("固件不匹配", V_ERR); return end
     local operation = function()
       -- Firmware identity is checked once when this watchface session starts;
       -- OTA requires a reboot. Re-registering identical input must not rewrite

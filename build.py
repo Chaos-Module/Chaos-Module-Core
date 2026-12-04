@@ -222,7 +222,7 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict, autorun_supported: bool = False) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
@@ -239,7 +239,9 @@ def render_loader(source: str, core_version: str, asset_dir: str, firmware_build
         if type(size) is not int or size <= 0 or type(checksum) is not int or not 0 <= checksum <= 0xffffffff:
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
-    replacements = {marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
+    if type(autorun_supported) is not bool:
+        raise ValueError("invalid autorun capability")
+    replacements = {'false -- @CHAOS_AUTORUN_SUPPORTED@':str(autorun_supported).lower(),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
                     'false -- @CHAOS_FIRMWARE_BUILD@':json.dumps(firmware_build),
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
     for token,value in replacements.items():
@@ -346,6 +348,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
     report = {
         "core_asset_directory": asset_dir,
+        "autorun_supported": fw_profile["loader"]["persistent_autoload"],
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"],
         "target_id": target_id,
         "device_id": dev_profile["device_id"],
@@ -375,7 +378,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     loader_out = dist_target / "loader.lua"
     loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir,
         fw_profile["firmware_build"],{name:{"size":len(body),"adler32":zlib.adler32(body)}
-        for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]}),encoding="utf-8")
+        for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},fw_profile["loader"]["persistent_autoload"]),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.
