@@ -34,6 +34,8 @@ include!(env!("CHAOS_P2_SPECS"));
 const REQUEST: &[u8] = b"/data/chaos/p2.request\0";
 const RESULT: &[u8] = b"/data/chaos/p2.result\0";
 const RESULT_STAGE: &[u8] = b"/data/chaos/p2.result.stage\0";
+const CATALOG: &[u8] = b"/data/chaos/p2.catalog\0";
+const CATALOG_STAGE: &[u8] = b"/data/chaos/p2.catalog.stage\0";
 const TOKEN_LEN: usize = 16;
 const COUNT: usize = APPROVED.len();
 const POLL_US: u32 = 1_000_000;
@@ -105,7 +107,11 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
         residency: Residency::Unloaded,
         active: false,
     }; COUNT];
+    let mut advertised = false;
     loop {
+        if !advertised {
+            advertised = publish_file(CATALOG_STAGE, CATALOG, CATALOG_CONTENT);
+        }
         let mut input = [0; TOKEN_LEN + 1 + 7 + 1 + MAX_ID + 2];
         let count =
             unsafe { io::chaos_fs_read(REQUEST.as_ptr(), input.as_mut_ptr(), input.len() as u32) };
@@ -397,19 +403,22 @@ fn write_result(token: &[u8; TOKEN_LEN], id: &str, status: &str, preview: &Previ
         record[end..end + bytes.len()].copy_from_slice(bytes);
         end += bytes.len();
     }
-    loop {
-        if native_modules::unlink_if_present(RESULT_STAGE) {
-            let fd = unsafe { platform::fs_open(RESULT_STAGE.as_ptr(), CREATE_STAGE, 0o600) };
-            if fd >= 0 {
-                let wrote = unsafe { io::fs_write_all(fd, &record[..end]) };
-                let closed = unsafe { platform::fs_close(fd) } == 0;
-                if wrote && closed && native_modules::rename_path(RESULT_STAGE, RESULT) {
-                    return;
-                }
-            }
-        }
+    while !publish_file(RESULT_STAGE, RESULT, &record[..end]) {
         native_modules::delay(POLL_US);
     }
+}
+
+fn publish_file(stage: &[u8], destination: &[u8], contents: &[u8]) -> bool {
+    if !native_modules::unlink_if_present(stage) {
+        return false;
+    }
+    let fd = unsafe { platform::fs_open(stage.as_ptr(), CREATE_STAGE, 0o600) };
+    if fd < 0 {
+        return false;
+    }
+    let wrote = unsafe { io::fs_write_all(fd, contents) };
+    let closed = unsafe { platform::fs_close(fd) } == 0;
+    wrote && closed && native_modules::rename_path(stage, destination)
 }
 
 fn read_identity(field: IdentityField, out: &mut [u8]) -> Result<usize, i32> {
