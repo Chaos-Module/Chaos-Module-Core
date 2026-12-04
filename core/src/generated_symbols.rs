@@ -28,6 +28,10 @@ pub struct Symbols {
     pub nuttx_task_spawn: usize,
     pub nuttx_opendir: usize,
     pub nuttx_closedir: usize,
+    pub nuttx_usleep: usize,
+    pub nuttx_unlink: usize,
+    pub nuttx_rename: usize,
+    pub nuttx_errno_location: usize,
     pub activity_page_finish: usize,
     pub lvx_page_content_create: usize,
     pub lvx_label_create: usize,
@@ -89,6 +93,10 @@ pub static SYMBOLS: Symbols = Symbols {
     nuttx_task_spawn: 0x0C209771,
     nuttx_opendir: 0x0C1E4529,
     nuttx_closedir: 0x0C1E4565,
+    nuttx_usleep: 0x0C1F5D0D,
+    nuttx_unlink: 0x0C1D2445,
+    nuttx_rename: 0x0C1D12E9,
+    nuttx_errno_location: 0x0C1E45BD,
     activity_page_finish: 0x0CA6B9E9,
     lvx_page_content_create: 0x0CA67245,
     lvx_label_create: 0x0C588F31,
@@ -147,3 +155,4 @@ pub const FS_O_RDONLY: i32 = 0x1;
 pub const FS_O_WRONLY: i32 = 0x2;
 pub const FS_O_CREAT: i32 = 0x4;
 pub const FS_O_TRUNC: i32 = 0x20;
+pub const FS_O_NOFOLLOW: i32 = 0x1000;

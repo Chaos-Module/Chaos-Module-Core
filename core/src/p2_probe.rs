@@ -1,22 +1,29 @@
-//! Opt-in P2 load and UI-owner handoff. A one-shot request written after both
-//! approved files are delivered enables the test on the next Core startup.
+//! Opt-in delivery manager for the two build-approved modules.
 
 use crate::{
+    generated_symbols::FS_O_NOFOLLOW,
     io,
     modules::Registry,
-    platform::{self, directory, native_modules},
+    platform::{
+        self, directory,
+        native_modules::{self, LoadError},
+    },
 };
-use chaos_sdk::{IdentityField, ModuleDescriptor, NO_SPACE, UNAVAILABLE};
+use chaos_sdk::{
+    IdentityField, ModuleDescriptor, MAX_ID, MAX_TEXT, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
+};
 use core::{
     ffi::c_void,
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
 use sha2::{Digest, Sha256};
 
 struct Approved {
     id: &'static str,
     path: &'static [u8],
+    inbox: &'static [u8],
+    stage: &'static [u8],
     name: &'static [u8],
     length: usize,
     digest: [u8; 32],
@@ -26,24 +33,65 @@ include!(env!("CHAOS_P2_SPECS"));
 
 const REQUEST: &[u8] = b"/data/chaos/p2.request\0";
 const RESULT: &[u8] = b"/data/chaos/p2.result\0";
+const RESULT_STAGE: &[u8] = b"/data/chaos/p2.result.stage\0";
+const TOKEN_LEN: usize = 16;
 const COUNT: usize = APPROVED.len();
-static STARTED: AtomicBool = AtomicBool::new(false);
-static DONE: AtomicBool = AtomicBool::new(false);
-static TEST: AtomicBool = AtomicBool::new(false);
-static RESULTS: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
-static DESCRIPTORS: [AtomicPtr<ModuleDescriptor>; COUNT] =
-    [const { AtomicPtr::new(ptr::null_mut()) }; COUNT];
+const POLL_US: u32 = 1_000_000;
+const UI_POLL_MS: u32 = 150;
+const CREATE_STAGE: i32 =
+    platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC | FS_O_NOFOLLOW;
 
-// Only the one-shot UI-owner callback borrows this registry. The worker never
-// invokes SDK callbacks or touches registry state.
+static STARTED: AtomicBool = AtomicBool::new(false);
+static UI_REQUEST: AtomicPtr<UiRequest> = AtomicPtr::new(ptr::null_mut());
+static UI_DONE: AtomicBool = AtomicBool::new(false);
 static mut REGISTRY: Registry<COUNT> =
     Registry::with_directory(read_identity, directory::read_data_directory);
+
+#[derive(Clone, Copy)]
+enum Action {
+    Enable,
+    Disable,
+    Status,
+}
+
+#[derive(Clone, Copy)]
+enum Residency {
+    Unloaded,
+    Registered,
+    RestartRequired,
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    residency: Residency,
+    active: bool,
+}
+
+struct Preview {
+    bytes: [u8; MAX_TEXT],
+    len: usize,
+}
+
+impl Preview {
+    const EMPTY: Self = Self {
+        bytes: [0; MAX_TEXT],
+        len: 0,
+    };
+}
+
+struct UiRequest {
+    id: &'static str,
+    action: Action,
+    descriptor: *const ModuleDescriptor,
+    result: Result<(), i32>,
+    preview: Preview,
+}
 
 pub(crate) unsafe fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let timer = platform::lv_timer_create(finish, 150, ptr::null_mut());
+    let timer = platform::lv_timer_create(dispatch_ui, UI_POLL_MS, ptr::null_mut());
     if timer.is_null() {
         return;
     }
@@ -53,86 +101,315 @@ pub(crate) unsafe fn start() {
 }
 
 extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
-    let mut marker = [0; 3];
-    let request = unsafe { io::chaos_fs_read(REQUEST.as_ptr(), marker.as_mut_ptr(), 3) };
-    if !(request == 1 && marker[0] == b'1' || request == 2 && marker[..2] == *b"1\n") {
-        DONE.store(true, Ordering::Release);
-        return 0;
-    }
-    TEST.store(true, Ordering::Relaxed);
-    // An interrupted or rebooted probe does not retry on a subsequent startup.
-    if !unsafe { io::fs_write_file(REQUEST.as_ptr(), b"0\n") } {
-        DONE.store(true, Ordering::Release);
-        return 0;
-    }
-    for (index, approved) in APPROVED.iter().enumerate() {
-        if !file_matches(approved) {
-            RESULTS[index].store(1, Ordering::Relaxed);
-            continue;
+    let mut slots = [Slot {
+        residency: Residency::Unloaded,
+        active: false,
+    }; COUNT];
+    loop {
+        let mut input = [0; TOKEN_LEN + 1 + 7 + 1 + MAX_ID + 2];
+        let count =
+            unsafe { io::chaos_fs_read(REQUEST.as_ptr(), input.as_mut_ptr(), input.len() as u32) };
+        if count > 0 && native_modules::unlink_if_present(REQUEST) {
+            if let Some((token, action, index)) = parse_request(&input[..count as usize]) {
+                let module = &APPROVED[index];
+                let mut preview = Preview::EMPTY;
+                let status = match action {
+                    Action::Enable => enable_module(module, &mut slots[index], &mut preview),
+                    Action::Disable => disable_module(module, &mut slots[index]),
+                    Action::Status => module_status(module, &slots[index]),
+                };
+                write_result(token, module.id, status, &preview);
+            }
         }
-        match unsafe { native_modules::load(approved.path, approved.name) } {
-            Some(descriptor) => DESCRIPTORS[index].store(descriptor.cast_mut(), Ordering::Relaxed),
-            None => RESULTS[index].store(2, Ordering::Relaxed),
-        }
+        native_modules::delay(POLL_US);
     }
-    DONE.store(true, Ordering::Release);
-    0
 }
 
-fn file_matches(approved: &Approved) -> bool {
-    let fd = unsafe { platform::fs_open(approved.path.as_ptr(), platform::O_RDONLY, 0) };
+fn parse_request(request: &[u8]) -> Option<(&[u8; TOKEN_LEN], Action, usize)> {
+    let mut fields = request.strip_suffix(b"\n")?.split(|&byte| byte == b' ');
+    let token: &[u8; TOKEN_LEN] = fields.next()?.try_into().ok()?;
+    if !token
+        .iter()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+    {
+        return None;
+    }
+    let action = match fields.next()? {
+        b"enable" => Action::Enable,
+        b"disable" => Action::Disable,
+        b"status" => Action::Status,
+        _ => return None,
+    };
+    let id = fields.next()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    let index = APPROVED
+        .iter()
+        .position(|module| module.id.as_bytes() == id)?;
+    Some((token, action, index))
+}
+
+fn enable_module(module: &Approved, slot: &mut Slot, preview: &mut Preview) -> &'static str {
+    if matches!(slot.residency, Residency::RestartRequired) {
+        return "restart_required";
+    }
+    if slot.active {
+        return if native_modules::unlink_if_present(module.inbox) {
+            "already_active"
+        } else {
+            "active_cleanup_pending"
+        };
+    }
+
+    if let Err(status) = stage_upload(module) {
+        return status;
+    }
+    if !native_modules::rename_path(module.stage, module.path) {
+        return cleanup_status(module.stage, "deployment_failed");
+    }
+
+    let mut descriptor = ptr::null();
+    if matches!(slot.residency, Residency::Unloaded) {
+        match unsafe { native_modules::load(module.path, module.name) } {
+            Ok(loaded) => descriptor = loaded,
+            Err(LoadError::Failed) => return cleanup_status(module.path, "load_failed"),
+            Err(LoadError::BadDescriptor) => {
+                slot.residency = Residency::RestartRequired;
+                return "restart_required";
+            }
+        }
+    }
+
+    let request = run_on_ui(module.id, Action::Enable, descriptor);
+    if request.result == Err(RESTART_REQUIRED) {
+        slot.residency = Residency::RestartRequired;
+        return "restart_required";
+    }
+
+    slot.residency = Residency::Registered;
+    if request.result.is_err() {
+        return cleanup_status(module.path, "activation_failed");
+    }
+    slot.active = true;
+    *preview = request.preview;
+    "active"
+}
+
+fn disable_module(module: &Approved, slot: &mut Slot) -> &'static str {
+    if matches!(slot.residency, Residency::RestartRequired) {
+        return "restart_required";
+    }
+    if slot.active {
+        let request = run_on_ui(module.id, Action::Disable, ptr::null());
+        if request.result.is_err() {
+            return "stop_failed";
+        }
+        slot.active = false;
+    }
+    let removed = native_modules::unlink_if_present(module.path)
+        & native_modules::unlink_if_present(module.stage)
+        & native_modules::unlink_if_present(module.inbox);
+    if removed {
+        "disabled"
+    } else {
+        "cleanup_pending"
+    }
+}
+
+fn module_status(module: &Approved, slot: &Slot) -> &'static str {
+    if matches!(slot.residency, Residency::RestartRequired) {
+        return "restart_required";
+    }
+    if slot.active {
+        return "active";
+    }
+    for path in [module.path, module.stage, module.inbox] {
+        let fd = unsafe { platform::fs_open(path.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0) };
+        if fd == -2 {
+            continue;
+        }
+        return if fd >= 0 && unsafe { platform::fs_close(fd) } == 0 {
+            "inactive_with_files"
+        } else {
+            "status_unavailable"
+        };
+    }
+    "disabled"
+}
+
+fn stage_upload(module: &Approved) -> Result<(), &'static str> {
+    if !native_modules::unlink_if_present(module.stage) {
+        return Err("cleanup_pending");
+    }
+    let input =
+        unsafe { platform::fs_open(module.inbox.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0) };
+    if input == -2 {
+        return Err("delivery_required");
+    }
+    if input < 0 {
+        return Err("delivery_failed");
+    }
+    let output = unsafe { platform::fs_open(module.stage.as_ptr(), CREATE_STAGE, 0o600) };
+    let copied = if output < 0 {
+        Err("delivery_failed")
+    } else {
+        copy_upload(module.length, input, output)
+    };
+    let input_closed = unsafe { platform::fs_close(input) } == 0;
+    let output_closed = output < 0 || unsafe { platform::fs_close(output) } == 0;
+    let consumed = native_modules::unlink_if_present(module.inbox);
+    let result = if !consumed {
+        Err("cleanup_pending")
+    } else if !input_closed || !output_closed {
+        Err("delivery_failed")
+    } else {
+        copied.and_then(|()| verify_stage(module))
+    };
+    result.map_err(|status| cleanup_status(module.stage, status))
+}
+
+fn cleanup_status(path: &[u8], status: &'static str) -> &'static str {
+    if native_modules::unlink_if_present(path) {
+        status
+    } else {
+        "cleanup_pending"
+    }
+}
+
+fn copy_upload(expected: usize, input: i32, output: i32) -> Result<(), &'static str> {
+    let mut buffer = [0u8; 512];
+    let mut total = 0;
+    loop {
+        let count =
+            unsafe { platform::fs_read(input, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+        if count == 0 {
+            return if total == expected {
+                Ok(())
+            } else {
+                Err("unverified")
+            };
+        }
+        if count < 0 || count as usize > buffer.len() {
+            return Err("delivery_failed");
+        }
+        let count = count as usize;
+        if count > expected - total {
+            return Err("unverified");
+        }
+        let bytes = &buffer[..count];
+        if !unsafe { io::fs_write_all(output, bytes) } {
+            return Err("delivery_failed");
+        }
+        total += count;
+    }
+}
+
+fn verify_stage(module: &Approved) -> Result<(), &'static str> {
+    let fd =
+        unsafe { platform::fs_open(module.stage.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0) };
     if fd < 0 {
-        return false;
+        return Err("delivery_failed");
     }
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 512];
     let mut total = 0;
-    let valid = loop {
+    let result = loop {
         let count =
             unsafe { platform::fs_read(fd, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
         if count == 0 {
-            break total == approved.length && hash.finalize()[..] == approved.digest;
+            break if total == module.length && hash.finalize()[..] == module.digest {
+                Ok(())
+            } else {
+                Err("unverified")
+            };
         }
-        if count < 0 || count as usize > buffer.len() || count as usize > approved.length - total {
-            break false;
+        if count < 0 || count as usize > buffer.len() {
+            break Err("delivery_failed");
         }
         let count = count as usize;
+        if count > module.length - total {
+            break Err("unverified");
+        }
         total += count;
         hash.update(&buffer[..count]);
     };
-    let closed = unsafe { platform::fs_close(fd) } == 0;
-    closed && valid
+    if unsafe { platform::fs_close(fd) } != 0 {
+        return Err("delivery_failed");
+    }
+    result
 }
 
-unsafe extern "C" fn finish(timer: *mut c_void) {
-    if !DONE.load(Ordering::Acquire) {
-        return;
+fn run_on_ui(id: &'static str, action: Action, descriptor: *const ModuleDescriptor) -> UiRequest {
+    let mut request = UiRequest {
+        id,
+        action,
+        descriptor,
+        result: Err(UNAVAILABLE),
+        preview: Preview::EMPTY,
+    };
+    // Only the worker owns the request storage. It lends exclusive access to
+    // the UI callback and waits for that borrow to end before accessing it.
+    UI_DONE.store(false, Ordering::Relaxed);
+    UI_REQUEST.store(ptr::addr_of_mut!(request), Ordering::Release);
+    while !UI_DONE.load(Ordering::Acquire) {
+        native_modules::delay(50_000);
     }
-    platform::lv_timer_del(timer);
-    if !TEST.load(Ordering::Relaxed) {
-        return;
-    }
+    request
+}
 
+unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    let request = UI_REQUEST.swap(ptr::null_mut(), Ordering::AcqRel);
+    if request.is_null() {
+        return;
+    }
+    let request = &mut *request;
     let registry = &mut *ptr::addr_of_mut!(REGISTRY);
-    let mut report = [0; COUNT * (chaos_sdk::MAX_TEXT + chaos_sdk::MAX_ID + 20)];
-    let mut written = 0;
-    for (index, approved) in APPROVED.iter().enumerate() {
-        let descriptor = DESCRIPTORS[index].load(Ordering::Relaxed);
-        let status = match RESULTS[index].load(Ordering::Relaxed) {
-            1 => "unverified",
-            2 => "load_failed",
-            _ if descriptor.is_null() => "request_failed",
-            _ if registry.register(approved.id, &*descriptor).is_err() => "bad_descriptor",
-            _ if registry.set_enabled(approved.id, true).is_err() => "activation_failed",
-            _ => "active",
-        };
-        let text = registry.active_text(approved.id).unwrap_or("");
-        for word in [approved.id, "=", status, "\n", text, "\n"] {
-            report[written..written + word.len()].copy_from_slice(word.as_bytes());
-            written += word.len();
+    let enable = matches!(request.action, Action::Enable);
+    request.result = if !request.descriptor.is_null()
+        && registry.register(request.id, &*request.descriptor).is_err()
+    {
+        Err(RESTART_REQUIRED)
+    } else {
+        registry.set_enabled(request.id, enable).map(|_| ())
+    };
+    if request.result.is_ok() && enable {
+        if let Some(text) = registry.active_text(request.id) {
+            request.preview.bytes[..text.len()].copy_from_slice(text.as_bytes());
+            request.preview.len = text.len();
         }
     }
-    io::fs_write_file(RESULT.as_ptr(), &report[..written]);
+    UI_DONE.store(true, Ordering::Release);
+}
+
+fn write_result(token: &[u8; TOKEN_LEN], id: &str, status: &str, preview: &Preview) {
+    let mut record = [0; TOKEN_LEN + MAX_ID + MAX_TEXT + 48];
+    let mut end = 0;
+    for bytes in [
+        token.as_slice(),
+        b" ",
+        id.as_bytes(),
+        b" ",
+        status.as_bytes(),
+        b"\n",
+        &preview.bytes[..preview.len],
+    ] {
+        record[end..end + bytes.len()].copy_from_slice(bytes);
+        end += bytes.len();
+    }
+    loop {
+        if native_modules::unlink_if_present(RESULT_STAGE) {
+            let fd = unsafe { platform::fs_open(RESULT_STAGE.as_ptr(), CREATE_STAGE, 0o600) };
+            if fd >= 0 {
+                let wrote = unsafe { io::fs_write_all(fd, &record[..end]) };
+                let closed = unsafe { platform::fs_close(fd) } == 0;
+                if wrote && closed && native_modules::rename_path(RESULT_STAGE, RESULT) {
+                    return;
+                }
+            }
+        }
+        native_modules::delay(POLL_US);
+    }
 }
 
 fn read_identity(field: IdentityField, out: &mut [u8]) -> Result<usize, i32> {

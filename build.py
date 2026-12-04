@@ -145,7 +145,7 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         io_abi = tomllib.load(f)
     if io_abi.get("schema") != 1 or io_abi.get("target_id") != target_id:
         raise SystemExit(f"Error: file IO ABI target/schema mismatch for {target_id}")
-    io_keys = ("o_rdonly", "o_wronly", "o_creat", "o_trunc")
+    io_keys = ("o_rdonly", "o_wronly", "o_creat", "o_trunc", "o_nofollow")
     flags = [io_abi.get(key) for key in io_keys]
     if (any(type(flag) is not int or not 0 < flag <= 0x40000000
             or flag & (flag - 1) for flag in flags) or len(set(flags)) != len(flags)):
@@ -321,11 +321,12 @@ def link_module(raw_obj: Path, elf_out: Path) -> None:
     )
 
 
-def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path) -> Path:
+def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path) -> tuple[Path, dict]:
     from toolchain.business_module import build_module
     output = BUILD_DIR / target_id / "p2-probe" / "approved.rs"
     output.parent.mkdir(parents=True, exist_ok=True)
     entries = []
+    modules = []
     for module_id in ("hello_world", "file_management"):
         report = build_module(ROOT, BUILD_DIR, DIST_DIR, firmware, rust_target, module_id)
         if report["source_dirty"]:
@@ -333,11 +334,32 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
         artifact = DIST_DIR / target_id / "modules" / module_id / report["artifact"]
         name = "p2-" + module_id + ".ko"
         shutil.copyfile(artifact, dist / name)
+        deployed = f"/data/chaos/{name}"
+        inbox = deployed + ".incoming"
+        size = artifact.stat().st_size
         digest = list(bytes.fromhex(report["sha256"]))
-        entries.append(f'    Approved {{ id: "{module_id}", path: b"/data/chaos/{name}\\0", '
-                       f'name: b"chaos_p2_{module_id}\\0", length: {artifact.stat().st_size}, digest: {digest} }},')
-    output.write_text("const APPROVED: [Approved; 2] = [\n" + "\n".join(entries) + "\n];\n", encoding="utf-8")
-    return output
+        entries.append(f'    Approved {{ id: "{module_id}", path: b"{deployed}\\0", '
+                       f'inbox: b"{inbox}\\0", stage: b"{deployed}.stage\\0", '
+                       f'name: b"chaos_p2_{module_id}\\0", length: {size}, digest: {digest} }},')
+        modules.append({
+            "id": module_id,
+            "artifact": name,
+            "inbox": inbox,
+            "size_bytes": size,
+            "sha256": report["sha256"],
+            "sdk_abi": report["manifest"]["sdk_abi"],
+            "source_commit": report["source_commit"],
+        })
+    output.write_text(f"const APPROVED: [Approved; {len(entries)}] = [\n" + "\n".join(entries) + "\n];\n", encoding="utf-8")
+    report = {
+        "protocol": 1,
+        "ap_sha256": firmware["ap_sha256"],
+        "request": "/data/chaos/p2.request",
+        "result": "/data/chaos/p2.result",
+        "modules": modules,
+        "loaded_on_device": False,
+    }
+    return output, report
 
 
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False, p2_probe: bool = False) -> None:
@@ -368,7 +390,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False, p2
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
     asset_dir = core_asset_directory(target_id)
-    probe_specs = prepare_p2_probe(target_id, fw_profile, rust_target, dist_target) if p2_probe else None
+    probe_specs, probe_report = prepare_p2_probe(target_id, fw_profile, rust_target, dist_target) if p2_probe else (None, None)
     raw_obj = build_core_object(rust_target, asset_dir, probe_specs)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
@@ -394,8 +416,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False, p2
     }
     if regen_assets:
         report["assets_regenerated"] = True
-    if p2_probe:
-        report["p2_probe"] = {"request": "/data/chaos/p2.request", "loaded_on_device": False}
+    if probe_report is not None:
+        report["p2_probe"] = probe_report
     report_path = dist_target / "build-report.json"
     if core_only:
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
