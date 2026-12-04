@@ -188,3 +188,6 @@ N67 构建器把本项目 ET_REL 编为完整检查的内部 flatbundle。Lua �
 
 
 2026-12-04后续用户明确要求P67也仅核对版本：P67 Profile设为`boot_identity.match_build=false`，覆盖上段历史的P67版本+Build策略。Lua移除Build输入/比较并复用会话初始版本结果，Core手动及开机入口按Profile只比较版本含NUL，型号回退不再要求Build属性。两个目标共用逐层plain mkdir部署固定资源路径，不依赖mkdir -p返回值判定目录可用；目录已存在继续，真实文件暂存/回读/提交失败仍终止。包内损坏检测与加载边界检查维持现有契约。
+
+
+2026-12-05用户明确要求页面的卡片等UI全部调用共享组件库，缺组件先在库中补充、验证和提交，规则已持久化到主仓及UI子仓AGENTS。本次工具区由SectionHeading、ActionCard、ListSpacer组合，Core只指定位置、文案与路由。更多复用已有Core页1；文件管理按用户明确选择只展示、无点击动作，等待独立业务模块接入，不在Core添加文件管理逻辑。标题和卡片归已有主页滚动列表及页面对象树，沿用原有pause/destroy生命周期。

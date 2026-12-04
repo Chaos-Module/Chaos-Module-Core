@@ -133,3 +133,8 @@ ARM 官方 [CMSIS MPU v8](https://arm-software.github.io/CMSIS_6/main/Core/group
 ## 2026-12-04：N67 内存识别
 
 继续只读使用用户提供的R-N67-190精确AP，实际重算7,775,288字节、SHA-256 `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`。独立检查meminfo_read 0x0C3859A0、mallinfo 0x0C0F0900、堆初始化及用户memalign：确认名称前置带冒号、六个数字列、Umem用户堆和bytes单位。指令点、格式字符串、模型边界及可复现探针见目标abi/runtime.md和tests/run_n67_memory_checks.py。固件来源/许可仍沿用R-N67-190，无新增外部源码或构建依赖。
+
+
+## 2026-12-05：主页工具标题与卡片
+
+只读核对同一[Figma主页](https://figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=2-3)及节点2:230、2:168、7:673的设计上下文、逐层几何和渲染：工具标题x20/y493、32px；列表x6/y543、宽324，单行卡片高106、圆角36、#262626、白字32、左20、垂直居中，卡片间距8、列表尾部20。设计现有其他卡片不属于本次需求；本次按用户指定只放更多和文件管理，文件管理明确只展示入口、暂不跳转。设计未修改，无新增资源下载，未主动读取design/Chaos。
