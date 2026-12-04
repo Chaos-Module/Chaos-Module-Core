@@ -114,7 +114,7 @@ def main():
             if name == "memcpy":
                 assert result == dest
             checks += 1
-        for name in ("memmove", "__aeabi_memmove"):
+        for name in ("memmove", "__aeabi_memmove", "__aeabi_memmove4"):
             for start, end in ((0, 7), (7, 0)):
                 cpu.mem_write(source, pattern)
                 expected = bytearray(pattern)
