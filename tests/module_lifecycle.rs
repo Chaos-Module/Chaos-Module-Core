@@ -1,0 +1,100 @@
+use chaos_sdk::{
+    ApiTable, Header, Host, IdentityField, ModuleDescriptor, ABI_MISMATCH, INVALID, NO_SPACE,
+    UNAVAILABLE,
+};
+use std::{
+    ffi::c_void,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+#[path = "../core/src/modules.rs"]
+mod modules;
+
+fn identity(field: IdentityField, out: &mut [u8]) -> Result<usize, i32> {
+    let value: &[u8] = match field {
+        IdentityField::Model => b"Xiaomi Smart Band 10 Pro",
+        IdentityField::Firmware => b"3.101.043",
+    };
+    out.get_mut(..value.len())
+        .ok_or(NO_SPACE)?
+        .copy_from_slice(value);
+    Ok(value.len())
+}
+
+#[test]
+fn two_real_modules_can_be_enabled_and_disabled_independently() {
+    let mut registry = modules::Registry::<2>::new(identity);
+    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
+    let info = &device_information::CHAOS_MODULE_DESCRIPTOR;
+    unsafe { registry.register("hello_world", hello) }.unwrap();
+    unsafe { registry.register("device_information", info) }.unwrap();
+    assert_eq!(registry.active_text("hello_world"), None);
+    assert_eq!(registry.active_text("device_information"), None);
+    assert_eq!(registry.set_enabled("device_information", true), Ok(true));
+    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
+    assert_eq!(registry.set_enabled("hello_world", true), Ok(false));
+    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+    assert_eq!(
+        registry.active_text("device_information"),
+        Some("Xiaomi Smart Band 10 Pro\n3.101.043")
+    );
+
+    assert_eq!(registry.set_enabled("hello_world", false), Ok(true));
+    assert_eq!(registry.set_enabled("hello_world", false), Ok(false));
+    assert_eq!(registry.active_text("hello_world"), None);
+    assert!(registry.active_text("device_information").is_some());
+    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
+    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+}
+
+static ROLLBACKS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn fail_after_publish(api: *const ApiTable, context: *mut c_void) -> i32 {
+    let host = unsafe { Host::from_raw(api, context) }.unwrap();
+    host.publish_text("partial activation").unwrap();
+    UNAVAILABLE
+}
+
+unsafe extern "C" fn rollback() {
+    ROLLBACKS.fetch_add(1, Ordering::Relaxed);
+}
+
+static FAILING: ModuleDescriptor = ModuleDescriptor::new("failing", fail_after_publish, rollback);
+
+#[test]
+fn failed_activation_rolls_back_and_never_becomes_visible() {
+    let mut registry = modules::Registry::<1>::new(identity);
+    unsafe { registry.register("failing", &FAILING) }.unwrap();
+    assert_eq!(registry.set_enabled("failing", true), Err(UNAVAILABLE));
+    assert_eq!(registry.active_text("failing"), None);
+    assert_eq!(registry.set_enabled("failing", false), Ok(false));
+    assert_eq!(ROLLBACKS.load(Ordering::Relaxed), 1);
+}
+
+static WRONG_ABI: ModuleDescriptor = ModuleDescriptor {
+    header: Header { size: 0, abi: 0 },
+    id: [0; 32],
+    activate: None,
+    deactivate: None,
+};
+
+#[test]
+fn incompatible_duplicate_or_over_capacity_modules_are_refused() {
+    let mut registry = modules::Registry::<1>::new(identity);
+    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
+    assert_eq!(
+        unsafe { registry.register("hello_world", &WRONG_ABI) },
+        Err(ABI_MISMATCH)
+    );
+    assert_eq!(
+        unsafe { registry.register("unrelated", hello) },
+        Err(INVALID)
+    );
+    assert_eq!(unsafe { registry.register("hello_world", hello) }, Ok(()));
+    assert_eq!(unsafe { registry.register("hello_world", hello) }, Err(-17));
+    assert_eq!(
+        unsafe { registry.register("failing", &FAILING) },
+        Err(NO_SPACE)
+    );
+    assert_eq!(registry.set_enabled("missing", true), Err(UNAVAILABLE));
+}

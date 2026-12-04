@@ -4,3 +4,9 @@
 [submodule "modules/Chaos-UI-Components"]
 	path = modules/Chaos-UI-Components
 	url = https://github.com/Chaos-Module/Chaos-UI-Components.git
+[submodule "modules/Chaos-Module-HelloWorld"]
+	path = modules/Chaos-Module-HelloWorld
+	url = C:/Users/YiYang/Documents/Chaos-Module-Local/Chaos-Module-HelloWorld
+[submodule "modules/Chaos-Module-DeviceInformation"]
+	path = modules/Chaos-Module-DeviceInformation
+	url = C:/Users/YiYang/Documents/Chaos-Module-Local/Chaos-Module-DeviceInformation

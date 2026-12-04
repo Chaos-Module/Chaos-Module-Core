@@ -22,6 +22,7 @@ pub mod homepage;
 pub mod io;
 pub mod mem;
 pub mod metrics;
+pub mod modules;
 pub mod platform;
 pub mod settings_entry;
 pub mod ui;
