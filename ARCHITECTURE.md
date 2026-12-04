@@ -182,3 +182,6 @@ Device/Profile/Symbol/ABI 集中记录差异；target 私有的 platform_lvgl8�
 N67 构建器把本项目 ET_REL 编为完整检查的内部 flatbundle。Lua 使用验证且持有的 TString span 运行 stage0；stage1 验证文件、完整重定位计划和身份，映射驻留 Core 后调用显式入口。Core 先注册同步 VFS 控制节点；NSH 返回后由 Lua UI 回调写入 R，再注册页面/设置 timer。没有把 NSH 的 timer 创建当作线程投递。驱动发布前失败可释放原生内存，发布后必须保留机器码。
 
 临时代码映射在释放 owner 前禁用；失败保留环境级强引用并拒绝重试。统一驻留映像含可写数据，因此 MPU 使用 RWX；这不是隔离沙箱。临时区域 bitmap 与 MPU 寄存器操作尚未对其他固件加载器形成原子事务，缓存发布与解释器销毁也无真机结果。N67 不写自启动片段、不承诺热卸载、独立模块装载或可信发行。下一门禁为非持久化手动注入、线程/缓存/并发、真实 UI 和恢复验证，不能据模型通过扩大部署范围。
+
+
+2026-12-04用户明确调整N67身份策略：运行时只核对版本3.1.190，不要求Build。Profile boot_identity.match_build=false生成Core策略，Lua与两级stage同步，P67保持默认版本+Build。AP摘要继续描述绑定/包来源，不进行实时设备hash读取。N67部署使用逐层plain mkdir避开固件mkdir -p缺陷，不按EEXIST中止，以实际文件暂存/回读/rename报告写入错误。载荷、重定位和内存边界检查仍是加载器正确性要求。

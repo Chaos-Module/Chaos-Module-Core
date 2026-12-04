@@ -125,3 +125,6 @@ ARM 官方 [CMSIS MPU v8](https://arm-software.github.io/CMSIS_6/main/Core/group
 用户设备截图在任何 native exec 之前报 unexpected closed UpVal/TValue layout。重新从同一精确 AP（3e264bc2…f82f）独立核验 Lua 5.4.0 的 UpVal 创建/关闭、debug.upvalueid、TValue 类型读取和长字符串构造指令；实际字段及调用点追加在目标 abi/runtime.md，不复用错误测试模型作依据。
 
 主机对照来源为 [Lua 官方 5.4.0 源包](https://www.lua.org/ftp/lua-5.4.0.tar.gz)，349,308字节，SHA-256 `eac0836eb7219e421a96b7ee3692b93f0629e4cdb0c788432e3d10ce9ed47e28`；原包版权与MIT许可保留，仅在工作区外临时编译用于测试。官方 [lfunc.c](https://www.lua.org/source/5.4/lfunc.c.html) 解释 open/closed 语义；网站当前展示5.4.9，具体5.4.0字段取下载包并以精确AP独立确认，不用最新版猜测设备ABI。
+
+
+2026-12-04后续目录创建复核：仍使用同一N67精确AP，独立检查cmd_mkdir0x0C10038D及nsh_fullpath0x0C0FC894。已证-p绝对路径首slash截断为mkdir空串、EEXIST分支保留负返回值；指令点见目标abi/runtime.md。只读对照open-vela nsh_fscmds.c的mkdir接口语义，未复制代码。用户同时明确授权N67仅核对运行时版本3.1.190，历史完整Build要求已由本次配置覆盖。

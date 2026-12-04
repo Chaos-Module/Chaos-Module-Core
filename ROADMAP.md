@@ -393,3 +393,14 @@ ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef5
 实际执行：`python3 build.py --target n67-3.1.190`成功；实际Lua5.4.0执行workspace测试、生成backend的9个场景、实际打包安装器2组流程均通过。`tests/run_n67_core_checks.py <精确AP>`10项ARM stage/Core、`tests/verify_artifacts.py n67-3.1.190`17资源/包与ELF对应/校验表/非动态像素通过；P67原包26个安装更新/注册/重置场景以Lua5.4.0回归通过。C桥用-Wall -Wextra -Werror构建，通过真实capture关闭与多次GC。未修改原生Core/stages/组件资源，不重复无关Rust/ARM helper测试。
 
 默认包仍为 `dist/n67-3.1.190/chaos-installer.bin`，4,794,498字节，SHA-256 `a676fd1566a9710a8661681977bc134f2194f80b27e12acfc361c78501796f85`；Core KO仍31,604字节及SHA-256 `4facf794a3870f3597c186a1bdf01cd0daa4566dd55915f671768c91d8253f23`，没有后缀副本。改动关键文件loader/n67/workspace.lua及对应测试，独立审查通过。ResourceMonitor/UI两个子仓保持原gitlink及无修改，没有推送。当前修复主机通过，**真机工作区校验及后续注入未复测**；既有缓存/MPU并发/恢复门禁不因本次修正而通过。下一项为用户安装此默认新包后的N67注入验收。
+
+
+## 2026-12-04：修复N67第二步创建资源目录失败，按用户要求简化身份检查
+
+用户新截图停在“无法创建资源目录”，没有native执行。eca4e41修正精确固件mkdir -p缺陷：绝对路径首slash变空串，且EEXIST可能保留负返回。启动与资源部署对N67改为依次plain mkdir /data/chaos、assets、固定generation；已存在目录不按shell状态中断，真实文件暂存/回读/rename仍报告缺目录/权限/满盘错误，不新增目录探针。P67原命令不变。
+
+66d8fb2按用户直接要求将N67运行时身份仅设为3.1.190：Lua native_identity、两级C stage及Core生成策略一致，boot_identity.match_build=false；关于机型的属性回退同步遵守该策略。P67仍默认版本+完整Build。构建来源AP、包结构/载荷及内存边界用于正确性，不冒充额外设备Build核对。
+
+实际运行python3 build.py --target n67-3.1.190成功，Lua5.4.0实际打包流程5组通过，覆盖空根目录、已有generation返回EEXIST、目录真失败阻止Core提交/native执行、版本正确Build不同仍加载且不读Build、错误版本/损坏载荷拒绝。实际ARM stage/Core10项通过，本轮把ROM Build改为OTHER_BUILD后仍成功注册/导航，错误版本仍拒绝。Rust23项/Python27项、65项ARM内存、17资源包/ELF对应/像素检查通过。P67重新构建并通过26组实际包安装/更新/自启动/重置回归，规则未改变。独立审查通过，无代码遗漏。
+
+默认dist/n67-3.1.190/chaos-installer.bin为4,794,443字节，SHA-256 4533086764072cd5cadc311be2874eb6773bd691b40ace050036fa440d41154d；Core31,496字节，SHA-256 6f136cf84e15623159f088c46e6b1e6178ae33012927f8dd8492b3150bcb3350；stage0/1为519/1210字节。没有后缀副本、子仓修改或推送。对应CH-INSTALL-001/007，真机第二步及后续注入待复测，下一项为此默认新包的N67验收；既有缓存/MPU并发等门禁状态不变。
