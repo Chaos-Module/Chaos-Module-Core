@@ -61,7 +61,7 @@ stage1 and its input are kernel-heap temporaries, and Core remains in aligned
 user heap. Stage1 uses RX; unified Core contains data/BSS and requires RWX.
 Stage0 reserves rounded MPU coverage plus alignment padding, not just code size.
 
-The explicit native entry checks exact version/full Build before invoking any
+The explicit native entry checks version 3.1.190 before invoking any
 firmware function, then registers /dev/chaos_core. It makes no LVGL calls.
 After NSH returns, the watchface UI writes R to register the shared three pages
 and settings timer; CHN1 confirms success. Repeated R is idempotent. Failure
@@ -108,3 +108,25 @@ is checked at +24. Open pointers and the former tag+20 model remain rejected.
 Real Lua 5.4.0 host-VM regression checks closure state and collection between
 reads; only host addresses are normalized to the independently verified target
 offsets. It is not execution inside the watch's interpreter or a device pass.
+
+## 2026-12-04: directory creation and requested version-only policy
+
+The device then failed at resource-directory creation. cmd_mkdir 0x0C10038D
+uses strchr on the absolute full path when -p is set (0x0C1003D8..0x0C1003EE),
+temporarily replacing its first slash with NUL before calling mkdir at
+0x0C1003F8. nsh_fullpath 0x0C0FC894's absolute path branch duplicates the input
+unchanged (0x0C0FC8AA..0x0C0FC8B0). The initial operation is therefore mkdir("").
+Also, the -p EEXIST branch at 0x0C100408..0x0C100410 does not clear the negative
+saved return value. It cannot be treated as an idempotent recursive mkdir.
+
+N67 now issues plain mkdir for /data/chaos, /data/chaos/assets and the fixed
+resource generation in order. An EEXIST return does not interrupt deployment;
+actual temporary-file write/readback/rename reports real missing-directory,
+permission or disk failures. No unverified directory-open probe is used.
+
+Per the user's explicit override, runtime firmware identity is version-only:
+Lua, stage0/stage1 and Core require 3.1.190 including its terminator, and do not
+read/compare the Build string. Profile boot_identity.match_build=false drives
+Core/model fallback policy; p67 defaults to version-and-Build. AP SHA remains
+provenance for target bindings and package transport, not a live device hash
+check. Buffer/relocation/payload validity remains part of loader correctness.
