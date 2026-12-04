@@ -29,12 +29,13 @@ cd Chaos-Module-Core
 
 ```sh
 python3 build.py --list-targets
+python3 build.py --all
 python3 build.py --target p67-3.101.043
 python3 build.py --target p67-3.101.043 --core
 python3 build.py --target n67-3.1.190
 ```
 
-完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--core` 只生成 Core 及构建报告；`--clean` 只接受已登记目标。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
+完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--all` 自动发现 `firmwares/*/profile.toml`，依次构建所有已登记目标，安装包分别位于 `dist/<target>/chaos-installer.bin`；某个目标失败即停止并返回失败。`--all`、`--target`、`--list-targets` 互斥。`--core` 只生成 Core 及构建报告；`--clean` 只清理已登记目标，`--all --clean` 清理全部已登记目标但不构建，附加 `--core` 则清理后构建 Core。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
 
 N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer.bin`。还需要带 ARM 后端的 Clang/LLD（本轮为 Homebrew LLVM 23.1.0）。N67 原厂 NSH 没有 insmod/rmmod，因此参考 MC 的加载行为独立实现 Lua 持有缓冲与两级原生加载，不执行 p67 KO 安装命令；`chaos_core.ko` 仅为中间检查产物，实际加载 `chaos_core.n67b`。构建报告记录源码 Commit、工具链、AP 身份与各载荷摘要。
 
