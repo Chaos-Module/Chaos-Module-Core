@@ -86,7 +86,7 @@ def verify_container(target_dir: Path) -> None:
     for required in ("_lua/_Lua/loader.lua", "_lua/_Lua/chaos_core.bin",
                      "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
                      "_lua/_Lua/nav_back.bin", "_lua/_Lua/about_logo.bin",
-                     "_lua/_Lua/chaos_icon.bin"):
+                     "_lua/_Lua/chaos_icon.bin", "_lua/_Lua/loader_reset.bin"):
         check(required in names, f"container missing '{required}'")
     check(all(n.startswith("_lua/_Lua/") for n in names),
           "every resource must live under _lua/_Lua/")
@@ -232,11 +232,10 @@ def verify_images(target_dir: Path) -> None:
         print(f"  {name}.bin          export checked; max channel difference={delta}")
     _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
     check((width,height)==(336,400), "homepage still contains the unimplemented tools region")
-    if not design.exists():
-        print("  (design source absent; skipping pixel comparison)")
-        return
-
     for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
+        if "checked_source" not in spec and not design.exists():
+            print(f"  {name}: local design source absent; skipping pixel comparison")
+            continue
         _compare_image(
             assets / f"{name}.bin",
             (sources / spec["checked_source"]) if "checked_source" in spec else design / spec["source"],
