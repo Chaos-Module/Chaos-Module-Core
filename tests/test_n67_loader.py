@@ -8,7 +8,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from toolchain.n67_loader import HEADER, FIXUP, build_bundle
+from toolchain.n67_loader import HEADER, FIXUP, build_bundle, build_runtime, stage_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -139,6 +139,24 @@ int chaos_n67_load(void) { bss[0] = helper(); return (int)*pointer; }
         entry = ctypes.c_uint32()
         self.assertLess(self.native(shared, len(self.bundle), shared, len(self.bundle),
                                     0x3C010000, ctypes.byref(entry)), 0)
+
+    def test_actual_stages_allow_linked_strings_but_reject_writable_or_relocated_code(self):
+        directory = self.directory / "runtime"
+        build_runtime(directory)
+        for number in (0, 1):
+            executable = (directory / f"stage{number}.elf").read_bytes()
+            self.assertEqual(stage_bytes(executable), (directory / f"stage{number}.bin").read_bytes())
+            shoff, = struct.unpack_from("<I", executable, 32)
+            # .text is section 1; preserve valid code while mutating its contract.
+            for offset, value in ((24, 0), (shoff + 40 + 8, 7),
+                                  (shoff + 40 + 4, 8), (shoff + 40 + 12, 32),
+                                  (shoff + 80 + 4, 9)):
+                damaged = bytearray(executable)
+                struct.pack_into("<I", damaged, offset, value)
+                with self.assertRaises(ValueError, msg=(number, offset)):
+                    stage_bytes(damaged)
+            with self.assertRaises(ValueError):
+                stage_bytes(executable[:-1])
 
 
 if __name__ == "__main__":
