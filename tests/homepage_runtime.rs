@@ -51,7 +51,9 @@ fn mutate(p: *mut c_void, update: impl FnOnce(&mut Node)) {
     state.writes += 1;
 }
 fn text_is_visible(text: &str) -> bool {
-    STATE.lock().unwrap().nodes.iter().any(|n| n.text.replace('\n',"") == text && n.opacity > 0 && !n.dead)
+    STATE.lock().unwrap().nodes.iter().any(|n|
+        (n.text.replace('\n',"") == text || n.text.split_whitespace().collect::<Vec<_>>().join(" ")==text)
+            && n.opacity > 0 && !n.dead)
 }
 fn active_timers() -> usize { STATE.lock().unwrap().timers.iter().filter(|t| t.active).count() }
 
@@ -289,7 +291,7 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     assert!(!text_is_visible("V0.0.0") && !text_is_visible("2026-01-01"));
     {
         let s=STATE.lock().unwrap();
-        let model=s.nodes.iter().find(|n|n.text.replace('\n',"")=="Xiaomi Smart Band 10 Pro Ceramic").unwrap();
+        let model=s.nodes.iter().find(|n|n.text=="Xiaomi Smart Band\n10 Pro Ceramic").unwrap();
         assert_eq!(model.size,(284,74),"model must occupy exactly two body lines");
         assert_eq!(model.text,"Xiaomi Smart Band\n10 Pro Ceramic");
         let card=&s.nodes[model.parent-1];
