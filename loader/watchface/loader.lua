@@ -10,8 +10,7 @@
 -- 为什么整图：手搓 LVGL 对象永远差设计稿一截，而设计稿本来就是按这块
 -- 336x480 屏幕导出的，整图铺屏才能做到像素一致。
 --
--- 部署原语（分块复制、回读校验、协程分拍、日志上限、语言探测）沿用旧 Chaos
--- 安装器那套经过真机验证的逻辑 —— 那些坑都是真机坑，不该重踩。
+-- 独立实现分块部署与驻留更新；旧版仅用于行为研究，验证状态见 ROADMAP。
 
 local lvgl = require("lvgl")
 
@@ -22,6 +21,7 @@ local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
 local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
+local PAYLOADS = false -- @CHAOS_PAYLOADS@
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
@@ -80,17 +80,19 @@ local log_lines = {}
 -- 函数体里引用一个尚未声明的 local 会静默变成读全局 nil。
 local LOG_VISIBLE_LINES = 10
 local ui = {}                 -- UI 句柄表，build_ui 填充
-local runner, active_step, active_index
+local runner, active_step, active_index, active_pipeline, success_message
+local settings_dirty = false
 
 -- ===== 基础 IO =====
 
 local function read_all(path, mode)
   if type(io) ~= "table" then return nil end
   local fh = io.open(path, mode or "rb")
-  if not fh then return nil end
-  local body = fh:read("*a")
-  fh:close()
-  return body
+  if not fh then return nil, "无法打开 " .. path end
+  local ok, body, message = pcall(fh.read, fh, "*a")
+  local closed, result = pcall(fh.close, fh)
+  if not ok or not closed or not result then return nil, "读取失败 " .. path end
+  return body, message
 end
 
 local function settings_state_text()
@@ -106,30 +108,38 @@ local function exec(cmd)
   return rc == true or rc == 0
 end
 
-local function write_file(path, body)
+local function write_raw(path, body)
   if read_all(path) == body then return true end
   local f = io.open(path, "wb")
   if not f then return false, "无法写入 " .. path end
   local ok, value = pcall(f.write, f, body)
   local closed, result = pcall(f.close, f)
-  if not ok or value == false or not closed or result == false then
+  if not ok or not value or not closed or not result then
     return false, "写入失败 " .. path
   end
   if read_all(path) ~= body then return false, "回读核对失败 " .. path end
   return true
 end
 
-local function quote_arg(value)
-  local pieces = { "'" }
-  for ch in tostring(value):gmatch(".") do
-    if ch == "'" then
-      pieces[#pieces + 1] = "'\\''"
-    else
-      pieces[#pieces + 1] = ch
-    end
-  end
-  pieces[#pieces + 1] = "'"
-  return table.concat(pieces)
+local function remove_file(path)
+  local ok, result = pcall(os.remove, path)
+  return ok and result
+end
+
+local function commit_file(temporary, path)
+  if type(os.rename) ~= "function" then return false, "系统不支持原子替换" end
+  local ok, result = pcall(os.rename, temporary, path)
+  if not ok or not result then return false, "提交失败 " .. path end
+  return true
+end
+
+local function write_file(path, body)
+  if read_all(path) == body then return true end
+  local temporary = path .. ".new"
+  local ok, err = write_raw(temporary, body)
+  if ok then ok, err = commit_file(temporary, path) end
+  if not ok then remove_file(temporary) end
+  return ok, err
 end
 
 -- 日志：按显示宽度拆行（中文算 2 个单位），最多保留 96 行。
@@ -206,62 +216,89 @@ local function chunked_compare(a_path, b_path)
   return same
 end
 
-local function resource_is_elf(path)
-  local f = io.open(path, "rb")
-  if not f then return false end
-  local head = f:read(52) or ""
-  f:close()
-  return #head >= 52 and head:sub(1, 4) == string.char(127) .. "ELF"
+-- Adler-32 detects damaged packaged payloads, independently of copy readback.
+-- It is not a signature or a trust decision; formal release signing is pending.
+local function validate_payload(name)
+  local expected = PAYLOADS and PAYLOADS[name]
+  if not expected then return false, "安装包缺少校验信息" end
+  local f = io.open(SCRIPT_PATH .. name, "rb")
+  if not f then return false, "缺少资源 " .. name end
+  local ok, valid = pcall(function()
+    local a, b, size = 1, 0, 0
+    while true do
+      local chunk, err = f:read(4096)
+      if err then return false end
+      if chunk == nil then break end
+      if #chunk == 0 then return false end
+      size = size + #chunk
+      if size > expected.size then return false end
+      for i = 1, #chunk do
+        a = (a + chunk:byte(i)) % 65521
+        b = (b + a) % 65521
+      end
+      cooperate()
+    end
+    return size == expected.size and b * 65536 + a == expected.adler32
+  end)
+  local closed, result = pcall(f.close, f)
+  if not ok or not valid or not closed or not result then return false, "资源校验失败 " .. name end
+  return true
 end
 
-local function stage_resource(res, dest)
-  append_log("检查 " .. dest)
-  exec("mkdir -p " .. CHAOS_DIR)
-  if chunked_compare(res, dest) == true then
-    append_log("内容相同，跳过写入")
-    return true
+local function stage_resource(res, dest, immutable)
+  append_log("检查 " .. dest:match("[^/]+$"))
+  if chunked_compare(res, dest) == true then return true end
+  if immutable then
+    local existing = io.open(dest, "rb")
+    if existing then existing:close(); return false, "资源目录内容冲突，请保留旧资源" end
   end
+  local temporary = dest .. ".new"
   local src = io.open(res, "rb")
   if not src then return false, "无法读取 " .. res end
-  local out = io.open(dest, "wb")
-  if not out then src:close(); return false, "无法打开 " .. dest end
-  local copied = 0
+  local out = io.open(temporary, "wb")
+  if not out then src:close(); return false, "无法暂存 " .. dest end
   local ok, wrote, why = pcall(function()
     while true do
       local chunk, err = src:read(COPY_CHUNK)
-      if err then return false, "读取失败 " .. res end
+      if err then return false, "读取失败" end
       if chunk == nil then break end
-      if not out:write(chunk) then return false, "写入失败 " .. dest end
-      copied = copied + #chunk
+      if #chunk == 0 or not out:write(chunk) then return false, "写入失败" end
       cooperate()
     end
     return true
   end)
   local closed, result = pcall(out.close, out)
-  src:close()
-  if not ok then return false, tostring(wrote) end
-  if not wrote or not closed or not result then return false, why or "写入失败" end
-  append_log("回读校验 " .. dest)
-  cooperate()
-  if chunked_compare(res, dest) ~= true then return false, "写入校验失败 " .. dest end
-  append_log("校验通过 " .. copied .. " 字节")
-  return true
+  local src_closed, src_result = pcall(src.close, src)
+  if not ok or not wrote or not closed or not result or not src_closed or not src_result then
+    remove_file(temporary)
+    return false, why or "暂存失败"
+  end
+  if chunked_compare(res, temporary) ~= true then
+    remove_file(temporary)
+    return false, "回读校验失败"
+  end
+  local committed, err = commit_file(temporary, dest)
+  if not committed then remove_file(temporary) end
+  return committed, err
 end
 
 -- p67 exposes resident module names as the first CSV field in /proc/modules.
 -- Core does not create /dev/chaos; retain that probe only for a legacy module.
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
 local function module_loaded()
-  local modules = read_all("/proc/modules", "r")
-  if modules then
+  local modules, err = read_all("/proc/modules", "r")
+  if type(modules) == "string" and not err then
     for line in modules:gmatch("[^\r\n]+") do
       if line:match("^%s*([^,%s]+)") == MODULE_NAME then return true end
     end
+    -- The legacy module can coexist with a procfs that does not list this name.
+    local legacy = io.open(DEVICE_PATH, "rb")
+    if legacy then legacy:close(); return true end
+    return false
   end
-  local fh = io.open(DEVICE_PATH, "rb")
-  if not fh then return false end
-  fh:close()
-  return true
+  local legacy = io.open(DEVICE_PATH, "rb")
+  if legacy then legacy:close(); return true end
+  return nil -- unknown is never permission to insmod or delete resident assets
 end
 
 local function build_rc()
@@ -275,8 +312,92 @@ local function build_rc()
   return table.concat(L, "\n") .. "\n"
 end
 
-local function autostart_registered()
-  return read_all(RC_PATH) == build_rc()
+local function read_registration()
+  local f, err, code = io.open(RC_PATH, "rb")
+  if not f then
+    if code == 2 then return nil end -- ENOENT, not an unreadable foreign file
+    return nil, err or "无法确认启动片段"
+  end
+  local ok, body = pcall(f.read, f, "*a")
+  local closed, result = pcall(f.close, f)
+  if not ok or not closed or not result or type(body) ~= "string" then
+    return nil, "无法读取启动片段"
+  end
+  return body
+end
+
+local function autostart_text()
+  local body, err = read_registration()
+  if err then return "启动片段不可读" end
+  if body == build_rc() then return "已注册，去管理器应用" end
+  if body then return "同名片段冲突" end
+  return "未注册（手动加载）"
+end
+
+local function unregister_autostart()
+  local body, err = read_registration()
+  if err then return false, err end
+  if body and body ~= build_rc() then return false, "同名片段非本安装器所有" end
+  if body and not remove_file(RC_PATH) then return false, "撤销失败" end
+  local after, read_error = read_registration()
+  if after or read_error then return false, "无法确认片段已撤销" end
+  append_log("注册已撤销，去管理器应用/重建")
+  return true
+end
+
+-- Never create rc.d or touch manager gates/configuration. Directory io.open is
+-- not a directory test on NuttX: probe a private file inside the existing dir.
+local function probe_directory(directory)
+  local path = directory .. "/.chaos-module2-probe"
+  local f, _, code = io.open(path, "rb")
+  if f then f:close(); return false, "探针被占用" end
+  if code ~= 2 then return false, "探针不可读" end
+  local ok = write_raw(path, "chaos-module2\n")
+  if not ok then remove_file(path); return false end
+  if not remove_file(path) then return false, "探针清理失败" end
+  return true
+end
+
+local function manager_ready()
+  local ok, err = probe_directory("/data/rc.d")
+  if ok then return true end
+  if err then return false, err end
+  local writable, why = probe_directory("/data")
+  if why then return false, why end
+  return false, writable and "请先安装自启动管理器" or "/data不可写"
+end
+
+local function installed_bundle_ready()
+  if not ASSETS_DIR or not PAYLOADS then return false, "请使用构建后的安装包" end
+  for _, name in ipairs(CORE_ASSETS) do
+    local ok, err = validate_payload(name)
+    if not ok then return false, err end
+  end
+  local ok, err = validate_payload("chaos_core.bin")
+  if not ok then return false, err end
+  if chunked_compare(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH) ~= true then
+    return false, "请先注入或更新模块"
+  end
+  for _, name in ipairs(CORE_ASSETS) do
+    if chunked_compare(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name) ~= true then
+      return false, "请先部署完整资源"
+    end
+  end
+  return true
+end
+
+local function register_autostart()
+  local body, err = read_registration()
+  if err then return false, err end
+  if body and body ~= build_rc() then return false, "同名片段冲突，请先撤销旧版注册" end
+  local ready, why = installed_bundle_ready()
+  if not ready then return false, why end
+  if body == build_rc() then return true end -- idempotent: no probe/flash write
+  ready, why = manager_ready()
+  if not ready then return false, why end
+  local ok, problem = write_file(RC_PATH, build_rc())
+  if not ok then return false, problem end
+  return read_all(RC_PATH) == build_rc(), "注册回读失败"
 end
 
 -- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
@@ -305,84 +426,68 @@ local function detect_language()
   exec("rm -f " .. LANG_OUTPUT)
 end
 
--- 固件身份：只读系统属性文件，找不到就放行。
--- 读不到就判"不支持"会把正常设备挡在门外，所以缺证据时放行是刻意的选择。
-local FW_PROP_FILES = {
-  "/etc/build.prop", "/system/build.prop", "/system/etc/build.prop",
-  "/vendor/build.prop", "/data/property/persist.sys.build.prop",
-}
-
+-- Fail closed: unknown/OTA firmware must not load or register a native KO.
+local TARGET_BUILD = false -- @CHAOS_FIRMWARE_BUILD@
 local function detect_firmware()
-  for _, path in ipairs(FW_PROP_FILES) do
-    local body = read_all(path, "r")
-    if type(body) == "string" and #body > 0 then
-      if body:find(TARGET_FIRMWARE, 1, true) then
-        return TARGET_FIRMWARE, true
-      end
-      local v = body:match("(%d+%.%d+%.%d+)")
-      if v then return v, false end
-    end
-  end
-  return TARGET_FIRMWARE, true
+  local path = CHAOS_DIR .. "/firmware.txt"
+  if not exec("getprop ro.build.version > " .. path) then return "未知", false end
+  local version = (read_all(path) or ""):gsub("%s+$", "")
+  if not exec("getprop ro.build.customer_version > " .. path) then return version, false end
+  local build = (read_all(path) or ""):gsub("%s+$", "")
+  remove_file(path)
+  return version ~= "" and version or "未知", version == TARGET_FIRMWARE and build == TARGET_BUILD
 end
 
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
-local pipeline = {
-  { name = "0 清理旧版", body = function()
-      -- 旧版 Chaos 的核心叫 chaos_sup.ko。它的记录会占住 app 槽位、它的挂载
-      -- 会占住设置页回调表，导致新版注册上去但点开是空页。文件留着，下次
-      -- 开机又会加载 —— 这里只删文件，不碰当前内存里正在跑的那个。
-      local legacy = CHAOS_DIR .. "/chaos_sup.ko"
-      local f = io.open(legacy, "rb")
-      if f then
-        f:close()
-        exec("rm -f " .. quote_arg(legacy))
-        append_log("[INFO] 已移除旧版核心 chaos_sup.ko")
-      end
-      return true
-    end },
-  { name = "1 部署核心", body = function()
-      local res = SCRIPT_PATH .. "chaos_core.bin"
-      if not resource_is_elf(res) then return false, "安装包内核心无效" end
-      return stage_resource(res, CORE_KO_PATH)
-    end },
-  { name = "2 部署资源", body = function()
-      exec("mkdir -p " .. ASSETS_DIR)
-      for _, name in ipairs(CORE_ASSETS) do
-        local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name)
-        if not ok then return false, tostring(err) end
-      end
-      return true
-    end },
-  { name = "3 保存选项", body = function()
-      local ok, err = write_file(SETTINGS_CFG, string.char(state.inject_settings and 1 or 0))
-      if not ok then return false, err end
-      -- Core 读这个文件决定要不要往系统设置页插一行 Chaos。
-      local ok2, err2 = write_file(SETTINGS_ENTRY_CFG,
-        string.char(state.inject_settings and 1 or 0))
-      if not ok2 then return false, err2 end
-      return true
-    end },
-  { name = "4 检查当前模块", body = function()
-      if module_loaded() then
-        state.loaded = true
-        return false, "核心已在运行，请重启后再试"
-      end
-      return true
-    end },
-  { name = "5 加载核心", body = function()
-      if not exec("insmod " .. quote_arg(CORE_KO_PATH) .. " " .. MODULE_NAME) then
-        return false, "insmod 失败（详见注入日志）"
-      end
-      return true
-    end },
-  { name = "6 确认加载", body = function()
-      -- 核心只在 init_array 里注册原生应用，不建字符设备；这里以 insmod 返回码
-      -- 为准，注册结果的真机确认留到 P2。
-      state.loaded = true
-      return true
-    end },
-}
+local function deployment_steps()
+  return {
+    { name = "1 校验安装包", body = function()
+        if not ASSETS_DIR or not PAYLOADS then return false, "请使用构建后的安装包" end
+        local version, compatible = detect_firmware()
+        if not compatible then return false, "固件不匹配: " .. version end
+        for _, name in ipairs(CORE_ASSETS) do
+          local ok, err = validate_payload(name)
+          if not ok then return false, err end
+        end
+        return validate_payload("chaos_core.bin")
+      end },
+    { name = "2 部署独立资源", body = function()
+        if not exec("mkdir -p " .. ASSETS_DIR) then return false, "无法创建资源目录" end
+        for _, name in ipairs(CORE_ASSETS) do
+          local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name, true)
+          if not ok then return false, err end
+        end
+        return true
+      end },
+    { name = "3 保存选项", body = function()
+        -- Existing preferences survive updates unless the user changed a switch.
+        if (state.loaded or module_loaded() ~= false) and not settings_dirty then return true end
+        local value = string.char(state.inject_settings and 1 or 0)
+        local ok, err = write_file(SETTINGS_CFG, value)
+        if not ok then return false, err end
+        return write_file(SETTINGS_ENTRY_CFG, value)
+      end },
+    { name = "4 提交核心", body = function()
+        -- Commit last. New KO references only the fully verified asset directory.
+        return stage_resource(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH)
+      end },
+    { name = "5 加载或等待重启", body = function()
+        local loaded = module_loaded()
+        if state.loaded or loaded ~= false then
+          state.loaded, state.update_pending = state.loaded or loaded == true, true
+          success_message = "已更新，请重启"
+          append_log("仅更新磁盘；驻留Core保持运行，重启生效")
+          return true
+        end
+        if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
+          return false, "insmod失败，请查看日志"
+        end
+        state.loaded = true -- insmod returned; app registration remains asynchronous
+        success_message = "已注入Chaos"
+        return true
+      end },
+  }
+end
 
 local function stop_runner(timer, ok, message)
   timer:delete()
@@ -390,7 +495,8 @@ local function stop_runner(timer, ok, message)
   active_step = nil
   append_log((ok and "[OK] " or "[ERR] ") .. tostring(message))
   if ok then
-    ui.action_label:set { text = "已注入Chaos", text_color = V_TXT }
+    ui.action_label:set { text = success_message, text_color = V_TXT }
+    if ui.auto_status then ui.auto_status:set { text = autostart_text() } end
   else
     ui.action_label:set { text = tostring(message), text_color = V_ERR }
   end
@@ -398,7 +504,7 @@ local function stop_runner(timer, ok, message)
 end
 
 local function run_next_step(timer)
-  local item = pipeline[active_index]
+  local item = active_pipeline[active_index]
   if not item then
     stop_runner(timer, true, "运行完成")
     return
@@ -416,8 +522,10 @@ local function run_next_step(timer)
   active_index = active_index + 1
 end
 
-local function start_runner()
+local function start_runner(steps, message)
   if runner then return false, "正在运行" end
+  active_pipeline = steps
+  success_message = message or "已完成"
   active_index = 1
   active_step = nil
   ui.action_label:set { text = "正在准备，请稍候", text_color = V_TXT }
@@ -539,7 +647,7 @@ local function show_page(name)
   end
   if name == "auto" and ui.auto_status then
     ui.auto_status:set {
-      text = autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）",
+      text = autostart_text(),
       text_color = V_TXT2,
     }
   end
@@ -564,17 +672,13 @@ local function build_ui()
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
   make_label(main, L.card2_sub, state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
-    state.compatible and "注入Chaos!" or "设备不支持！")
+    state.compatible and ((state.loaded or state.residency_unknown) and "更新模块" or "注入Chaos!") or "设备不支持！")
 
   make_hit(main, 12, 324, 312, 70, function()
     if runner then return end
     if not state.compatible then return end
-    if state.loaded or module_loaded() then
-      append_log("[WARN] 核心已在运行，请重启后再试")
-      refresh_log_label()
-      return
-    end
-    local ok, err = start_runner()
+    state.loaded = state.loaded or module_loaded()
+    local ok, err = start_runner(deployment_steps())
     if not ok then
       append_log("[ERR] " .. tostring(err))
       refresh_log_label()
@@ -644,6 +748,7 @@ local function build_ui()
     end
 
     make_hit(settings, 12, row_y, 312, row_h, function()
+      if runner then return end
       apply(not is_on)
       onChange(is_on)
     end)
@@ -651,6 +756,7 @@ local function build_ui()
   end
 
   make_switch(101, 89, 74, state.inject_settings, function(v)
+    settings_dirty = true
     state.inject_settings = v
     append_log("[CFG] 注入到设置=" .. tostring(v))
     refresh_log_label()
@@ -663,11 +769,17 @@ local function build_ui()
 
   make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
   make_hit(settings, 12, 347, 312, 70, function()
-    exec("rm -rf " .. CHAOS_DIR)
-    state.loaded = false
-    log_lines = {}
-    refresh_log_label()
-    append_log("[INFO] 已清除 " .. CHAOS_DIR)
+    if runner then return end
+    local ok, err = unregister_autostart()
+    if not ok then set_status(err, V_ERR); return end
+    if state.loaded or module_loaded() ~= false then
+      set_status("请先重启再清理", V_ERR)
+      append_log("已撤销注册；请去管理器重建并重启，再清除数据")
+      refresh_log_label()
+      return
+    end
+    if not exec("rm -rf " .. CHAOS_DIR) then set_status("清除失败", V_ERR); return end
+    set_status("已清除，请到管理器重建")
     show_page("main")
   end)
   make_hit(settings, 12, 429, 312, 70, function() show_page("log") end)
@@ -687,26 +799,26 @@ local function build_ui()
   views.auto = auto_page
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
   ui.auto_status = make_label(auto_page, L.auto_status,
-    autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）")
+    autostart_text())
 
-  make_hit(auto_page, 12, 205, 312, 106, function()
-    exec("mkdir -p /data/rc.d")
-    local ok, err = write_file(RC_PATH, build_rc())
-    if ok then
-      ui.auto_status:set { text = "注册成功 到管理器重建", text_color = V_TXT2 }
-      append_log("[OK] 已写入 " .. RC_PATH)
-    else
-      ui.auto_status:set { text = "写入失败", text_color = V_ERR }
-      append_log("[ERR] 自启动写入失败 " .. tostring(err))
+  local function run_autostart(toggle)
+    if runner or not state.compatible then return end
+    local operation = function()
+      local _, compatible = detect_firmware()
+      if not compatible then return false, "固件不匹配" end
+      local body, err = read_registration()
+      if err then return false, err end
+      if toggle and body == build_rc() then return unregister_autostart() end
+      local ok, why = register_autostart()
+      if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
+      return ok, why
     end
-    refresh_log_label()
-  end)
-  make_hit(auto_page, 12, 319, 312, 106, function()
-    exec("rm -f " .. RC_PATH)
-    append_log("[INFO] 已移除自启动脚本")
-    ui.auto_status:set { text = "未注册（手动加载）", text_color = V_TXT2 }
-    refresh_log_label()
-  end)
+    local ok, err = start_runner({ { name = "处理自启动片段", body = operation } }, "请到管理器重建")
+    if not ok then set_status(err, V_ERR) end
+  end
+  -- Design: first card toggles registration, second repairs the owned slice.
+  make_hit(auto_page, 12, 205, 312, 106, function() run_autostart(true) end)
+  make_hit(auto_page, 12, 319, 312, 106, function() run_autostart(false) end)
 
   -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
   for _, page in pairs({ settings, log_page, auto_page }) do
@@ -732,7 +844,12 @@ local function build_ui()
 end
 
 -- ===== 启动 =====
+exec("mkdir -p " .. CHAOS_DIR)
 detect_language()
+local saved = read_all(SETTINGS_ENTRY_CFG)
+if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
+local resident = module_loaded()
+state.loaded, state.residency_unknown = resident == true, resident == nil
 state.detected_fw, state.compatible = detect_firmware()
 if not state.compatible then
   append_log("[WARN] 固件不匹配: " .. state.detected_fw .. "，需要 " .. TARGET_FIRMWARE)

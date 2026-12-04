@@ -14,6 +14,7 @@ works on a clean checkout with no design source present.
 
 import argparse
 import os
+import zlib
 import hashlib
 import json
 import shutil
@@ -221,14 +222,30 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
-    return source.replace(marker,json.dumps(core_version)).replace(asset_marker,json.dumps(asset_dir))
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+",firmware_build):
+        raise ValueError("invalid firmware build")
+    if set(payloads) != set(CORE_RESOURCES + ["chaos_core.bin"]):
+        raise ValueError("incomplete payload checksums")
+    rows=[]
+    for name, data in sorted(payloads.items()):
+        size, checksum=data["size"], data["adler32"]
+        if type(size) is not int or size <= 0 or type(checksum) is not int or not 0 <= checksum <= 0xffffffff:
+            raise ValueError("invalid payload checksum")
+        rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
+    replacements = {marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
+                    'false -- @CHAOS_FIRMWARE_BUILD@':json.dumps(firmware_build),
+                    'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
+    for token,value in replacements.items():
+        if source.count(token)!=1: raise ValueError("invalid loader template marker")
+        source=source.replace(token,value)
+    return source
 
 
 def ensure_assets(regen: bool) -> list[dict]:
@@ -356,7 +373,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
-    loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir),encoding="utf-8")
+    loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir,
+        fw_profile["firmware_build"],{name:{"size":len(body),"adler32":zlib.adler32(body)}
+        for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]}),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.
