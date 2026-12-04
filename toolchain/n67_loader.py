@@ -20,66 +20,6 @@ FIXUP = struct.Struct("<III")
 MAX_IMAGE = 2 * 1024 * 1024
 
 
-def build_runtime(out_dir: Path, clang: str | None = None, linker: str | None = None) -> tuple[dict, dict]:
-    """Compile real ROPI stages and return resource-name -> local-path mapping.
-
-    clang/LLD identities belong in the parent build report. No Research path or
-    third-party Python package is required by this build step.
-    """
-    root = Path(__file__).resolve().parents[1]
-    source = root / "loader/n67"
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    clang = clang or shutil.which("clang")
-    linker = linker or shutil.which("ld.lld")
-    if not clang or not linker:
-        raise ValueError("n67 runtime requires clang and ld.lld")
-    flags = ["--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
-             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fropi", "-frwpi", "-Oz"]
-    stages = []
-    for number in (0, 1):
-        obj = out_dir / f"stage{number}.o"
-        subprocess.run([clang, *flags, *(["-DCHAOS_STAGE0"] if number == 0 else []), "-c",
-                        str(source / "stage.c"), "-o", str(obj)], check=True)
-        objects = [str(obj)]
-        if number == 1:
-            engine = out_dir / "bundle.o"
-            subprocess.run([clang, *flags, "-c", str(source / "bundle.c"), "-o", str(engine)], check=True)
-            objects.append(str(engine))
-        elf = out_dir / f"stage{number}.elf"
-        subprocess.run([linker, "-T", str(source / "stage.ld"), "--entry=chaos_n67_stage" + str(number),
-                        "--fatal-warnings", "-o", str(elf), *objects], check=True)
-        data = elf.read_bytes()
-        shoff, = struct.unpack_from("<I", data, 32)
-        entry, = struct.unpack_from("<I", data, 24)
-        shnum, = struct.unpack_from("<H", data, 48)
-        sections = [struct.unpack_from("<10I", data, shoff + index * 40) for index in range(shnum)]
-        allocated = [sec for sec in sections if sec[2] & 2 and sec[5]]
-        if entry != 1 or len(allocated) != 1 or allocated[0][1:4] != (1, 6, 0):
-            raise ValueError("stage must contain only PC-relative code/constant bytes, entry=Thumb offset0")
-        section = allocated[0]
-        binary = _slice(data, section[4], section[5])
-        if len(binary) > (4096 if number == 0 else 16384):
-            raise ValueError("native stage exceeds its bounded staging allocation")
-        path = out_dir / f"n67-stage{number}.bin"
-        path.write_bytes(binary)
-        stages.append((path, binary))
-    stage0 = stages[0][1]
-    padded = stage0 + bytes(-len(stage0) % 4)
-    words = struct.unpack("<" + "I" * (len(padded) // 4), padded)
-    lua = (source / "backend.lua").read_text().replace("@WORKSPACE@", (source / "workspace.lua").read_text())
-    lua = lua.replace("@STAGE_WORDS@", ",".join(f"0x{word:08x}" for word in words))
-    lua = lua.replace("@STAGE_BYTES@", str(len(stage0)))
-    backend = out_dir / "n67_backend.bin"
-    backend.write_text(lua)
-    resources = {"n67_backend.bin": backend, "n67-stage1.bin": stages[1][0]}
-    return resources, {"backend": "n67-experimental-staged", "stage0_bytes": len(stage0),
-        "stage1_bytes": len(stages[1][1]), "stage_size": len(stages[1][1]),
-        "stage_adler": zlib.adler32(stages[1][1]), "host_compiler_flags": flags,
-        "device_status": "not-probed", "cache_publish": "stock-full-cache-command-experimental",
-        "exclusive_mpu_transaction_required": True, "trusted_release": False}
-
-
 def _slice(data, start, size):
     if start < 0 or size < 0 or start + size > len(data):
         raise ValueError("ELF range exceeds file")
@@ -257,8 +197,28 @@ def main():
     print(report)
 
 
-if __name__ == "__main__":
-    main()
+def stage_bytes(data: bytes) -> bytes:
+    """Extract one linked ROPI code/constant section; reject runtime fixups/data."""
+    if len(data) < 52 or data[:7] != b"\x7fELF\x01\x01\x01":
+        raise ValueError("N67 stage requires ELF32 little-endian v1")
+    kind, machine, version, entry = struct.unpack_from("<HHII", data, 16)
+    shoff, = struct.unpack_from("<I", data, 32)
+    shsize, shnum = struct.unpack_from("<HH", data, 46)
+    if (kind, machine, version, entry, shsize) != (2, 40, 1, 1, 40) or not 0 < shnum <= 1024:
+        raise ValueError("N67 stage requires ARM ET_EXEC and Thumb entry offset zero")
+    _slice(data, shoff, shnum * shsize)
+    sections = [struct.unpack_from("<10I", data, shoff + i * shsize) for i in range(shnum)]
+    if any(section[1] in (4, 9) and section[5] for section in sections):
+        raise ValueError("N67 stage cannot contain unresolved relocations")
+    allocated = [section for section in sections if section[2] & 2 and section[5]]
+    # LLD propagates MERGE/STRINGS from the constant strings merged into .text.
+    # Those flags describe linker processing; WRITE, TLS and other flags fail.
+    if len(allocated) != 1:
+        raise ValueError("N67 stage requires a single code/constants section")
+    section = allocated[0]
+    if (section[1], section[2] & ~0x30, section[3]) != (1, 6, 0):
+        raise ValueError("N67 stage must contain code/constants only")
+    return _slice(data, section[4], section[5])
 
 
 def build_runtime(output: Path) -> tuple[dict[str, bytes], dict]:
@@ -267,8 +227,6 @@ def build_runtime(output: Path) -> tuple[dict[str, bytes], dict]:
     Stage relocation/coherency is tested separately. Returned files are internal
     test inputs, never proof that cache/MPU behavior passed on physical hardware.
     """
-    import shutil
-    import subprocess
     root = Path(__file__).resolve().parents[1]
     source = root / 'loader/n67'
     output.mkdir(parents=True, exist_ok=True)
@@ -276,9 +234,8 @@ def build_runtime(output: Path) -> tuple[dict[str, bytes], dict]:
     llvm = Path('/opt/homebrew/opt/llvm/bin')
     if llvm.joinpath('clang').exists():
         clang = str(llvm / 'clang')
-    objcopy = shutil.which('llvm-objcopy') or str(llvm / 'llvm-objcopy')
-    if not clang or not Path(objcopy).exists():
-        raise ValueError('N67 runtime needs clang/lld and llvm-objcopy')
+    if not clang:
+        raise ValueError('N67 runtime needs clang/lld')
     resources = {}
     sizes = {}
     for stage in (0, 1):
@@ -295,10 +252,10 @@ def build_runtime(output: Path) -> tuple[dict[str, bytes], dict]:
         else:
             command += [str(source/'bundle.c')]
         subprocess.run(command + ['-o', str(elf)], check=True)
-        subprocess.run([objcopy, '-O', 'binary', str(elf), str(binary)], check=True)
-        body = binary.read_bytes()
+        body = stage_bytes(elf.read_bytes())
         if not body or len(body) > (4096 if stage == 0 else 16384):
             raise ValueError('N67 stage exceeds its owned memory budget')
+        binary.write_bytes(body)
         sizes['stage'+str(stage)] = len(body)
         resources['stage'+str(stage)] = body
     template = (source/'backend.lua').read_text()
@@ -313,3 +270,7 @@ def build_runtime(output: Path) -> tuple[dict[str, bytes], dict]:
         'limitations':['Cache publication not device-tested',
                        'MPU bitmap reservation is not atomic against other firmware loaders'],
         'clang':subprocess.check_output([clang,'--version'],text=True).splitlines()[0]}
+
+
+if __name__ == "__main__":
+    main()
