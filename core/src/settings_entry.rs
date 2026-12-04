@@ -27,7 +27,7 @@ const SLOT_BIND: usize = 3;
 const SLOT_COUNT: usize = 5;
 
 // 设置列表的行高只有 64，112 的启动器图标在这里会被裁掉上下两边。
-const ICON: &[u8] = b"/data/chaos/assets/settings_chaos_icon.bin\0";
+const ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/settings_chaos_icon.bin\0").as_bytes();
 const LABEL: &[u8] = b"Chaos\0";
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);

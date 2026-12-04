@@ -25,7 +25,7 @@ def main():
         out = Path(directory)
         run(["rustc","--edition=2021","core/build.rs","-o",out/"build-info"])
         version=tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"]
-        environment={**os.environ,"OUT_DIR":str(out),"CARGO_PKG_VERSION":version,"SOURCE_DATE_EPOCH":"1735689600"}
+        environment={**os.environ,"OUT_DIR":str(out),"CARGO_PKG_VERSION":version,"SOURCE_DATE_EPOCH":"1735689600","CHAOS_ASSET_DIR":"/data/chaos/assets/host-tests"}
         run([out/"build-info"],env=environment)
         libraries = {}
         sources = {

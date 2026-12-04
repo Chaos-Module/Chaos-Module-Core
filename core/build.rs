@@ -25,6 +25,7 @@ fn timestamp(epoch: u64) -> String {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    println!("cargo:rerun-if-env-changed=CHAOS_ASSET_DIR");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");
     let epoch = match env::var("SOURCE_DATE_EPOCH") {
