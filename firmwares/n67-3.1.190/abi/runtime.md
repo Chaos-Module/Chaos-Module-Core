@@ -80,3 +80,31 @@ other firmware loaders. The stock cache helper/register sequence has static
 evidence but no physical-device coherency result. These are explicit device
 experiment gates. No persistent autoload, trusted release, hot unload, or
 independent business-module loading is claimed for N67.
+
+## 2026-12-04: actual Lua capture/layout correction
+
+Device feedback stopped at `unexpected closed UpVal/TValue layout` before any
+native execution. The previous workspace created its captured local inside
+the still-active acquire frame, so the UpVal was open. Its tag+20 check was
+also wrong. Earlier fixture tests assumed closed state and reproduced that
+incorrect offset; their PASS was not evidence for the real Lua capture ABI.
+
+Exact AP has Lua 5.4.0 (version string AP+0x5CCF99). Independent disassembly:
+
+- newupval 0x0C18AABC allocates 32 bytes (0x0C18AAC8), writes the stack TValue
+  pointer at UpVal+8 (0x0C18AAD4), and open links at +16/+20 (0x0C18AAD8).
+- Close path 0x0C18ABEA..0x0C18ABFA copies the 8-byte Value to UpVal+16,
+  writes its tag at +24 and then points UpVal+8 to its own +16 field.
+  lua_type at 0x0C17FEAE independently reads TValue tag+8, not +4.
+- debug.upvalueid wrapper 0x0C188819 returns the closure's actual UpVal pointer;
+  obtaining its identity does not close it.
+- Long string creation 0x0C179E2C allocates len+17 bytes, tag0x14; length+12
+  and data+16 are unchanged. 0x0C179E4A writes the length, and 0x0C17B334
+  copies bytes to object+16.
+
+The holder now comes from a returned factory frame, before inspecting the
+closed pointer. The entire 32-byte UpVal must be in bounds; string TValue tag
+is checked at +24. Open pointers and the former tag+20 model remain rejected.
+Real Lua 5.4.0 host-VM regression checks closure state and collection between
+reads; only host addresses are normalized to the independently verified target
+offsets. It is not execution inside the watch's interpreter or a device pass.
