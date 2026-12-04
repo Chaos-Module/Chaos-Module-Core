@@ -236,3 +236,43 @@ python3 build.py --target p67-3.101.043
 修复测试包：Core 17,452 字节，安装包 217,737 字节，SHA-256 `4897b47c0ac43f3211d6169c295fd5f5fa37b2000e07d0db05b61541b28053c0`。已上传到用户指定 Hostize，并回下载逐字节核对；仍保留设置阶段文件以支持进一步复测。
 
 **用户真机反馈通过："注入正常，设置入口也能打开"。** 这确认本轮手动注入及设置入口可用，原卡死问题在该用户设备上不再复现。此结论不扩大为第二目标、长期稳定性、恢复、自启动或全部页面生命周期的验收。
+
+## 2026-12-04：完成Core软件设置与关于的主机实现
+
+承接当前工作区c3dad12及此前f4bc49e内存辅助递归修复；既有用户真机反馈“注入正常，设置入口也能打开”保留，本轮没有将历史候选包/主机结论覆盖该事实。新增页面的实机验收独立待测。
+
+用户本次范围：主页右上角“⋯”进入软件设置；关于及其内容由Core持有。根据追加指令，软件设置只显示关于；ChaosConnect、应用图标卡片暂不做，主页工具标题和未实现卡片全部去除。Figma软件设置2:80、关于2:112逐层读取，原型连接与几何已核对。
+
+| Commit / 仓库 | 本轮完成 |
+|---|---|
+| 主仓7c96d98 | Cargo版本、真实UTC编译日期；SOURCE_DATE_EPOCH可复现；日期calendar用例 |
+| 主仓cb6ffb0 / 2f2acb8 | 普通Card/flat/颜色/字体事实绑定、256B设备属性读取；修正timer删除地址 |
+| UI子仓d3cd45b12ccab90f1a50f04a866cb9706ca5d37a | 原生Info/Navigation/Contributors/TitledHeader，运行时借用字符串、完整UTF8长值换行 |
+| 主仓6083adb | 0/1/2三页注册、真实组件驱动、更多→关于、返回、滚动、独立时钟生命周期及生产链集成检查；gitlink已更新 |
+| 主仓f5bacec | 包含返回/关于logo资源，主页内容图裁为336×400去掉占位工具，Loader部署清单同步 |
+| 主仓e983ac0 / 0b0590c | ARM审计补MOVW/MOVT，原图/调色板差异检查和工具区删除门禁 |
+
+旧功能映射：CH-INFO-003（关于，按用户授权放Core）、CH-INSTALL-002（原生页内导航）、CH-INFO-001（保留真实统计，去掉未实现工具占位）。整个About历史功能台账及其他模块不因此全部完成。ResourceMonitor子仓6ccb2d2未改；没有推送。
+
+实际命令与结果：
+
+```sh
+python3 tests/run_native_checks.py
+rustc --edition=2021 --test core/build.rs -o /tmp/chaos-build-date-tests
+/tmp/chaos-build-date-tests
+python3 build.py --target p67-3.101.043 --core
+python3 build.py --target p67-3.101.043
+python3 -m unittest discover -s tests -p 'test_*.py'
+/tmp/chaos-validation-env/bin/python tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
+/tmp/chaos-validation-env/bin/python tests/verify_artifacts.py p67-3.101.043
+/opt/homebrew/opt/lua/bin/luac -p dist/p67-3.101.043/loader.lua
+/opt/homebrew/opt/lua/bin/lua tests/run_loader.lua dist/p67-3.101.043/assets
+```
+
+20项Rust运行逻辑+1项构建日期用例通过；Python最终14项通过。集成用例执行生产主页、Core pages、组件驱动、真实组件子库及about_data，固件边界mock；覆盖三页注册、更多/关于点击、未实现项不存在、真实属性来源及失败、长型号全文/高度、pause/resume去重与destroy后迟到tick。最终ARM构建无新告警，ELF32 ARM ET_REL、init_array、0未定义符号、8组内存helper调用图通过；65项Unicorn实际ARM内存指令检查通过。可选审计依赖安装在临时主机环境，初次缺依赖及不支持47/48的审计错误已解决，没有绕过检查。rustfmt未随固定工具链安装，未擅自变更编译工具链。
+
+13资源安装容器/preview/ELF、七张既有设计图非动态区像素比对通过（主页content为336×400）；返回图导出逐像素相同，关于logo适配I8最大通道差8并保留原始PNG。Lua语法与38节点/14点击区模拟通过。精确AP核实新UI绑定及47/48原生loader支持，独立限定审查无剩余阻断意见。没有执行新页面真机、OTA/第二目标、自动启动或恢复验收。
+
+代码输入主仓0b0590c，Core26,848字节，SHA-256 8bb8577bd2a97e49d159d50ece98e95e34b94cee450ea98709d27fcea03dc9ec；内部测试包dist/p67-3.101.043/chaos-installer-core-pages-0b0590c.bin与默认包相同，228,054字节，SHA-256 43488432cb2ae81d7243f14680faae1015735f54f729546f06e2d65acac5b850。源实际Core版本V0.1.0，当前编译日期2026-12-04（UTC），不是设计样本V0.0.0/2026-01-01；设备两值留给运行时读取。core-pages-verification.json存于忽略dist，原始固件和研究资料未入包。
+
+下一步：在p67/3.101.043重启后用新包手动注入，验证右上角“⋯”、关于完整滚动、返回栈、真实型号/固件、息屏恢复和重复进入。此前注入/系统设置入口通过不能替代这些新增页面的真机验证。长期许可、发布来源及P2动态架构门禁仍按既有规则。

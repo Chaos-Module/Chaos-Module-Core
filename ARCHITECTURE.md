@@ -1,5 +1,9 @@
 # Chaos 架构与决策
 
+2026-12-04补充：按用户明确要求，软件设置与关于（包括版本/编译日期/参与者内容）属于Core。主页page0、软件设置page1、关于page2分别使用静态固件页面描述符，交给原生导航管理返回；各页独立拥有clock/timer，pause/stop取消，destroy清引用。业务采样仍在ResourceMonitor子仓，没有扩展为Core业务特判。
+
+新页使用共享组件库的原生InfoCard、NavigationCard、ContributorsCard、TitledHeader；Core的components驱动收口普通容器、扁平样式、字体、颜色、事件能力。普通卡片不复用带额外生命周期字段的xwin页面容器。无固件地址进入组件子仓。关于中的设备值从Platform属性API读取，显示缓冲由固件label setter复制；不存在跨函数保留临时Rust切片。长型号显式UTF-8换行，按实际行数扩展高度；未实现工具与两个设置占位项依用户指令移除。
+
 状态：已具备 P1 Core、构建链与 `p67-3.101.043` Profile 的主机/静态验证；用户已真机确认修复包手动注入正常、设置入口可打开。精确运行时身份、完整页面生命周期与恢复门禁仍待验证，独立动态模块加载后端未定型。2026-12-04 入口及图片 ABI 修正见 [运行时证据](firmwares/p67-3.101.043/abi/runtime.md)，ARM 内存辅助函数递归修正及设备反馈见 ROADMAP。早期 ADR 的“未实现”描述保留为决策时背景，当前验收状态以 ROADMAP 最新记录为准。
 
 ## ADR-001：独立重写与业务边界（已确定）

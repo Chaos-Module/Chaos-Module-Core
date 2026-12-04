@@ -76,3 +76,9 @@ R-OTHER 文档指纹（SHA-256，本次实际计算）：
 R-P67-043-PUBLIC：公开来源 [DDlhy/Miband-qemu-simulator](https://github.com/DDlhy/Miband-qemu-simulator/tree/aa2af3d2ce9d3d053c3ed939fc191a41b8a15eb7/firmware/band10pro)，固定 Commit `aa2af3d2ce9d3d053c3ed939fc191a41b8a15eb7`。按该目录 `manifest.json` 核对四个分卷和合并 ZIP 的摘要，仅提取 AP 进行只读分析。实际 AP 为 13,795,728 字节，SHA-256 `519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec`，与原登记身份完全一致。
 
 本轮用 Capstone 5.0.6 独立查看设置页创建/回调派发、40 字节表复制（`0x0CA5B520`）及列表刷新（`0x0CA5BCC8`）路径；没有据此宣称设备 Hook 已通过。AP 的 procfs 表含 `modules`，模块记录格式字符串在 `0x0CB2BB30`，为以模块名开头的 CSV；与 [open-vela mod_procfs.c](https://github.com/open-vela/nuttx/blob/dev/sched/module/mod_procfs.c) 的接口事实交叉核对。原厂镜像及分卷未进入源码、构建输入或上传产物；公开来源不构成再分发许可。
+
+## 2026-12-04：软件设置与关于设计 / 原生ABI
+
+Figma Chaos文件的主页2:3、软件设置2:80、关于2:112为本轮只读设计输入。链接：https://figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=2-80 。逐层核对标题32、副文28、时钟24、品牌40、圆角36、卡片324宽与20/14内边距；原型2:22明确进入2:80，2:104进入2:112。用户明确要求暂不显示两个未实现设置项、移除主页工具占位。精确AP仍为本表519307…5756ec；新绑定事实记录在目标abi/runtime.md及symbols中。
+
+审计参考：[ARM官方AAELF32](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst)，2026-12-04读取MOVW/MOVT REL初始addend规则，未导入实现代码。47/48真实支持另从精确AP原生relocation switch核实，不据上游支持推定固件能力。
