@@ -1,0 +1,86 @@
+"""Independent ARM ELF builds for P2 SDK and lifecycle validation."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tomllib
+
+from toolchain.elf_postprocess import validate_artifact
+
+MODULE_ID = re.compile(r"[a-z][a-z0-9_]{0,30}\Z")
+ENTRY = "CHAOS_MODULE_DESCRIPTOR"
+
+
+def _git(repository: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+
+def _selected_module(root: Path, module_id: str) -> tuple[Path, dict]:
+    if not MODULE_ID.fullmatch(module_id):
+        raise ValueError(f"Invalid module ID {module_id!r}")
+    entries = _git(root, "ls-files", "--stage", "--", "modules/")
+    modules = []
+    for entry in entries.splitlines():
+        fields, relative = entry.split("\t", 1)
+        if fields.split()[0] != "160000":
+            continue
+        manifest = root / relative / "module.toml"
+        if manifest.is_file():
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            if data.get("id") == module_id:
+                modules.append((manifest.parent, data))
+    if len(modules) != 1:
+        raise ValueError(f"Expected one initialized submodule for {module_id!r}, found {len(modules)}")
+    return modules[0]
+
+
+def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_target: str, module_id: str) -> dict:
+    repository, manifest = _selected_module(root, module_id)
+    target = firmware["target_id"]
+    if target not in manifest.get("targets", []) or manifest.get("sdk_abi") != 1 or manifest.get("entry") != ENTRY:
+        raise ValueError(f"Module {module_id!r} has no P2 ABI support for {target}")
+    cargo_manifest = repository / "Cargo.toml"
+    package = tomllib.loads(cargo_manifest.read_text(encoding="utf-8"))["package"]
+    if package["version"] != manifest["version"]:
+        raise ValueError(f"Cargo and module versions disagree for {module_id!r}")
+
+    cache = build / target / "modules" / module_id
+    sdk = root / "sdk"
+    sdk_patch = f"patch.crates-io.chaos-sdk.path={json.dumps(sdk.as_posix())}"
+    subprocess.run([
+        "cargo", "--config", sdk_patch, "build", "--offline", "--locked", "--release",
+        "--target", rust_target, "--target-dir", str(cache), "--manifest-path", str(cargo_manifest),
+    ], cwd=root, check=True)
+    archive = cache / rust_target / "release" / f"lib{package['name'].replace('-', '_')}.a"
+    unverified = cache / "module.elf"
+    lld = shutil.which("ld.lld")
+    if lld is None:
+        raise ValueError("ld.lld is required to link independent modules")
+    subprocess.run([
+        lld, "-r", "--gc-sections", "--strip-debug", "-u", ENTRY,
+        "-T", str(root / "toolchain/module.ld"), "-o", str(unverified), str(archive),
+    ], cwd=root, check=True)
+    verification = validate_artifact(unverified, descriptor_id=module_id)
+    output = dist / target / "modules" / module_id
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = output / f"{module_id}.elf"
+    shutil.copy2(unverified, artifact)
+    report = {
+        "manifest": manifest,
+        "target": target,
+        "ap_sha256": firmware["ap_sha256"],
+        "source_commit": _git(repository, "rev-parse", "HEAD"),
+        "source_dirty": bool(_git(repository, "status", "--porcelain")),
+        "sdk_commit": _git(root, "log", "-1", "--format=%H", "--", "sdk"),
+        "rustc": subprocess.check_output(["rustc", "--version"], cwd=root, text=True).strip(),
+        "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        "artifact": artifact.name,
+        "verification": verification,
+        "device_load_verified": False,
+    }
+    (output / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[module] {artifact.relative_to(root)} ({verification['size_bytes']} bytes)")
+    return report

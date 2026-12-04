@@ -21,16 +21,17 @@ from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_AR
 RAM, STOP = 0x20000000, 0x100FF000
 
 
-def load_module(path):
-    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-    cpu.mem_map(0x10000000, 0x100000)
-    cpu.mem_map(RAM, 0x20000)
+def load_module(path, *, cpu=None, code_base=0x10000000):
+    if cpu is None:
+        cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        cpu.mem_map(RAM, 0x20000)
+    cpu.mem_map(code_base, 0x100000)
     with open(path, "rb") as file:
         elf = ELFFile(file)
         bases = {}
         for index, section in enumerate(elf.iter_sections()):
             if section["sh_flags"] & 2:
-                bases[index] = 0x10000000 + index * 0x10000
+                bases[index] = code_base + index * 0x10000
                 if section["sh_type"] != "SHT_NOBITS" and section["sh_size"]:
                     cpu.mem_write(bases[index], section.data())
         symbols = elf.get_section_by_name(".symtab")
@@ -39,8 +40,8 @@ def load_module(path):
             index = symbol["st_shndx"]
             return bases[index] + symbol["st_value"] if isinstance(index, int) else symbol["st_value"]
 
-        functions = {s.name: address(s) for s in symbols.iter_symbols()
-                     if s["st_info"]["type"] == "STT_FUNC" and isinstance(s["st_shndx"], int)}
+        entries = {s.name: address(s) for s in symbols.iter_symbols()
+                   if s["st_info"]["type"] in {"STT_FUNC", "STT_OBJECT"} and isinstance(s["st_shndx"], int)}
         for section in elf.iter_sections():
             if section["sh_type"] != "SHT_REL" or section["sh_info"] not in bases:
                 continue
@@ -71,7 +72,7 @@ def load_module(path):
                     cpu.mem_write(place, struct.pack("<HH", *relocate_mov(*instruction, target, kind, thumb)))
                 else:
                     raise ValueError(f"Unsupported audit relocation: {kind}")
-    return cpu, functions
+    return cpu, entries
 
 
 def main():

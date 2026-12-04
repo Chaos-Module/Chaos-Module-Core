@@ -88,7 +88,7 @@ def _check_memory_helper_calls(data: bytes, sections: list[dict]) -> int:
     return len(roots)
 
 
-def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
+def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None) -> dict:
     data = elf_path.read_bytes()
     if len(data) < 52 or data[:4] != b"\x7fELF":
         raise ValueError(f"Not a valid ELF file: {elf_path}")
@@ -134,6 +134,7 @@ def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
 
     has_init_array = False
     undef_symbols = []
+    descriptors = []
     for sec in sections:
         sec["name"] = read_str(shstr_data, sec["name_off"])
         if sec["name"] == ".init_array" and sec["size"] > 0:
@@ -146,20 +147,47 @@ def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
                 soff = sec["offset"] + idx * sec["entsize"]
                 st_name, st_value, st_size, st_info, st_other, st_shndx = struct.unpack_from("<IIIBBH", data, soff)
                 st_type = st_info & 0xF
+                sym_name = read_str(strtab_data, st_name)
                 if st_shndx == SHN_UNDEF and st_type != STT_FILE:
-                    sym_name = read_str(strtab_data, st_name)
                     if sym_name:
                         undef_symbols.append(sym_name)
+                if sym_name == "CHAOS_MODULE_DESCRIPTOR":
+                    descriptors.append((st_shndx, st_value, st_size, st_info))
 
-    if not has_init_array:
+    if descriptor_id is None and not has_init_array:
         raise ValueError("Missing non-empty .init_array section required for NuttX insmod")
+    if descriptor_id is not None:
+        if has_init_array or len(descriptors) != 1:
+            raise ValueError("Business image must contain one descriptor and no constructor")
+        section_index, value, size, kind = descriptors[0]
+        if not 0 < section_index < len(sections) or size != 48 or kind != 0x11 or value % 4:
+            raise ValueError("Invalid ARM module descriptor symbol")
+        section = sections[section_index]
+        start = section["offset"] + value
+        if section["name"] != ".rodata" or value + size > section["size"]:
+            raise ValueError("Module descriptor is outside read-only data")
+        if (struct.unpack_from("<II", data, start) != (48, 1)
+                or data[start+8:start+40] != descriptor_id.encode("ascii").ljust(32, b"\0")):
+            raise ValueError("Module descriptor ABI or ID differs from the manifest")
+        callbacks = set()
+        for rel in sections:
+            if rel["type"] != SHT_REL or rel["info"] != section_index:
+                continue
+            for offset in range(rel["offset"], rel["offset"] + rel["size"], 8):
+                place, info = struct.unpack_from("<II", data, offset)
+                if place in (value + 40, value + 44) and info & 255 == 2:  # R_ARM_ABS32
+                    symbols = sections[rel["link"]]
+                    entry = symbols["offset"] + (info >> 8) * symbols["entsize"]
+                    _, _, _, fn_kind, _, fn_section = struct.unpack_from("<IIIBBH", data, entry)
+                    if (fn_kind & 15 == STT_FUNC and 0 < fn_section < len(sections)
+                            and sections[fn_section]["name"] == ".text"):
+                        callbacks.add(place)
+        if callbacks != {value + 40, value + 44}:
+            raise ValueError("Module descriptor callbacks must relocate to functions in .text")
     if undef_symbols:
         raise ValueError(f"Undefined symbols found in ET_REL: {undef_symbols}")
 
     memory_helpers = _check_memory_helper_calls(data, sections)
-
-    ko_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(elf_path, ko_path)
 
     return {
         "elf_class": "ELF32",
@@ -170,8 +198,15 @@ def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
         "has_init_array": has_init_array,
         "undefined_symbols": len(undef_symbols),
         "memory_helpers_checked": memory_helpers,
-        "size_bytes": ko_path.stat().st_size,
+        "size_bytes": len(data),
     }
+
+
+def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
+    report = validate_artifact(elf_path)
+    ko_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(elf_path, ko_path)
+    return report
 
 
 if __name__ == "__main__":
