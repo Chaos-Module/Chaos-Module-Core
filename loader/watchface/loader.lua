@@ -37,9 +37,18 @@ local SETTINGS_STATE_TEXT = {
 }
 
 local RC_PATH = "/data/rc.d/chaos.sh"
-local LEGACY_RC_BACKUP = CHAOS_DIR .. "/.autorun-1.2.7-alpha.bak"
-local LEGACY_RC_SIZE = 420
-local LEGACY_RC_SHA256 = "10af417817c90811891f69135897141ae4eb11fd6d9726b50906377c3b2873ac"
+local RC_BACKUP_NAME = ".autorun-chaos.sh.bak"
+local LEGACY_RC_BACKUP_NAME = ".autorun-1.2.7-alpha.bak"
+-- Normalized SHA-256 fingerprints from verified P67 installer packages.
+local LEGACY_RC_DIGESTS = {
+  [420] = "10af417817c90811891f69135897141ae4eb11fd6d9726b50906377c3b2873ac",
+  [7447] = "5a2c85d12a8fc0362e4dc9e4bf2f1a6555cc332868fa058593d5b32aec081225",
+  [12349] = "62bde055241d8588334aba3153f6899d176d14d8b1a12da62f3f23196c0805bd",
+  [12303] = "3d984268aa4f65b00123900d56647dcb63129fd828a081bac5df00c2fbd93a8b",
+  [16541] = "3cda5fd2511a5d557ea7db73d1ea7e133a6b9502250d553c14e468ffb5c983dc",
+  [16938] = "be3f55cc26b3186eeaae3c79ce35002d38073ddd019fafda924bae884feb64df",
+}
+local RC_CONFIRM_SECONDS = 15
 
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
 local CORE_ASSETS = { "home_header.bin", "home_content.bin", "chaos_icon.bin",
@@ -95,6 +104,7 @@ local LOG_VISIBLE_LINES = 10
 local ui = {}                 -- UI 句柄表，build_ui 填充
 local runner, active_step, active_index, active_pipeline, success_message
 local settings_dirty = false
+local pending_rc_backup
 
 -- ===== 基础 IO =====
 
@@ -330,9 +340,8 @@ local function build_rc()
   return table.concat(L, "\n") .. "\n"
 end
 
--- Check ownership from the exact Alpha script emitted by the released .bin.
--- The runtime does not provide a portable hash command. Keep the input small
--- and compare the digest without importing the legacy script into this project.
+-- Compare against known outputs without importing legacy scripts or requiring
+-- a platform-specific hash command.
 local function sha256(body)
   local constants = {
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -392,7 +401,10 @@ local function read_registration(path)
 end
 
 local function legacy_registration(body)
-  return body and #body == LEGACY_RC_SIZE and sha256(body) == LEGACY_RC_SHA256
+  local normalized = body:gsub("^\239\187\191", ""):gsub("\r\n", "\n")
+  normalized = (normalized .. "\n"):gsub("[ \t]+\n", "\n"):gsub("\n+$", "\n")
+  local digest = LEGACY_RC_DIGESTS[#normalized]
+  return digest ~= nil and sha256(normalized) == digest
 end
 
 local function autostart_text()
@@ -400,37 +412,36 @@ local function autostart_text()
   local body, err = read_registration()
   if err then return "启动片段不可读" end
   if body == build_rc() then return "已注册，去管理器应用" end
-  if legacy_registration(body) then return "旧版已注册，可取消并备份" end
-  if body then return "启动片段需检查" end
+  if body then return "已有同名启动片段" end
   return "未注册（手动加载）"
 end
 
-local function backup_legacy_registration(body)
-  local backup, err = read_registration(LEGACY_RC_BACKUP)
-  if err then return false, "无法读取旧版启动备份" end
-  if backup and backup ~= body then return false, "已有不同的旧版备份，启动片段已保留" end
-  if read_registration() ~= body then return false, "启动片段已变化，请重试" end
-
-  if backup then
-    if not remove_file(RC_PATH) then return false, "取消旧版注册失败" end
-  elseif not commit_file(RC_PATH, LEGACY_RC_BACKUP) then
-    return false, "备份旧版启动片段失败"
+local function backup_registration(body)
+  for slot = 1, 16 do
+    local path = CHAOS_DIR .. "/" .. RC_BACKUP_NAME .. (slot == 1 and "" or "." .. slot)
+    local backup, err = read_registration(path)
+    if err then return false, "无法检查启动片段备份" end
+    if not backup then
+      if read_registration() ~= body then return false, "启动片段已变化，请重试" end
+      if not commit_file(RC_PATH, path) then return false, "备份启动片段失败" end
+      if read_registration(path) ~= body then return false, "无法核对启动片段备份" end
+      append_log("已备份启动片段 " .. path)
+      return true
+    end
   end
-  if read_registration(LEGACY_RC_BACKUP) ~= body then return false, "无法核对旧版启动备份" end
-  append_log("已备份 1.2.7 Alpha 启动片段")
-  return true
+  return false, "备份位置已满，启动片段已保留"
 end
 
-local function unregister_autostart(allow_legacy)
+local function unregister_autostart(confirmed)
   if not AUTOSTART_SUPPORTED then return true end
   local body, err = read_registration()
   if err then return false, err end
-  if legacy_registration(body) then
-    if not allow_legacy then return false, "请先到自启动页取消旧版注册" end
-    local ok, why = backup_legacy_registration(body)
+  if confirmed then
+    if body ~= confirmed then return false, "启动片段已变化，请重试" end
+    local ok, why = backup_registration(body)
     if not ok then return false, why end
   elseif body and body ~= build_rc() then
-    return false, "启动片段未识别，已保留"
+    return false, "请先到自启动页取消现有注册"
   elseif body and not remove_file(RC_PATH) then
     return false, "撤销失败"
   end
@@ -485,8 +496,7 @@ local function register_autostart()
   if not AUTOSTART_SUPPORTED then return false, "当前目标不支持开机加载片段" end
   local body, err = read_registration()
   if err then return false, err end
-  if legacy_registration(body) then return false, "请先取消旧版注册并在管理器重建" end
-  if body and body ~= build_rc() then return false, "启动片段未识别，已保留" end
+  if body and body ~= build_rc() then return false, "请先取消现有注册并在管理器重建" end
   local ready, why = installed_bundle_ready()
   if not ready then return false, why end
   if body == build_rc() then return true end -- idempotent: no probe/flash write
@@ -528,8 +538,9 @@ local function reset_entries()
       if name == "" or name:find("/", 1, true) or name:find("%c") or name:find(" ->", 1, true) then
         return nil, "清理目录项不支持"
       end
-      if name ~= "assets" and name ~= "chaos_core.ko"
-          and CHAOS_DIR .. "/" .. name ~= LEGACY_RC_BACKUP then
+      local registration_backup = name == LEGACY_RC_BACKUP_NAME or name == RC_BACKUP_NAME
+          or name:match("^%.autorun%-chaos%.sh%.bak%.%d+$")
+      if name ~= "assets" and name ~= "chaos_core.ko" and not registration_backup then
         entries[#entries + 1] = {name = name, directory = directory}
       end
     end
@@ -889,6 +900,7 @@ local function show_page(name)
   visible_page = views[name] and name or "main"
   -- Leaving/re-entering a page never carries a previous destructive consent.
   reset_pending = false
+  pending_rc_backup = nil
   for _, v in pairs(views) do
     v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
                       y_ofs = (v == target) and 0 or OFF_Y } }
@@ -1051,11 +1063,38 @@ local function build_ui()
     local function run_autostart(register)
       if runner then return end
       if register and not state.compatible then set_status("固件不匹配", V_ERR); return end
+      local confirmation = pending_rc_backup
+      pending_rc_backup = nil
+      local snapshot
+      if not register then
+        local body, err = read_registration()
+        if err then
+          ui.auto_status:set { text = "启动片段不可读", text_color = V_ERR }
+          append_log("[ERR] " .. err)
+          return
+        end
+        if confirmation and confirmation.body ~= body then
+          ui.auto_status:set { text = "片段已变化，请重试", text_color = V_TXT2 }
+          return
+        end
+        if body and body ~= build_rc() then
+          if not legacy_registration(body) then
+            if visible_page ~= "auto" then return end
+            local now = os.time()
+            if not confirmation or now > confirmation.expires then
+              pending_rc_backup = {body = body, expires = now + RC_CONFIRM_SECONDS}
+              ui.auto_status:set { text = "再点取消，备份片段", text_color = V_TXT2 }
+              append_log("再点「取消注册」将停用并备份 " .. RC_PATH)
+              return
+            end
+          end
+          snapshot = body
+        end
+      end
       local operation = function()
-        -- Firmware identity is checked once when this watchface session starts;
-        -- OTA requires a reboot. Re-registering identical input must not rewrite
-        -- property snapshots, payloads, probes or the already correct slice.
-        if not register then return unregister_autostart(true) end
+        -- Write only the selected registration. The manager regenerates its
+        -- startup configuration after the user applies the change.
+        if not register then return unregister_autostart(snapshot) end
         local ok, why = register_autostart()
         if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
         return ok, why

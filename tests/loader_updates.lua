@@ -13,13 +13,14 @@ for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) e
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
 local RC='/data/rc.d/chaos.sh'
-local BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
--- A caller can supply the emitted script from their original 1.2.7 Alpha package.
--- CI uses a synthetic 420-byte body and a known SHA-256 so it needs no legacy code.
-local alpha=arg[2] and disk(arg[2]) or string.rep('a',420)
+local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
+local PRIOR_BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
+-- Optional fixtures come from user's old packages. CI uses a synthetic script
+-- with a known digest, so no legacy implementation is checked in.
+local alpha=arg[2] and disk(arg[2]) or string.rep('a',419)..'\n'
 local alpha_script=arg[2] and script or script:gsub(
-  'local LEGACY_RC_SHA256 = "%x+"',
-  'local LEGACY_RC_SHA256 = "e10a85cf760672a5088673b6d22c476d64e9fac89a050717a0b87bd253869ac4"')
+  '%[420%] = "%x+"',
+  '[420] = "8f34cd2709ad285c259cdb1c6887019cabd074083e0fe929107507327ac4262e"')
 
 local cases=0
 local function scenario(options)
@@ -49,6 +50,7 @@ local function scenario(options)
   if options.foreign then files[RC]='foreign-owner\n' end
   if options.registration then files[RC]=options.registration end
   if options.backup then files[BACKUP]=options.backup end
+  if options.prior_backup then files[PRIOR_BACKUP]=options.prior_backup end
   if options.corrupt then files['/package/'..options.corrupt]=files['/package/'..options.corrupt]..'damaged' end
   local commands,renames,writes={}, {}, {}
   local dirs={['/data']=true,['/data/chaos']=true}
@@ -93,8 +95,9 @@ local function scenario(options)
       close=function() return true end,
     }
   end
+  local now=100000
   local env=setmetatable({SCRIPT_PATH='/package/',require=function(n) assert(n=='lvgl');return mock end,
-    print=function()end,io={open=open},os={date=os.date},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
+    print=function()end,io={open=open},os={date=os.date,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
     if native and cmd:match('^mw ') then
@@ -234,7 +237,7 @@ local function scenario(options)
     assert(files['/data/chaos/user.cfg']=='keep-user-data')
     assert(loads()==0,'updated a resident KO with insmod')
   end
-  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree}
+  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree,advance=function(seconds)now=now+seconds end}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
@@ -358,25 +361,60 @@ test('explicit Alpha cancellation backs up the registration and permits a staged
   s.click(319)
   assert(s.files[BACKUP]==alpha)
 end)
-test('changed Alpha scripts, occupied backups and failed renames stay untouched',function()
+test('existing backups are preserved and a failed rename leaves the startup file intact',function()
+  local occupied=scenario{manager=true,registration=alpha,backup='other backup',alpha_fixture=true}
+  occupied.click(319)
+  assert(not occupied.files[RC])
+  assert(occupied.files[BACKUP]=='other backup' and occupied.files[BACKUP..'.2']==alpha)
+  local failed=scenario{manager=true,registration=alpha,rename_fail=BACKUP,alpha_fixture=true}
+  failed.click(319)
+  assert(failed.files[RC]==alpha and not failed.files[BACKUP])
+  assert(failed.files['/data/chaos/user.cfg']=='keep-user-data')
+end)
+test('unknown startup content is backed up only after a timely second tap',function()
   local changed=string.char(alpha:byte(1) ~ 1)..alpha:sub(2)
-  for _,options in ipairs({
-    {registration=changed}, {registration=alpha,backup='other backup'},
-    {registration=alpha,rename_fail=BACKUP},
-  }) do
-    options.manager=true;options.alpha_fixture=true
-    local s=scenario(options);s.click(319)
-    assert(s.files[RC]==options.registration and s.files[BACKUP]==options.backup)
-    assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  local s=scenario{manager=true,registration=changed,alpha_fixture=true}
+  s.click(402);s.click(263)
+  assert(s.visible('loader_autostart'))
+  s.click(319)
+  assert(s.files[RC]==changed and not s.files[BACKUP])
+  s.advance(16);s.click(319)
+  assert(s.files[RC]==changed and not s.files[BACKUP])
+  s.click(319)
+  assert(not s.files[RC] and s.files[BACKUP]==changed)
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+end)
+test('backing out or replacing startup content invalidates confirmation',function()
+  local s=scenario{manager=true,registration='unknown startup',alpha_fixture=true}
+  s.click(402);s.click(263);s.click(319)
+  s.click(0);s.click(402);s.click(263);s.click(319)
+  assert(s.files[RC]=='unknown startup' and not s.files[BACKUP])
+  s.files[RC]='new startup'
+  s.click(319)
+  assert(s.files[RC]=='new startup' and not s.files[BACKUP])
+  s.click(319)
+  assert(s.files[RC]=='new startup' and not s.files[BACKUP])
+end)
+local legacy_fixtures = {alpha}
+for i=3,#arg do legacy_fixtures[#legacy_fixtures+1] = disk(arg[i]) end
+test('all known startup variants and Windows line endings preserve original bytes on backup',function()
+  for _,body in ipairs(legacy_fixtures) do
+    local formatted = '\239\187\191' .. (body:gsub('\n', ' \r\n')):gsub('\r\n$', '')
+    for _,variant in ipairs({body,formatted}) do
+      local s=scenario{manager=true,registration=variant,alpha_fixture=true}
+      s.click(319)
+      assert(not s.files[RC] and s.files[BACKUP]==variant, 'legacy startup not recognized')
+    end
   end
 end)
 test('reset cannot silently migrate the Alpha registration and preserves existing backup',function()
-  local s=scenario{manager=true,registration=alpha,alpha_fixture=true}
+  local s=scenario{manager=true,registration=alpha,alpha_fixture=true,prior_backup='an older backup'}
   s.click(347);s.click(6,258)
   assert(s.files[RC]==alpha and not s.files[BACKUP])
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   s.click(319);s.click(347);s.click(6,258)
   assert(not s.files[RC] and s.files[BACKUP]==alpha)
+  assert(s.files[PRIOR_BACKUP]=='an older backup')
   assert(not s.files['/data/chaos/user.cfg'])
 end)
 for name,opts in pairs({
