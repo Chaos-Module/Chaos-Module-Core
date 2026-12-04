@@ -46,12 +46,12 @@ def main():
         return root
     enter();assert '暂无插件' in names()
     # Unknown files must be discoverable, but never executable without approval.
-    unknown='/data/chaos/plugin/unreviewed/module.elf'
+    unknown='/data/chaos/plugin/example-module/module.elf'
     put(unknown,b'not approved');enter()
-    assert 'unreviewed' in names() and '未批准' in names()
-    node=next(n for n in m.nodes.values() if n['text']=='unreviewed')
+    assert 'example-module' in names() and '未批准' in names()
+    node=next(n for n in m.nodes.values() if n['text']=='example-module')
     assert not m.nodes[node['parent']]['events']
-    delete(unknown);enter();assert 'unreviewed' not in names()
+    delete(unknown);enter();assert 'example-module' not in names()
     module=next(x for x in report['module_delivery']['modules'] if x['id']=='file_management')
     path=module['path'];package=path.removesuffix('module.elf')+'module.chaos-module'
     payload=(args.output/module['artifact']).read_bytes()
@@ -70,9 +70,23 @@ def main():
     metadata={**module,'target_id':target,'ap_sha256':report['firmware_ap_sha256']}
     manifest=json.dumps(metadata).encode()
     packed=b'CHM1'+struct.pack('<I',len(manifest))+manifest+payload
+    # Match the screenshot: folder uses a hyphen but embedded SDK ID stays
+    # file_management. Identity must come from approved bytes, not the folder.
+    canonical=path
+    delete(package)
+    path='/data/chaos/plugin/example-module/module.elf'
+    package=path.removesuffix('module.elf')+'module.chaos-module'
     put(package,packed);enter()
-    assert 'file_management' in names() and any('点击启用' in text or '可重试' in text for text in names())
-    card=next(n['parent'] for n in m.nodes.values() if n['text']=='file_management')
+    assert 'example-module' in names() and any('点击启用' in text or '可重试' in text for text in names())
+    # Two folders with one approved identity must both be non-executable.
+    put(canonical,payload);enter()
+    assert len([text for text in names() if '重复插件' in text])==2
+    for title in ('example-module','file_management'):
+        node=next(n for n in m.nodes.values() if n['text']==title)
+        assert not m.nodes[node['parent']]['events']
+    delete(canonical);enter()
+    assert 'example-module' in names() and any('点击启用' in text or '可重试' in text for text in names())
+    card=next(n['parent'] for n in m.nodes.values() if n['text']=='example-module')
     m.click(card);m.settle()
     assert any('已启用（无页面）' in text for text in names())
     assert m.files[key(path)]==payload and m.files[key(package)]==packed
@@ -80,21 +94,26 @@ def main():
     # back to a valid package; replacing it is picked up on the next entry.
     put(path,b'broken');enter();assert any('校验失败' in text for text in names())
     put(path,payload);enter();assert any('已启用（无页面）' in text for text in names())
-    delete(path);delete(package);enter();assert 'file_management' not in names()
+    delete(path);delete(package);enter();assert 'example-module' not in names()
     # Refresh must not run callbacks after leaving the page.
     put(path,payload);m.pause(4);m.mount(4);m.pause(4)
     assert '正在读取插件…' not in names()
-    m.settle();assert 'file_management' not in names()
-    enter();assert 'file_management' in names()
+    m.settle();assert 'example-module' not in names()
+    enter();assert 'example-module' in names()
     delete(path)
     m.scan_error=True;enter();assert '读取插件目录失败' in names()
     m.scan_error=False;enter();assert '暂无插件' in names()
+    # Disable must address the imported folder too, not the canonical ID path.
+    put(path,payload);enter()
+    if n67:m.request(99,'disable','file_management','disabled')
+    else:m.expect_result(99,b'disable',b'file_management',b'disabled')
+    assert key(path) not in m.files
     # Ignore invalid/traversing names, unrelated files and incomplete uploads.
-    for folder in ('../escape','bad-name','A','_bad'):
+    for folder in ('../escape','bad.name','-bad','_bad'):
         put('/data/chaos/plugin/'+folder+'/module.elf',payload)
     put('/data/chaos/plugin/uploading/module.elf.incoming',payload)
     enter();assert '暂无插件' in names()
-    for folder in ('../escape','bad-name','A','_bad'):
+    for folder in ('../escape','bad.name','-bad','_bad'):
         delete('/data/chaos/plugin/'+folder+'/module.elf')
     for index in range(65):put(f'/data/chaos/plugin/sample_{index:02}/module.elf',b'unknown')
     enter()
