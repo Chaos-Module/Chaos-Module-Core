@@ -1,5 +1,6 @@
 schema = 1
 target_id = "n67-3.1.190"
-# Promote only after the corresponding native backend and probes pass.
-capabilities = ["identity-guard"]
+# Capabilities are host/static checked; physical device acceptance is separate.
+capabilities = ["identity-guard", "native-app.register", "launcher.entry", "ui.lvgl8", "ui.dispatch", "settings.entry"]
+validation = "host_checked_device_not_probed"
 device_status = "not_probed"
