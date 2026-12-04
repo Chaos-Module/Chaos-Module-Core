@@ -93,6 +93,21 @@ def verify_container(target_dir: Path) -> None:
     core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
+    if target_dir.name == "n67-3.1.190":
+        from toolchain.n67_loader import build_bundle
+        expected,_=build_bundle((target_dir/"chaos_core.elf").read_bytes(),"chaos_n67_load")
+        packaged={r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
+        check(packaged.get("chaos_core.n67b")==expected,"N67 transport does not correspond to current Core ELF")
+        text=packaged.get("loader.lua",b"")
+        check(b'local NATIVE_LOADER = true' in text,"N67 loader backend was not selected")
+        check(b'local TARGET_DEVICE = "n67"' in text and b'local TARGET_FIRMWARE = "3.1.190"' in text,
+              "N67 package contains another target identity")
+        for name in ("n67_backend.bin","n67-stage1.bin","chaos_core.n67b"):
+            body=packaged.get(name,b"")
+            check(bool(body),"N67 package missing "+name)
+            row=f'["{name}"] = {{size = {len(body)}, adler32 = {zlib.adler32(body)}}}'
+            check(row.encode() in text,"incorrect N67 payload checksum: "+name)
+
     # Preview slot must be a decodable image, not a PNG file dropped in.
     blob = path.read_bytes()
     preview_off = struct.unpack_from("<I", blob, 0x20)[0]

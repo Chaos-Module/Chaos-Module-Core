@@ -7,6 +7,7 @@ firmware_build = "CONBINE_LTALM078_T3.101.043_08041658"
 ap_sha256 = "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec"
 os_family = "nuttx-derived"
 module_abi = 1
+ui_abi = "lvgl9"
 
 [loader]
 type = "nuttx-modlib-elf32-rel"
