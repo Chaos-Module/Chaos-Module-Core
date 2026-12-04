@@ -82,3 +82,9 @@ R-P67-043-PUBLIC：公开来源 [DDlhy/Miband-qemu-simulator](https://github.com
 Figma Chaos文件的主页2:3、软件设置2:80、关于2:112为本轮只读设计输入。链接：https://figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=2-80 。逐层核对标题32、副文28、时钟24、品牌40、圆角36、卡片324宽与20/14内边距；原型2:22明确进入2:80，2:104进入2:112。用户明确要求暂不显示两个未实现设置项、移除主页工具占位。精确AP仍为本表519307…5756ec；新绑定事实记录在目标abi/runtime.md及symbols中。
 
 审计参考：[ARM官方AAELF32](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst)，2026-12-04读取MOVW/MOVT REL初始addend规则，未导入实现代码。47/48真实支持另从精确AP原生relocation switch核实，不据上游支持推定固件能力。
+
+## 2026-12-04：Core信息修正参考
+
+R-TIMETABLE-P67：用户指定的本地“vela课程表”固件p67-3.101.043资料，仓库当前Commit2ac11c8851337f8bdd36abfea39ca7d87c2fd586。目标profile的完整AP SHA-256和Build与本仓一致，设备登记采用独立Device描述（device_model为Xiaomi Smart Band 10 Pro）。仅研究目标身份、设备登记方式；未导入其C实现、Sync或Notification头。其根LICENSE为Apache-2.0，但部分头显式标注AGPL来源，不因根许可证而取得代码再利用授权。
+
+实际读取profile.toml SHA-256：0ece7642558bbf672db9812be349d8f09c9b2ba2af3d16a7fe5f2232e936df6d；capabilities.toml：ab8134e156656f7aac78c8ea059a1241b6aef8fda3f9c89993a4fd30adf1c92c。原资料只读，正式构建不依赖该外部目录。

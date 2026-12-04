@@ -276,3 +276,13 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 代码输入主仓0b0590c，Core26,848字节，SHA-256 8bb8577bd2a97e49d159d50ece98e95e34b94cee450ea98709d27fcea03dc9ec；内部测试包dist/p67-3.101.043/chaos-installer-core-pages-0b0590c.bin与默认包相同，228,054字节，SHA-256 43488432cb2ae81d7243f14680faae1015735f54f729546f06e2d65acac5b850。源实际Core版本V0.1.0，当前编译日期2026-12-04（UTC），不是设计样本V0.0.0/2026-01-01；设备两值留给运行时读取。core-pages-verification.json存于忽略dist，原始固件和研究资料未入包。
 
 下一步：在p67/3.101.043重启后用新包手动注入，验证右上角“⋯”、关于完整滚动、返回栈、真实型号/固件、息屏恢复和重复进入。此前注入/系统设置入口通过不能替代这些新增页面的真机验证。长期许可、发布来源及P2动态架构门禁仍按既有规则。
+
+## 2026-12-04：Core信息三项补正
+
+对应CH-INFO-003及安装器显示：0c5c34d将编译时间改为YYYY-MM-DD HH:MM（北京时间UTC+8），保持SOURCE_DATE_EPOCH可复现；363545c解决ro.product.model缺失时的设备显示，优先实际属性，否则严格匹配运行时固件版本与完整Build后采用本项目Device登记名；fdccf1e将表盘Chaos版本文案改Core，构建时从同一Cargo.toml注入版本，无独立2.0.0常量。关于与表盘共用Core包版本来源，当前为0.1.0。
+
+参考用户指定课程表p67资料，AP身份与本目标一致，仅借鉴Device与Firmware分离登记事实。没有复制其ABI头或受限实现，没有以未知目标回退为p67。新增主机用例覆盖属性正常、属性缺失且精确匹配、版本错误、Build错误、全部属性不可读、Core版本模板及本地时间跨日。主机21项Rust运行逻辑、2项构建日期用例、15项Python通过；完整ARM构建、65项内存指令、13资源容器/ELF/图片、构建Lua语法和Core:0.1.0实际文本检查通过。本轮没有真机复测。两个子仓均未改动，无远端推送。
+
+实际执行python3 tests/run_native_checks.py；rustc --edition=2021 --test core/build.rs -o /tmp/chaos-build-time-tests并运行；python3 build.py --target p67-3.101.043；临时Python环境执行tests/verify_artifacts.py及tests/run_arm_memory_checks.py；Lua运行tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0。
+
+代码输入fdccf1e80984e18b0399e8e9e48428e7d7618340，Core27324字节，SHA-256 49bc5530265a94215c18382b8ada0a69f9f08349685c7187fa3ba3df20b64895。dist/p67-3.101.043/chaos-installer-core-info-fdccf1e.bin与默认包相同，228619字节，SHA-256 49703e44af3dc8e8a830c8bbbf48244ddf6279114ec6d1745630c749b9f45fe9。实际嵌入BUILD_TIME为2026-12-04 19:12。下一步在设备重启后验证表盘Core版本、关于页设备名及分钟时间；显示回退机型不等同于读到了缺失的型号属性，不掩盖未知固件或其他属性读取失败。

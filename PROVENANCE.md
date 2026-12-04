@@ -92,3 +92,7 @@ ARM 内存辅助函数递归根因直接来自本项目原版 ELF 的符号与�
 Figma导出原文件保存为assets/nav_back.png（节点2:119，SHA-256 045276fe285e6dad863cdf46a7fd55a0d79fe7919aea5ee50ea6b78559f405dd）和assets/about_logo.png（节点2:180，SHA-256 3c716b6a7dc0caefa5df940c46f5e7037df57d9bc7c93a253d6a8f1f7157919f）。返回图I8转换逐像素无损；96×96 logo为适配现有I8解码器，在#262626背景合成后转256色，最大单通道差8；未重画图标。参与者名单来自用户指定设计内容。设计资产的内部使用及既有对外再分发门禁不变，不擅自把资源重新授予Apache许可证。
 
 主机ARM审计对Thumb MOVW/MOVT的补充依据ARM官方AAELF32的REL规则独立编写，只用于测试，不替换设备loader。原始AP不参与构建或再分发。pyelftools0.32/Unicorn2.1.4/Pillow只安装在临时主机验证环境，不进入设备产物。
+
+## 2026-12-04：Core版本、设备机型与分钟时间
+
+本轮读取用户指定本地课程表项目的p67目标profile/capabilities及ABI头，并检索其Device描述。Sync/Notification头包含旧Chaos/Canopus、AGPL来源声明；仅观察其存在，不复制头、地址或通信实现。型号修复使用本项目已有Device/Firmware profile独立生成元数据：只有运行时版本和完整Build均相符才回退登记机型，属性存在则优先保留实际值。研究输入身份见REFERENCES，不声称严格净室。版本模板渲染和UTC+8分钟时间格式为本项目独立实现；未改许可证、固件ABI或外部参考文件。
