@@ -94,6 +94,7 @@ def verify_container(target_dir: Path) -> None:
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
     if target_dir.name == "n67-3.1.190":
+        check("_lua/_Lua/loader_autostart.bin" not in names, "N67 still ships the autostart page")
         from toolchain.n67_loader import build_bundle
         expected,_=build_bundle((target_dir/"chaos_core.elf").read_bytes(),"chaos_n67_load")
         packaged={r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
@@ -183,7 +184,7 @@ def verify_elf(target_dir: Path) -> None:
     print(f"  core sections: {', '.join(n for n in names if n)}")
 
 
-def _compare_image(bin_path: Path, png_path: Path, crop, ignore: list[tuple[int, int, int, int]]) -> None:
+def _compare_image(bin_path: Path, png_path: Path, crop, ignore: list[tuple[int, int, int, int]], omit_rows=None) -> None:
     """Compare a device bin against the design frame, skipping runtime-painted rects."""
     from PIL import Image
 
@@ -195,6 +196,12 @@ def _compare_image(bin_path: Path, png_path: Path, crop, ignore: list[tuple[int,
     im = Image.open(png_path).convert("RGBA")
     if crop:
         im = im.crop(crop)
+    if omit_rows:
+        first, end = omit_rows
+        compact = Image.new("RGBA", (im.width, im.height - (end - first)))
+        compact.paste(im.crop((0, 0, im.width, first)), (0, 0))
+        compact.paste(im.crop((0, end, im.width, im.height)), (0, first))
+        im = compact
     check(im.size == (w, h), f"{bin_path.name} size {w}x{h} != design {im.size}")
     if im.size != (w, h):
         return
@@ -248,6 +255,9 @@ def verify_images(target_dir: Path) -> None:
     _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
     check((width,height)==(336,400), "homepage still contains the unimplemented tools region")
     for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
+        if target_dir.name == "n67-3.1.190" and name == "loader_autostart":
+            check(not (assets / "loader_autostart.bin").exists(), "N67 retained an unused autostart image")
+            continue
         if "checked_source" not in spec and not design.exists():
             print(f"  {name}: local design source absent; skipping pixel comparison")
             continue
@@ -256,6 +266,7 @@ def verify_images(target_dir: Path) -> None:
             (sources / spec["checked_source"]) if "checked_source" in spec else design / spec["source"],
             spec["crop"],
             [(r["x"], r["y"], r["w"], r["h"]) for r in spec["clears"]],
+            omit_rows=(259,343) if target_dir.name == "n67-3.1.190" and name == "loader_settings" else None,
         )
 
 

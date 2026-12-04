@@ -111,6 +111,14 @@ HOME_PAGES = {
 }
 
 
+def without_autostart_row(rgba: bytes, width: int, height: int) -> tuple[bytes, int, int]:
+    """Remove the settings page's autostart row plus its 14px inter-row gap."""
+    if (width, height) != (336, 517) or len(rgba) != width * height * 4:
+        raise ValueError("unexpected loader settings geometry")
+    stride = width * 4
+    return rgba[:259 * stride] + rgba[343 * stride:], width, height - 84
+
+
 def generate_app_icon(out: Path, size: int = 112) -> Path:
     """Draw the Chaos launcher icon.
 
