@@ -16,6 +16,13 @@ fn date(epoch: u64) -> String {
     format!("{year:04}-{:02}-{:02}", month + 1, days + 1)
 }
 
+fn timestamp(epoch: u64) -> String {
+    // Match the user's Asia/Shanghai timezone and the device header clock.
+    let local=epoch.checked_add(8*3600).expect("build timestamp overflow");
+    assert!(local<=253402300799,"build timestamp outside supported calendar");
+    format!("{} {:02}:{:02}",date(local),(local%86400)/3600,(local%3600)/60)
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-changed=src");
@@ -26,7 +33,7 @@ fn main() {
         Err(error) => panic!("invalid SOURCE_DATE_EPOCH: {error}"),
     };
     assert!(epoch <= 253402300799, "build timestamp outside supported calendar");
-    let source = format!("pub const BUILD_DATE: &[u8] = b\"{}\\0\";\npub const BUILD_EPOCH: u64 = {};\n", date(epoch), epoch);
+    let source = format!("pub const BUILD_TIME: &[u8] = b\"{}\\0\";\npub const BUILD_EPOCH: u64 = {};\n", timestamp(epoch), epoch);
     fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("build_info.rs"), source).unwrap();
 }
 
@@ -37,5 +44,11 @@ mod tests {
         assert_eq!(super::date(0), "1970-01-01");
         assert_eq!(super::date(951782400), "2000-02-29");
         assert_eq!(super::date(4107542400), "2100-03-01");
+    }
+    #[test]
+    fn build_time_has_minutes_and_handles_local_date_rollover() {
+        assert_eq!(super::timestamp(0),"1970-01-01 08:00");
+        assert_eq!(super::timestamp(1735689599),"2025-01-01 07:59");
+        assert_eq!(super::timestamp(1735689600),"2025-01-01 08:00");
     }
 }

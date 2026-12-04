@@ -92,7 +92,7 @@ unsafe fn mount(state:&State,id:u16) {
             color:chaos_ui::THEME.text,x:135,y:37,centered:false});
     }
     for (y,title,value) in [(146,"Core版本号\0",about_data::VERSION),
-        (267,"编译时间\0",about_data::BUILD_DATE)] {
+        (267,"编译时间\0",about_data::BUILD_TIME)] {
         chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y,title:title.as_bytes(),value});
     }
     let runtime=about_data::runtime_info();
