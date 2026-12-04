@@ -138,3 +138,6 @@ ARM 官方 [CMSIS MPU v8](https://arm-software.github.io/CMSIS_6/main/Core/group
 ## 2026-12-05：主页工具标题与卡片
 
 只读核对同一[Figma主页](https://figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=2-3)及节点2:230、2:168、7:673的设计上下文、逐层几何和渲染：工具标题x20/y493、32px；列表x6/y543、宽324，单行卡片高106、圆角36、#262626、白字32、左20、垂直居中，卡片间距8、列表尾部20。设计现有其他卡片不属于本次需求；本次按用户指定只放更多和文件管理，文件管理明确只展示入口、暂不跳转。设计未修改，无新增资源下载，未主动读取design/Chaos。
+
+
+2026-12-05 N67移除自启动入口：尝试Figma官方session/design context接口均返回HTTP503，无法读取最新页面。按仓库允许的访问受限回退，只读查看本地design/Chaos/Lua加载器(注入设置页面).png及已提交loader/watchface/assets/loader_settings.bin，核对336×517布局；自启动行y263..333，清除y347、日志y429。本次按用户指定移除该功能，仅在N67派生图裁去y259..342的84px，原图和P67资源保持；派生图逐像素检查及可视检查通过。

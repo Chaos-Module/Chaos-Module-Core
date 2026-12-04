@@ -447,3 +447,16 @@ UI子仓5c91acf先登记卡片设计，ffe3158实现ActionCard；7ab8815登记�
 实际执行/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：25 Rust及31 Python测试通过，含卡片布局/颜色/父级滚动容器、更多有效点击与无效事件拒绝、文件入口不跳转、列表尾部空间、暂停/销毁无遗留计时器。UI子仓rustc --edition=2021 --test src/lib.rs的4项已有测试通过。python3 build.py --all成功：P67 Core30,272字节、默认安装包263,612字节；N67 Core32,280字节、默认安装包4,795,428字节。精确N67 AP上tests/run_n67_core_checks.py共12组ARM产物/固件控件及服务模型检查通过，新增实际编译的工具标题/卡片几何、颜色、动作和更多导航检查。tests/verify_artifacts.py两个目标的既有图片/资源、容器、ELF及载荷对应检查通过；静态图片校验不代表新增原生字形和滚动真机通过。
 
 对应CH-INSTALL-002/CH-INFO-001主页组合及CH-FILE-001入口准备。ResourceMonitor子仓仍9916081，未修改；UI子仓新gitlink817fb77。没有推送，新增子仓提交的远端可获取性未验证。真机尚未验收，下一项为两个默认包更新并重启后的主页向下滚动、更多进入/返回和文件卡片展示检查。
+
+
+## 2026-12-05：N67移除整个Lua自启动入口，仅P67保留
+
+用户明确要求仅P67可以有自启动。838fdeb修改公共Lua的目标显示策略：N67不创建自启动入口、页面、状态文本或注册/撤销回调，清除重置不再读写P67 rc.d片段，也不提示前往管理器重建。N67设置页去掉自启动行后，清除/日志点击区域由347/429上移至263/345。P67原按钮、页面和行为保留。
+
+build.py按目标筛选资源；N67不再打包loader_autostart.bin，并清理dist/assets内该旧生成页；已有编辑器资源复制流程同步清理副本。toolchain/assets.py只对N67派生设置图删除84px行段，336×517变336×433，不改原始图稿或规范资源。P67设置图逐字节与规范资源一致。Figma读取返回503，已按规范回退只读核对本地设置图并可视检查派生图，证据见REFERENCES。
+
+实际python3 build.py --all成功：N67默认dist/n67-3.1.190/chaos-installer.bin为4,037,693字节（16资源），P67为263,963字节（14资源）；两个Core未改源，KO仍32,280/30,272字节。Lua5.4.0执行tests/loader_updates.lua：N67六组（含无自启动页/回调、压缩后的重置/日志导航、重置不访问P67片段）和P67 28场景通过。tests/run_loader.lua对P67实际包43节点/5图片/16点击区通过。tests/verify_artifacts.py两个目标容器/ELF/载荷/资源像素检查通过；N67派生设置图与移行后的参考逐像素一致，P67保持原布局。新增目标隔离测试确认P67资源保留、N67裁行和旧生成页清理。
+
+对应CH-INSTALL-003及CH-INSTALL-007。只修改主仓build.py、Lua、资产处理和相关测试，两个子仓及gitlink未修改，没有推送。仅主机/静态检查通过，真机界面与导航待复测；下一项为默认N67新包的设置页、清除重置和日志入口验收。
+
+Python全量检查：系统python3执行32项通过但跳过1项Unicorn检查；改用已有/tmp/chaos-validation-env/bin/python -m unittest discover -s tests -p test_*.py后32项全部通过、无跳过。
