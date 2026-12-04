@@ -50,6 +50,10 @@ python3 tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
 
 ## 设计与来源
 
+当前Core提供主页右上角“⋯”→“更多／软件设置”→“关于”的三页原生导航。按用户本次要求，“更多”只保留关于；ChaosConnect、自定义图标入口和主页未实现的工具区均不显示。“关于”由Core持有，版本来自Cargo包版本、日期来自实际构建UTC日期（支持SOURCE_DATE_EPOCH），型号/固件通过目标property_get读取；失败显示“读取失败”，不使用设计样例替代。原生卡片/长文本由共享组件库构建，长型号完整换行并扩展卡片高度。
+
+新页面与公共组件已完成主机/ARM静态检查，实机显示、滚动及返回仍待验收。已有“注入正常、设置入口可打开”的设备反馈只适用于先前入口修复，不自动覆盖本次新增页面。
+
 依赖方向和 ABI/加载门禁见 [ARCHITECTURE.md](ARCHITECTURE.md)，完整开发约束见 [AGENTS.md](AGENTS.md)。旧功能基线、来源及许可边界分别维护在 [FEATURE-PARITY.md](FEATURE-PARITY.md)、[REFERENCES.md](REFERENCES.md)、[PROVENANCE.md](PROVENANCE.md)。
 
 主仓库与官方模块使用 [Apache-2.0](LICENSE)。研究资料中的 AGPL 实现、专有固件和来源未确认的资源不因此获得再分发授权；`Research/` 与本地设计资料保持只读、忽略，不参与正式构建。

@@ -31,3 +31,22 @@ Core 保留 create 记实例、resume 挂载一次、UI destroy 取消 timer 的
 研究 Agent 阅读旧 Chaos 的行为及局部源码、Canopus 两份图片符号事实记录，没有导入其实现。独立审查 Agent 只读取本项目及精确 AP，确认上述接口和修改，未读取旧实现。整个项目不宣称严格净室；来源接触记录见根 PROVENANCE。
 
 主机/静态通过不等于设备通过。尚需在重启清除旧驻留模块后验证：手动注入、设置列表底部 Chaos 行、两种入口打开主页、上下滚动、退出重进、息屏唤醒及销毁后的 timer 回收。不能热卸载旧代码或覆盖未知 Hook 以绕过这些门禁。
+
+## 2026-12-04：原生Core页面所需最小绑定
+
+精确AP摘要不变，独立审查只读AP及新代码，没有复制旧实现。
+
+| 能力 | 绑定/证据 |
+|---|---|
+| 普通容器 | C5881E1→1C028BB5；Lua CAAEE68..6C传parent,NULL，实体使用base class2CCE0308并将options转给init。与page_content的xwin class2CDBA8B4不同，不能拿后者当Card |
+| remove_style_all | C587EB9→002BDDC5；Lua名称表→CAAA079→CAC0200与此veneer同目标 |
+| 字体32/40 | 2010CF10由C4C13A4..13B8按font id1/size32初始化，2010CF34由C4C135C..1370按size40初始化；id表2CD18EA0[1]指向MiSans-Medium，不按邻址猜测 |
+| text_color/opa | C588A71→002BE921，字段表text_color=prop58且stock C4C83DA..8410读取/调用；C588DA1→002BE94D与style_apply透明度实参一致 |
+| timer删除 | 正确C588C09→1C0600A9；原绑定C588129跳到无关ROM00298DE1，本轮已纠正以保证新页退出可回收timer |
+| property_get | C3DADB1，int(key,output,default)，没有cap参数；256B输出、空default、key≤126B。环境分支最大复制255B，服务分支读最多255B后在output[n]写NUL。stock以ro.product.model / ro.build.version调用。同步IPC无已核实耗时上界 |
+| label字符串寿命 | 1C06F038..F090分配并复制输入文本，页面可传栈上的属性/显式UTF8换行缓冲，不保留其Rust引用 |
+| MOVW/MOVT加载 | C1E5EC0 native relocation，TBH基址C1E5ED2，47/48槽都进入C1E60CE，解码imm16加symbol，仅48右移16，再回写并返回0；modlib REL链C1E722C/C1E7952调用。新产物两项addend均为0 |
+
+组件驱动提供真实普通容器、扁平样式、颜色与24/28/32/40字体；页面只在UI生命周期回调绘制。三个页面描述符静态存活，各自pause/destroy停clock；延迟tick需匹配本页timer。关于设备值只读一次/页实例，错误显示读取失败。十字符显式UTF8换行后按实际行数扩展卡片，保留完整长型号。型号及固件从实际属性获取，不拿设计样例或编译target当运行时读数。
+
+新绑定和页面仍需真机验收；主机模拟检查不执行固件文字布局。正文容器分配失败时保留header直至页销毁重建；同步属性IPC、实际字体行高、长页滑动及息屏返回仍应在设备验证。本轮没有新增持久化设置或动态加载后端。
