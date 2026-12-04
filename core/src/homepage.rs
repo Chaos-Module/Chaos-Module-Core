@@ -91,11 +91,9 @@ pub unsafe fn mount(root: *mut c_void) {
         let cards = components::backend();
         chaos_ui::section_heading(&cards, list, 413, "工具\0".as_bytes());
         chaos_ui::action_card(&cards, list, 463, "更多\0".as_bytes(),
-            Some(crate::core_pages::open_settings));
-        // Entry requested ahead of the independent FileManagement module.
-        chaos_ui::action_card(&cards, list, 577, "文件管理\0".as_bytes(), None);
+            Some(crate::core_pages::open_tools));
         // Preserve the design's 20px trailing space when the list reaches its end.
-        chaos_ui::list_spacer(&cards, list, 683,20);
+        chaos_ui::list_spacer(&cards, list, 569,20);
     }
     resume();
 }

@@ -1,9 +1,10 @@
-//! Core settings and About pages. Each firmware page owns its tree and clock.
+//! Core settings, About and tools pages. Each page owns its tree and clock.
 use core::{ffi::c_void, ptr, sync::atomic::{AtomicBool, AtomicPtr, Ordering}};
 use crate::{about_data, app, components, platform, ui};
 
 pub const SETTINGS_ID:u16=1;
 pub const ABOUT_ID:u16=2;
+pub const TOOLS_ID:u16=3;
 const BACK_ICON:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const LOGO:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes();
 
@@ -16,11 +17,13 @@ impl State {
 }
 static SETTINGS:State=State::new();
 static ABOUT:State=State::new();
+static TOOLS:State=State::new();
 
 unsafe fn state(page:*mut c_void)->Option<(&'static State,u16)> {
     if page.is_null() { return None; }
     let id=(*page.cast::<app::FirmwarePageDescriptor>()).page_id;
-    match id { SETTINGS_ID=>Some((&SETTINGS,id)),ABOUT_ID=>Some((&ABOUT,id)),_=>None }
+    match id { SETTINGS_ID=>Some((&SETTINGS,id)),ABOUT_ID=>Some((&ABOUT,id)),
+        TOOLS_ID=>Some((&TOOLS,id)),_=>None }
 }
 
 fn clicked(event:*mut c_void)->bool {
@@ -28,6 +31,9 @@ fn clicked(event:*mut c_void)->bool {
 }
 pub unsafe extern "C" fn open_settings(event:*mut c_void) {
     if clicked(event) { open(SETTINGS_ID); }
+}
+pub unsafe extern "C" fn open_tools(event:*mut c_void) {
+    if clicked(event) { open(TOOLS_ID); }
 }
 unsafe extern "C" fn open_about(event:*mut c_void) {
     if clicked(event) { open(ABOUT_ID); }
@@ -50,6 +56,9 @@ unsafe extern "C" fn settings_tick(timer:*mut c_void) {
 }
 unsafe extern "C" fn about_tick(timer:*mut c_void) {
     if ABOUT.timer.load(Ordering::Acquire)==timer && !timer.is_null() { clock(&ABOUT); }
+}
+unsafe extern "C" fn tools_tick(timer:*mut c_void) {
+    if TOOLS.timer.load(Ordering::Acquire)==timer && !timer.is_null() { clock(&TOOLS); }
 }
 unsafe fn pause(state:&State) {
     let timer=state.timer.load(Ordering::Acquire);
@@ -74,12 +83,18 @@ unsafe fn body(root:*mut c_void)->*mut c_void {
 unsafe fn mount(state:&State,id:u16) {
     let root=state.root.load(Ordering::Acquire);
     let b=components::backend();
-    let title=if id==SETTINGS_ID { "更多\0" } else { "关于\0" };
+    let title=match id { SETTINGS_ID=>"更多\0",TOOLS_ID=>"工具\0",_=>"关于\0" };
     ui::add_image(root,BACK_ICON,6,6);
     let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),root,title.as_bytes(),ui::back_clicked);
     state.clock.store(header.clock,Ordering::Release);
     let content=body(root);
     if content.is_null() { return; }
+    if id==TOOLS_ID {
+        // The user requested the entry only; its independent module follows later.
+        chaos_ui::action_card(&b,content,6,"文件管理\0".as_bytes(),None);
+        chaos_ui::list_spacer(&b,content,112,20);
+        return;
+    }
     if id==SETTINGS_ID {
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
@@ -128,7 +143,9 @@ pub extern "C" fn on_resume(page:*mut c_void)->i32 {
             unsafe { mount(state,id); }
         }
         if !state.clock.load(Ordering::Acquire).is_null() && state.timer.load(Ordering::Acquire).is_null() {
-            let cb:platform::LvTimerCb=if id==SETTINGS_ID {settings_tick} else {about_tick};
+            let cb:platform::LvTimerCb=match id {
+                SETTINGS_ID=>settings_tick,TOOLS_ID=>tools_tick,_=>about_tick,
+            };
             state.timer.store(unsafe {platform::lv_timer_create(cb,1000,ptr::null_mut())},Ordering::Release);
         }
         clock(state);

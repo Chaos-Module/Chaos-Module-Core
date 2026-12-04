@@ -274,6 +274,12 @@ static mut ABOUT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
     on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
 };
+static mut TOOLS_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name:b"chaos_tools\0".as_ptr(), page_id:crate::core_pages::TOOLS_ID,
+    on_create:Some(crate::core_pages::on_create),on_resume:Some(crate::core_pages::on_resume),
+    on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
+    on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
+};
 
 pub fn register() -> i32 {
     if REGISTERED.load(Ordering::Acquire) {
@@ -307,9 +313,11 @@ pub fn register() -> i32 {
         page.page_id = CHAOS_PAGE_ID;
         (*core::ptr::addr_of_mut!(SETTINGS_DESC)).app_id=chosen;
         (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id=chosen;
+        (*core::ptr::addr_of_mut!(TOOLS_DESC)).app_id=chosen;
 
-        let pages: [*const c_void; 3] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
-            core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>()];
+        let pages: [*const c_void; 4] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
+            core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>(),
+            core::ptr::addr_of!(TOOLS_DESC).cast::<c_void>()];
         // This firmware's installer has no status return. R0 after the call
         // can be a logging result or the input pointer; neither is an errno.
         // The registry lookup below is the installation acknowledgement.
