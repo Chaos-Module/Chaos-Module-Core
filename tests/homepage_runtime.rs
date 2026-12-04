@@ -290,9 +290,10 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     {
         let s=STATE.lock().unwrap();
         let model=s.nodes.iter().find(|n|n.text.replace('\n',"")=="Xiaomi Smart Band 10 Pro Ceramic").unwrap();
-        assert!(model.size.0==284 && model.size.1>=74,"long actual model must wrap");
+        assert_eq!(model.size,(284,74),"model must occupy exactly two body lines");
+        assert_eq!(model.text,"Xiaomi Smart Band\n10 Pro Ceramic");
         let card=&s.nodes[model.parent-1];
-        assert_eq!(card.size.1,model.size.1+75);
+        assert_eq!(card.size.1,model.size.1+81);
         assert!(s.nodes.iter().any(|n|n.style==generated_symbols::SYMBOLS.style_misans_medium_32));
         assert!(s.nodes.iter().any(|n|n.style==generated_symbols::SYMBOLS.style_misans_medium_40));
         let scrollers:Vec<_>=s.nodes.iter().filter(|n|n.scroll_dir==0xc).collect();

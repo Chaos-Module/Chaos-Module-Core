@@ -96,18 +96,18 @@ unsafe fn mount(state:&State,id:u16) {
         chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y,title:title.as_bytes(),value});
     }
     let runtime=about_data::runtime_info();
-    let model=chaos_ui::wrap_text(&runtime.model,10);
+    let model=chaos_ui::wrap_words(&runtime.model,17);
     let lines=model.as_ref().map(|text|text.lines).unwrap_or(1);
     let model=model.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.model);
     chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:388,
         title:"运行设备\0".as_bytes(),value:model},lines);
-    let firmware_y=509+37*(i32::from(lines)-1);
+    let firmware_y=388+chaos_ui::info_card_height(lines)+9;
     let firmware=chaos_ui::wrap_text(&runtime.firmware,10);
     let fw_lines=firmware.as_ref().map(|text|text.lines).unwrap_or(1);
     let firmware=firmware.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.firmware);
     chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:firmware_y,
         title:"固件版本\0".as_bytes(),value:firmware},fw_lines);
-    chaos_ui::contributors_card(&b,content,firmware_y+121+37*(i32::from(fw_lines)-1),
+    chaos_ui::contributors_card(&b,content,firmware_y+chaos_ui::info_card_height(fw_lines)+9,
         "参与开发的人员\0".as_bytes(),about_data::CONTRIBUTORS);
 }
 
