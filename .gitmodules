@@ -4,9 +4,6 @@
 [submodule "modules/Chaos-UI-Components"]
 	path = modules/Chaos-UI-Components
 	url = https://github.com/Chaos-Module/Chaos-UI-Components.git
-[submodule "modules/Chaos-Module-HelloWorld"]
-	path = modules/Chaos-Module-HelloWorld
-	url = https://github.com/Chaos-Module/Chaos-Module-HelloWorld.git
 [submodule "modules/Chaos-Module-FileManagement"]
 	path = modules/Chaos-Module-FileManagement
 	url = https://github.com/Chaos-Module/Chaos-Module-FileManagement.git
