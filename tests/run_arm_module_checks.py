@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 
 from run_arm_memory_checks import RAM, STOP, load_module
+from toolchain.elf_postprocess import DESCRIPTOR_ABI
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_ARM_REG_XPSR
 
@@ -56,7 +57,7 @@ def main() -> None:
     def callbacks(module, module_id):
         descriptor = cpu.mem_read(module["CHAOS_MODULE_DESCRIPTOR"], 48)
         size, abi, identifier, activate, deactivate = struct.unpack("<II32sII", descriptor)
-        assert (size, abi, identifier.rstrip(b"\0")) == (48, 1, module_id)
+        assert (size, abi, identifier.rstrip(b"\0")) == (48, DESCRIPTOR_ABI, module_id)
         assert activate & 1 and deactivate & 1
         return activate, deactivate
 
@@ -64,13 +65,13 @@ def main() -> None:
     start_info, stop_info = callbacks(device, b"device_information")
     cpu.mem_write(API, struct.pack("<4I", 16, 0, READ | 1, PUBLISH | 1))
     assert call(start_hello, API, 1) == -71 and output == {}
-    cpu.mem_write(API, struct.pack("<4I", 16, 1, READ | 1, PUBLISH | 1))
+    cpu.mem_write(API, struct.pack("<4I", 16, DESCRIPTOR_ABI, READ | 1, PUBLISH | 1))
     assert call(start_hello, API, 1) == 0
     assert call(start_info, API, 2) == 0
     assert output == {1: "Hello, Chaos!", 2: "Xiaomi Smart Band 10 Pro\n3.101.043"}
-    call(stop_hello)
+    assert call(stop_hello) == 0
     assert call(start_hello, API, 1) == 0
-    call(stop_info)
+    assert call(stop_info) == 0
     del properties[2]
     del output[2]
     assert call(start_info, API, 2) == -19 and 2 not in output

@@ -3,7 +3,7 @@
 
 use chaos_sdk::{
     ApiTable, Header, IdentityField, ModuleDescriptor, ABI_MISMATCH, INVALID, MAX_TEXT, NO_SPACE,
-    UNAVAILABLE,
+    RESTART_REQUIRED, UNAVAILABLE,
 };
 use core::{ffi::c_void, slice, str};
 
@@ -18,7 +18,13 @@ pub struct Registry<const N: usize> {
 
 struct Module {
     descriptor: &'static ModuleDescriptor,
-    active: Option<ModuleText>,
+    activity: Activity,
+}
+
+enum Activity {
+    Inactive,
+    Active(ModuleText),
+    CleanupFailed,
 }
 
 struct ModuleText {
@@ -74,7 +80,7 @@ impl<const N: usize> Registry<N> {
             .ok_or(NO_SPACE)?;
         *slot = Some(Module {
             descriptor,
-            active: None,
+            activity: Activity::Inactive,
         });
         Ok(())
     }
@@ -84,13 +90,19 @@ impl<const N: usize> Registry<N> {
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, i32> {
         let read_identity = self.read_identity;
         let module = self.find_mut(id).ok_or(UNAVAILABLE)?;
-        if module.active.is_some() == enabled {
+        if matches!(module.activity, Activity::CleanupFailed) {
+            return Err(RESTART_REQUIRED);
+        }
+        if matches!(module.activity, Activity::Active(_)) == enabled {
             return Ok(false);
         }
         let deactivate = module.descriptor.deactivate.ok_or(INVALID)?;
         if !enabled {
-            module.active = None;
-            unsafe { deactivate() };
+            let status = unsafe { deactivate() };
+            if status != 0 {
+                return Err(status);
+            }
+            module.activity = Activity::Inactive;
             return Ok(true);
         }
 
@@ -105,17 +117,29 @@ impl<const N: usize> Registry<N> {
         };
         let status = unsafe { activate(&API, (&mut context as *mut Activation<'_>).cast()) };
         if status != 0 {
-            unsafe { deactivate() };
+            if unsafe { deactivate() } != 0 {
+                module.activity = Activity::CleanupFailed;
+                return Err(RESTART_REQUIRED);
+            }
             return Err(status);
         }
-        module.active = Some(output);
+        module.activity = Activity::Active(output);
         Ok(true)
+    }
+
+    /// Package files may be removed only after a successful stop. Registration
+    /// remains available for the same resident image when the phone redelivers it.
+    pub fn can_release_package(&self, id: &str) -> bool {
+        self.find(id)
+            .is_some_and(|module| matches!(module.activity, Activity::Inactive))
     }
 
     /// Returns text only while the module is active. Page code can use `None`
     /// to omit the function from a list even when its image remains resident.
     pub fn active_text(&self, id: &str) -> Option<&str> {
-        let active = self.find(id)?.active.as_ref()?;
+        let Activity::Active(active) = &self.find(id)?.activity else {
+            return None;
+        };
         str::from_utf8(&active.bytes[..active.length]).ok()
     }
 

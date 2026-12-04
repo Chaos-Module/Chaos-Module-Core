@@ -6,7 +6,7 @@
 
 use core::{ffi::c_void, mem, str};
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const MAX_ID: usize = 31;
 pub const MAX_TEXT: usize = 192;
 
@@ -14,6 +14,7 @@ pub const INVALID: i32 = -22;
 pub const UNAVAILABLE: i32 = -19;
 pub const NO_SPACE: i32 = -28;
 pub const ABI_MISMATCH: i32 = -71;
+pub const RESTART_REQUIRED: i32 = -16;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -56,8 +57,9 @@ pub struct ApiTable {
 
 pub type Activate = unsafe extern "C" fn(*const ApiTable, *mut c_void) -> i32;
 /// Called once after each activation attempt that ends or is rolled back.
-/// It must release resources acquired by that attempt, even if it failed.
-pub type Deactivate = unsafe extern "C" fn();
+/// Returns zero only after the module no longer uses any package resources.
+/// A failed normal deactivation must leave the running function usable.
+pub type Deactivate = unsafe extern "C" fn() -> i32;
 
 /// Returned from the independent image's entry point. Core validates the header
 /// and ID before retaining the callbacks while the image is resident.

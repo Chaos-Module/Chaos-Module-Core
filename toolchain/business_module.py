@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tomllib
 
-from toolchain.elf_postprocess import validate_artifact
+from toolchain.elf_postprocess import DESCRIPTOR_ABI, validate_artifact
 
 MODULE_ID = re.compile(r"[a-z][a-z0-9_]{0,30}\Z")
 ENTRY = "CHAOS_MODULE_DESCRIPTOR"
@@ -40,7 +40,8 @@ def _selected_module(root: Path, module_id: str) -> tuple[Path, dict]:
 def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_target: str, module_id: str) -> dict:
     repository, manifest = _selected_module(root, module_id)
     target = firmware["target_id"]
-    if target not in manifest.get("targets", []) or manifest.get("sdk_abi") != 1 or manifest.get("entry") != ENTRY:
+    if (target not in manifest.get("targets", []) or manifest.get("sdk_abi") != DESCRIPTOR_ABI
+            or manifest.get("entry") != ENTRY):
         raise ValueError(f"Module {module_id!r} has no P2 ABI support for {target}")
     cargo_manifest = repository / "Cargo.toml"
     package = tomllib.loads(cargo_manifest.read_text(encoding="utf-8"))["package"]

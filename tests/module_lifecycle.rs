@@ -1,6 +1,6 @@
 use chaos_sdk::{
     ApiTable, Header, Host, IdentityField, ModuleDescriptor, ABI_MISMATCH, INVALID, NO_SPACE,
-    UNAVAILABLE,
+    RESTART_REQUIRED, UNAVAILABLE,
 };
 use std::{
     ffi::c_void,
@@ -34,6 +34,7 @@ fn two_real_modules_can_be_enabled_and_disabled_independently() {
     assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
     assert_eq!(registry.set_enabled("hello_world", true), Ok(false));
     assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+    assert!(!registry.can_release_package("hello_world"));
     assert_eq!(
         registry.active_text("device_information"),
         Some("Xiaomi Smart Band 10 Pro\n3.101.043")
@@ -42,6 +43,7 @@ fn two_real_modules_can_be_enabled_and_disabled_independently() {
     assert_eq!(registry.set_enabled("hello_world", false), Ok(true));
     assert_eq!(registry.set_enabled("hello_world", false), Ok(false));
     assert_eq!(registry.active_text("hello_world"), None);
+    assert!(registry.can_release_package("hello_world"));
     assert!(registry.active_text("device_information").is_some());
     assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
     assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
@@ -55,8 +57,9 @@ unsafe extern "C" fn fail_after_publish(api: *const ApiTable, context: *mut c_vo
     UNAVAILABLE
 }
 
-unsafe extern "C" fn rollback() {
+unsafe extern "C" fn rollback() -> i32 {
     ROLLBACKS.fetch_add(1, Ordering::Relaxed);
+    0
 }
 
 static FAILING: ModuleDescriptor = ModuleDescriptor::new("failing", fail_after_publish, rollback);
@@ -69,6 +72,41 @@ fn failed_activation_rolls_back_and_never_becomes_visible() {
     assert_eq!(registry.active_text("failing"), None);
     assert_eq!(registry.set_enabled("failing", false), Ok(false));
     assert_eq!(ROLLBACKS.load(Ordering::Relaxed), 1);
+}
+
+unsafe extern "C" fn refuse_stop() -> i32 {
+    UNAVAILABLE
+}
+
+static CLEANUP_FAILURE: ModuleDescriptor =
+    ModuleDescriptor::new("cleanup_failure", fail_after_publish, refuse_stop);
+
+#[test]
+fn package_removal_is_blocked_while_running_or_after_failed_cleanup() {
+    let mut registry = modules::Registry::<2>::new(identity);
+    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
+    let refuse = Box::leak(Box::new(ModuleDescriptor {
+        header: hello.header,
+        id: hello.id,
+        activate: hello.activate,
+        deactivate: Some(refuse_stop),
+    }));
+    unsafe { registry.register("hello_world", refuse) }.unwrap();
+    unsafe { registry.register("cleanup_failure", &CLEANUP_FAILURE) }.unwrap();
+    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
+    assert_eq!(registry.set_enabled("hello_world", false), Err(UNAVAILABLE));
+    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+    assert!(!registry.can_release_package("hello_world"));
+    assert_eq!(
+        registry.set_enabled("cleanup_failure", true),
+        Err(RESTART_REQUIRED)
+    );
+    assert_eq!(registry.active_text("cleanup_failure"), None);
+    assert!(!registry.can_release_package("cleanup_failure"));
+    assert_eq!(
+        registry.set_enabled("cleanup_failure", false),
+        Err(RESTART_REQUIRED)
+    );
 }
 
 static WRONG_ABI: ModuleDescriptor = ModuleDescriptor {
