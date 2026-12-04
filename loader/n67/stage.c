@@ -43,11 +43,8 @@ static uint32_t checksum(const uint8_t *p, uint32_t n) {
 }
 static int identity(void) {
     const char version[] = "3.1.190";
-    const char build[] = "CONBINE_LTALM054_T1190_09161923_release_6006";
     for (uint32_t i = 0; i < sizeof(version); ++i)
         if (((const volatile char *)0x0C080810u)[i] != version[i]) return -10;
-    for (uint32_t i = 0; i < sizeof(build); ++i)
-        if (((const volatile char *)0x0C080850u)[i] != build[i]) return -10;
     return 0;
 }
 static void sync_code(void) {

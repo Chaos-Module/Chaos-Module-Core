@@ -21,6 +21,7 @@ class TargetIsolationTests(unittest.TestCase):
                 identity = (output / "identity.rs").read_text()
                 self.assertIn(device["device_name"], identity)
                 self.assertIn(firmware["firmware_build"], identity)
+                self.assertIn('REQUIRE_BUILD_IDENTITY: bool = '+('false' if target.startswith('n67-') else 'true'),identity)
                 self.assertIn(f'BOOT_VERSION_ADDRESS: usize = 0x{firmware["boot_identity"]["version_address"]:08X}', identity)
             self.assertIn("0x0C4497CD", generated["n67-3.1.190"])
             self.assertIn("0x0CA6A30D", generated["p67-3.101.043"])
