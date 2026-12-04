@@ -57,3 +57,39 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "int32_t(int fd, const void *buf, uint32_t len)"
 status = "static"
+
+[[symbol]]
+name = "nuttx_insmod"
+address = 0x0C203A51
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *path, const char *name)"
+status = "static_recovered"
+evidence = "Exact AP wrapper calls C1E8650; C1E878C returns the retained module record. P2 stock-loader simulation verifies null on duplicate and read-only allocation pointer/size."
+
+[[symbol]]
+name = "nuttx_spawnattr_init"
+address = 0x0C1EA725
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr20)"
+status = "static_recovered"
+evidence = "Exact AP writes flags, byte priority, byte policy, signal mask, and stack fields. Stock system initializes attributes before C2403FE."
+
+[[symbol]]
+name = "nuttx_spawnattr_setstacksize"
+address = 0x0C1EA7C5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr20, uint32_t size)"
+status = "static_recovered"
+evidence = "Stock system passes 0x2000 in R1 at C2403CE; the setter and C209788 use attribute offset 0x0C."
+
+[[symbol]]
+name = "nuttx_task_spawn"
+address = 0x0C209771
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *name, int (*worker)(int, char **), void *actions, void *attr20, char **argv, char **envp)"
+status = "static_recovered"
+evidence = "Exact AP C209770 copies optional action head, stack size and stack address; C2097C8 initializes the task and C2097E6 activates it. Stock caller C2403EA passes argv and envp on the stack."
