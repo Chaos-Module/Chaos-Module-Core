@@ -3,8 +3,9 @@
 这套文档对应本仓库当前代码，而不是未来接口提案。独立插件是一个独立 Git
 仓库，可以在不加入 Core Submodule 的情况下编译、打包和经批准后运行。
 SDK ABI 为 **2**，组件绘制表 PluginUi ABI 为 **1**。
-设备插件目录固定为 `/data/chaos/plugin/<模块ID>/module.elf`，同目录也可放
+设备插件目录固定为 `/data/chaos/plugin/<模块文件夹>/module.elf`，同目录也可放
 `module.chaos-module`；支持模拟器直接导入，进入插件管理页自动重读刷新。
+列表只表示启用状态，点击打开详情，通过“开启”开关启停，再点“进入插件页面”。
 
 ## 阅读顺序
 

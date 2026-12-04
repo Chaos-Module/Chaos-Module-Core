@@ -46,6 +46,7 @@ Core 在成功渲染后添加现有返回图标，插件不硬编码 Core 资源
 | `navigation_card` | 带标题/副文的可点卡片；回调由插件决定导航/动作；Demo用于状态更新 |
 | `contributors_card` | 256高、标题32、5行24；Demo显示5行测试文字 |
 | `button` / ButtonSpec | Primary/Secondary/Danger三种；Demo危险样式仅更新UI |
+| `toggle_card` / ToggleCard | 插件详情开启卡片324×106，开关76×46/滑块36/边距5，Some回调可点、None不可点；Demo新增“卡片开关” |
 | `row` / RowSpec | 普通行或带开关行；整行点击，避免小开关成为唯一命中区 |
 | `switch` / `switch_apply` | 独立78×50开关；Demo独立示例和设置行切换 |
 | `card_readout` / ReadoutSpec | 文本+可选进度条；两种都展示；返回CardReadout |
