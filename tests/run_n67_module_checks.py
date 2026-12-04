@@ -117,7 +117,7 @@ class ModuleMachine(Machine):
     def pause(self,ident):
         self.call(self.words(self.pages[ident]+88)[0],self.pages[ident])
 
-    def gallery(self):
+    def management(self):
         self.phase='ui'
         before=set(self.nodes)
         self.mount(3)
@@ -145,6 +145,10 @@ class ModuleMachine(Machine):
         management=[self.nodes[p] for p in set(self.nodes)-before]
         title=next(n for n in management if n['text']=='插件管理')
         assert title['style'][8]==35
+        return root,management
+
+    def gallery(self):
+        root,management=self.management()
         caption=next(n for n in self.nodes.values() if n['text']=='组件测试')
         card=self.nodes[caption['parent']]
         assert card['size']==(324,112) and card['style'][8]==6
@@ -208,6 +212,11 @@ def main():
     assert m.worker
     m.advance()
     assert b'n67-3.1.190' in m.files['/data/chaos/p2.catalog']
+    if not any(item['id']=='example_module' for item in report['p2_probe']['modules']):
+        _,management=m.management()
+        assert any(n['text']=='暂无启用的插件页面' for n in management)
+        m.pause(4)
+        print('Default N67 Core: management entry under Core More, no Demo required.')
     nonce=0
     for module in report['p2_probe']['modules']:
         image=(args.probe/module['artifact']).read_bytes()

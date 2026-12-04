@@ -83,6 +83,17 @@ def verify_container(target_dir: Path) -> None:
     target = artifact_target(target_dir)
     report = json.loads((target_dir / "build-report.json").read_text())
     check(report["target_id"] == target, "build report target differs from output target")
+    check(report.get("plugin_management_enabled") is True, "Core build omitted plugin management")
+    delivery = report.get("module_delivery", {})
+    check(delivery.get("protocol") == 2, "Core build omitted its module delivery catalog")
+    check(delivery == report.get("p2_probe"), "legacy delivery report differs from the Core catalog")
+    for module in delivery.get("modules", []):
+        artifact = target_dir / module["artifact"]
+        check(artifact.is_file(), "approved module artifact missing: " + module["id"])
+        if artifact.is_file():
+            body = artifact.read_bytes()
+            check(len(body) == module["size_bytes"] and hashlib.sha256(body).hexdigest() == module["sha256"],
+                  "approved module digest mismatch: " + module["id"])
     path = target_dir / "chaos-installer.bin"
     check(path.exists(), "chaos-installer.bin missing")
     if not path.exists():
@@ -103,6 +114,8 @@ def verify_container(target_dir: Path) -> None:
     core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
+        check("插件管理\0".encode() in core["payload"], "packaged Core has no plugin management page")
+        check(b"/data/chaos/p2.catalog\0" in core["payload"], "packaged Core has no module delivery service")
     if target == "n67-3.1.190":
         check("_lua/_Lua/loader_autostart.bin" not in names, "N67 still ships the autostart page")
         from toolchain.n67_loader import build_bundle
