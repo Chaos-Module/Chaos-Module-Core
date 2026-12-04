@@ -85,6 +85,7 @@ local function scenario(options)
     local removed=cmd:match('^rm %-f (.+)$')
     if removed then files[removed]=nil;return 0 end
     removed=cmd:match('^rm %-rf (.+)$')
+    if removed and options.reset_fail then return 1 end
     if removed then for name in pairs(files) do if name:sub(1,#removed+1)==removed..'/' then files[name]=nil end end return 0 end
     error('unexpected shell command '..cmd)
   end
@@ -102,9 +103,9 @@ local function scenario(options)
     renames[#renames+1]={from,to};files[to]=files[from];files[from]=nil;return true
   end
   local api=assert(load(script,'packaged-loader','t',env))()
-  local function hit(y)
+  local function hit(y,x)
     for _,n in ipairs(mock.__tree.nodes) do
-      if n.on_clicked and n.props.align and n.props.align.y_ofs==y then return n end
+      if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then return n end
     end
     error('missing hit '..y)
   end
@@ -120,7 +121,15 @@ local function scenario(options)
     end
     error('runner did not finish')
   end
-  local function click(y) hit(y):click();drain() end
+  local function click(y,x) hit(y,x):click();drain() end
+  local function visible(image)
+    for _,n in ipairs(mock.__tree.nodes) do
+      if n.kind=='image' and n.props.src=='/package/'..image..'.bin' then
+        return n.parent.props.align.y_ofs==0
+      end
+    end
+    return false
+  end
   local function loads()
     local count=0
     for _,cmd in ipairs(commands) do if cmd:match('^insmod ') then count=count+1 end end
@@ -133,7 +142,7 @@ local function scenario(options)
     assert(files['/data/chaos/user.cfg']=='keep-user-data')
     assert(loads()==0,'updated a resident KO with insmod')
   end
-  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs}
+  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
@@ -144,7 +153,7 @@ test('fresh install and similar module name load exactly once',function()
 end)
 test('resident update preserves config, assets and callbacks; duplicate tap/clear/switch are blocked',function()
   local s=scenario{loaded=true}
-  s.hit(324):click();s.hit(324):click();s.hit(347):click();s.hit(89):click();s.drain()
+  s.hit(324):click();s.hit(324):click();s.hit(347):click();s.hit(6,258):click();s.hit(89):click();s.drain()
   assert(s.loads()==0);assert(s.api.status().update_pending)
   assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
   assert(s.files['/data/chaos/settings.cfg']=='\0');assert(s.files['/data/chaos/loader.cfg']=='user-preference')
@@ -187,7 +196,7 @@ end)
 
 test('foreign and unreadable slices are never replaced or removed',function()
   for _,options in ipairs({{manager=true,foreign=true},{manager=true,foreign=true,unreadable=RC}}) do
-    local s=scenario(options);s.click(324);s.click(205);s.click(319);s.click(347)
+    local s=scenario(options);s.click(324);s.click(205);s.click(319);s.click(347);s.click(6,258)
     assert(s.files[RC]=='foreign-owner\n');assert(s.files[CORE])
   end
 end)
@@ -196,16 +205,16 @@ test('registration rename failure does not claim registration',function()
 end)
 test('resident data clear unregisters first but preserves live assets',function()
   local s=scenario{manager=true};s.click(324);s.click(205);assert(s.files[RC])
-  s.click(347);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded)
+  s.click(347);s.click(6,258);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded);assert(s.visible('loader_log'))
 end)
 test('deletion failure preserves registration and payload',function()
-  local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347)
+  local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347);s.click(6,258)
   assert(s.files[RC]);assert(s.files[CORE])
 end)
 test('unknown residency permits disk update but no insmod or data removal',function()
   for _,options in ipairs({{proc_missing=true},{read_fail='/proc/modules'},{unreadable='/proc/modules'}}) do
     local s=scenario(options);s.click(324);assert(s.loads()==0);assert(s.api.status().update_pending)
-    s.click(347);assert(s.files[CORE]);assert(s.files['/data/chaos/user.cfg'])
+    s.click(347);s.click(6,258);assert(s.files[CORE]);assert(s.files['/data/chaos/user.cfg'])
   end
 end)
 test('packaged registration stages only a slice; cancellation works on changed firmware',function()
@@ -217,4 +226,40 @@ test('packaged registration stages only a slice; cancellation works on changed f
   local recovery=scenario{manager=true,registration=registered,wrong_firmware=true}
   recovery.click(319);assert(not recovery.files[RC]);assert(recovery.loads()==0)
 end)
-print(string.format('ALL %d UPDATE/AUTORUN SCENARIOS PASSED',cases))
+local function expect_files_equal(before,after)
+  for name,body in pairs(before) do assert(after[name]==body,'unexpected mutation: '..name) end
+  for name,body in pairs(after) do assert(before[name]==body,'unexpected file: '..name) end
+end
+local function snapshot(files)
+  local copy={};for name,body in pairs(files) do copy[name]=body end;return copy
+end
+
+test('opening reset and cancelling perform no IO and revoke the confirmation',function()
+  local s=scenario{manager=true};s.click(324);s.click(205)
+  local before=snapshot(s.files);local writes,commands=#s.writes,#s.commands
+  s.click(347);assert(s.visible('loader_reset'));expect_files_equal(before,s.files)
+  assert(#s.writes==writes and #s.commands==commands,'opening confirmation performed IO')
+  s.click(6,6);assert(s.visible('loader_settings'))
+  s.click(6,258);expect_files_equal(before,s.files)
+  assert(#s.writes==writes and #s.commands==commands,'cancel or late confirm performed IO')
+end)
+test('reset confirmation removes owned registration and only Chaos data once',function()
+  local protocol=scenario{manager=true};protocol.click(324);protocol.click(205)
+  local s=scenario{manager=true,registration=assert(protocol.files[RC])}
+  s.files['/data/unrelated.txt']='preserve'
+  s.files['/data/rc']='manager-chain';s.files['/data/rc.d/.autorun.on']='manager-gate'
+  s.click(6,258);assert(s.files[RC],'confirmation fired before opening its page')
+  s.click(347);assert(s.files[RC]);assert(s.files['/data/chaos/user.cfg'])
+  s.click(6,258);assert(not s.files[RC]);assert(not s.files['/data/chaos/user.cfg'])
+  assert(s.files['/data/unrelated.txt']=='preserve')
+  assert(s.files['/data/rc']=='manager-chain' and s.files['/data/rc.d/.autorun.on']=='manager-gate')
+  assert(s.visible('loader_main'));local commands=#s.commands;s.click(6,258)
+  assert(#s.commands==commands,'duplicate reset repeated deletion')
+  assert(s.commands[#s.commands]=='rm -rf /data/chaos')
+end)
+test('failed deletion reports an error in the visible log and requires fresh confirmation',function()
+  local s=scenario{reset_fail=true};s.click(347);s.click(6,258)
+  assert(s.visible('loader_log'));assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  local commands=#s.commands;s.click(6,258);assert(#s.commands==commands,'failed deletion silently retried')
+end)
+print(string.format('ALL %d UPDATE/AUTORUN/RESET SCENARIOS PASSED',cases))
