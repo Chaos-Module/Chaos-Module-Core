@@ -33,32 +33,44 @@ fn directory(offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
     Ok(count)
 }
 
+unsafe extern "C" fn activate_sample(api: *const ApiTable, context: *mut c_void) -> i32 {
+    let result = unsafe { Host::from_raw(api, context) }
+        .and_then(|host| host.publish_text("Lifecycle sample"));
+    result.err().unwrap_or(0)
+}
+
+unsafe extern "C" fn deactivate_sample() -> i32 {
+    0
+}
+
+static SAMPLE: ModuleDescriptor =
+    ModuleDescriptor::new("lifecycle_sample", activate_sample, deactivate_sample);
+
 #[test]
-fn two_real_modules_can_be_enabled_and_disabled_independently() {
+fn file_management_and_lifecycle_sample_enable_and_disable_independently() {
     let mut registry = modules::Registry::<2>::with_directory(identity, directory);
-    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
     let files = &file_management::CHAOS_MODULE_DESCRIPTOR;
-    unsafe { registry.register("hello_world", hello) }.unwrap();
+    unsafe { registry.register("lifecycle_sample", &SAMPLE) }.unwrap();
     unsafe { registry.register("file_management", files) }.unwrap();
-    assert_eq!(registry.active_text("hello_world"), None);
+    assert_eq!(registry.active_text("lifecycle_sample"), None);
     assert_eq!(registry.active_text("file_management"), None);
     assert_eq!(registry.set_enabled("file_management", true), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(false));
-    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
-    assert!(!registry.can_release_package("hello_world"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(true));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(false));
+    assert_eq!(registry.active_text("lifecycle_sample"), Some("Lifecycle sample"));
+    assert!(!registry.can_release_package("lifecycle_sample"));
     assert_eq!(
         registry.active_text("file_management"),
         Some("/data\nphotos/\nnotes.txt")
     );
 
-    assert_eq!(registry.set_enabled("hello_world", false), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", false), Ok(false));
-    assert_eq!(registry.active_text("hello_world"), None);
-    assert!(registry.can_release_package("hello_world"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", false), Ok(true));
+    assert_eq!(registry.set_enabled("lifecycle_sample", false), Ok(false));
+    assert_eq!(registry.active_text("lifecycle_sample"), None);
+    assert!(registry.can_release_package("lifecycle_sample"));
     assert!(registry.active_text("file_management").is_some());
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
-    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(true));
+    assert_eq!(registry.active_text("lifecycle_sample"), Some("Lifecycle sample"));
 }
 
 #[test]
@@ -106,19 +118,18 @@ static CLEANUP_FAILURE: ModuleDescriptor =
 #[test]
 fn package_removal_is_blocked_while_running_or_after_failed_cleanup() {
     let mut registry = modules::Registry::<2>::new(identity);
-    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
     let refuse = Box::leak(Box::new(ModuleDescriptor {
-        header: hello.header,
-        id: hello.id,
-        activate: hello.activate,
+        header: SAMPLE.header,
+        id: SAMPLE.id,
+        activate: SAMPLE.activate,
         deactivate: Some(refuse_stop),
     }));
-    unsafe { registry.register("hello_world", refuse) }.unwrap();
+    unsafe { registry.register("lifecycle_sample", refuse) }.unwrap();
     unsafe { registry.register("cleanup_failure", &CLEANUP_FAILURE) }.unwrap();
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", false), Err(UNAVAILABLE));
-    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
-    assert!(!registry.can_release_package("hello_world"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(true));
+    assert_eq!(registry.set_enabled("lifecycle_sample", false), Err(UNAVAILABLE));
+    assert_eq!(registry.active_text("lifecycle_sample"), Some("Lifecycle sample"));
+    assert!(!registry.can_release_package("lifecycle_sample"));
     assert_eq!(
         registry.set_enabled("cleanup_failure", true),
         Err(RESTART_REQUIRED)
@@ -173,17 +184,16 @@ fn old_host_table_refuses_optional_ui_without_reading_its_suffix() {
 #[test]
 fn incompatible_duplicate_or_over_capacity_modules_are_refused() {
     let mut registry = modules::Registry::<1>::new(identity);
-    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
     assert_eq!(
-        unsafe { registry.register("hello_world", &WRONG_ABI) },
+        unsafe { registry.register("lifecycle_sample", &WRONG_ABI) },
         Err(ABI_MISMATCH)
     );
     assert_eq!(
-        unsafe { registry.register("unrelated", hello) },
+        unsafe { registry.register("unrelated", &SAMPLE) },
         Err(INVALID)
     );
-    assert_eq!(unsafe { registry.register("hello_world", hello) }, Ok(()));
-    assert_eq!(unsafe { registry.register("hello_world", hello) }, Err(-17));
+    assert_eq!(unsafe { registry.register("lifecycle_sample", &SAMPLE) }, Ok(()));
+    assert_eq!(unsafe { registry.register("lifecycle_sample", &SAMPLE) }, Err(-17));
     assert_eq!(
         unsafe { registry.register("failing", &FAILING) },
         Err(NO_SPACE)
