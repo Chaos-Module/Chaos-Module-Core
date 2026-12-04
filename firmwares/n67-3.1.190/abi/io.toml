@@ -5,3 +5,6 @@ o_rdonly = 1
 o_wronly = 2
 o_creat = 4
 o_trunc = 0x20
+
+# file_open 0x0C37C9E8 extracts bit12; symlink type8 rejects at 0x0C37CA1C.
+o_nofollow = 0x1000

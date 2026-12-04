@@ -210,3 +210,15 @@ N67 构建器把本项目 ET_REL 编为完整检查的内部 flatbundle。Lua �
 
 
 2026-12-05后续文案/层级调整：TOOLS_ID=3仍为独立页面，顶部标题改为更多；内容区先放工具分组标题，再放文件管理卡片。使用现有TitledHeader、SectionHeading、ActionCard、ListSpacer，不改变路由、四页注册或生命周期。
+
+
+### N67 independent module extension (2026-12-05)
+
+At the user's request, the existing N67 flat-image backend also carries ABI 2
+business modules in opt-in `--p2-probe` builds. Core and module entry modes are
+separate and rejected across modes. The shared delivery/registry protocol is
+unchanged; N67 alone owns materialization, allocation, thread and MPU details.
+No hot code replacement or unload is introduced. Each first load consumes a
+resident mapping; exhausted MPU regions refuse loading. Exact AP evidence and
+modeled ARM verification are in firmwares/n67-3.1.190/abi/runtime.md. This does
+not freeze a production backend or pass device/recovery gates.

@@ -1,0 +1,123 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "nuttx_errno_location"
+address = 0x0C0E4121
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_unlink"
+address = 0x0C37FE01
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_rename"
+address = 0x0C37F491
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_opendir"
+address = 0x0C0E4139
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_closedir"
+address = 0x0C0E4171
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_usleep"
+address = 0x0C0EE82D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_pthread_attr_init"
+address = 0x0C0E4745
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_pthread_attr_setstacksize"
+address = 0x0C0E4777
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "nuttx_pthread_create"
+address = 0x0C0E6A01
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "user_memalign"
+address = 0x0C0F0E7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "user_free"
+address = 0x0C0F0791
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "mpu_alloc"
+address = 0x0C51DAE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "mpu_config"
+address = 0x0C51D971
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "mpu_release"
+address = 0x0C51DB41
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+
+[[symbol]]
+name = "cache_publish"
+address = 0x0C52C8E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
+

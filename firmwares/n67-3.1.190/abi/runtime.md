@@ -164,3 +164,46 @@ actual compiled staged Core, host IO, resource module and homepage: 6 MiB of
 16 MiB displays `6.0M/16.0M`; this is a synthetic regression value, never a
 claimed physical-device measurement. Bad, truncated and missing data clear
 that label to `--`, and valid input restores it. Firmware UI/VFS remain models.
+
+
+## 2026-12-05: independent module experiment
+
+The user explicitly requested extending dynamic modules to N67. The existing
+flat-image backend is reused; no P67 insmod address or new firmware loader is
+assumed. Core has an opt-in `--p2-probe` build, the same ABI 2 descriptor and
+single-request delivery protocol. Descriptor bundles set word+72 to 1 (Core
+bootstrap remains 0); materializers reject the other entry mode. Module code
+is never invoked as a Core bootstrap constructor.
+
+Independently disassembled the exact AP before binding:
+- errno 0x0C0E4120 calls TLS getter 0x0C0EF48C, returns TLS+20 or fallback.
+- pthread_attr_init 0x0C0E4744 copies exactly 12 bytes; stack setter
+  0x0C0E4776 checks >255 and writes attr+8. pthread_create 0x0C0E6A00 takes
+  thread-output, attrs, callback, argument; reads stack+8 and callback/argument
+  from r2/r3. The resident worker requests a 16 KiB stack.
+- usleep 0x0C0EE82C creates sec64/nsec32 and calls 0x0C4DF23C.
+- opendir 0x0C0E4138 allocates 104 bytes, opens with 0xC01, stores fd+0;
+  readdir 0x0C0E4198 reads 98 bytes to dir+4. closedir 0x0C0E4170 closes fd
+  then frees the stream. Shared directory code uses initialized 98-byte records.
+- NSH rename calls 0x0C37F490 at 0x0C0FDA3C, r0/r1 are full old/new paths.
+  Its public error exit 0x0C37F632 stores positive errno and returns -1.
+  unlink 0x0C37FE00 has the same errno translation.
+- file_open 0x0C37C9E8 extracts flags bit12 into lookup options; type8 is
+  refused at 0x0C37CA1C when set. O_NOFOLLOW=0x1000 is target evidence.
+- Allocation, MPU and cache functions are those already verified for stages.
+  New module mapping masks interrupts across allocate/configure/rollback of
+  MPU regions, then uses the existing cache publication helper. This remains
+  same-address-space RWX, not isolation or physical cache verification.
+
+Independent code and source boundary: only the existing MC target symbol JSON
+was read for errno/pthread/usleep/unlink candidate facts; no MC implementation
+or loader code was imported. Candidates were checked against original AP
+instructions above. Original images and reference files were not modified.
+
+`tests/run_n67_module_checks.py <AP> dist/n67-3.1.190/p2-probe` executes the
+compiled staged Core and independently compiled HelloWorld/FileManagement:
+missing upload, corrupt SHA refusal, concurrent residency, directory output,
+stop/file cleanup, user-data preservation and same-image redelivery pass.
+Firmware VFS, scheduler, MPU/cache and GUI are modeled. Physical-device loading,
+Bluetooth delivery, power-loss recovery and coherency remain unverified.
+Code remains resident after disable; replacing a version requires reboot.

@@ -77,6 +77,12 @@ def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_targe
     output.mkdir(parents=True, exist_ok=True)
     artifact = output / f"{module_id}.elf"
     shutil.copy2(unverified, artifact)
+    if firmware["loader"]["type"] == "n67-staged-owned-buffer":
+        from toolchain.n67_loader import build_bundle, validate_module_bundle
+        body, _ = build_bundle(artifact.read_bytes(), ENTRY, descriptor=True)
+        artifact = output / f"{module_id}.n67b"
+        artifact.write_bytes(body)
+        verification = validate_module_bundle(body, module_id)
     report = {
         "manifest": manifest,
         "target": target,

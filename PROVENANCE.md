@@ -189,3 +189,10 @@ Figma导出原文件保存为assets/nav_back.png（节点2:119，SHA-256 045276f
 
 
 2026-12-05工具页导航澄清：依据用户明确指定的主页工具更多→独立工具页→文件管理结构，独立增加页面描述符/路由和生命周期，沿用现有共享标题/卡片/留白组件。只读核对Figma2:80布局事实；PageContent按既有容器语义收口到Apache-2.0 UI库。未读取受限实现或新固件、未复制React输出或引入新资源，原设计未改，没有推送。
+
+
+2026-12-05 N67 plugin support: reused this repository's Apache-2.0 bundle
+materializer. Only MC targets/symbols/n67-3.1.190.json was read for candidate
+interface facts; exact AP independently checked pthread, VFS, errno and lookup
+flags before new bindings. No external implementation, firmware bytes or assets
+were copied. Device execution remains unverified; see target runtime.md.
