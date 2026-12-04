@@ -325,7 +325,7 @@ def main():
     assert loader.files[settings] == b"config" and loader.files[user_file] == b"user file"
     assert loader.files[HELLO] == packages[HELLO]
     loader.expect_result(91, b"status", files_id, b"disabled")
-    loader.expect_result(92, b"status", hello_id, b"active")
+    loader.expect_result(92, b"status", hello_id, b"active", b"Hello, Chaos!")
 
     loader.expect_result(10, b"enable", files_id, b"delivery_required")
     loader.files[files_inbox] = packages[FILES]
@@ -336,6 +336,16 @@ def main():
     loader.files[files_inbox] = packages[FILES]
     loader.expect_result(12, b"enable", files_id, b"active", files_preview)
     assert loader.files[FILES] == packages[FILES] and loader.opened.count((FILES, 1)) == 1
+    loader.expect_result(121, b"status", files_id, b"active", files_preview)
+
+    # Reconstruct disk state after restarting Core and keep the installed image inert.
+    persisted = {key: loader.files[key] for key in (FILES, settings, user_file)}
+    restarted = CoreProbe(ap, persisted, directory)
+    restarted.boot(image)
+    restarted.expect_result(122, b"status", files_id, b"inactive_with_files")
+    assert (FILES, 1) not in restarted.opened
+    restarted.expect_result(123, b"disable", files_id, b"disabled")
+    assert FILES not in restarted.files and restarted.files[user_file] == b"user file"
 
     loader.expect_result(13, b"disable", files_id, b"disabled")
     loader.files[b"/data"] = directory[:-1]
