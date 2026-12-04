@@ -126,7 +126,8 @@ class Machine:
         elif name=='lv_obj_add_flag':self.nodes[a]['flags']|=b
         elif name=='lv_obj_clear_flag':self.nodes[a]['flags']&=~b
         elif name=='lv_obj_remove_style_all':self.nodes[a]['style'].clear()
-        elif name in ('lv_obj_set_scroll_dir','lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
+        elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
+        elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d));result=0x3c500000
         elif name=='lvx_font_create':
             assert self.string(a)=='MiSans-Medium';assert b in (24,28,32,40) and c==0
@@ -237,6 +238,20 @@ def main():
     checks+=1
     root=m.mount(0)
     assert any(n.get('source','').endswith('home_header.bin') for n in m.nodes.values())
+    tools=next(n for n in m.nodes.values() if n['text']=='工具')
+    assert (tools['style'][7],tools['style'][8])==(20,413)
+    for title,y,active in [('更多',463,True),('文件管理',577,False)]:
+        caption=next(n for n in m.nodes.values() if n['text']==title)
+        surface=caption['parent'];card=m.nodes[surface]
+        assert card['parent']==tools['parent'] and card['size']==(324,106)
+        assert (card['style'][7],card['style'][8],card['style'][11])==(6,y,36)
+        assert card['style'][32]==0xff262626
+        assert (caption['style'][9],caption['style'][7],caption['style'][8])==(7,20,0)
+        assert bool(card['flags']&2)==active and bool(card['events'])==active
+        assert m.nodes[card['parent']]['scroll_dir']==0xc
+        if active:
+            m.click(surface);assert m.navigation[-1]&65535==1
+    checks+=1
     more=next(p for p,n in m.nodes.items() if n['events'] and n.get('size')==(72,72) and n['style'].get(7)==258)
     m.click(more);assert m.navigation[-1]&65535==1
     checks+=1

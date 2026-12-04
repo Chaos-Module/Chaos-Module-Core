@@ -185,7 +185,7 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
     chaos_module_resource_monitor::chaos_module_init();
     unsafe { homepage::mount(node("root")); }
     assert_eq!(active_timers(), 2);
-    for text in ["09:28", "67.5%", "2.0M/8.0M", "48.0M/128.0M"] {
+    for text in ["09:28", "67.5%", "2.0M/8.0M", "48.0M/128.0M", "工具", "更多", "文件管理"] {
         assert!(text_is_visible(text), "missing visible production text: {text}");
     }
     let event_callback = {
@@ -212,6 +212,38 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
     let more=STATE.lock().unwrap().nodes.iter().find(|n|n.position==(1,258,6)&&n.event!=0).unwrap().event;
     let more:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(more)};
     unsafe {more(7usize as *mut c_void);}
+    assert_eq!(NAVIGATION.lock().unwrap().last(),Some(&0x00c80001));
+    let action={
+        let s=STATE.lock().unwrap();
+        let title=s.nodes.iter().find(|n|n.text=="工具"&&!n.dead).unwrap();
+        assert_eq!(title.position,(1,20,413));
+        let caption=s.nodes.iter().find(|n|n.text=="更多"&&!n.dead).unwrap();
+        assert_eq!(caption.position,(7,20,0));
+        let card=&s.nodes[caption.parent-1];
+        assert_eq!(card.position,(1,6,463));
+        assert_eq!(card.size,(324,106));
+        assert_eq!(card.radius,36);
+        assert_eq!(card.flags & (2|16|0x4000),2);
+        assert_eq!(card.parent,title.parent);
+        assert!(s.nodes[card.parent-1].scroll_dir==0xc);
+        let file_text=s.nodes.iter().find(|n|n.text=="文件管理"&&!n.dead).unwrap();
+        assert_eq!(file_text.position,(7,20,0));
+        let file=&s.nodes[file_text.parent-1];
+        assert_eq!(file.parent,card.parent);
+        assert_eq!(file.position,(1,6,577));
+        assert_eq!(file.size,(324,106));
+        assert_eq!(file.radius,36);
+        assert_eq!(file.flags & (2|16|0x4000),0);
+        assert_eq!(file.event,0,"file entry waits for its independent module");
+        assert!(s.nodes.iter().any(|n|n.parent==card.parent&&n.position==(1,0,683)&&n.size==(1,20)),
+            "scroll range must retain the design's trailing space");
+        card.event
+    };
+    let action:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(action)};
+    let navigations=NAVIGATION.lock().unwrap().len();
+    unsafe {action(core::ptr::null_mut());action(1usize as *mut c_void);}
+    assert_eq!(NAVIGATION.lock().unwrap().len(),navigations);
+    unsafe {action(7usize as *mut c_void);}
     assert_eq!(NAVIGATION.lock().unwrap().last(),Some(&0x00c80001));
     unsafe { homepage::pause(); }
     assert_eq!(active_timers(), 0);
