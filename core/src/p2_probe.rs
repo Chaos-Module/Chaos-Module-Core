@@ -4,7 +4,7 @@
 use crate::{
     io,
     modules::Registry,
-    platform::{self, native_modules},
+    platform::{self, directory, native_modules},
 };
 use chaos_sdk::{IdentityField, ModuleDescriptor, NO_SPACE, UNAVAILABLE};
 use core::{
@@ -36,7 +36,8 @@ static DESCRIPTORS: [AtomicPtr<ModuleDescriptor>; COUNT] =
 
 // Only the one-shot UI-owner callback borrows this registry. The worker never
 // invokes SDK callbacks or touches registry state.
-static mut REGISTRY: Registry<COUNT> = Registry::new(read_identity);
+static mut REGISTRY: Registry<COUNT> =
+    Registry::with_directory(read_identity, directory::read_data_directory);
 
 pub(crate) unsafe fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {

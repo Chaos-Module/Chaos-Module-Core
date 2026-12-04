@@ -93,3 +93,21 @@ calling_convention = "arm-aapcs"
 prototype = "int(const char *name, int (*worker)(int, char **), void *actions, void *attr20, char **argv, char **envp)"
 status = "static_recovered"
 evidence = "Exact AP C209770 copies optional action head, stack size and stack address; C2097C8 initializes the task and C2097E6 activates it. Stock caller C2403EA passes argv and envp on the stack."
+
+[[symbol]]
+name = "nuttx_opendir"
+address = 0x0C1E4529
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "DIR *(const char *path)"
+status = "static_recovered"
+evidence = "Exact AP C1E4528 opens with flags 0xC01 and stores the owned fd at offset 0; C1E4590 reads 0x62-byte records into DIR+4 via C1D129C. OpenVela dirent.h confirms type byte then NUL-terminated filename."
+
+[[symbol]]
+name = "nuttx_closedir"
+address = 0x0C1E4565
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(DIR *dir)"
+status = "static_recovered"
+evidence = "Exact AP C1E4564 closes the fd at offset 0, frees DIR and returns the close result."
