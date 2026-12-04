@@ -2,3 +2,5 @@
 pub const DEVICE_NAME: &[u8] = "Xiaomi Smart Band 10 Pro\0".as_bytes();
 pub const FIRMWARE_VERSION: &[u8] = "3.101.043\0".as_bytes();
 pub const FIRMWARE_BUILD: &[u8] = "CONBINE_LTALM078_T3.101.043_08041658\0".as_bytes();
+pub const BOOT_VERSION_ADDRESS: usize = 0x0C0C0810;
+pub const BOOT_BUILD_ADDRESS: usize = 0x0C0C0850;

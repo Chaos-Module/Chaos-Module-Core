@@ -122,6 +122,7 @@ unsafe fn schedule_settings_entry() {
 /// what crashed the first on-device attempt.
 #[no_mangle]
 pub extern "C" fn chaos_core_init() {
+    if !platform::identity::boot_target_matches() { return; }
     chaos_module_resource_monitor::chaos_module_init();
     unsafe {
         let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());

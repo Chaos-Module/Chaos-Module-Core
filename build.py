@@ -198,6 +198,15 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
     for key,value in fields.items():
         literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
         lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
+    cells = firmware["boot_identity"]
+    start, end = cells["readable_start"], cells["readable_end"]
+    if any(type(v) is not int for v in (start, end)) or not 0 < start < end <= 0x100000000:
+        raise ValueError("invalid boot identity read-only range")
+    for key in ("version_address", "build_address"):
+        address = cells[key]
+        if type(address) is not int or not start <= address < end - 256:
+            raise ValueError("invalid read-only boot identity cell")
+        lines.append(f"pub const BOOT_{key.upper()}: usize = 0x{address:08X};")
     content='\n'.join(lines)+'\n'
     if not output.exists() or output.read_text()!=content:
         output.write_text(content)
