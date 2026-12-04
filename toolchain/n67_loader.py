@@ -8,6 +8,8 @@ This is a per-loading-unit transport, not a new module SDK or package ABI.
 import argparse
 import hashlib
 import struct
+import subprocess
+import shutil
 import zlib
 from pathlib import Path
 
@@ -16,6 +18,66 @@ AP_SHA256 = bytes.fromhex("3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636
 HEADER = struct.Struct("<8s32s10I")
 FIXUP = struct.Struct("<III")
 MAX_IMAGE = 2 * 1024 * 1024
+
+
+def build_runtime(out_dir: Path, clang: str | None = None, linker: str | None = None) -> tuple[dict, dict]:
+    """Compile real ROPI stages and return resource-name -> local-path mapping.
+
+    clang/LLD identities belong in the parent build report. No Research path or
+    third-party Python package is required by this build step.
+    """
+    root = Path(__file__).resolve().parents[1]
+    source = root / "loader/n67"
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clang = clang or shutil.which("clang")
+    linker = linker or shutil.which("ld.lld")
+    if not clang or not linker:
+        raise ValueError("n67 runtime requires clang and ld.lld")
+    flags = ["--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fropi", "-frwpi", "-Oz"]
+    stages = []
+    for number in (0, 1):
+        obj = out_dir / f"stage{number}.o"
+        subprocess.run([clang, *flags, *(["-DCHAOS_STAGE0"] if number == 0 else []), "-c",
+                        str(source / "stage.c"), "-o", str(obj)], check=True)
+        objects = [str(obj)]
+        if number == 1:
+            engine = out_dir / "bundle.o"
+            subprocess.run([clang, *flags, "-c", str(source / "bundle.c"), "-o", str(engine)], check=True)
+            objects.append(str(engine))
+        elf = out_dir / f"stage{number}.elf"
+        subprocess.run([linker, "-T", str(source / "stage.ld"), "--entry=chaos_n67_stage" + str(number),
+                        "--fatal-warnings", "-o", str(elf), *objects], check=True)
+        data = elf.read_bytes()
+        shoff, = struct.unpack_from("<I", data, 32)
+        entry, = struct.unpack_from("<I", data, 24)
+        shnum, = struct.unpack_from("<H", data, 48)
+        sections = [struct.unpack_from("<10I", data, shoff + index * 40) for index in range(shnum)]
+        allocated = [sec for sec in sections if sec[2] & 2 and sec[5]]
+        if entry != 1 or len(allocated) != 1 or allocated[0][1:4] != (1, 6, 0):
+            raise ValueError("stage must contain only PC-relative code/constant bytes, entry=Thumb offset0")
+        section = allocated[0]
+        binary = _slice(data, section[4], section[5])
+        if len(binary) > (4096 if number == 0 else 16384):
+            raise ValueError("native stage exceeds its bounded staging allocation")
+        path = out_dir / f"n67-stage{number}.bin"
+        path.write_bytes(binary)
+        stages.append((path, binary))
+    stage0 = stages[0][1]
+    padded = stage0 + bytes(-len(stage0) % 4)
+    words = struct.unpack("<" + "I" * (len(padded) // 4), padded)
+    lua = (source / "backend.lua").read_text().replace("@WORKSPACE@", (source / "workspace.lua").read_text())
+    lua = lua.replace("@STAGE_WORDS@", ",".join(f"0x{word:08x}" for word in words))
+    lua = lua.replace("@STAGE_BYTES@", str(len(stage0)))
+    backend = out_dir / "n67_backend.bin"
+    backend.write_text(lua)
+    resources = {"n67_backend.bin": backend, "n67-stage1.bin": stages[1][0]}
+    return resources, {"backend": "n67-experimental-staged", "stage0_bytes": len(stage0),
+        "stage1_bytes": len(stages[1][1]), "stage_size": len(stages[1][1]),
+        "stage_adler": zlib.adler32(stages[1][1]), "host_compiler_flags": flags,
+        "device_status": "not-probed", "cache_publish": "stock-full-cache-command-experimental",
+        "exclusive_mpu_transaction_required": True, "trusted_release": False}
 
 
 def _slice(data, start, size):
@@ -197,3 +259,57 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def build_runtime(output: Path) -> tuple[dict[str, bytes], dict]:
+    """Build this target's freestanding stages and render its Lua backend.
+
+    Stage relocation/coherency is tested separately. Returned files are internal
+    test inputs, never proof that cache/MPU behavior passed on physical hardware.
+    """
+    import shutil
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    source = root / 'loader/n67'
+    output.mkdir(parents=True, exist_ok=True)
+    clang = shutil.which('clang')
+    llvm = Path('/opt/homebrew/opt/llvm/bin')
+    if llvm.joinpath('clang').exists():
+        clang = str(llvm / 'clang')
+    objcopy = shutil.which('llvm-objcopy') or str(llvm / 'llvm-objcopy')
+    if not clang or not Path(objcopy).exists():
+        raise ValueError('N67 runtime needs clang/lld and llvm-objcopy')
+    resources = {}
+    sizes = {}
+    for stage in (0, 1):
+        elf = output / f'stage{stage}.elf'
+        binary = output / f'stage{stage}.bin'
+        command = [clang, '--target=armv8m.main-none-eabi', '-mcpu=cortex-m33', '-mthumb',
+                   '-mfloat-abi=soft', '-Oz', '-fropi', '-ffreestanding', '-fno-builtin',
+                   '-fno-stack-protector', '-ffunction-sections', '-fdata-sections',
+                   '-nostdlib', '-fuse-ld=lld', '-Wl,--gc-sections',
+                   '-Wl,-T,'+str(source/'stage.ld'), '-Wl,-e,chaos_n67_stage'+str(stage),
+                   '-I'+str(source), str(source/'stage.c')]
+        if stage == 0:
+            command += ['-DCHAOS_STAGE0=1']
+        else:
+            command += [str(source/'bundle.c')]
+        subprocess.run(command + ['-o', str(elf)], check=True)
+        subprocess.run([objcopy, '-O', 'binary', str(elf), str(binary)], check=True)
+        body = binary.read_bytes()
+        if not body or len(body) > (4096 if stage == 0 else 16384):
+            raise ValueError('N67 stage exceeds its owned memory budget')
+        sizes['stage'+str(stage)] = len(body)
+        resources['stage'+str(stage)] = body
+    template = (source/'backend.lua').read_text()
+    first = resources.pop('stage0')
+    words = first + bytes((-len(first)) % 4)
+    backend = template.replace('@WORKSPACE@', (source/'workspace.lua').read_text())
+    backend = backend.replace('@STAGE_BYTES@', str(len(words))).replace('@STAGE_WORDS@',
+        ','.join(str(x[0]) for x in struct.iter_unpack('<I', words)))
+    return {'n67_backend.bin': backend.encode(), 'n67-stage1.bin': resources.pop('stage1')}, {
+        'stage_bytes':sizes, 'device_status':'not_probed', 'release_status':'internal_test_only',
+        'bootstrap_owner':'held Lua TString', 'resident_permissions':'RWX unified image',
+        'limitations':['Cache publication not device-tested',
+                       'MPU bitmap reservation is not atomic against other firmware loaders'],
+        'clang':subprocess.check_output([clang,'--version'],text=True).splitlines()[0]}
