@@ -109,3 +109,6 @@ Figma导出原文件保存为assets/nav_back.png（节点2:119，SHA-256 045276f
 本轮后续只读检索Canopus的uv_mutex、font_reload_vg_dispatch、feature_manager_post_task/feature_runtime_post/feature_runtime_enqueue等符号元数据，用于定位候选接口；未读取对应实现、未采用候选绑定。独立审查直接从精确AP排除UIKit刷新、私有页面表、媒体/data_proxy状态队列作为通用UI投递。没有把上游UIKit头文件检索结果当作本固件ABI证据。
 
 用户随后更新自启动Figma7:585：上卡“注册自启动”，下卡“取消注册自启动”。只读重新获取设计上下文，完整336×480 PNG导出到`loader/watchface/assets/loader_autostart.png`，SHA-256 `fc64b987803f6779909dac7fc0d83ef85b9aec5dc170689872584015612e71c6`，由现有遮罩/I8管线生成底图。只清时钟/状态动态区域，其余像素核对通过；未修改Figma或本地Research/设计原件。对应操作改为明确注册/撤销。注册的设备门禁仍关闭，不因图稿完成宣称自动启动可用。
+
+
+用户随后要求采用旧Chaos的注册逻辑。此次依据已提取的“只投递rc.d启动片段、由管理器应用”行为恢复按钮，不复制或翻译旧AGPL实现，不改变项目许可证。实际修改为删除本项目上一轮附加的注册拒绝开关与测试脚本替换，沿用本项目已有原子文件写入、包校验和所有权检查。只读复核指定autorun的MODULE-STANDARD/REGISTER文档；未改外部参考、Figma或native绑定。开机验证状态与片段注册功能分别记录。

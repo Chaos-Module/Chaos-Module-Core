@@ -167,4 +167,4 @@ pair[4]=3 项(type 3)、pair[7]=7 项(type 6)、pair[8]=29 项(type 7)。旧格�
 
 安装表盘更新只提交磁盘KO，驻留时不卸载/重复加载；业务模块仍静态链接，独立模块更新留在P2。Core使用构建期按目标/资源名/内容求SHA-256的不可变资源目录，Loader先部署完整资源、回读核对，再rename同文件系统中的`.new` KO。旧资源不自动回收。Adler-32检测包内损坏，不取代可信发布签名；文件系统断电持久性和恢复仍待实机验收。
 
-自启动只允许自己的`rc.d/chaos.sh`纯命令片段，不接管系统启动链或管理器总闸，注册/取消都需要管理器应用。当前精确目标`loader.persistent_autoload=false`保持关闭，构建将该能力反映到表盘，禁止新增注册；撤销自己的片段仍可用。原因是constructor中的lv_timer_create直接修改LVGL链表，并不提供NSH→UI线程调度；尚未验证安全的原厂投递接口。不得通过改布尔值、sleep、跨固件地址或借用固定消息队列来绕过此门禁。本次没有冻结新的动态Loader或新增Core控制设备。
+自启动只允许自己的`rc.d/chaos.sh`纯命令片段，不接管系统启动链或管理器总闸，注册/取消都需要管理器应用。按用户进一步明确的注册要求，允许写入待管理器应用的片段，注册和取消不会执行片段里的insmod。`loader.persistent_autoload=false`仅记录设备开机验证状态，构建报告分别输出`autostart_registration=rc.d`与`persistent_autoload_verified=false`。Core开机初始化中的UI线程上下文、恢复仍待验证，不把注册回读通过称为设备自启动通过；未修改native入口或采用未经核实的UI投递绑定。本次没有冻结新的动态Loader或新增Core控制设备。
