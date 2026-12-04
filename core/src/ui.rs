@@ -179,7 +179,7 @@ unsafe extern "C" fn overlay_progress_set(bar: *mut c_void, percent: u32) {
     platform::lv_bar_set_value(bar, percent.min(100) as i32, 0);
 }
 
-pub fn overlay_backend() -> chaos_ui::OverlayBackend {
+pub const fn overlay_backend() -> chaos_ui::OverlayBackend {
     chaos_ui::OverlayBackend { text_create: overlay_text, text_set: overlay_text_set,
         hit_create: overlay_hit, progress_create: overlay_progress, progress_set: overlay_progress_set }
 }

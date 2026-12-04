@@ -40,6 +40,8 @@ pub mod settings_entry;
 pub mod ui;
 #[cfg(feature = "p2-probe")]
 mod p2_probe;
+#[cfg(feature = "p2-probe")]
+mod plugin_pages;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {

@@ -1,0 +1,131 @@
+//! UI-owner plugin page directory. Core owns the object tree; modules supply
+//! only SDK-registered render/close callbacks. No module IDs are special-cased.
+use core::{ffi::c_void, ptr};
+use chaos_sdk::PageRegistration;
+use crate::{app, components, platform, ui};
+
+pub const PAGE_ID: u16 = 4;
+const LIMIT: usize = 64;
+static mut PAGES: [Option<PageRegistration>; LIMIT] = [None; LIMIT];
+static mut ROOT: *mut c_void = ptr::null_mut();
+static mut TREE: *mut c_void = ptr::null_mut();
+static mut SELECTED: Option<usize> = None;
+static mut MOUNTED: Option<usize> = None;
+static mut VISIBLE: bool = false;
+const BACK_ICON:&[u8]=concat!(env!("CHAOS_ASSET_DIR"),"/nav_back.bin\0").as_bytes();
+
+unsafe extern "C" fn configure_content(content:*mut c_void) {
+    if !content.is_null() {
+        platform::lv_obj_set_scroll_dir(content,platform::LV_DIR_VER);
+        platform::lv_obj_set_scrollbar_mode(content,platform::LV_SCROLLBAR_MODE_OFF);
+    }
+}
+static DRAWING:chaos_ui::PluginUi=chaos_ui::PluginUi::new(
+    components::backend(),ui::overlay_backend(),back,configure_content);
+
+unsafe fn clear() {
+    let mounted=MOUNTED;MOUNTED=None;
+    if let Some(index)=mounted {
+        if let Some(page)=PAGES[index] {(page.close)();}
+    }
+    let tree=TREE; TREE=ptr::null_mut();
+    if !tree.is_null() {platform::lvx_object_delete(tree);}
+}
+
+unsafe fn mount() {
+    clear();
+    if ROOT.is_null() || !VISIBLE {return;}
+    let b=components::backend();
+    TREE=chaos_ui::page_surface(&b,ROOT);
+    if TREE.is_null() {return;}
+    if let Some(index)=SELECTED {
+        if let Some(page)=PAGES[index] {
+            MOUNTED=Some(index);
+            if (page.render)((&DRAWING as *const chaos_ui::PluginUi).cast(),TREE)==0 {
+                ui::add_image(TREE,BACK_ICON,6,6);return;
+            }
+            clear();
+            TREE=chaos_ui::page_surface(&b,ROOT);
+            if TREE.is_null() {return;}
+            chaos_ui::label(&b,TREE,chaos_ui::LabelSpec {text:"页面创建失败\0".as_bytes(),
+                x:20,y:100,..Default::default()});
+        }
+    }
+    ui::add_image(TREE,BACK_ICON,6,6);
+    let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),TREE,"插件\0".as_bytes(),back);
+    let mut clock=*b"--:--\0";ui::format_clock(&mut clock);
+    if !header.clock.is_null() {platform::lvx_label_set_text(header.clock,clock.as_ptr());}
+    let content=chaos_ui::page_content(&b,TREE);configure_content(content);
+    if content.is_null() {return;}
+    let mut y=6;
+    for index in 0..LIMIT {
+        if let Some(page)=PAGES[index] {
+            chaos_ui::action_card(&b,content,y,&page.title,Some(OPEN[index]));
+            y+=114;
+        }
+    }
+    if y==6 {
+        chaos_ui::section_heading(&b,content,6,"暂无启用的插件页面\0".as_bytes());
+        y=60;
+    }
+    chaos_ui::list_spacer(&b,content,y,20);
+}
+
+unsafe fn select(index:usize,event:*mut c_void) {
+    if event.is_null() || platform::lv_event_get_code(event)!=7 || PAGES[index].is_none() {return;}
+    SELECTED=Some(index);mount();
+}
+unsafe extern "C" fn back(event:*mut c_void) {
+    if event.is_null() || platform::lv_event_get_code(event)!=7 {return;}
+    let selected=SELECTED;SELECTED=None;
+    if selected.is_some() {mount();} else {platform::activity_page_back();}
+}
+pub unsafe extern "C" fn open(event:*mut c_void) {
+    if !event.is_null() && platform::lv_event_get_code(event)==7 && app::registered() {
+        platform::activity_page_goto((u32::from(app::app_id())<<16)|u32::from(PAGE_ID),0,0,0);
+    }
+}
+
+/// Stop displaying callbacks before invoking module deactivation. Failed stop
+/// retains registration so the still-active module can be opened again.
+pub unsafe fn close(index:usize) {
+    if SELECTED==Some(index) || MOUNTED==Some(index) {
+        clear();SELECTED=None;
+    }
+}
+pub unsafe fn set(index:usize,page:Option<PageRegistration>) {
+    if index>=LIMIT {return;}
+    close(index);
+    PAGES[index]=page;
+    if VISIBLE {mount();}
+}
+pub extern "C" fn on_create(_: *mut c_void,root:*mut c_void,_:*mut c_void)->i32 {
+    unsafe {clear();ROOT=root;SELECTED=None;VISIBLE=false;}0
+}
+pub extern "C" fn on_resume(_: *mut c_void)->i32 {
+    unsafe {VISIBLE=true;if TREE.is_null(){mount();}}0
+}
+pub extern "C" fn on_pause(_: *mut c_void)->i32 {
+    unsafe {VISIBLE=false;clear();SELECTED=None;}0
+}
+pub extern "C" fn on_destroy(page:*mut c_void)->i32 {
+    on_pause(page);unsafe{ROOT=ptr::null_mut();}0
+}
+
+macro_rules! open_callbacks {
+    ($(($name:ident,$index:expr)),* $(,)?) => {
+        $(unsafe extern "C" fn $name(event:*mut c_void) {select($index,event);})*
+        const OPEN:[unsafe extern "C" fn(*mut c_void);LIMIT]=[$($name),*];
+    };
+}
+// Individual C callbacks avoid exposing firmware event internals to plugins.
+open_callbacks! {
+    (open0,0),(open1,1),(open2,2),(open3,3),(open4,4),(open5,5),(open6,6),(open7,7),
+    (open8,8),(open9,9),(open10,10),(open11,11),(open12,12),(open13,13),(open14,14),(open15,15),
+    (open16,16),(open17,17),(open18,18),(open19,19),(open20,20),(open21,21),(open22,22),(open23,23),
+    (open24,24),(open25,25),(open26,26),(open27,27),(open28,28),(open29,29),(open30,30),(open31,31),
+    (open32,32),(open33,33),(open34,34),(open35,35),(open36,36),(open37,37),(open38,38),(open39,39),
+    (open40,40),(open41,41),(open42,42),(open43,43),(open44,44),(open45,45),(open46,46),(open47,47),
+    (open48,48),(open49,49),(open50,50),(open51,51),(open52,52),(open53,53),(open54,54),(open55,55),
+    (open56,56),(open57,57),(open58,58),(open59,59),(open60,60),(open61,61),(open62,62),(open63,63),
+}

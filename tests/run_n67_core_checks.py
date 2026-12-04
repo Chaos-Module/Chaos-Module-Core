@@ -93,7 +93,7 @@ class Machine:
             self.driver=b
         elif name=='app_lookup':result=self.apps.get(a,0)
         elif name=='app_install':
-            assert self.phase=='ui','NSH phase touched the UI registry';assert c==4
+            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',4)
             app=bytes(uc.mem_read(a,60));app_id=struct.unpack_from('<H',app,16)[0]
             assert self.string(self.words(a+8)[0])=='chaos'
             assert self.string(self.words(a+12)[0]).startswith('/data/chaos/assets/')
