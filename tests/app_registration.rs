@@ -12,6 +12,7 @@ mod core_pages {
     use super::*;
     pub const SETTINGS_ID:u16=1;
     pub const ABOUT_ID:u16=2;
+    pub const TOOLS_ID:u16=3;
     pub extern "C" fn on_create(_: *mut c_void,_:*mut c_void,_:*mut c_void)->i32 {0}
     pub extern "C" fn on_resume(_: *mut c_void)->i32 {0}
     pub extern "C" fn on_pause(_: *mut c_void)->i32 {0}
@@ -40,13 +41,13 @@ mod platform {
     // Deliberately void, matching the recovered firmware contract.
     pub unsafe fn app_install(desc: *const c_void, pages: *const *const c_void, count: u32) {
         INSTALL_CALLS.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
         let desc = &*desc.cast::<app::LauncherAppDescriptor>();
         let page = &*(*pages).cast::<app::FirmwarePageDescriptor>();
         assert_eq!(desc.app_id, 0xc8);
         assert_eq!(page.app_id, desc.app_id);
         assert_eq!(page.page_id, 0);
-        for index in 1..3 {
+        for index in 1..4 {
             let item=&*(*pages.add(index)).cast::<app::FirmwarePageDescriptor>();
             assert_eq!(item.page_id,index as u16);
             assert_eq!(item.app_id,desc.app_id);
