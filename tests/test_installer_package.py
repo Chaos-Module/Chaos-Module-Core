@@ -1,0 +1,37 @@
+"""The public checkout can build a self-contained installer without Research."""
+import struct
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+from installer.package import build_installer_package
+from toolchain.preview import encode_preview
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = "p67-3.101.043"
+
+
+class InstallerPackageTests(unittest.TestCase):
+    def test_container_uses_selected_profile_and_generated_preview(self):
+        profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text(encoding="utf-8"))
+        preview = encode_preview(ROOT / "loader/watchface/assets/loader_main.bin")
+        with tempfile.TemporaryDirectory() as directory:
+            loader = Path(directory) / "loader.lua"
+            loader.write_bytes(b"return true\n")
+            installer = Path(directory) / "installer.bin"
+            build_installer_package(TARGET, profile, loader, [], installer, preview)
+            container = installer.read_bytes()
+            self.assertEqual(struct.unpack_from("<II", container), (0x1234A55A, 0x00010207))
+            self.assertEqual(container[0x28:0x35], b"979820260926\0")
+            self.assertTrue(container[0x68:].startswith("Chaos 安装器 10p 3.101.043\0".encode()))
+            offset, = struct.unpack_from("<I", container, 0x20)
+            self.assertEqual(struct.unpack_from("<II", container, 0xA8), (0x80000000, offset))
+            self.assertEqual(container[offset:offset + len(preview)], preview)
+            first, = struct.unpack_from("<I", container, 0x160)
+            self.assertEqual(first, offset + len(preview))
+            with self.assertRaisesRegex(ValueError, "profile"):
+                build_installer_package("p67-other", profile, loader, [], installer, preview)
+            with self.assertRaisesRegex(ValueError, "preview"):
+                build_installer_package(TARGET, profile, loader, [], installer, b"PNG")

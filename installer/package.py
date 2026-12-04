@@ -18,25 +18,14 @@ from pathlib import Path
 
 WF_MAGIC = 0x1234A55A
 
-# Container version. Every stock watchface in the p67 romfs reports between
-# 0x0001000D and 0x0001002D, and the editor-exported Chaos-installer project
-# reports 0x00010100. 0x00010000 — the value inherited from the old Chaos
-# installer — is below all of them, which is why the result behaved wrongly on
-# device while still being accepted enough to list.
-WF_VERSION = 0x00010000
 HDR_SIZE = 0xA8
 PAIR_OFF = 0xA8
-PAIR_COUNT = 11
 BASE_OFF = 0x148
 SCRIPT_OFF = 0x158
 DEF_SIZE = 16
 RES_TYPE_SCRIPT = 5
 MAX_NAME = 0xFF
 MAX_PAYLOAD = 0xFFFFFF
-
-
-def _pad(data: bytes, length: int) -> bytes:
-    return data[:length].ljust(length, b"\x00")
 
 
 def _make_def(index: int, res_type: int, offset: int, length: int) -> bytes:
@@ -47,25 +36,20 @@ def _make_def(index: int, res_type: int, offset: int, length: int) -> bytes:
     return bytes(buf)
 
 
-def _minimal_preview(width: int = 336, height: int = 480) -> bytes:
-    """Preview header with no image payload (flags=0, w, h, 0)."""
-    return struct.pack("<IHHI", 0, width, height, 0)
-
-
-# Editor-exported reference container. The build copies its header verbatim —
-# including the fields this packer never had right (the +0x68 name, the +0x100
-# style name) — and its preview image. Only the resource table and payloads are
-# ours.
-TEMPLATE_BIN = Path(__file__).resolve().parent.parent / (
-    "Research/Chaos-Module/installer/chaos-install/Chaos-Build-261016-125616.bin")
-TEMPLATE_PREVIEW_OFF = 0x1A8
-
-
-def template_parts() -> tuple[bytes, bytes]:
-    """Return (header 0..0x148, preview bytes) from the reference container."""
-    d = TEMPLATE_BIN.read_bytes()
-    first_res = struct.unpack_from("<I", d, 0x158 + 8)[0]
-    return d[:0x148], d[TEMPLATE_PREVIEW_OFF:first_res]
+def _header(profile: dict, preview_off: int) -> bytes:
+    values = profile["installer"]
+    identifier = values["watchface_id"].encode("ascii")
+    title = values["watchface_title"].encode("utf-8")
+    if len(identifier) != 12 or not identifier.isdigit() or not 0 < len(title) < HDR_SIZE - 0x68:
+        raise ValueError("Invalid watchface ID or title")
+    header = bytearray(HDR_SIZE)
+    struct.pack_into("<II", header, 0x00, WF_MAGIC, values["container_version"])
+    for offset, value in ((0x10, values["container_flags"]), (0x14, 0x10000),
+                          (0x1C, 1), (0x20, preview_off)):
+        struct.pack_into("<I", header, offset, value)
+    header[0x28:0x28 + len(identifier)] = identifier
+    header[0x68:0x68 + len(title)] = title
+    return bytes(header)
 
 
 def build_installer_package(
@@ -74,11 +58,9 @@ def build_installer_package(
     loader_path: Path,
     resources: list[tuple[str, bytes]],
     out_path: Path,
-    preview_blob: bytes | None = None,
+    preview_blob: bytes,
     resource_prefix: str = "_lua/_Lua/",
     entry_name: str = "loader.lua",
-    wf_id: bytes = b"979820260926",
-    style_name: str = "Chaos",
 ) -> dict:
     """Build the .bin watchface container.
 
@@ -97,14 +79,17 @@ def build_installer_package(
     ]
     files += [(f"{resource_prefix}{name}", data) for name, data in resources]
 
-    # Header and preview image both come from the editor export; the resource
-    # table and payloads below are ours.
-    head, preview = template_parts()
+    if fw_profile.get("target_id") != target_id:
+        raise ValueError("Installer profile does not match the selected target")
+    if (len(preview_blob) < 16 or preview_blob[:2] != b"\x10\x04"
+            or preview_blob[12:16] != bytes.fromhex("e021a55a")
+            or struct.unpack_from("<I", preview_blob, 8)[0] != len(preview_blob) - 12):
+        raise ValueError("Installer preview must be an encoded watchface image")
 
     n = len(files)
     props_off = SCRIPT_OFF + n * DEF_SIZE
     preview_off = props_off + DEF_SIZE
-    cursor = preview_off + len(preview)
+    cursor = preview_off + len(preview_blob)
 
     blocks = []
     for name_str, data in files:
@@ -118,16 +103,7 @@ def build_installer_package(
         cursor += len(header) + len(data)
 
     buf = bytearray(cursor)
-    # The header is copied verbatim from the editor-exported container. Every
-    # field this packer used to invent here — version, the +0x10 format flag,
-    # the +0x68 name, the +0x100 style name — was a guess, and the guesses are
-    # exactly what kept the watchface from loading properly on device.
-    buf[0:0x148] = head
-    # Offsets that depend on *our* resource count get patched over the template:
-    # the preview slot moved because the resource table grew.
-    struct.pack_into("<I", buf, 0x20, preview_off)
-
-    buf[preview_off:preview_off + len(preview)] = preview
+    buf[:HDR_SIZE] = _header(fw_profile, preview_off)
 
     pairs = [
         (0x80000000, preview_off),
@@ -155,7 +131,7 @@ def build_installer_package(
     buf[props_off + 2] = 0
     buf[props_off + 3] = RES_TYPE_SCRIPT
 
-    buf[preview_off:preview_off + len(preview)] = preview
+    buf[preview_off:preview_off + len(preview_blob)] = preview_blob
     for block, off in blocks:
         buf[off:off + len(block)] = block
 
@@ -163,6 +139,6 @@ def build_installer_package(
     out_path.write_bytes(buf)
     return {
         "resources": [name for name, _ in files],
-        "preview_bytes": len(preview),
+        "preview_bytes": len(preview_blob),
         "total_bytes": len(buf),
     }
