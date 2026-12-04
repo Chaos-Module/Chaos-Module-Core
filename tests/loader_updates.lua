@@ -276,6 +276,17 @@ test('fresh install and similar module name load exactly once',function()
   assert(s.loads()==1);assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
   s.click(324);assert(s.loads()==1);assert(s.api.status().update_pending)
 end)
+test('P67 checks only the firmware version once per session, ignoring Build',function()
+  local s=scenario{wrong_build=true};s.click(324)
+  assert(s.api.status().loaded and s.loads()==1)
+  s.click(324);assert(s.api.status().update_pending)
+  local versions=0
+  for _,cmd in ipairs(s.commands) do
+    assert(not cmd:find('ro.build.customer_version',1,true),'P67 queried Build')
+    if cmd:find('getprop ro.build.version ',1,true) then versions=versions+1 end
+  end
+  assert(versions==1,'firmware version was checked repeatedly')
+end)
 test('resident update preserves config, assets and callbacks; duplicate tap/clear/switch are blocked',function()
   local s=scenario{loaded=true}
   s.hit(324):click();s.hit(324):click();s.hit(347):click();s.hit(6,258):click();s.hit(89):click();s.drain()
@@ -290,7 +301,7 @@ for name,opts in pairs({
   open_error={open_fail=CORE..'.new'},write_error={write_fail=CORE..'.new'},
   short_write={short_write=CORE..'.new'},close_error={close_fail=CORE..'.new'},
   readback_error={read_fail=CORE..'.new'},rename_error={rename_fail=CORE},
-  unknown_firmware={wrong_firmware=true},unknown_build={wrong_build=true},
+  unknown_firmware={wrong_firmware=true},
 }) do test(name..' keeps the prior boot payload',function()
   opts.loaded=true;local s=scenario(opts);s.click(324);s.unchanged()
   assert(not s.api.status().update_pending)

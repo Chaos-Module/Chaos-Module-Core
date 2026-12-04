@@ -21,7 +21,7 @@ class TargetIsolationTests(unittest.TestCase):
                 identity = (output / "identity.rs").read_text()
                 self.assertIn(device["device_name"], identity)
                 self.assertIn(firmware["firmware_build"], identity)
-                self.assertIn('REQUIRE_BUILD_IDENTITY: bool = '+('false' if target.startswith('n67-') else 'true'),identity)
+                self.assertIn('REQUIRE_BUILD_IDENTITY: bool = false',identity)
                 self.assertIn(f'BOOT_VERSION_ADDRESS: usize = 0x{firmware["boot_identity"]["version_address"]:08X}', identity)
             self.assertIn("0x0C4497CD", generated["n67-3.1.190"])
             self.assertIn("0x0CA6A30D", generated["p67-3.101.043"])
@@ -50,7 +50,7 @@ class TargetIsolationTests(unittest.TestCase):
         names = build.CORE_RESOURCES + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
         payloads = {name: {"size": 1, "adler32": 1} for name in names}
         source = (build.ROOT / "loader/watchface/loader.lua").read_text()
-        arguments = (source, "0.1.0", "/data/chaos/assets/" + "a" * 64, firmware["firmware_build"])
+        arguments = (source, "0.1.0", "/data/chaos/assets/" + "a" * 64)
         options = dict(device_id=device["device_id"], firmware_version=firmware["firmware_version"], native_loader=True)
         rendered = build.render_loader(*arguments, payloads, **options)
         self.assertIn('local TARGET_DEVICE = "n67"', rendered)
