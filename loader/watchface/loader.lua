@@ -37,6 +37,9 @@ local SETTINGS_STATE_TEXT = {
 }
 
 local RC_PATH = "/data/rc.d/chaos.sh"
+local LEGACY_RC_BACKUP = CHAOS_DIR .. "/.autorun-1.2.7-alpha.bak"
+local LEGACY_RC_SIZE = 420
+local LEGACY_RC_SHA256 = "10af417817c90811891f69135897141ae4eb11fd6d9726b50906377c3b2873ac"
 
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
 local CORE_ASSETS = { "home_header.bin", "home_content.bin", "chaos_icon.bin",
@@ -106,7 +109,7 @@ local function read_all(path, mode)
 end
 
 local function settings_state_text()
-  if not state.inject_settings then return "已关闭" end
+  if not state.inject_settings then return "已关闭，可开启「注入到设置」后更新" end
   local raw = read_all(SETTINGS_STATE, "rb")
   if type(raw) ~= "string" or #raw < 1 then return "未执行" end
   return SETTINGS_STATE_TEXT[raw:byte(1)] or "未知"
@@ -327,18 +330,69 @@ local function build_rc()
   return table.concat(L, "\n") .. "\n"
 end
 
-local function read_registration()
-  local f, err, code = io.open(RC_PATH, "rb")
+-- Check ownership from the exact Alpha script emitted by the released .bin.
+-- The runtime does not provide a portable hash command. Keep the input small
+-- and compare the digest without importing the legacy script into this project.
+local function sha256(body)
+  local constants = {
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+  }
+  local mask = 0xffffffff
+  local function rotate(word, bits)
+    return ((word >> bits) | (word << (32 - bits))) & mask
+  end
+  local length = #body
+  body = body .. "\128" .. string.rep("\0", (55 - length) % 64)
+      .. string.pack(">I4I4", 0, length * 8)
+  local hash = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
+  local words = {}
+  for offset = 1, #body, 64 do
+    for i = 1, 16 do
+      words[i] = string.unpack(">I4", body, offset + (i - 1) * 4)
+    end
+    for i = 17, 64 do
+      local left, right = words[i-15], words[i-2]
+      local s0 = rotate(left, 7) ~ rotate(left, 18) ~ (left >> 3)
+      local s1 = rotate(right, 17) ~ rotate(right, 19) ~ (right >> 10)
+      words[i] = (words[i-16] + s0 + words[i-7] + s1) & mask
+    end
+    local a,b,c,d,e,f,g,h = table.unpack(hash)
+    for i = 1, 64 do
+      local s1 = rotate(e, 6) ~ rotate(e, 11) ~ rotate(e, 25)
+      local choose = (e & f) ~ ((~e) & g)
+      local t1 = (h + s1 + choose + constants[i] + words[i]) & mask
+      local s0 = rotate(a, 2) ~ rotate(a, 13) ~ rotate(a, 22)
+      local majority = (a & b) ~ (a & c) ~ (b & c)
+      h,g,f,e,d,c,b,a = g,f,e,(d + t1) & mask,c,b,a,(t1 + s0 + majority) & mask
+    end
+    for i, word in ipairs({a,b,c,d,e,f,g,h}) do hash[i] = (hash[i] + word) & mask end
+  end
+  return string.format("%08x%08x%08x%08x%08x%08x%08x%08x", table.unpack(hash))
+end
+
+local function read_registration(path)
+  local f, err, code = io.open(path or RC_PATH, "rb")
   if not f then
     if code == 2 then return nil end -- ENOENT, not an unreadable foreign file
     return nil, err or "无法确认启动片段"
   end
-  local ok, body = pcall(f.read, f, "*a")
+  local ok, body, problem = pcall(f.read, f, 65537)
   local closed, result = pcall(f.close, f)
-  if not ok or not closed or not result or type(body) ~= "string" then
+  if not ok or problem or not closed or not result or (body and #body > 65536) then
     return nil, "无法读取启动片段"
   end
-  return body
+  return body or ""
+end
+
+local function legacy_registration(body)
+  return body and #body == LEGACY_RC_SIZE and sha256(body) == LEGACY_RC_SHA256
 end
 
 local function autostart_text()
@@ -346,16 +400,40 @@ local function autostart_text()
   local body, err = read_registration()
   if err then return "启动片段不可读" end
   if body == build_rc() then return "已注册，去管理器应用" end
-  if body then return "同名片段冲突" end
+  if legacy_registration(body) then return "旧版已注册，可取消并备份" end
+  if body then return "启动片段需检查" end
   return "未注册（手动加载）"
 end
 
-local function unregister_autostart()
+local function backup_legacy_registration(body)
+  local backup, err = read_registration(LEGACY_RC_BACKUP)
+  if err then return false, "无法读取旧版启动备份" end
+  if backup and backup ~= body then return false, "已有不同的旧版备份，启动片段已保留" end
+  if read_registration() ~= body then return false, "启动片段已变化，请重试" end
+
+  if backup then
+    if not remove_file(RC_PATH) then return false, "取消旧版注册失败" end
+  elseif not commit_file(RC_PATH, LEGACY_RC_BACKUP) then
+    return false, "备份旧版启动片段失败"
+  end
+  if read_registration(LEGACY_RC_BACKUP) ~= body then return false, "无法核对旧版启动备份" end
+  append_log("已备份 1.2.7 Alpha 启动片段")
+  return true
+end
+
+local function unregister_autostart(allow_legacy)
   if not AUTOSTART_SUPPORTED then return true end
   local body, err = read_registration()
   if err then return false, err end
-  if body and body ~= build_rc() then return false, "同名片段非本安装器所有" end
-  if body and not remove_file(RC_PATH) then return false, "撤销失败" end
+  if legacy_registration(body) then
+    if not allow_legacy then return false, "请先到自启动页取消旧版注册" end
+    local ok, why = backup_legacy_registration(body)
+    if not ok then return false, why end
+  elseif body and body ~= build_rc() then
+    return false, "启动片段未识别，已保留"
+  elseif body and not remove_file(RC_PATH) then
+    return false, "撤销失败"
+  end
   local after, read_error = read_registration()
   if after or read_error then return false, "无法确认片段已撤销" end
   append_log("注册已撤销，去管理器应用/重建")
@@ -407,7 +485,8 @@ local function register_autostart()
   if not AUTOSTART_SUPPORTED then return false, "当前目标不支持开机加载片段" end
   local body, err = read_registration()
   if err then return false, err end
-  if body and body ~= build_rc() then return false, "同名片段冲突，请先撤销旧版注册" end
+  if legacy_registration(body) then return false, "请先取消旧版注册并在管理器重建" end
+  if body and body ~= build_rc() then return false, "启动片段未识别，已保留" end
   local ready, why = installed_bundle_ready()
   if not ready then return false, why end
   if body == build_rc() then return true end -- idempotent: no probe/flash write
@@ -449,7 +528,8 @@ local function reset_entries()
       if name == "" or name:find("/", 1, true) or name:find("%c") or name:find(" ->", 1, true) then
         return nil, "清理目录项不支持"
       end
-      if name ~= "assets" and name ~= "chaos_core.ko" then
+      if name ~= "assets" and name ~= "chaos_core.ko"
+          and CHAOS_DIR .. "/" .. name ~= LEGACY_RC_BACKUP then
         entries[#entries + 1] = {name = name, directory = directory}
       end
     end
@@ -975,9 +1055,7 @@ local function build_ui()
         -- Firmware identity is checked once when this watchface session starts;
         -- OTA requires a reboot. Re-registering identical input must not rewrite
         -- property snapshots, payloads, probes or the already correct slice.
-        local body, err = read_registration()
-        if err then return false, err end
-        if not register then return unregister_autostart() end
+        if not register then return unregister_autostart(true) end
         local ok, why = register_autostart()
         if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
         return ok, why
