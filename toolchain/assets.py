@@ -64,6 +64,12 @@ LUA_PAGES = {
             {"x": 20, "y": 143, "w": 300, "h": 56, "color": CARD, "clip": {"x": 6, "y": 85, "w": 324, "h": 112, "radius": 36}},
         ],
     },
+    "loader_reset": {
+        "source": "Lua清除重置.png",
+        "checked_source": "loader_reset.png",
+        "crop": None,
+        "clears": [dict(CLOCK, color=BLACK)],
+    },
     # The incompatible-device frame is a full page in its own right: same
     # layout, red action button, firmware line showing what was detected.
     "loader_incompatible": {

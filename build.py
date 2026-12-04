@@ -39,6 +39,7 @@ LOADER_RESOURCES = [
     "loader_settings.bin",
     "loader_log.bin",
     "loader_autostart.bin",
+    "loader_reset.bin",
     "loader_incompatible.bin",
 ]
 
