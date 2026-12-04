@@ -210,7 +210,7 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
             raise ValueError("invalid read-only boot identity cell")
         lines.append(f"pub const BOOT_{key.upper()}: usize = 0x{address:08X};")
     content='\n'.join(lines)+'\n'
-    if not output.exists() or output.read_text()!=content:
+    if not output.exists() or output.read_text(encoding="utf-8")!=content:
         output.write_text(content)
 
 
@@ -349,7 +349,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         "core_asset_directory": asset_dir,
         "autostart_registration": "rc.d",
         "persistent_autoload_verified": fw_profile["loader"]["persistent_autoload"],
-        "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"],
+        "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
         "target_id": target_id,
         "device_id": dev_profile["device_id"],
         "firmware_version": fw_profile["firmware_version"],
@@ -376,7 +376,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
-    loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir,
+    loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
         fw_profile["firmware_build"],{name:{"size":len(body),"adler32":zlib.adler32(body)}
         for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]}),encoding="utf-8")
 
