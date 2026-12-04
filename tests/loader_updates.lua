@@ -175,7 +175,9 @@ test('register, idempotent repair, toggle removal and re-registration',function(
   assert(rc:find('insmod '..CORE..' chaos_core',1,true))
   for _,bad in ipairs({'sleep','if ','&','/data/rc.d/.autorun','/data/rc '}) do assert(not rc:find(bad,1,true)) end
   for line in rc:gmatch('[^\n]+') do assert(#line<=255) end
-  local before=#s.writes;s.click(319);assert(#s.writes==before,'idempotent repair rewrote slice or probe')
+  local before,commands=#s.writes,#s.commands;s.click(319)
+  assert(#s.writes==before,'idempotent repair rewrote slice or probe')
+  assert(#s.commands==commands,'idempotent repair issued a shell mutation')
   s.click(205);assert(not s.files[RC]);s.click(205);assert(s.files[RC]==rc)
   for _,path in ipairs(s.writes) do
     assert(path~='/data/rc' and not path:find('.autorun',1,true) and not path:find('autorun.json',1,true))

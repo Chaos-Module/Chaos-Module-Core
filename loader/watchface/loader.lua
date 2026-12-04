@@ -498,7 +498,8 @@ local function stop_runner(timer, ok, message)
     ui.action_label:set { text = success_message, text_color = V_TXT }
     if ui.auto_status then ui.auto_status:set { text = autostart_text() } end
   else
-    ui.action_label:set { text = tostring(message), text_color = V_ERR }
+    ui.action_label:set { text = "失败，请查看日志", text_color = V_ERR }
+    if ui.auto_status then ui.auto_status:set { text = "失败，请查看日志", text_color = V_ERR } end
   end
   refresh_log_label()
 end
@@ -804,8 +805,9 @@ local function build_ui()
   local function run_autostart(toggle)
     if runner or not state.compatible then return end
     local operation = function()
-      local _, compatible = detect_firmware()
-      if not compatible then return false, "固件不匹配" end
+      -- Firmware identity is checked once when this watchface session starts;
+      -- OTA requires a reboot. Re-registering identical input must not rewrite
+      -- property snapshots, payloads, probes or the already correct slice.
       local body, err = read_registration()
       if err then return false, err end
       if toggle and body == build_rc() then return unregister_autostart() end
