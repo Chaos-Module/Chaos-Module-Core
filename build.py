@@ -390,7 +390,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
         inbox = deployed + ".incoming"
         size = len(image)
         digest = list(bytes.fromhex(metadata["sha256"]))
-        entries.append(f'    Approved {{ id: "{module_id}", path: b"{deployed}\\0", '
+        entries.append(f'    Approved {{ id: "{module_id}", version: b"v{metadata["version"]}\\0", path: b"{deployed}\\0", '
                        f'inbox: b"{inbox}\\0", stage: b"{deployed}.stage\\0", '
                        f'name: b"chaos_p2_{module_id}\\0", length: {size}, digest: {digest} }},')
         modules.append({**metadata, "artifact": name, "inbox": inbox, "size_bytes": size})

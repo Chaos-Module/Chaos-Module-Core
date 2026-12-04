@@ -114,10 +114,41 @@ class ModuleMachine(Machine):
         assert result.splitlines()[0]==f'{token} {module} {expected}', result
         return result
 
+    def pause(self,ident):
+        self.call(self.words(self.pages[ident]+88)[0],self.pages[ident])
+
     def gallery(self):
         self.phase='ui'
+        before=set(self.nodes)
+        self.mount(3)
+        tools=[self.nodes[p] for p in set(self.nodes)-before]
+        assert any(n['text']=='文件管理' for n in tools)
+        assert not any(n['text'] in ('插件','插件管理','管理第三方chaos插件') for n in tools)
+        self.pause(3)
+        before=set(self.nodes)
+        self.mount(1)
+        more=[self.nodes[p] for p in set(self.nodes)-before]
+        heading=next(n for n in more if n['text']=='插件管理')
+        entry=self.nodes[heading['parent']]
+        assert entry['size']==(324,112) and entry['style'][8]==6
+        assert (heading['style'][7],heading['style'][8])==(20,14)
+        subtitle=next(n for n in more if n['text']=='管理第三方chaos插件')
+        assert subtitle['parent']==heading['parent']
+        assert (subtitle['style'][7],subtitle['style'][8])==(20,61)
+        about=next(n for n in more if n['text']=='关于')
+        assert self.nodes[about['parent']]['style'][8]==126
+        self.click(heading['parent'])
+        assert self.navigation[-1]&65535==4
+        self.pause(1)
+        before=set(self.nodes)
         root=self.mount(4)
+        management=[self.nodes[p] for p in set(self.nodes)-before]
+        title=next(n for n in management if n['text']=='插件管理')
+        assert title['style'][8]==35
         caption=next(n for n in self.nodes.values() if n['text']=='组件测试')
+        card=self.nodes[caption['parent']]
+        assert card['size']==(324,112) and card['style'][8]==6
+        assert any(n['parent']==caption['parent'] and n['text']=='v0.1.0' for n in management)
         self.click(caption['parent'])
         required=['文字与基础卡片','基础卡片','点击测试','不可用入口','信息卡片',
             '多行信息卡片','单词换行','交互卡片','按钮与开关','主要按钮','次要按钮',
@@ -139,7 +170,12 @@ class ModuleMachine(Machine):
         assert status['style'][85]==0xff2478f5
         assert any(n.get('value')==25 for n in self.nodes.values())
         assert any(n['text']=='已更新' for n in self.nodes.values())
-        back=next(p for p,n in self.nodes.items() if n['events'] and n.get('size')==(72,72))
+        def in_page(pointer):
+            while pointer in self.nodes:
+                if pointer==root:return True
+                pointer=self.nodes[pointer]['parent']
+            return False
+        back=next(p for p,n in self.nodes.items() if n['events'] and n.get('size')==(72,72) and in_page(p))
         self.click(back)
         assert not any(n['text']=='点击成功' for n in self.nodes.values())
         # Calling the old module callback directly after close is harmless: the

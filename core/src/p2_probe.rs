@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 struct Approved {
     id: &'static str,
+    version: &'static [u8],
     path: &'static [u8],
     inbox: &'static [u8],
     stage: &'static [u8],
@@ -399,7 +400,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     };
     if !matches!(request.action,Action::Status) {
         if let Some(index)=page_index {
-            crate::plugin_pages::set(index,registry.active_page(request.id));
+            crate::plugin_pages::set(index,registry.active_page(request.id),APPROVED[index].version);
         }
     }
     if request.result.is_ok() && !matches!(request.action, Action::Disable) {
