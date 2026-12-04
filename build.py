@@ -326,7 +326,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     output = BUILD_DIR / target_id / "p2-probe" / "approved.rs"
     output.parent.mkdir(parents=True, exist_ok=True)
     entries = []
-    for module_id in ("hello_world", "device_information"):
+    for module_id in ("hello_world", "file_management"):
         report = build_module(ROOT, BUILD_DIR, DIST_DIR, firmware, rust_target, module_id)
         if report["source_dirty"]:
             raise ValueError(f"P2 probe requires a committed {module_id} module")

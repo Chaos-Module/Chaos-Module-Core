@@ -1,6 +1,6 @@
 use chaos_sdk::{
-    ApiTable, Header, Host, IdentityField, ModuleDescriptor, ABI_MISMATCH, INVALID, NO_SPACE,
-    RESTART_REQUIRED, UNAVAILABLE,
+    ApiTable, DirectoryEntry, Header, Host, IdentityField, ModuleDescriptor, ABI_MISMATCH,
+    ENTRY_DIRECTORY, ENTRY_FILE, INVALID, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
 };
 use std::{
     ffi::c_void,
@@ -21,32 +21,54 @@ fn identity(field: IdentityField, out: &mut [u8]) -> Result<usize, i32> {
     Ok(value.len())
 }
 
+fn directory(offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+    let entries = [(ENTRY_DIRECTORY, b"photos".as_slice()), (ENTRY_FILE, b"notes.txt")];
+    let mut count = 0;
+    for (row, (kind, name)) in rows.iter_mut().zip(entries.into_iter().skip(offset as usize)) {
+        *row = DirectoryEntry::EMPTY;
+        row.kind = kind;
+        row.name[..name.len()].copy_from_slice(name);
+        count += 1;
+    }
+    Ok(count)
+}
+
 #[test]
 fn two_real_modules_can_be_enabled_and_disabled_independently() {
-    let mut registry = modules::Registry::<2>::new(identity);
+    let mut registry = modules::Registry::<2>::with_directory(identity, directory);
     let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
-    let info = &device_information::CHAOS_MODULE_DESCRIPTOR;
+    let files = &file_management::CHAOS_MODULE_DESCRIPTOR;
     unsafe { registry.register("hello_world", hello) }.unwrap();
-    unsafe { registry.register("device_information", info) }.unwrap();
+    unsafe { registry.register("file_management", files) }.unwrap();
     assert_eq!(registry.active_text("hello_world"), None);
-    assert_eq!(registry.active_text("device_information"), None);
-    assert_eq!(registry.set_enabled("device_information", true), Ok(true));
+    assert_eq!(registry.active_text("file_management"), None);
+    assert_eq!(registry.set_enabled("file_management", true), Ok(true));
     assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
     assert_eq!(registry.set_enabled("hello_world", true), Ok(false));
     assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
     assert!(!registry.can_release_package("hello_world"));
     assert_eq!(
-        registry.active_text("device_information"),
-        Some("Xiaomi Smart Band 10 Pro\n3.101.043")
+        registry.active_text("file_management"),
+        Some("/data\nphotos/\nnotes.txt")
     );
 
     assert_eq!(registry.set_enabled("hello_world", false), Ok(true));
     assert_eq!(registry.set_enabled("hello_world", false), Ok(false));
     assert_eq!(registry.active_text("hello_world"), None);
     assert!(registry.can_release_package("hello_world"));
-    assert!(registry.active_text("device_information").is_some());
+    assert!(registry.active_text("file_management").is_some());
     assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
     assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+}
+
+#[test]
+fn unavailable_directory_does_not_leave_an_active_module() {
+    let mut registry = modules::Registry::<1>::new(identity);
+    let files = &file_management::CHAOS_MODULE_DESCRIPTOR;
+    unsafe { registry.register("file_management", files) }.unwrap();
+    assert_eq!(registry.set_enabled("file_management", true), Err(UNAVAILABLE));
+    assert_eq!(registry.active_text("file_management"), None);
+    assert!(registry.can_release_package("file_management"));
 }
 
 static ROLLBACKS: AtomicUsize = AtomicUsize::new(0);
