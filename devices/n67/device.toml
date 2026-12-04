@@ -1,0 +1,23 @@
+# Xiaomi Smart Band 9 Pro, N67 hardware profile.
+schema = 1
+device_id = "n67"
+device_name = "Xiaomi Smart Band 9 Pro"
+device_family = "xiaomi-smart-band"
+
+[cpu]
+architecture = "armv8-m.main"
+core = "cortex-m33"
+instruction_set = "thumb2"
+endianness = "little"
+float_abi = "soft"
+rust_target = "thumbv8m.main-none-eabi"
+
+[display]
+width = 336
+height = 480
+shape = "rounded_rect"
+color_depth = 16
+presentation = "chaos-336x480"
+
+[loader]
+family = "n67-staged-owned-buffer"

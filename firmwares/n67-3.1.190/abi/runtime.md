@@ -1,0 +1,166 @@
+# N67 / 3.1.190 exact-firmware evidence
+
+AP: 7,775,288 bytes, SHA-256
+`3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`.
+Source is the user-supplied indexed OTA `77174e6a...deb4`; no firmware bytes
+are build inputs or redistributed. Native and device validation are separate.
+
+Independently inspected ARM instructions:
+
+- AP +0x10 reset code references the Thumb entry `0x0C080015`: XIP base is
+  `0x0C080000`. Version +0x810 and full Build +0x850 match profile.toml.
+- Startup 0x0C08003A..4C copies LMA 0x2C7D1114 to
+  0x20096648..0x200AF7F8; BSS ends at 0x200F0ADC. MSP is
+  0x2015F260..0x2015FE60. These are observations, not allocation permission.
+- NSH command table 0x0C5E9DFC..0x0C5EA20C has 16-byte records. It includes
+  exec (0x0C1001BD), mw (0x0C101FBD); no insmod or rmmod. The p67 loader and
+  its boot script must not be emitted for this target.
+- app_install 0x0C4497CC copies 60 bytes; page registry +44, hidden flag +56.
+  Success/refusal does not define a returned status; use lookup to confirm.
+  Launcher metadata +28 is called with the app descriptor and returns text.
+- Page size 112: remove p67's scheduler_priority field (not activity_context).
+  lifecycle/layer/kind +36/37/38, activity_context +40, root +44, signal +48,
+  create +72, resume +76, UI destruction +96. System deletes root after callback.
+- LVGL v8 and v9 have different style IDs, event layouts and image headers.
+  0x0C25EBA1 is the v8 image constructor. Conflicting old candidates
+  0x0C1BC041 (image) and 0x0C2BF7ED (style) must not be used.
+  0x0C242E8B is the local-style setter (object, property, value, selector).
+
+UI geometry/business source remains the shared component library. The target
+backend owns ABI translation, native image conversion and installation.
+
+## Independently reviewed interface details
+
+- `app_lookup` 0x0C4467B5 takes u16. Launcher load 0x0C2A308D takes the
+  descriptor pointer; insert 0x0C2A1CBD returns void. No guessed launcher root
+  or order-reset call is used. Back 0x0C4490B9 takes no argument.
+- LVGL event code is byte +8 masked with 0x7F, CLICKED=7, EVENT_BUBBLE=0x4000.
+  Style properties: align=9, x=7, y=8, radius=11, background color=32,
+  opacity=33, text color=85, opacity=86, font=87. Colors use 0xAARRGGBB.
+  Font 0x0C2665F1 takes NUL family/u16 size/u16 style; MiSans-Medium/style0.
+- Settings vtable RAM 0x200A4B1C corresponds to AP offset 0x75F5E8;
+  live mirror +0x48, list 0x200CC0B0, shadow 0x200CC238, original row count14.
+  Exact callback fingerprint and heap bounds are in settings.toml. Shared
+  settings-entry code adds one kind0xFD row only after checking that evidence.
+- register_driver 0x0C4F03F1 takes (path, fops, private). First four fops slots
+  are open/close/read/write; remaining slots are zero. Buffers are borrowed
+  only during the synchronous VFS callback. Core does not use file private+20.
+- clock_gettime 0x0C0BB095 writes sec64 at0 and nsec32 at8. VFS and all other
+  function pointers are listed in symbols/native.toml, with Thumb state.
+
+## Experimental installation contract
+
+The AP's command table cannot load p67 KO files. This target instead builds a
+checked flat image from its own ARM ELF. The host resolves PC-relative branches;
+the native materializer validates the complete ABS32/MOVW/MOVT plan before
+writing a resident image. The format is internal, not a frozen SDK/module ABI.
+
+Lua verifies a closed UpVal/TString, roots a 4160-byte holder and selects an
+aligned 4096-byte span within that allocation. Stage0 runs there temporarily;
+stage1 and its input are kernel-heap temporaries, and Core remains in aligned
+user heap. Stage1 uses RX; unified Core contains data/BSS and requires RWX.
+Stage0 reserves rounded MPU coverage plus alignment padding, not just code size.
+
+The explicit native entry checks version 3.1.190 before invoking any
+firmware function, then registers /dev/chaos_core. It makes no LVGL calls.
+After NSH returns, the watchface UI writes R to register the shared three pages
+and settings timer; CHN1 confirms success. Repeated R is idempotent. Failure
+before driver publication releases native allocations; success keeps Core
+resident because callbacks cannot be unloaded safely.
+
+Lua cleanup disables the temporary mapping before dropping its holder. On
+uncertain writes/readback or cleanup failure, an environment-rooted owner table
+retains the buffer and refuses another load. This covers the Lua environment's
+lifetime; destruction of that environment before reboot is not yet validated.
+
+Host checks execute real compiled ARM instructions with modeled firmware
+services. They do not emulate MPU enforcement, cache coherency, GUI rendering,
+or NSH scheduling. Bootstrap MPU bitmap/RNR transactions are not atomic against
+other firmware loaders. The stock cache helper/register sequence has static
+evidence but no physical-device coherency result. These are explicit device
+experiment gates. No persistent autoload, trusted release, hot unload, or
+independent business-module loading is claimed for N67.
+
+## 2026-12-04: actual Lua capture/layout correction
+
+Device feedback stopped at `unexpected closed UpVal/TValue layout` before any
+native execution. The previous workspace created its captured local inside
+the still-active acquire frame, so the UpVal was open. Its tag+20 check was
+also wrong. Earlier fixture tests assumed closed state and reproduced that
+incorrect offset; their PASS was not evidence for the real Lua capture ABI.
+
+Exact AP has Lua 5.4.0 (version string AP+0x5CCF99). Independent disassembly:
+
+- newupval 0x0C18AABC allocates 32 bytes (0x0C18AAC8), writes the stack TValue
+  pointer at UpVal+8 (0x0C18AAD4), and open links at +16/+20 (0x0C18AAD8).
+- Close path 0x0C18ABEA..0x0C18ABFA copies the 8-byte Value to UpVal+16,
+  writes its tag at +24 and then points UpVal+8 to its own +16 field.
+  lua_type at 0x0C17FEAE independently reads TValue tag+8, not +4.
+- debug.upvalueid wrapper 0x0C188819 returns the closure's actual UpVal pointer;
+  obtaining its identity does not close it.
+- Long string creation 0x0C179E2C allocates len+17 bytes, tag0x14; length+12
+  and data+16 are unchanged. 0x0C179E4A writes the length, and 0x0C17B334
+  copies bytes to object+16.
+
+The holder now comes from a returned factory frame, before inspecting the
+closed pointer. The entire 32-byte UpVal must be in bounds; string TValue tag
+is checked at +24. Open pointers and the former tag+20 model remain rejected.
+Real Lua 5.4.0 host-VM regression checks closure state and collection between
+reads; only host addresses are normalized to the independently verified target
+offsets. It is not execution inside the watch's interpreter or a device pass.
+
+## 2026-12-04: directory creation and requested version-only policy
+
+The device then failed at resource-directory creation. cmd_mkdir 0x0C10038D
+uses strchr on the absolute full path when -p is set (0x0C1003D8..0x0C1003EE),
+temporarily replacing its first slash with NUL before calling mkdir at
+0x0C1003F8. nsh_fullpath 0x0C0FC894's absolute path branch duplicates the input
+unchanged (0x0C0FC8AA..0x0C0FC8B0). The initial operation is therefore mkdir("").
+Also, the -p EEXIST branch at 0x0C100408..0x0C100410 does not clear the negative
+saved return value. It cannot be treated as an idempotent recursive mkdir.
+
+N67 now issues plain mkdir for /data/chaos, /data/chaos/assets and the fixed
+resource generation in order. An EEXIST return does not interrupt deployment;
+actual temporary-file write/readback/rename reports real missing-directory,
+permission or disk failures. No unverified directory-open probe is used.
+
+Per the user's explicit override, runtime firmware identity is version-only:
+Lua, stage0/stage1 and Core require 3.1.190 including its terminator, and do not
+read/compare the Build string. Profile boot_identity.match_build=false drives
+Core/model fallback policy; p67 defaults to version-and-Build. AP SHA remains
+provenance for target bindings and package transport, not a live device hash
+check. Buffer/relocation/payload validity remains part of loader correctness.
+
+
+## 2026-12-04: user heap memory statistics
+
+Same exact AP SHA-256 as above, inspected read-only. The resource module's
+previous name-last/seven-number parser does not match this target's procfs.
+
+- `meminfo_read` at `0x0C3859A0` uses header format at LMA `0x2C6F1861`:
+  `%13s%11s%11s%11s%11s%7s%7s\n`. Header arguments are empty name, total,
+  used, free, largest, nused, nfree (`0x0C3859D2..0x0C3859FA`).
+- Row format LMA `0x2C6F1885` is
+  `%12s:%11lu%11lu%11lu%11lu%7lu%7lu\n`. Heap name precedes six numbers;
+  capacities are byte counts, with no KiB scaling in the print path.
+- The heap list head is at `0x200B83F4`; each record has name+0, heap+4,
+  next+8. `0x0C385A34..0x0C385A68` calls mallinfo `0x0C0F0900` and prints
+  arena, uordblks, fordblks, mxordblk, aordblks, ordblks in that order.
+  Its result is six u32 words; this is evidence for procfs, not a new SDK ABI.
+- Startup `0x0C0C1064..0x0C0C107C` initializes the heap with name `Umem`
+  (LMA `0x2C5D9CE9`, literal `0x0C0C1290`), byte range
+  `0x3CF7E080..0x3DFF0000`, then stores the returned heap at `0x200B0D44`.
+  User memalign at `0x0C0F0E7C` loads that same cell (literal
+  `0x0C0F0EA4`). Kmem and img_cache are separate registered heaps.
+- The reader uses procfs offset/copy helper `0x0C37EF38` and updates file
+  position at+8. Reads can split rows; the host file API collects chunks before
+  the module parses the text. Missing/corrupt/full-buffer samples stay invalid.
+
+`tests/run_n67_memory_checks.py <exact AP>` executes the real meminfo handler
+and procfs copy helper with synthetic linked heaps/statistics, checking full
+and 1/17/79-byte reads plus EOF. mallinfo, snprintf and the external-ROM memcpy
+trampoline are explicit mocks. The generated text then passes through the
+actual compiled staged Core, host IO, resource module and homepage: 6 MiB of
+16 MiB displays `6.0M/16.0M`; this is a synthetic regression value, never a
+claimed physical-device measurement. Bad, truncated and missing data clear
+that label to `--`, and valid input restores it. Firmware UI/VFS remain models.
