@@ -57,7 +57,7 @@ python3 build.py --target n67-3.1.190 --p2-probe \
 ```
 
 实验包在 `dist/<target>/p2-probe/chaos-installer.bin`。重启后手动加载、投递并启用模块，
-从“主页 → 工具 → 更多 → 插件 → 组件测试”打开。SDK ABI 2 增加可选页面扩展，
+从“主页右上角 ⋯ → 更多 → 插件管理 → 组件测试”打开。SDK ABI 2 增加可选页面扩展，
 组件表 PluginUi ABI 1；Core 统一管理对象树及关闭回调。运行中加载/启停及同版本重传
 已通过 ARM 模拟；不同版本代码热替换、热卸载、真机蓝牙和恢复仍未完成。
 
