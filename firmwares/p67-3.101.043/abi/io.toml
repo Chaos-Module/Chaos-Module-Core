@@ -1,7 +1,8 @@
 schema = 1
 target_id = "p67-3.101.043"
-evidence = "AP 519307...5756ec: read 0x0C1D11AA checks flags bit0; write 0x0C1D2546 checks bit1; open 0x0C1D06BE consumes mode for bit2; creat 0x0C1E677A passes 0x26; fopen w 0x0C1EACAA passes 0x126 (including text 0x100)"
+evidence = "AP 519307...5756ec: read 0x0C1D11AA checks flags bit0; write 0x0C1D2546 checks bit1; open 0x0C1D06BE consumes mode for bit2; creat 0x0C1E677A passes 0x26; fopen w 0x0C1EACAA passes 0x126 (including text 0x100). Open extracts bit12 at 0x0C1D06DA for the VFS link-lookup option, matching O_NOFOLLOW in OpenVela fcntl.h."
 o_rdonly = 1
 o_wronly = 2
 o_creat = 4
 o_trunc = 0x20
+o_nofollow = 0x1000
