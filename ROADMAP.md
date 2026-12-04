@@ -1,6 +1,28 @@
 # 开发路线与验收记录
 
-更新：2026-12-04。当前仅执行P0；P0完成后停止，不自动进入P1。状态必须分别表述文档/研究、主机、静态产物与真机，不能互相代替。
+## 当前进度
+
+P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
+
+`HelloWorld` 和 `DeviceInformation` 已拆成独立仓库，位于显示名 **Chaos-Studio**、地址为 [`Chaos-Module`](https://github.com/Chaos-Module) 的 GitHub 组织。Core 固定两份源码提交，分别是 `32452ff` 和 `a011ee3`。开发中的功能仓为私有，发布前要验证读权限和递归克隆。
+
+| P2 检查 | 当前证据 |
+| --- | --- |
+| 两份独立 ARM 模块和 SDK | Rust 1.99.0 分别构建，描述符、回调重定位和零未定义符号通过检查 |
+| 原厂加载器 | 对照本地精确 `3.101.043` AP，模拟执行原厂 `insmod`，从返回的驻留记录取得模块描述符。两份官方模块和一份由 Cube 生成的 C 模块可同时驻留，各自通过模拟的 ABI 调用、停用和再次启用。相同加载名重复导入被拒绝 |
+| 启停安全 | 主机测试确认各模块互不影响，停用失败时保留包，启用后回滚失败时要求先重启。核心 UI、文件清理和实机设备链路待接入 |
+| Cube 第三方开发 | Cube 本地分支 `codex/chaos-module-authoring` 的 `c13922e` 新增 `--host chaos`，按 Chaos 的 C ABI 编译和校验 ARM ELF。发布容器、可信来源和手机导入后加载仍待实现 |
+
+```sh
+python3 build.py --target p67-3.101.043 --module hello_world
+python3 build.py --target p67-3.101.043 --module device_information
+python3 tests/run_arm_module_checks.py dist/p67-3.101.043/modules
+python3 tests/run_p67_stock_module_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/modules
+```
+
+接下来要把经过验证的原厂加载结果接入 Core 的 UI owner，再在手环上验收注册和启停。P3–P9 范围照旧。P4 的停用流程要释放手环上的部署包，保留用户数据。P8 要实现从手机重新投递并启用，同时支持由 Cube 开发的第三方模块。
+
+以下保留 2026-12-04 的 P0 基线与各阶段原始验收记录。文档、主机检查、静态产物和真机结果分别记录。
 
 ## P0：初始化与完整静态功能基线
 
@@ -65,7 +87,7 @@ python3 tests/verify_artifacts.py p67-3.101.043
 
 主页 CPU / 内存读数为真实采样（由子模块发布）；存储暂无提供者，保持 `--`。
 
-## P2–P9门禁（均未开始）
+## P2–P9 验收条件
 
 | 阶段 | 最小目标 | 通过条件 |
 |---|---|---|
