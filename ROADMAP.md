@@ -382,3 +382,14 @@ ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef5
 未修改两个子仓，固定 ResourceMonitor `6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4`、UI `86bb2ef527a2026f3f0a6f32dc0d8f1cc181c885`，工作树无修改，无推送。对应 CH-INSTALL-001/002/007/010、CH-INFO-003；CH-INSTALL-003 在 N67 明确未支持，禁止生成 p67 insmod 自启动脚本。
 
 独立审查已经复核 ABI、失败后回调/内存所有权及 holder 修复。**没有 N67 真机结果**，不宣称屏幕/字体/滚动一致或注入成功。临时 MPU bitmap/RNR 事务对其他固件加载器尚非原子，缓存一致性、Lua 解释器销毁后的恢复仍未验证；环境级 owner 不能替代设备恢复验证。下一项是 N67 非持久化手动注入、真实页面/指标、并发/缓存及恢复验收。P2 独立模块与 P3 真机门禁保持未通过，不能把第二目标主机构建当成动态后端定型。
+
+
+## 2026-12-04：修复 N67 注入的 UpVal/TValue 失败（CH-INSTALL-001/007）
+
+用户真机截图为 n67_backend:39 unexpected closed UpVal/TValue layout，设置入口未执行。此反馈证明上一轮还未进入原生加载，不能把之前模拟成功当作注入可用。752892e修正两处根因：holder原先捕获仍活跃acquire帧里的root，UpVal尚未关闭；同时把8字节Value的第二个word(+20)误当tag，正确为UpVal+24。现在由独立工厂返回后检查，保持v+8必须指向自身+16、完整32字节范围、TString tag/长度/数据校验，错误布局和open栈地址继续拒绝。
+
+测试从预置closed模型扩展为真实Lua帧及官方Lua5.4.0 VM。tests/n67_workspace_runtime.c从真实UpVal读取closed状态/类型/串长，仅将主机地址规范化为独立核实的N67偏移；91241c0在每次读取间强制GC。旧实现与只改工厂的版本均实际复现截图错误，修复后通过。纯Lua回归包括活动帧检测、tag+20毒值及旧模型拒绝、open/尾边界/读取失败和holder存活。未引入固件原件或上游代码到产品。
+
+实际执行：`python3 build.py --target n67-3.1.190`成功；实际Lua5.4.0执行workspace测试、生成backend的9个场景、实际打包安装器2组流程均通过。`tests/run_n67_core_checks.py <精确AP>`10项ARM stage/Core、`tests/verify_artifacts.py n67-3.1.190`17资源/包与ELF对应/校验表/非动态像素通过；P67原包26个安装更新/注册/重置场景以Lua5.4.0回归通过。C桥用-Wall -Wextra -Werror构建，通过真实capture关闭与多次GC。未修改原生Core/stages/组件资源，不重复无关Rust/ARM helper测试。
+
+默认包仍为 `dist/n67-3.1.190/chaos-installer.bin`，4,794,498字节，SHA-256 `a676fd1566a9710a8661681977bc134f2194f80b27e12acfc361c78501796f85`；Core KO仍31,604字节及SHA-256 `4facf794a3870f3597c186a1bdf01cd0daa4566dd55915f671768c91d8253f23`，没有后缀副本。改动关键文件loader/n67/workspace.lua及对应测试，独立审查通过。ResourceMonitor/UI两个子仓保持原gitlink及无修改，没有推送。当前修复主机通过，**真机工作区校验及后续注入未复测**；既有缓存/MPU并发/恢复门禁不因本次修正而通过。下一项为用户安装此默认新包后的N67注入验收。

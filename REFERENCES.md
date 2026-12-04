@@ -118,3 +118,10 @@ R-MC-N67：用户所指 MC 的本地 Minecraft-Minecraft 工程，固定 HEAD `8
 研究提取的行为是：Lua 自有缓冲承载临时入口、分阶段原生载入、校验精确身份、NSH 返回后 UI 注册。实现由本仓独立编写，实际接触与 SHA-256 见 PROVENANCE；没有导入 MC/Canopus 脚本、桥接源码或资源。原参考工作树只有原有未跟踪 .vscode/，未修改或推送。
 
 ARM 官方 [CMSIS MPU v8](https://arm-software.github.io/CMSIS_6/main/Core/group__mpu8__functions.html) 与既有 [AAELF32](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst) 仅作寄存器/重定位规范事实参考，不替代精确 AP 取证或设备结果。编译使用仓库 Rust 1.99.0、LLVM 23.1.0；Unicorn2.1.4/pyelftools0.32 仅为主机探针依赖，不进入设备包。
+
+
+## 2026-12-04：N67 工作区注入失败复核
+
+用户设备截图在任何 native exec 之前报 unexpected closed UpVal/TValue layout。重新从同一精确 AP（3e264bc2…f82f）独立核验 Lua 5.4.0 的 UpVal 创建/关闭、debug.upvalueid、TValue 类型读取和长字符串构造指令；实际字段及调用点追加在目标 abi/runtime.md，不复用错误测试模型作依据。
+
+主机对照来源为 [Lua 官方 5.4.0 源包](https://www.lua.org/ftp/lua-5.4.0.tar.gz)，349,308字节，SHA-256 `eac0836eb7219e421a96b7ee3692b93f0629e4cdb0c788432e3d10ce9ed47e28`；原包版权与MIT许可保留，仅在工作区外临时编译用于测试。官方 [lfunc.c](https://www.lua.org/source/5.4/lfunc.c.html) 解释 open/closed 语义；网站当前展示5.4.9，具体5.4.0字段取下载包并以精确AP独立确认，不用最新版猜测设备ABI。
