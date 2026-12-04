@@ -102,14 +102,10 @@ local function scenario(options)
     end
     local dir=cmd:match('^mkdir %-p (.+)$')
     if dir then
-      assert(not native,'N67 must not use its broken mkdir -p')
-      local prefix=''
-      for word in dir:gmatch('[^/]+') do prefix=prefix..'/'..word;dirs[prefix]=true end
-      return 0
+      error('installer must use one-level mkdir: '..cmd)
     end
     dir=cmd:match('^mkdir ([/%w._-]+)$')
     if dir then
-      assert(native,'only N67 uses plain mkdir')
       if options.mkdir_fail==dir or files[dir] then return 1 end
       if dirs[dir] then return 1 end -- EEXIST must not abort deployment
       local parent=dir:match('^(.*)/[^/]+$')
@@ -230,8 +226,7 @@ local function scenario(options)
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
-if native then
-  test('N67 creates absolute directories one level at a time and tolerates EEXIST',function()
+  test('installer creates absolute directories one level at a time and tolerates EEXIST',function()
     for _,options in ipairs({{empty_root=true},{existing_assets=true}}) do
       local s=scenario(options);s.click(324)
       assert(s.api.status().loaded,'plain mkdir failed to deploy resources')
@@ -239,12 +234,19 @@ if native then
       for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p ',1,true)) end
     end
   end)
-  test('N67 directory failures stop at actual writes before Core commit or native exec',function()
-    local s=scenario{mkdir_fail=generation};s.click(324)
-    assert(not s.api.status().loaded and not s.files[CORE])
-    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^exec ')) end
-    assert(s.action_text()=='失败，请查看日志')
+  test('directory failures stop at actual writes before Core commit or execution',function()
+    for _,options in ipairs({{empty_root=true,mkdir_fail='/data/chaos'},
+        {mkdir_fail='/data/chaos/assets'},{mkdir_fail=generation}}) do
+      local s=scenario(options);s.click(324)
+      assert(not s.api.status().loaded and not s.files[CORE])
+      assert(s.loads()==0)
+      for _,cmd in ipairs(s.commands) do assert(not cmd:match('^exec ')) end
+      assert(s.action_text()=='失败，请查看日志')
+    end
+    local s=scenario{loaded=true,mkdir_fail=generation};s.click(324)
+    s.unchanged();assert(not s.api.status().update_pending)
   end)
+if native then
   test('N67 packaged installer stages and loads through the owned-memory backend',function()
     local s=scenario();s.click(324)
     assert(s.api.status().loaded and not s.api.status().update_pending)
