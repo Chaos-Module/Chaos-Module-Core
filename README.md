@@ -1,6 +1,11 @@
 # Chaos
 
-面向 Xiaomi Vela / NuttX 穿戴设备的原生框架与模块体系重写。当前目标为 Xiaomi Smart Band 10 Pro，固件 **3.101.043**，Target ID **`p67-3.101.043`**。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
+面向 Xiaomi Vela / NuttX 穿戴设备的原生框架与模块体系重写。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
+
+| 机型 | Target | 验证状态 |
+|---|---|---|
+| Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
+| Xiaomi Smart Band 9 Pro / N67 | `n67-3.1.190` | 主机、静态检查通过；分阶段加载器为内部实验，真机未测 |
 
 ## 当前实现
 
@@ -11,7 +16,7 @@ P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-它们目前通过 Cargo path 依赖静态链接进 Core。独立业务 KO、版本化 SDK API Table、动态加载后端、第二目标及完整真机恢复流程尚未通过验收。主机测试、静态产物检查与真机结果分别记录在 [ROADMAP.md](ROADMAP.md)。
+它们目前通过 Cargo path 依赖静态链接进 Core。独立业务 KO、版本化 SDK API Table、动态加载后端定型、第二目标真机及完整恢复流程尚未通过验收。主机测试、静态产物检查与真机结果分别记录在 [ROADMAP.md](ROADMAP.md)。
 
 ## 获取与构建
 
@@ -26,9 +31,14 @@ cd Chaos-Module-Core
 python3 build.py --list-targets
 python3 build.py --target p67-3.101.043
 python3 build.py --target p67-3.101.043 --core
+python3 build.py --target n67-3.1.190
 ```
 
 完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--core` 只生成 Core 及构建报告；`--clean` 只接受已登记目标。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
+
+N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer.bin`。还需要带 ARM 后端的 Clang/LLD（本轮为 Homebrew LLVM 23.1.0）。N67 原厂 NSH 没有 insmod/rmmod，因此参考 MC 的加载行为独立实现 Lua 持有缓冲与两级原生加载，不执行 p67 KO 安装命令；`chaos_core.ko` 仅为中间检查产物，实际加载 `chaos_core.n67b`。构建报告记录源码 Commit、工具链、AP 身份与各载荷摘要。
+
+两目标共用组件、主页、更多、关于和业务源码；N67 适配 LVGL8 结构、样式、字体及事件，现有图片逐像素无损转换为 v8 格式。固件地址不进入业务子仓，绑定与 Cargo 缓存按目标隔离。未知后端、错误 UI ABI 或 AP 身份拒绝构建。
 
 ## 主机检查
 
@@ -47,6 +57,8 @@ ARM 构建会检查内存辅助函数的调用图，拒绝递归陷阱。可选�
 python3 tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
 ```
 
+N67 另有 `lua tests/loader_updates.lua dist/n67-3.1.190`、`lua tests/n67_backend.lua dist/n67-3.1.190/assets/n67_backend.bin` 和 `lua tests/n67_workspace.lua`。`tests/run_n67_core_checks.py <精确AP路径>` 执行实际 ARM stage/Core 指令，固件服务、MPU、缓存和显示均为模型边界；不代表真机执行通过。
+
 当前设置诊断包会在 `/data/chaos/settings.trace` 保存最后一个首次经过的阶段；Rust panic 会写 `/data/chaos/panic.state`。阶段写入有次数上限，避免重试时反复写闪存。卡死时 NSH 仍能响应，可读取这两个文件定位，见 ROADMAP 的诊断记录。
 
 ## 设计与来源
@@ -64,5 +76,7 @@ python3 tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
 安装新版表盘后，Core已驻留时主按钮显示“更新模块”。点击后校验完整载荷、部署独立资源目录，再以临时文件回读和rename提交KO，显示“已更新，请重启”。现有配置默认保留，当前驻留代码继续运行；不会执行rmmod或重复insmod。更新失败保留原KO与原资源，不回收旧资源目录，避免影响仍在运行的Core。当前业务模块仍静态链接进Core，更新的是整份KO，不代表P2独立业务模块更新已经实现。包内Core版本是待部署版本，不冒充驻留版本。
 
 自启动设置第一张卡“注册自启动”，第二张卡“取消注册自启动”；重复注册保持幂等。先安装用户指定的MIBAND10PRO-AUTORUN管理器，并先成功注入或更新本包，即可注册自己的启动片段。注册只写片段，不在按钮回调中执行开机命令；`persistent_autoload=false`记录开机尚未完成真机验证，不再禁用注册功能。只注册`/data/rc.d/chaos.sh`；不创建`rc.d`、不改`/data/rc`、管理器总闸或flash。同名片段若属于旧安装器则拒绝覆盖，请先用旧安装器撤销注册。注册或撤销后到管理器点击“应用／重建自启动”。片段存在只表示已注册，开机执行及防砖恢复须另做实机验收。
+
+上段注册协议适用于 P67。N67 当前不支持开机加载片段，页面明确显示未支持，构建报告为 `autostart_registration=unsupported`；不会生成错误的 p67 insmod 脚本。N67 的缓存一致性、与其他固件加载器的 MPU 并发、解释器销毁和真机显示仍未验证，详见 [目标证据](firmwares/n67-3.1.190/abi/runtime.md)。本轮未冻结动态模块后端，也未通过持久化发布门禁。
 
 Core入口在所有固件API之前校验目标版本和完整Build；OTA不匹配时不初始化。表盘读不到驻留状态时，只允许磁盘部署，不重复加载或清除可能正在使用的资源。点击“清除重置”先打开设计稿确认页；左上返回取消，右上红色垃圾桶确认。打开/取消不会写盘，确认后回主页分拍清理配置、日志、用户文件/子目录及自己的启动片段，无需重启；保留KO和整个assets资源树，避免影响当前Core。成功显示“清除完成”，失败留在主页提示，日志可主动查看。重复或过期确认不会重复删除，开关恢复默认值；这项操作重置数据，不热卸载Core。

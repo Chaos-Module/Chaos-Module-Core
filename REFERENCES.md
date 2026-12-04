@@ -107,3 +107,14 @@ R-TIMETABLE-P67：用户指定的本地“vela课程表”固件p67-3.101.043资
 
 
 2026-12-04在线数据重置：只读交叉核对[open-vela nsh_fscmds.c](https://github.com/open-vela/apps/blob/dev/nshlib/nsh_fscmds.c)的ls文本接口（Apache-2.0），未复制实现。精确043 AP中，目录列举回调0x0C239A20从dirent+1取名称，0x0C239A42通过literal0x0C239D00引用` %s`（LMA0x2CB4C0AC），普通行结束literal0x0C239D04引用LF；目录输出`/`后LF，cmd_ls的literal0x0C23A62C引用`%s:`后LF。仅使用已核实的`ls <目录>`格式，不添加未经核实的-a/-1/glob或依赖Research构建。外部autorun管理器Apache代码仅复核已有ls重定向用法，未导入代码或修改外部项目。
+
+
+## 2026-12-04：N67 3.1.190 精确目标与 MC 行为参考
+
+R-N67-190 由候选提升为已登记的第二目标 `n67-3.1.190`（Xiaomi Smart Band 9 Pro，机型由用户明确指定）。AP 仍为 7,775,288 字节、SHA-256 `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`；外层 OTA 50,330,500 字节、SHA-256 `77174e6a39987ba6820796c3a20987c02fd3853fda0b85560bd5bddfad22deb4`。从 AP 指令独立复核 XIP0x0C080000、版本/完整 Build、NSH 表、注册/页面布局、VFS、MPU/cache 与 LVGL8 接口。修正二手符号中错误的图片、样式及页面构造候选，不回退 p67 地址；证据见目标 abi/runtime.md、symbols 和 settings.toml。主机检查通过不等于真机加载通过。
+
+R-MC-N67：用户所指 MC 的本地 Minecraft-Minecraft 工程，固定 HEAD `8cd91d814d468da954db3428a5b8f97ee58c1629`，类型 Tool/Module/Documentation。读取目标 JSON/符号事实、N67 README、THIRD_PARTY、安装器及 v8 桥接局部；其中 canopus-loader 为 AGPL 来源，不取得代码再利用许可。该参考与原 R-MINECRAFT 的历史快照分别登记，不混用 Commit。当前本地源路径及只读审查中间输出保存在忽略的 .local/，不作为构建依赖。
+
+研究提取的行为是：Lua 自有缓冲承载临时入口、分阶段原生载入、校验精确身份、NSH 返回后 UI 注册。实现由本仓独立编写，实际接触与 SHA-256 见 PROVENANCE；没有导入 MC/Canopus 脚本、桥接源码或资源。原参考工作树只有原有未跟踪 .vscode/，未修改或推送。
+
+ARM 官方 [CMSIS MPU v8](https://arm-software.github.io/CMSIS_6/main/Core/group__mpu8__functions.html) 与既有 [AAELF32](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst) 仅作寄存器/重定位规范事实参考，不替代精确 AP 取证或设备结果。编译使用仓库 Rust 1.99.0、LLVM 23.1.0；Unicorn2.1.4/pyelftools0.32 仅为主机探针依赖，不进入设备包。

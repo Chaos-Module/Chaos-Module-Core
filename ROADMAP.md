@@ -350,3 +350,35 @@ ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef5
 实际`python3 build.py --target p67-3.101.043`成功，默认`dist/p67-3.101.043/chaos-installer.bin`258,605字节，SHA-256 `fbec6db565b5ae1d3b2f798c61c04bd489435445883a69b6af04b6c7ec0db635`。Core29,624字节、SHA-256 `50b6faaf1c881e55260eecb5e64c4884ed3f56f1b28c220faa24cdf6bb63845a`与前轮完全相同，未改native ABI/代码，不重复ARM指令检查，没有额外安装包副本。
 
 `luac -p loader/watchface/loader.lua`、实际打包Lua UI模拟（43节点、5底图、16点击区）及`tests/loader_updates.lua`26场景通过；新增驻留/未知状态在线清理、配置/日志/隐藏文件及含空格嵌套子目录删除、所有新旧资源保持、主页成功/失败结果、固定shell路径和目录列表错误拒绝，既有取消零写盘/重复确认等保留。16项Python与`tests/verify_artifacts.py p67-3.101.043`14资源容器/ELF/脚本及资源一致性/非动态像素检查通过。两个业务子仓gitlink及内容未变，无推送。真机在线清理仍待复测；此前“需要重启/进入日志”反馈不算本轮修正通过，旧章节只记录历史行为。
+
+
+## 2026-12-04：新增 Xiaomi Smart Band 9 Pro / N67 3.1.190（第二目标主机通过）
+
+用户指定精确固件及 MC 安装行为，要求 UI 完全沿用组件库。已登记 `n67-3.1.190`：Cortex-M33/soft ABI、336×480、LVGL8，AP SHA-256 `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`。外部固件/MC 只读，没有原厂字节、AGPL 实现或 MC 资源进入构建。主要来源与边界见 REFERENCES/PROVENANCE，实际 ABI/风险见 firmwares/n67-3.1.190/abi/runtime.md。
+
+| Commit | 配套实现 |
+|---|---|
+| 7e40433 | 精确 Device/Target 身份和符号证据 |
+| d2b2d7e / ad47a6a / 58bac20 | 独立 ELF 检查计划、完整校验后重定位、Lua 自有缓冲验证 |
+| 2f2cef9 / 5dc89f1 | 按目标隔离绑定/Cargo 缓存、共享资源无损 v8 转换 |
+| 7df04c3 | 同一组件/主页/更多/关于、60B app/112B page 与设置底部入口适配 |
+| 386d5bf / c37b010 | 两级原生加载、NSH 后同步 UI 控制确认、默认完整安装包 |
+| 3ac5711 | 只提取经过严格验证的 ROPI 段，正确允许链接器字符串合并标记 |
+| 8b616c7 | 清理失败保留 Lua owner 并拒绝重试，覆盖写成功但回读失败 |
+| c932b05 | 错误后端/UI/AP 拒绝、目标隔离回归、包与当前 ELF 一致性检查、构建元数据 |
+| 8eeeba4 | 精确 ABI、能力与主机/设备验证状态分开记录 |
+
+实际执行 `python3 build.py --target n67-3.1.190` 成功，仅输出默认 `dist/n67-3.1.190/chaos-installer.bin`，没有另存后缀包。Core KO 31,604 字节（仅中间检查产物），实际加载 flatbundle 的映像 13,748 字节、163 条运行时 fixup；stage0 596 字节、stage1 1,283 字节。完整包 4,794,281 字节（v8 ARGB 资源较大），SHA-256 `e6b87c8b74eabdf4cc8a1ae7aad7c68d5386114b96538a4f8d61277c0763ed40`。build-report.json 记录本次源码/工具链/AP/载荷摘要；发行签名、恢复和设备门禁未通过。
+
+本轮实际验证（临时审计 Python 使用 pyelftools0.32/Unicorn2.1.4/Pillow，Lua 使用 Homebrew Lua）：
+
+- `tests/run_native_checks.py`：23 项 Rust、27 项 Python 全通过；含真实编译 ELF、两个基址 ARM 执行、先验证再写及真实 stage 段契约，未跳过 Unicorn。
+- `tests/run_n67_core_checks.py <精确AP>`：10 项实际 ARM stage→Core 检查通过；分配/MPU失败、错误身份/短读/损坏包回收、NSH阶段不碰UI、R注册三页/幂等、设置14→15行、主页→更多→关于→返回、属性/字体/颜色、pause/destroy timer回收。固件 API、缓存/MPU/VFS/GUI 是模型边界。
+- `tests/loader_updates.lua dist/n67-3.1.190`：2 组实际打包 Lua 流程通过；身份/完整Build/载荷错误均在 native执行前拒绝。
+- `tests/n67_backend.lua <实际backend>`：9 场景通过，含失败清理与强制GC后owner保留、阻止重试、bitmap写成功读回失败；`tests/n67_workspace.lua` 所有只读所有权/布局/边界场景通过。
+- `tests/verify_artifacts.py n67-3.1.190`：17资源容器、当前ELF/bundle对应、额外载荷摘要/目标文本、图片转换与规范资源一致、整页非动态像素检查通过。`tests/run_arm_memory_checks.py dist/n67-3.1.190/chaos_core.elf`：65项通过。
+- `python3 build.py --target p67-3.101.043` 与实际打包 Lua UI 模型/26组更新、自启动注册、在线重置场景通过回归；P67 Core仍29,624字节。两个目标没有共用机器码或缓存输入。
+
+未修改两个子仓，固定 ResourceMonitor `6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4`、UI `86bb2ef527a2026f3f0a6f32dc0d8f1cc181c885`，工作树无修改，无推送。对应 CH-INSTALL-001/002/007/010、CH-INFO-003；CH-INSTALL-003 在 N67 明确未支持，禁止生成 p67 insmod 自启动脚本。
+
+独立审查已经复核 ABI、失败后回调/内存所有权及 holder 修复。**没有 N67 真机结果**，不宣称屏幕/字体/滚动一致或注入成功。临时 MPU bitmap/RNR 事务对其他固件加载器尚非原子，缓存一致性、Lua 解释器销毁后的恢复仍未验证；环境级 owner 不能替代设备恢复验证。下一项是 N67 非持久化手动注入、真实页面/指标、并发/缓存及恢复验收。P2 独立模块与 P3 真机门禁保持未通过，不能把第二目标主机构建当成动态后端定型。
