@@ -35,7 +35,8 @@ python3 build.py --target p67-3.101.043 --core
 ```sh
 python3 tests/run_native_checks.py
 luac -p loader/watchface/loader.lua
-lua tests/run_loader.lua loader/watchface/assets
+lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0
+lua tests/loader_updates.lua dist/p67-3.101.043
 ```
 
 Rust/文件系统/固件调用及 Lua LVGL 部分由主机桩替代；通过这些检查不代表设备验收通过。`tests/verify_artifacts.py` 的整页像素比对还需要本地设计稿。
@@ -50,10 +51,18 @@ python3 tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
 
 ## 设计与来源
 
-当前Core提供主页右上角“⋯”→“更多／软件设置”→“关于”的三页原生导航。按用户本次要求，“更多”只保留关于；ChaosConnect、自定义图标入口和主页未实现的工具区均不显示。“关于”由Core持有，版本来自Cargo包版本、日期来自实际构建UTC日期（支持SOURCE_DATE_EPOCH），型号/固件通过目标property_get读取；失败显示“读取失败”，不使用设计样例替代。原生卡片/长文本由共享组件库构建，长型号完整换行并扩展卡片高度。
+当前Core提供主页右上角“⋯”→“更多／软件设置”→“关于”的三页原生导航。按用户本次要求，“更多”只保留关于；ChaosConnect、自定义图标入口和主页未实现的工具区均不显示。“关于”由Core持有，版本来自Cargo包版本、时间来自实际构建北京时间，精确到分钟（支持SOURCE_DATE_EPOCH），型号/固件通过目标property_get读取；失败显示“读取失败”，不使用设计样例替代。原生卡片/长文本由共享组件库构建，长型号完整换行并扩展卡片高度。
 
 新页面与公共组件已完成主机/ARM静态检查，实机显示、滚动及返回仍待验收。已有“注入正常、设置入口可打开”的设备反馈只适用于先前入口修复，不自动覆盖本次新增页面。
 
 依赖方向和 ABI/加载门禁见 [ARCHITECTURE.md](ARCHITECTURE.md)，完整开发约束见 [AGENTS.md](AGENTS.md)。旧功能基线、来源及许可边界分别维护在 [FEATURE-PARITY.md](FEATURE-PARITY.md)、[REFERENCES.md](REFERENCES.md)、[PROVENANCE.md](PROVENANCE.md)。
 
 主仓库与官方模块使用 [Apache-2.0](LICENSE)。研究资料中的 AGPL 实现、专有固件和来源未确认的资源不因此获得再分发授权；`Research/` 与本地设计资料保持只读、忽略，不参与正式构建。
+
+## 更新与自启动
+
+安装新版表盘后，Core已驻留时主按钮显示“更新模块”。点击后校验完整载荷、部署独立资源目录，再以临时文件回读和rename提交KO，显示“已更新，请重启”。现有配置默认保留，当前驻留代码继续运行；不会执行rmmod或重复insmod。更新失败保留原KO与原资源，不回收旧资源目录，避免影响仍在运行的Core。当前业务模块仍静态链接进Core，更新的是整份KO，不代表P2独立业务模块更新已经实现。包内Core版本是待部署版本，不冒充驻留版本。
+
+自启动设置第一张卡切换注册，第二张卡修复本安装器自己的脚本。需要先安装用户指定的MIBAND10PRO-AUTORUN管理器，并先成功注入或更新本包。只注册`/data/rc.d/chaos.sh`；不创建`rc.d`、不改`/data/rc`、管理器总闸或flash。同名片段若属于旧安装器则拒绝覆盖，请先用旧安装器撤销注册。注册或撤销后到管理器点击“应用／重建自启动”。片段存在只表示已注册，开机执行及防砖恢复须另做实机验收。
+
+Core入口在所有固件API之前校验目标版本和完整Build；OTA不匹配时不初始化。表盘读不到驻留状态时，只允许磁盘部署，不重复加载或清除可能正在使用的资源。清除数据会先撤销自己的启动片段；若Core仍驻留，请在管理器重建并重启后再清除。

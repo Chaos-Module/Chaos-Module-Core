@@ -88,3 +88,16 @@ Figma Chaos文件的主页2:3、软件设置2:80、关于2:112为本轮只读设
 R-TIMETABLE-P67：用户指定的本地“vela课程表”固件p67-3.101.043资料，仓库当前Commit2ac11c8851337f8bdd36abfea39ca7d87c2fd586。目标profile的完整AP SHA-256和Build与本仓一致，设备登记采用独立Device描述（device_model为Xiaomi Smart Band 10 Pro）。仅研究目标身份、设备登记方式；未导入其C实现、Sync或Notification头。其根LICENSE为Apache-2.0，但部分头显式标注AGPL来源，不因根许可证而取得代码再利用授权。
 
 实际读取profile.toml SHA-256：0ece7642558bbf672db9812be349d8f09c9b2ba2af3d16a7fe5f2232e936df6d；capabilities.toml：ab8134e156656f7aac78c8ea059a1241b6aef8fda3f9c89993a4fd30adf1c92c。原资料只读，正式构建不依赖该外部目录。
+
+## 2026-12-04：表盘更新与自启动管理器接入研究
+
+用户指定的本地 `MIBAND10PRO-AUTORUN` 固定于 `2a23b2e99774dacfa6f461ab6f83ffaa99a8191e`（研究前后工作树无修改），根管理器/文档为 Apache-2.0；其 Chaos/Canopus 子模块和安装器仍按各自 AGPL 边界处理。只读研究 `docs/MODULE-STANDARD.md`、`docs/REGISTER.md`、`docs/USAGE.md` 与 manager 的片段扫描/应用行为；不作为构建依赖，不复制示例实现，不改写其项目。
+
+| 输入 | SHA-256 |
+|---|---|
+| autorun `docs/MODULE-STANDARD.md` | `e06960f66a9d4d29bc23aeaad705994cd37a8e5fb2e34cf6b51210f4b83a5551` |
+| autorun `docs/REGISTER.md` | `a928c92f7d626c5c1a5ef04c030a88083025f3482aebe117faf09787bed44e7f` |
+| 旧 Chaos `installer/chaos_installer.lua`（本地快照无自身 Git 元数据） | `dd8fc02259a660857050e3fb4c085b85a5cf9f8ed484e11952a7ac3495fc79ae` |
+| 旧 Chaos `docs/INSTALL.md` | `9f4605f260bb2d7c9da41a671513a5ee23e8bd9fdc6866e591fb5bb6f18b65ac` |
+
+行为规格：驻留更新只替换磁盘，保留用户配置，重启切换代码；自启动只投递 `/data/rc.d/chaos.sh` 纯命令片段，管理器负责系统启动链、总闸、等待及防砖；片段注册/撤销后必须去管理器应用。`os.rename` 和开机身份探针的精确 AP 证据见 `firmwares/p67-3.101.043/abi/runtime.md`。Figma只读复核安装器主页7:487和自启动7:585，前者复用主按钮状态，后者对应“注册/取消注册”与“修复脚本”，未修改设计。
