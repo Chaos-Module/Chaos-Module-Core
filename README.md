@@ -22,7 +22,7 @@ Core 依赖两个静态子仓库：
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-通过 ABI 2 独立构建的子仓库包括 `Chaos-Module-FileManagement` 和 `Chaos-Module-HelloWorld`。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。N67 已用现有分阶段后端支持独立模块，并与 P67 共用 SDK、投递和启停流程；两目标均通过编译产物的 ARM 模拟检查。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
+业务子仓 `Chaos-Module-FileManagement` 通过 ABI 2 独立构建。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。N67 已用现有分阶段后端支持独立模块，并与 P67 共用 SDK、投递和启停流程；两目标均通过编译产物的 ARM 模拟检查。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
 
 ## 获取与构建
 
@@ -100,6 +100,11 @@ N67 另有 `lua tests/loader_updates.lua dist/n67-3.1.190`、`lua tests/n67_back
 主仓库与官方模块使用 [Apache-2.0](LICENSE)。研究资料中的 AGPL 实现、专有固件和来源未确认的资源不因此获得再分发授权；`Research/` 与本地设计资料保持只读、忽略，不参与正式构建。
 
 ## 更新与自启动
+
+P67 的新版表盘安装器沿用 1.2.7 Alpha 的表盘 ID，容器版本从 `0x00010207` 提高到 `0x00010208`。表盘容器版本独立于 Core「关于」页的版本，后续发布 P67 表盘安装器时需继续递增。
+
+从 1.2.7 Alpha 更新时，如果曾启用旧版自启动，先在旧安装器取消注册，再到自启动管理器应用变更。随后可用新版表盘安装器覆盖旧表盘。打开新版后点「更新模块」。若显示「已更新，请重启」，重启后回到新版安装器手动注入。升级流程会保留旧版用户文件、配置和资源。
+
 
 安装新版表盘后，Core已驻留时主按钮显示“更新模块”。点击后校验完整载荷、部署独立资源目录，再以临时文件回读和rename提交KO，显示“已更新，请重启”。现有配置默认保留，当前驻留代码继续运行；不会执行rmmod或重复insmod。更新失败保留原KO与原资源，不回收旧资源目录，避免影响仍在运行的Core。资源监视仍静态链接进Core，独立模块使用Core自带的投递流程；表盘更新的是整份Core，不会热替换驻留代码。包内Core版本是待部署版本，不冒充驻留版本。
 

@@ -35,6 +35,8 @@ local function scenario(options)
     files['/proc/modules']='chaos_core,0,0,0,0x20010000,29116,0,0\n'
     files[CORE]='old-core'
     if native then files['/dev/chaos_core']='CHN1'..string.rep('\0',4)..'\1'..string.rep('\0',3) end
+  elseif options.legacy_loaded then
+    files['/dev/chaos']='legacy-status'
   elseif options.similar then files['/proc/modules']='chaos_core_backup,0,0,0\n' end
   if options.foreign then files[RC]='foreign-owner\n' end
   if options.registration then files[RC]=options.registration end
@@ -316,6 +318,15 @@ test('resident update preserves config, assets and callbacks; duplicate tap/clea
   assert(s.files['/data/chaos/settings.cfg']=='\0');assert(s.files['/data/chaos/loader.cfg']=='user-preference')
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
+end)
+test('resident 1.2.7 Alpha defers Core load and preserves legacy data',function()
+  local s=scenario{legacy_loaded=true,manager=true,foreign=true}
+  s.click(324)
+  assert(s.loads()==0 and s.api.status().update_pending)
+  assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
+  assert(s.files[RC]=='foreign-owner\n')
 end)
 for name,opts in pairs({
   corrupt_core={corrupt='chaos_core.bin'},corrupt_image={corrupt='home_header.bin'},
