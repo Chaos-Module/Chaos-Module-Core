@@ -382,6 +382,10 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     }
     let request = &mut *request;
     let registry = &mut *ptr::addr_of_mut!(REGISTRY);
+    let page_index = APPROVED.iter().position(|module| module.id==request.id);
+    if matches!(request.action,Action::Disable) {
+        if let Some(index)=page_index {crate::plugin_pages::close(index);}
+    }
     request.result = if !request.descriptor.is_null()
         && registry.register(request.id, &*request.descriptor).is_err()
     {
@@ -393,6 +397,11 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             Action::Status => Ok(()),
         }
     };
+    if !matches!(request.action,Action::Status) {
+        if let Some(index)=page_index {
+            crate::plugin_pages::set(index,registry.active_page(request.id));
+        }
+    }
     if request.result.is_ok() && !matches!(request.action, Action::Disable) {
         if let Some(text) = registry.active_text(request.id) {
             request.preview.bytes[..text.len()].copy_from_slice(text.as_bytes());

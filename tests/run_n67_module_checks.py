@@ -16,6 +16,7 @@ class ModuleMachine(Machine):
         super().__init__(ap)
         for item in tomllib.loads((ROOT/'firmwares/n67-3.1.190/symbols/modules.toml').read_text())['symbol']:
             self.functions.setdefault(item['address']&~1,item['name'])
+        self.page_count = 5
         self.worker = None
         self.worker_context = None
         self.interval = 0
@@ -36,6 +37,16 @@ class ModuleMachine(Machine):
         if name == 'nuttx_usleep':
             assert self.phase == 'worker' and a in (50_000,1_000_000)
             self.interval=a; self.ret(0); uc.emu_stop(); return
+        if name == 'lv_obj_delete':
+            removed={a}
+            while True:
+                children={p for p,n in self.nodes.items() if n['parent'] in removed}
+                if children<=removed:break
+                removed|=children
+            for p in removed:self.nodes.pop(p,None)
+            return self.ret(0)
+        if name == 'lv_bar_set_value':
+            self.nodes[a]['value']=b;return self.ret(0)
         if name == 'nuttx_errno_location': return self.ret(self.errno)
         if name == 'nuttx_rename':
             source,target = self.string(a),self.string(b)
@@ -98,6 +109,43 @@ class ModuleMachine(Machine):
         assert result.splitlines()[0]==f'{token} {module} {expected}', result
         return result
 
+    def gallery(self):
+        self.phase='ui'
+        root=self.mount(4)
+        caption=next(n for n in self.nodes.values() if n['text']=='组件测试')
+        self.click(caption['parent'])
+        required=['文字与基础卡片','基础卡片','点击测试','不可用入口','信息卡片',
+            '多行信息卡片','单词换行','交互卡片','按钮与开关','主要按钮','次要按钮',
+            '危险样式测试','开关行','普通设置行','独立开关','数值与进度','进度条','纯数值','五行文本卡片']
+        assert set(required)<={n['text'] for n in self.nodes.values()}
+        content=next(n for n in self.nodes.values() if n.get('scroll_dir')==12)
+        assert content['size']==(336,400)
+        disabled=next(n for n in self.nodes.values() if n['text']=='不可用入口')
+        assert not self.nodes[disabled['parent']]['events']
+        button=next(n for n in self.nodes.values() if n['text']=='主要按钮')['parent']
+        callback=self.nodes[button]['events'][0][0]
+        switch_row=next(n for n in self.nodes.values() if n['text']=='开关行')['parent']
+        track=next(p for p,n in self.nodes.items() if n['parent']==switch_row and n.get('size')==(78,50))
+        assert self.nodes[track]['style'][32]&0xffffff==0x3a3a3c
+        self.click(button)
+        assert self.nodes[track]['style'][32]&0xffffff==0x2478f5
+        status=next(n for n in self.nodes.values() if n['text']=='点击成功')
+        assert status['style'][85]==0xff2478f5
+        assert any(n.get('value')==25 for n in self.nodes.values())
+        assert any(n['text']=='已更新' for n in self.nodes.values())
+        back=next(p for p,n in self.nodes.items() if n['events'] and n.get('size')==(72,72))
+        self.click(back)
+        assert not any(n['text']=='点击成功' for n in self.nodes.values())
+        # Calling the old module callback directly after close is harmless: the
+        # module has forgotten all UI pointers even though its code is resident.
+        self.call(callback,0x20002000)
+        caption=next(n for n in self.nodes.values() if n['text']=='组件测试')
+        self.click(caption['parent'])
+        assert any(n['text']=='等待点击' for n in self.nodes.values())
+        assert not any(n['text']=='点击成功' for n in self.nodes.values())
+        assert root in self.nodes
+        print(f"{getattr(self,'target_label','N67')} gallery: all components, scrolling, click/text/color/switch/progress, close/reopen passed.")
+
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -130,10 +178,14 @@ def main():
         m.files[inbox]=image
         nonce+=1;result=m.request(nonce,'enable',ident,'active')
         if ident=='file_management':assert '/data\nphotos/\nnotes.txt' in result
+        if ident=='example_module':m.gallery()
         count=len(m.allocations);regions=set(m.regions)
         nonce+=1;m.request(nonce,'enable',ident,'already_active')
         m.files['/data/notes.txt']=b'user data'
         nonce+=1;m.request(nonce,'disable',ident,'disabled')
+        if ident=='example_module':
+            assert not any(n['text']=='等待点击' for n in m.nodes.values())
+            assert not any(n['text']=='组件测试' for n in m.nodes.values())
         assert inbox.removesuffix('.incoming') not in m.files
         assert m.files['/data/notes.txt']==b'user data'
         assert len(m.allocations)==count and m.regions==regions

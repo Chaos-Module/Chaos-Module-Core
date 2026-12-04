@@ -40,7 +40,7 @@ unsafe extern "C" fn click(object:*mut c_void,cb:unsafe extern "C" fn(*mut c_voi
     platform::lv_obj_add_event_cb(object,cb as *const () as *const c_void,7,core::ptr::null_mut());
 }
 
-pub fn backend()->chaos_ui::Backend {
+pub const fn backend()->chaos_ui::Backend {
     chaos_ui::Backend { label_create:label,label_set_text:text,object_create:create,
         object_set_size:size,object_align:align,object_add_flag:add,object_clear_flag:clear,
         object_flatten:flatten,object_set_bg:background,object_set_radius:radius,

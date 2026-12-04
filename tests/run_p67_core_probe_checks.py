@@ -158,7 +158,7 @@ class CoreProbe(StockLoader):
         return self.app[1] if self.app[0] == app_id else 0
 
     def install_app(self, descriptor, pages, count):
-        assert self.ui_phase and pages and count == 4
+        assert self.ui_phase and pages and count == 5
         app_id, = struct.unpack("<H", self.cpu.mem_read(descriptor + 16, 2))
         self.app = (app_id, descriptor)
         return 0
