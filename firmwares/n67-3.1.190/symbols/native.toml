@@ -1,0 +1,339 @@
+# Exact AP interface facts, independently checked before use.
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "app_install"
+address = 0x0C4497CD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "app_lookup"
+address = 0x0C4467B5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_create"
+address = 0x0C23F09D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_label_create"
+address = 0x0C25EBBD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_label_set_text"
+address = 0x0C263E09
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_img_create"
+address = 0x0C25EBA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_img_set_src"
+address = 0x0C2617D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_set_size"
+address = 0x0C23AF59
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_add_flag"
+address = 0x0C23BA45
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_clear_flag"
+address = 0x0C23BABB
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_set_local_style_prop"
+address = 0x0C242E8B
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lvx_font_create"
+address = 0x0C2665F1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_add_event_cb"
+address = 0x0C241159
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_timer_create"
+address = 0x0C25A289
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_timer_del"
+address = 0x0C258699
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_class_create_obj"
+address = 0x0C23EF91
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP class allocator; instance size from class+28 bits4..19; see abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_class_init_obj"
+address = 0x0C23E909
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP native constructor wrappers and bar call site 0x0C4181EA; see abi/runtime.md"
+
+[[symbol]]
+name = "lv_bar_class"
+address = 0x2C683310
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP class name bar, instance size96, constructor0x0C25BCF5; used at 0x0C4181E2"
+
+[[symbol]]
+name = "lv_bar_set_range"
+address = 0x0C25BC79
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_bar_set_value"
+address = 0x0C25BC39
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "property_get"
+address = 0x0C49D7C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "nuttx_clock_gettime"
+address = 0x0C0BB095
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "nuttx_open"
+address = 0x0C37E30D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "nuttx_read"
+address = 0x0C37F459
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "nuttx_write"
+address = 0x0C37F0FD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "nuttx_close"
+address = 0x0C37DBA5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "register_driver"
+address = 0x0C4F03F1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "launcher_load_app_info"
+address = 0x0C2A308D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "launcher_page_insert_icon"
+address = 0x0C2A1CBD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "activity_page_goto"
+address = 0x0C49E275
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "activity_page_finish"
+address = 0x0C44D609
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_set_scroll_dir"
+address = 0x0C23EA15
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP independently disassembled, see abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_set_scrollbar_mode"
+address = 0x0C23E9EF
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP independently disassembled, see abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_remove_style_all"
+address = 0x0C23A639
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP independently disassembled, see abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_delete"
+address = 0x0C242785
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP independently disassembled, see abi/runtime.md"
+
+[[symbol]]
+name = "activity_page_back"
+address = 0x0C4490B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP independently disassembled, see abi/runtime.md"
+
+[[symbol]]
+name = "settings_vtable"
+address = 0x200A4B1C
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+[[symbol]]
+name = "settings_list_head"
+address = 0x200CC0B0
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+[[symbol]]
+name = "settings_list_shadow"
+address = 0x200CC238
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+[[symbol]]
+name = "settings_row_create"
+address = 0x0C2702B5
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+[[symbol]]
+name = "settings_row_config"
+address = 0x0C275AD5
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+[[symbol]]
+name = "settings_row_update"
+address = 0x0C276AE5
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+[[symbol]]
+name = "settings_list_refresh"
+address = 0x0C441FF3
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"

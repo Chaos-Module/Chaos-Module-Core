@@ -14,14 +14,15 @@
 
 local lvgl = require("lvgl")
 
-local TARGET_DEVICE = "p67"
-local TARGET_FIRMWARE = "3.101.043"
+local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
+local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
 local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
+local NATIVE_LOADER = false -- @CHAOS_NATIVE_LOADER@
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
@@ -74,6 +75,14 @@ local state = {
   inject_settings = true,
   inject_launcher = true,
 }
+if NATIVE_LOADER then
+  -- Keep failed-cleanup owners rooted even if this installer is reloaded in
+  -- the same Lua environment. Only confirmed MPU disable releases an owner.
+  local key = "__chaos_n67_staging_owners"
+  local owners = rawget(_G, key)
+  if type(owners) ~= "table" then owners = {}; rawset(_G, key, owners) end
+  state.native_staging_owners = owners
+end
 local log_lines = {}
 -- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
 -- 必须在 refresh_log_label 之前声明：Lua 的 local 不是提升的，
@@ -286,6 +295,11 @@ end
 -- Core does not create /dev/chaos; retain that probe only for a legacy module.
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
 local function module_loaded()
+  if NATIVE_LOADER then
+    local native = io.open("/dev/chaos_core", "rb")
+    if native then native:close(); return true end
+    return false
+  end
   local modules, err = read_all("/proc/modules", "r")
   if type(modules) == "string" and not err then
     for line in modules:gmatch("[^\r\n]+") do
@@ -327,6 +341,7 @@ local function read_registration()
 end
 
 local function autostart_text()
+  if NATIVE_LOADER then return "当前目标暂不支持" end
   local body, err = read_registration()
   if err then return "启动片段不可读" end
   if body == build_rc() then return "已注册，去管理器应用" end
@@ -387,6 +402,7 @@ local function installed_bundle_ready()
 end
 
 local function register_autostart()
+  if NATIVE_LOADER then return false, "当前目标不支持开机加载片段" end
   local body, err = read_registration()
   if err then return false, err end
   if body and body ~= build_rc() then return false, "同名片段冲突，请先撤销旧版注册" end
@@ -495,15 +511,80 @@ local function detect_language()
 end
 
 -- Fail closed: unknown/OTA firmware must not load or register a native KO.
-local TARGET_BUILD = false -- @CHAOS_FIRMWARE_BUILD@
+local function native_read32(address)
+  if type(address) ~= "number" or address % 4 ~= 0 then return nil end
+  local output = CHAOS_DIR .. "/native-word.txt"
+  if not exec(string.format("mw %08x 4 > %s", address, output)) then return nil end
+  local text = read_all(output) or ""
+  local digits = text:match("=%s*0[xX]([0-9a-fA-F]+)") or text:match("%-%>%s*0[xX]([0-9a-fA-F]+)")
+  return digits and tonumber(digits, 16) or nil
+end
+local function native_identity()
+  for _, item in ipairs({{0x0c080810, TARGET_FIRMWARE}}) do
+    local text, offset = item[2] .. "\0", 0
+    while offset < #text do
+      local word = native_read32(item[1] + offset)
+      if not word then return false end
+      for i = 1, math.min(4, #text-offset) do
+        if word % 256 ~= text:byte(offset+i) then return false end
+        word = math.floor(word/256)
+      end
+      offset = offset + 4
+    end
+  end
+  return true
+end
+local function load_native_core()
+  local source = read_all(CHAOS_DIR .. "/n67_backend.bin")
+  local compiler = loadstring or load
+  local code, problem
+  if loadstring then
+    code, problem = compiler(source or "")
+  else
+    code, problem = compiler(source or "", "n67_backend", "t", _ENV)
+  end
+  if not code then return false, "加载器脚本无效: " .. tostring(problem) end
+  local ok, backend = pcall(code)
+  if not ok or type(backend) ~= "table" then return false, "加载器接口无效" end
+  local stage, bundle = PAYLOADS["n67-stage1.bin"], PAYLOADS["chaos_core.n67b"]
+  local function run_address(address) return exec(string.format("exec 0x%08x", address)) end
+  local loaded, why = backend.load_core {
+    stage_path = CHAOS_DIR .. "/n67-stage1.bin", bundle_path = CHAOS_DIR .. "/chaos_core.n67b",
+    stage_size=stage.size,stage_adler=stage.adler32,bundle_size=bundle.size,bundle_adler=bundle.adler32,
+    single_loader_session=true,read32=native_read32,
+    staging_owners=state.native_staging_owners,
+    write32=function(address,value) return exec(string.format("mw %08x=%08x",address,value)) end,
+    exec=run_address,log=append_log,
+    publish_bootstrap=function()
+      -- Exact-target stock cache flush registers; internal device-test package.
+      for _, address in ipairs({0x07ffa034,0x07ffc034}) do
+        if not exec(string.format("mw %08x=00000001",address)) or not run_address(0x0c51d91f) then return false end
+      end
+      return true
+    end,
+  }
+  if not loaded then return false, tostring(why) end
+  state.loaded = true -- native image owns a driver even if UI registration fails
+  local file = io.open("/dev/chaos_core", "wb")
+  if not file then return false, "Core控制入口未就绪" end
+  local wrote, value = pcall(file.write,file,"R")
+  local closed, result = pcall(file.close,file)
+  if not wrote or not value or not closed or not result then return false, "Core页面注册失败" end
+  local status = io.open("/dev/chaos_core", "rb")
+  if not status then return false, "Core状态不可读" end
+  local raw = status:read(12);status:close()
+  if not raw or #raw~=12 or raw:sub(1,4)~="CHN1" or raw:sub(5,8)~=string.rep("\0",4) or raw:byte(9)~=1 then
+    return false, "Core页面注册未确认"
+  end
+  return true
+end
 local function detect_firmware()
+  if NATIVE_LOADER then return TARGET_FIRMWARE, native_identity() end
   local path = CHAOS_DIR .. "/firmware.txt"
   if not exec("getprop ro.build.version > " .. path) then return "未知", false end
   local version = (read_all(path) or ""):gsub("%s+$", "")
-  if not exec("getprop ro.build.customer_version > " .. path) then return version, false end
-  local build = (read_all(path) or ""):gsub("%s+$", "")
   remove_file(path)
-  return version ~= "" and version or "未知", version == TARGET_FIRMWARE and build == TARGET_BUILD
+  return version ~= "" and version or "未知", version == TARGET_FIRMWARE
 end
 
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
@@ -511,16 +592,20 @@ local function deployment_steps()
   return {
     { name = "1 校验安装包", body = function()
         if not ASSETS_DIR or not PAYLOADS then return false, "请使用构建后的安装包" end
-        local version, compatible = detect_firmware()
-        if not compatible then return false, "固件不匹配: " .. version end
-        for _, name in ipairs(CORE_ASSETS) do
+        -- Reuse the session's version result; OTA takes effect after reboot.
+        if not state.compatible then return false, "固件不匹配: " .. state.detected_fw end
+        for name in pairs(PAYLOADS) do
           local ok, err = validate_payload(name)
           if not ok then return false, err end
         end
-        return validate_payload("chaos_core.bin")
+        return true
       end },
     { name = "2 部署独立资源", body = function()
-        if not exec("mkdir -p " .. ASSETS_DIR) then return false, "无法创建资源目录" end
+        -- Use one-level fixed paths on both targets. A nonzero mkdir result
+        -- can mean EEXIST; staged writes report actual deployment failures.
+        exec("mkdir " .. CHAOS_DIR)
+        exec("mkdir " .. CHAOS_DIR .. "/assets")
+        exec("mkdir " .. ASSETS_DIR)
         for _, name in ipairs(CORE_ASSETS) do
           local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name, true)
           if not ok then return false, err end
@@ -537,6 +622,12 @@ local function deployment_steps()
       end },
     { name = "4 提交核心", body = function()
         -- Commit last. New KO references only the fully verified asset directory.
+        if NATIVE_LOADER then
+          for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
+            local ok, err=stage_resource(SCRIPT_PATH..name,CHAOS_DIR.."/"..name)
+            if not ok then return false,err end
+          end
+        end
         return stage_resource(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH)
       end },
     { name = "5 加载或等待重启", body = function()
@@ -545,6 +636,12 @@ local function deployment_steps()
           state.loaded, state.update_pending = state.loaded or loaded == true, true
           success_message = "已更新，请重启"
           append_log("仅更新磁盘；驻留Core保持运行，重启生效")
+          return true
+        end
+        if NATIVE_LOADER then
+          local ok, why = load_native_core()
+          if not ok then return false, why end
+          success_message = "已注入Chaos"
           return true
         end
         if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
@@ -937,7 +1034,7 @@ local function build_ui()
 end
 
 -- ===== 启动 =====
-exec("mkdir -p " .. CHAOS_DIR)
+exec("mkdir " .. CHAOS_DIR)
 detect_language()
 local saved = read_all(SETTINGS_ENTRY_CFG)
 if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end

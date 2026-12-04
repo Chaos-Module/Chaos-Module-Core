@@ -128,3 +128,53 @@ Figma导出原文件保存为assets/nav_back.png（节点2:119，SHA-256 045276f
 
 
 2026-12-04后续在线重置修正为本项目独立实现。没有读取旧Chaos/Canopus实现；仅从精确AP与Apache-2.0 open-vela NSH文件命令源码核实ls输出事实，并只读观察autorun管理器原有ls捕获入口。本次保留现有Figma资源原样，未修改或重新导出设计。目录解析/固定临时目录清除/在线协程流程与主机故障用例均独立编写，没有导入外部源文件；不扩大此前资源许可或真机验证声明。
+
+
+## 2026-12-04：N67 目标、共享组件与实验安装器
+
+| 组件 | 来源与使用方式 | 许可 / 边界 |
+|---|---|---|
+| devices/n67、firmwares/n67-3.1.190 | 用户提供精确 AP 中的接口事实，MC/本地课程表 N67 元数据用于交叉核对，独立反汇编排除错误候选 | 原厂固件未修改、提交或打包；只登记地址/ABI/指纹，不导入原厂实现 |
+| core/src/platform_lvgl8.rs、control_n67.rs、描述符 cfg | 本仓独立编写适配与线程边界，复用本仓页面/组件 | Apache-2.0；不复制 MC 的 style/event 桥接源码 |
+| toolchain/n67_loader.py、loader/n67/* | 基于 ARM 规范、独立核实的 AP 事实和行为规格编写 ELF 计划/校验器、ROPI stages、Lua workspace/backend | Apache-2.0；只限内部实验，未冻结后端/包 ABI |
+| v8 图片 | 从本仓已追踪的规范资源解码后无损转换 BGRA8888 | 沿用既有设计资源许可/内部使用边界；未采用 MC 资源或重画组件 |
+| N67 tests/构建隔离 | 本仓独立编写，执行本项目产物；固件服务由明确模型替代 | 主机工具不随设备包发布，不能当作实机证据 |
+
+研究侧主 Agent 接触 MC 的 prepare_n67_installer、installer_storage、style_map/style_bridge/event_bridge 和 AGPL canopus-loader main.lua 的局部内容，因此不声称严格净室。独立加载器实现者收到行为规格而未读取受限实现；独立 ABI/安全审查者只读精确 AP、元数据与本项目新源码/产物。审查发现并修正错误符号、MPU 对齐分配范围、原生清理临界区及 Lua 失败路径 holder 生命期，再复核通过。该分工不消除本仓此前 Lua/资源许可待办，未授予正式对外发行许可。
+
+固定 MC HEAD `8cd91d814d468da954db3428a5b8f97ee58c1629`，下列为实际接触文件（相对参考仓库）的 SHA-256；原始实现未纳入构建或提交：
+
+| 输入 | SHA-256 |
+|---|---|
+| targets/n67-3.1.190.json | a62dc02360c4e3cec9a9a7cb97e587f2318dd56187bfe5e2839266ff9c1baaf4 |
+| targets/symbols/n67-3.1.190.json | be75444648a6f02f52e7912290e380b17a681ead249606be1d38837d3b40e6dc |
+| ELF/platforms/n67/README.md | 1172cc1f15600b10a01fcbf092b08f5c90857c268e262d28d92defb999498b75 |
+| ELF/scripts/prepare_n67_installer.py | 2aa09b3794b98248b3d3117b59b85df15c2483c727f8daebf6ef42add361e747 |
+| ELF/platforms/n67/installer_storage.lua | 16df5cd0c25b097af8c8aa4c544237b2ab5f51a2814ddde066eda2004a4aec1c |
+| ELF/platforms/n67/style_map.h | ee534cf6f174dc30154df954dbbe26e8231a1cc1e97bcefe7871632964fba9f8 |
+| ELF/platforms/n67/style_bridge.c | a105f0169c9fd35fafd4b9cd558f3245ea2b5ba9d1067c15723ace6cb905c1b9 |
+| ELF/platforms/n67/event_bridge.c | 4c9f240643f0cda3a59a60249ca6be15d4b1a3ff5295d0a6ef610b6b8adb3e88 |
+| ELF/platforms/n67/canopus-loader/source-lock.json | 9134812dc3ceb0ee0ab2ce8d92928abf36917291728fdec5424394b5b4d09d4f |
+| 同目录 watchfaces/canopus-installer-prod/xiaomi-band-9-pro/main.lua | 73e60840fd18255b04d631451723e2af52598641949cf8fbfe965b03ceb38451 |
+
+缓存/MPU 接口采用精确 AP 事实；对其他固件加载器的 bitmap 并发尚不原子，解释器销毁及实际缓存一致性无设备结果。这是未完成设备门禁，不能据主机结果宣称可发布或多机型二进制复用。
+
+
+## 2026-12-04：N67 UpVal 工作区修正
+
+本轮没有读取 MC/Canopus/旧 Chaos 实现。根因依据本仓 acquire 的活动帧、用户真实报错与精确 AP 指令独立确认；工厂关闭与 tag+24 修正由本仓独立编写，未放宽布局/范围门禁。独立审查者复核了 AP 偏移与752892e实现，未发现新增正确性问题；此前固定 closed/tag+20 的模型不能证明设备兼容，此处明确纠正。
+
+官方 Lua5.4.0 为 MIT，下载指纹见 REFERENCES；完整原包仅放在工作区外临时目录，用自身构建系统编译主机 liblua.a。新增 tests/n67_workspace_runtime.c 是本仓 Apache-2.0 的只读测试桥，使用官方头/API读取真实闭合状态/类型/长度，再显式规范化为目标地址；未把上游实现、头文件或库复制到仓库/设备包。旧实现与只修闭合的对照版本均在该VM复现拒绝；修复后强制GC与生命期检查通过。主机地址规范化不是设备执行证明，真机注入仍待用户复测。
+
+
+2026-12-04目录失败修正与版本策略：未读取MC/Canopus/旧Chaos实现；依据用户截图与精确AP的cmd_mkdir/nsh_fullpath/strchr指令独立确认-p缺陷，公共Lua按目标使用固定路径普通mkdir，依实际文件暂存报告失败。运行时Build比较的删除由用户本轮直接授权，Lua/原生stage/Core一起修改，P67不变。独立审查eca4e41/66d8fb2通过；没有导入或修改外部实现、设计资源或原始固件。
+
+
+2026-12-04 P67版本策略与目录部署修正：用户明确授权P67与N67一样只检测固件版本，本次以现有Profile策略生成Core、删除Lua Build比较及重复查询。目录部署依据本项目N67既有实现和P67用户错误反馈，改为固定路径逐层mkdir并以真实暂存判断结果。没有读取或复用旧Chaos/Canopus/MC实现，没有读取新固件资料、导入资源或修改Research；本轮未对P67的mkdir -p指令重新取证，不把N67固件缺陷直接断言为P67相同内部缺陷。原始三个N67未提交修复保持原样且未纳入本次提交。
+
+
+## 2026-12-04：资源模块 N67 内存解析修复
+
+本轮只读用户指定的精确N67 AP，重新核对摘要并独立反汇编meminfo输出、堆初始化和用户分配路径；未读取旧Chaos/Canopus/MC实现。依据这些接口事实，在Apache-2.0 ResourceMonitor子仓独立扩展NuttX文本解析，支持名称前置六数字列并保持原名称后置七数字列。没有复制固件机器码、原始输出/资源或受限实现到产品；测试中的容量、堆链及格式化结果均为合成输入，地址只用于主仓测试/目标证据，不进入业务模块。
+
+固件探针执行实际procfs读/偏移指令；mallinfo统计源、snprintf及AP外ROM memcpy显式建模。编译模块与Core/UI服务模型一起验证采样发布、失效和恢复，不能据此宣称真机内存准确性已通过。原有三个N67未提交文件保留，不纳入本次提交；新测试复用已有ARM服务模型。没有修改Research或外部固件目录，没有远端推送。

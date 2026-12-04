@@ -8,6 +8,7 @@
 
 use core::ffi::c_void;
 
+#[cfg(not(chaos_lvgl8))]
 use crate::generated_symbols::*;
 use crate::platform;
 
@@ -87,11 +88,13 @@ pub unsafe fn add_bar(
 }
 
 pub fn style_body() -> usize {
-    SYMBOLS.style_misans_medium_24
+    #[cfg(chaos_lvgl8)] { 24 }
+    #[cfg(not(chaos_lvgl8))] { SYMBOLS.style_misans_medium_24 }
 }
 
 pub fn style_title() -> usize {
-    SYMBOLS.style_misans_medium_28
+    #[cfg(chaos_lvgl8)] { 28 }
+    #[cfg(not(chaos_lvgl8))] { SYMBOLS.style_misans_medium_28 }
 }
 
 // ---- clock --------------------------------------------------------------

@@ -3,13 +3,68 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build
 
 
 class BuildCliTests(unittest.TestCase):
+    def test_all_builds_every_discovered_target_with_selected_options(self):
+        targets = ["n67-3.1.190", "p67-3.101.043"]
+        for options, regen, core in (([], False, False), (["--core"], False, True),
+                                     (["--regen-assets"], True, False)):
+            with self.subTest(options=options), \
+                    patch.object(build, "discover_targets", return_value=targets), \
+                    patch.object(build, "build_target") as compile_target, \
+                    patch.object(sys, "argv", ["build.py", "--all", *options]):
+                build.main()
+                self.assertEqual(compile_target.call_args_list,
+                                 [call(target, regen, core_only=core) for target in targets])
+
+    def test_all_rejects_conflicting_selection_and_empty_registry(self):
+        for options, targets in ((["--target", "p67-3.101.043"], ["p67-3.101.043"]),
+                                 (["--list-targets"], ["p67-3.101.043"]), ([], [])):
+            with self.subTest(options=options, targets=targets), \
+                    patch.object(build, "discover_targets", return_value=targets), \
+                    patch.object(build, "build_target") as compile_target, \
+                    patch.object(sys, "argv", ["build.py", "--all", *options]):
+                with self.assertRaises(SystemExit) as error:
+                    build.main()
+                self.assertEqual(error.exception.code, 2)
+                compile_target.assert_not_called()
+
+    def test_all_propagates_build_failure(self):
+        with patch.object(build, "discover_targets", return_value=["n67-3.1.190", "p67-3.101.043"]), \
+                patch.object(build, "build_target", side_effect=SystemExit(1)) as compile_target, \
+                patch.object(sys, "argv", ["build.py", "--all"]):
+            with self.assertRaises(SystemExit) as error:
+                build.main()
+            self.assertEqual(error.exception.code, 1)
+            compile_target.assert_called_once_with("n67-3.1.190", False, core_only=False)
+
+    def test_all_clean_preserves_unregistered_outputs(self):
+        for core in (False, True):
+            with self.subTest(core=core), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                targets = ["n67-3.1.190", "p67-3.101.043"]
+                outputs = [root / kind / target for kind in ("build", "dist") for target in targets]
+                for output in outputs:
+                    output.mkdir(parents=True)
+                keep = root / "dist" / "unregistered" / "user-file"
+                keep.parent.mkdir()
+                keep.write_text("preserve me")
+                with patch.object(build, "BUILD_DIR", root / "build"), \
+                        patch.object(build, "DIST_DIR", root / "dist"), \
+                        patch.object(build, "discover_targets", return_value=targets), \
+                        patch.object(build, "build_target") as compile_target, \
+                        patch.object(sys, "argv", ["build.py", "--all", "--clean", *(["--core"] if core else [])]):
+                    build.main()
+                self.assertTrue(all(not output.exists() for output in outputs))
+                self.assertEqual(keep.read_text(), "preserve me")
+                self.assertEqual(compile_target.call_args_list,
+                                 [call(target, False, core_only=True) for target in targets] if core else [])
+
     def test_clean_rejects_a_path_outside_the_selected_target(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

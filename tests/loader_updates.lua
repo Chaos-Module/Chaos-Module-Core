@@ -5,16 +5,27 @@ local function disk(path)
   local f=assert(io.open(path,"rb"));local value=f:read("*a");f:close();return value
 end
 local script=disk(root.."/loader.lua")
+local native=script:find('local NATIVE_LOADER = true',1,true)~=nil
 local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
 local names={"home_header.bin","home_content.bin","chaos_icon.bin","settings_chaos_icon.bin","nav_back.bin","about_logo.bin"}
 local payloads={['/package/chaos_core.bin']=disk(root..'/chaos_core.ko')}
 for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) end
+if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
 local RC='/data/rc.d/chaos.sh'
 local cases=0
 local function scenario(options)
   options=options or {}
   local files={["/proc/modules"]=""}
+  local memory={[0x200e4918]=0x80,[0x3cf7e208]=0x3cf7e210,[0x3cf7e210]=0x3cf7eff0,
+    [0x3cf7e214]=0xdeadbeef,[0x3cf7e218]=0x54,[0x3cf7eff4]=0x14,[0x3cf7effc]=4160}
+  for address,text in pairs({[0x0c080810]=options.wrong_firmware and '3.1.191' or '3.1.190',
+      [0x0c080850]=options.wrong_build and 'OTHER' or 'CONBINE_LTALM054_T1190_09161923_release_6006'}) do
+    text=text..'\0';for offset=0,#text-1,4 do
+      local value=0;for byte=0,3 do value=value+(text:byte(offset+byte+1) or 0)*256^byte end
+      memory[address+offset]=value
+    end
+  end
   for path,body in pairs(payloads) do files[path]=body end
   files['/data/chaos/settings.cfg']='\0'
   files['/data/chaos/loader.cfg']='user-preference'
@@ -23,18 +34,26 @@ local function scenario(options)
   if options.loaded then
     files['/proc/modules']='chaos_core,0,0,0,0x20010000,29116,0,0\n'
     files[CORE]='old-core'
+    if native then files['/dev/chaos_core']='CHN1'..string.rep('\0',4)..'\1'..string.rep('\0',3) end
   elseif options.similar then files['/proc/modules']='chaos_core_backup,0,0,0\n' end
   if options.foreign then files[RC]='foreign-owner\n' end
   if options.registration then files[RC]=options.registration end
   if options.corrupt then files['/package/'..options.corrupt]=files['/package/'..options.corrupt]..'damaged' end
   local commands,renames,writes={}, {}, {}
   local dirs={['/data']=true,['/data/chaos']=true}
+  if options.empty_root then dirs['/data/chaos']=nil end
+  if options.existing_assets then dirs['/data/chaos/assets']=true;dirs[generation]=true end
   if options.manager then dirs['/data/rc.d']=true end
   local mock=dofile('tests/mock_lvgl.lua')
   local function open(path,mode)
     mode=mode or 'r'
     if options.proc_missing and path=="/proc/modules" then return nil,"missing",2 end
     if options.unreadable==path and mode~='wb' then return nil,'permission denied',13 end
+    if native and path=='/dev/chaos_core' and mode=='wb' then
+      if not files[path] then return nil,'missing',2 end
+      return {write=function(_,body)assert(body=='R');files[path]='CHN1'..string.rep('\0',4)..'\1'..string.rep('\0',3);return true end,
+        close=function()return true end}
+    end
     if mode=='wb' then
       local parent=path:match('^(.*)/[^/]+$')
       if not dirs[parent] then return nil,'no directory',2 end
@@ -63,14 +82,35 @@ local function scenario(options)
     }
   end
   local env=setmetatable({SCRIPT_PATH='/package/',require=function(n) assert(n=='lvgl');return mock end,
-    print=function()end,io={open=open},os={date=os.date}}, {__index=_G})
+    print=function()end,io={open=open},os={date=os.date},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
+    if native and cmd:match('^mw ') then
+      local address,value=cmd:match('^mw (%x+)=(%x+)$')
+      if address then memory[tonumber(address,16)]=tonumber(value,16);return 0 end
+      address=assert(cmd:match('^mw (%x+) 4 > '));local path=cmd:match(' > (.+)$')
+      files[path]=string.format('0x%s = 0x%08x\n',address,memory[tonumber(address,16)] or 0);return 0
+    end
+    if native and cmd:match('^exec ') then
+      local address=tonumber(cmd:match('0x(%x+)$'),16)
+      if address==0x3cf7f001 then
+        memory[0x3cf7f01c]=0;memory[0x3cf7f020]=0x3cf90000;memory[0x3cf7f024]=16000;memory[0x3cf7f028]=2
+        memory[0x200e4918]=memory[0x200e4918]+4
+        files['/dev/chaos_core']='CHN1'..string.rep('\0',4)..'\0'..string.rep('\0',3)
+      else assert(address==0x0c51d91f) end
+      return 0
+    end
     local dir=cmd:match('^mkdir %-p (.+)$')
     if dir then
-      local prefix=''
-      for word in dir:gmatch('[^/]+') do prefix=prefix..'/'..word;dirs[prefix]=true end
-      return 0
+      error('installer must use one-level mkdir: '..cmd)
+    end
+    dir=cmd:match('^mkdir ([/%w._-]+)$')
+    if dir then
+      if options.mkdir_fail==dir or files[dir] then return 1 end
+      if dirs[dir] then return 1 end -- EEXIST must not abort deployment
+      local parent=dir:match('^(.*)/[^/]+$')
+      if not dirs[parent] then return 1 end
+      dirs[dir]=true;return 0
     end
     local key,path=cmd:match('^getprop ([%w._]+) > (.+)$')
     if key then
@@ -96,6 +136,7 @@ local function scenario(options)
       return 0
     end
     if cmd:match('^insmod ') then
+      assert(not native,'N67 must never invoke insmod')
       assert(cmd=='insmod '..CORE..' chaos_core','unexpected load command')
       files['/proc/modules']='chaos_core,0,0,0\n';return options.insmod_fail and 1 or 0
     end
@@ -170,7 +211,8 @@ local function scenario(options)
   end
   local function loads()
     local count=0
-    for _,cmd in ipairs(commands) do if cmd:match('^insmod ') then count=count+1 end end
+    for _,cmd in ipairs(commands) do if cmd:match('^insmod ') then
+      assert(not native,'N67 must never invoke insmod') count=count+1 end end
     return count
   end
   local function unchanged()
@@ -184,10 +226,66 @@ local function scenario(options)
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
+  test('installer creates absolute directories one level at a time and tolerates EEXIST',function()
+    for _,options in ipairs({{empty_root=true},{existing_assets=true}}) do
+      local s=scenario(options);s.click(324)
+      assert(s.api.status().loaded,'plain mkdir failed to deploy resources')
+      for _,name in ipairs(names) do assert(s.files[generation..'/'..name]==payloads['/package/'..name]) end
+      for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p ',1,true)) end
+    end
+  end)
+  test('directory failures stop at actual writes before Core commit or execution',function()
+    for _,options in ipairs({{empty_root=true,mkdir_fail='/data/chaos'},
+        {mkdir_fail='/data/chaos/assets'},{mkdir_fail=generation}}) do
+      local s=scenario(options);s.click(324)
+      assert(not s.api.status().loaded and not s.files[CORE])
+      assert(s.loads()==0)
+      for _,cmd in ipairs(s.commands) do assert(not cmd:match('^exec ')) end
+      assert(s.action_text()=='失败，请查看日志')
+    end
+    local s=scenario{loaded=true,mkdir_fail=generation};s.click(324)
+    s.unchanged();assert(not s.api.status().update_pending)
+  end)
+if native then
+  test('N67 packaged installer stages and loads through the owned-memory backend',function()
+    local s=scenario();s.click(324)
+    assert(s.api.status().loaded and not s.api.status().update_pending)
+    assert(s.files[CORE] and s.files['/data/chaos/chaos_core.n67b'])
+    assert(s.files['/dev/chaos_core']:byte(9)==1,'UI registration was not confirmed')
+    assert(s.loads()==0,'N67 used p67 loading command')
+    assert(s.files['/data/chaos/native-word.txt'])
+    s.click(324);assert(s.api.status().update_pending)
+    s.click(205);assert(not s.files[RC],'N67 wrote an unsupported boot script')
+  end)
+  test('N67 accepts the requested version without reading its Build string',function()
+    local s=scenario{wrong_build=true};s.click(324)
+    assert(s.api.status().loaded)
+    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^mw 0c08085'),'N67 read the Build identity') end
+  end)
+  test('N67 rejects wrong version or damaged payloads before native execution',function()
+    for _,options in ipairs({{wrong_firmware=true},{corrupt='chaos_core.n67b'},{corrupt='n67-stage1.bin'}}) do
+      local s=scenario(options);s.click(324);assert(not s.api.status().loaded)
+      for _,cmd in ipairs(s.commands) do assert(not cmd:match('^exec '),'mismatched target executed native code') end
+    end
+  end)
+  print('ALL N67 PACKAGED LUA INSTALLER SCENARIOS PASSED');return
+end
+
 test('fresh install and similar module name load exactly once',function()
   local s=scenario{similar=true};s.click(324)
   assert(s.loads()==1);assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
   s.click(324);assert(s.loads()==1);assert(s.api.status().update_pending)
+end)
+test('P67 checks only the firmware version once per session, ignoring Build',function()
+  local s=scenario{wrong_build=true};s.click(324)
+  assert(s.api.status().loaded and s.loads()==1)
+  s.click(324);assert(s.api.status().update_pending)
+  local versions=0
+  for _,cmd in ipairs(s.commands) do
+    assert(not cmd:find('ro.build.customer_version',1,true),'P67 queried Build')
+    if cmd:find('getprop ro.build.version ',1,true) then versions=versions+1 end
+  end
+  assert(versions==1,'firmware version was checked repeatedly')
 end)
 test('resident update preserves config, assets and callbacks; duplicate tap/clear/switch are blocked',function()
   local s=scenario{loaded=true}
@@ -203,7 +301,7 @@ for name,opts in pairs({
   open_error={open_fail=CORE..'.new'},write_error={write_fail=CORE..'.new'},
   short_write={short_write=CORE..'.new'},close_error={close_fail=CORE..'.new'},
   readback_error={read_fail=CORE..'.new'},rename_error={rename_fail=CORE},
-  unknown_firmware={wrong_firmware=true},unknown_build={wrong_build=true},
+  unknown_firmware={wrong_firmware=true},
 }) do test(name..' keeps the prior boot payload',function()
   opts.loaded=true;local s=scenario(opts);s.click(324);s.unchanged()
   assert(not s.api.status().update_pending)

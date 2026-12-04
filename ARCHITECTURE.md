@@ -46,7 +46,7 @@ Device 记录硬件/ISA/屏幕/输入/加载器系列；Firmware Profile 记录�
 
 P1 需逐条核验 Symbol 名称、类型、来源、地址、Thumb 状态、调用约定、参数/返回值、软硬浮点、结构体对齐、线程、所有权与验证等级。Rust/C/ASM 机械绑定从同一批准数据生成；候选记录不能产生正式可调用绑定。P0 不发布地址表。
 
-同一源码可跨目标构建；二进制复用还需 ISA、调用约定、SDK ABI、格式及环境的独立兼容性证据。P3 尽早验证 `.036` 或有条件的第二目标；n67 3.1.190 目前仅是有 AP 的候选，不选定第二目标。
+同一源码可跨目标构建；二进制复用还需 ISA、调用约定、SDK ABI、格式及环境的独立兼容性证据。P3 第二目标现为用户指定的 n67 3.1.190，完成主机/静态适配，真机门禁仍未通过；详见 ADR-014。
 
 ## ADR-004：动态模块边界（方向已确定，格式未冻结）
 
@@ -88,7 +88,7 @@ Link 是否需要独立服务，取决于实际 BT owner、IPC 与生命周期�
 
 设备侧 Rust 为主，必要时 C/ASM/Lua；主机构建 Python 优先。根据实际探针固定 Rust/LLVM 版本、依赖锁、no_std/ISA/浮点 ABI/运行库/入口和段格式；不继承旧项目浮动 nightly。
 
-阶段一实际只实现了 `build.py --list-targets` / `--target ... [--core|--clean|--regen-assets]`；`--module` / `--all-modules` / `--profile` 尚无实现。构建自动发现目标，隔离目标/ABI/工具链缓存，正式构建不依赖 Research。显式不支持的模块请求失败；all-modules 报告排除项。
+当前实现了 `build.py --list-targets` / `--target ... [--core|--clean|--regen-assets]`，以及 `--all` 按发现顺序逐目标构建安装包；三个目标选择参数互斥，批量构建沿用各目标校验与输出隔离，失败立即返回。`--module` / `--all-modules` / `--profile` 尚无实现。构建自动发现目标，隔离目标/ABI/工具链缓存，正式构建不依赖 Research。显式不支持的模块请求失败；all-modules 报告排除项。
 
 ## ADR-009：页面外观以设计稿整页图为准（P1 采用）
 
@@ -181,3 +181,20 @@ pair[4]=3 项(type 3)、pair[7]=7 项(type 6)、pair[8]=29 项(type 7)。旧格�
 
 
 清除重置按用户后续反馈改为在线数据重置：确认后回主页，分拍删除用户数据、配置及诊断文件，保留安装KO与完整assets树（包括旧资源目录），不再按驻留状态拒绝清理。取消/过期确认无副作用；错误仅更新主页状态和内存日志，不强制导航日志页。以固定路径NSH ls读取当前数据项，Lua文件API删除普通文件；子目录经rename移至固定临时名后递归删除，任意数据名不进入shell命令。清理后再次列举核对，只保留运行文件；不等同于卸载驻留代码或在线重置已安装的系统Hook。
+
+
+## ADR-014：N67 精确目标与实验加载适配（主机通过，未冻结）
+
+用户指定 Xiaomi Smart Band 9 Pro / N67 3.1.190，要求共用组件库并参考 MC 安装行为。已核实其精确 AP 3e264bc2…f82f、Cortex-M33/soft ABI、336×480 与 LVGL8；NSH 有 mw/exec，没有 insmod/rmmod，因此不能套用 p67 原生 modlib 安装。该证据及用户指定 MC 路径支持限定于本目标的内部实验后端，不代表 P2 动态业务模块或生产后端定型。
+
+Device/Profile/Symbol/ABI 集中记录差异；target 私有的 platform_lvgl8、control_n67 与 loader/n67 实现固件适配。共享 UI、主页/更多/关于、组件及 ResourceMonitor 源码不按设备分支。v9 资源转换为 v8 BGRA8888，不改变规范资源像素；两个目标分别生成绑定与 Cargo 缓存，错误后端/UI/AP 配对拒绝构建。
+
+N67 构建器把本项目 ET_REL 编为完整检查的内部 flatbundle。Lua 使用验证且持有的 TString span 运行 stage0；stage1 验证文件、完整重定位计划和身份，映射驻留 Core 后调用显式入口。Core 先注册同步 VFS 控制节点；NSH 返回后由 Lua UI 回调写入 R，再注册页面/设置 timer。没有把 NSH 的 timer 创建当作线程投递。驱动发布前失败可释放原生内存，发布后必须保留机器码。
+
+临时代码映射在释放 owner 前禁用；失败保留环境级强引用并拒绝重试。统一驻留映像含可写数据，因此 MPU 使用 RWX；这不是隔离沙箱。临时区域 bitmap 与 MPU 寄存器操作尚未对其他固件加载器形成原子事务，缓存发布与解释器销毁也无真机结果。N67 不写自启动片段、不承诺热卸载、独立模块装载或可信发行。下一门禁为非持久化手动注入、线程/缓存/并发、真实 UI 和恢复验证，不能据模型通过扩大部署范围。
+
+
+2026-12-04用户明确调整N67身份策略：运行时只核对版本3.1.190，不要求Build。Profile boot_identity.match_build=false生成Core策略，Lua与两级stage同步，P67保持默认版本+Build。AP摘要继续描述绑定/包来源，不进行实时设备hash读取。N67部署使用逐层plain mkdir避开固件mkdir -p缺陷，不按EEXIST中止，以实际文件暂存/回读/rename报告写入错误。载荷、重定位和内存边界检查仍是加载器正确性要求。
+
+
+2026-12-04后续用户明确要求P67也仅核对版本：P67 Profile设为`boot_identity.match_build=false`，覆盖上段历史的P67版本+Build策略。Lua移除Build输入/比较并复用会话初始版本结果，Core手动及开机入口按Profile只比较版本含NUL，型号回退不再要求Build属性。两个目标共用逐层plain mkdir部署固定资源路径，不依赖mkdir -p返回值判定目录可用；目录已存在继续，真实文件暂存/回读/提交失败仍终止。包内损坏检测与加载边界检查维持现有契约。
