@@ -17,6 +17,13 @@ import struct
 from pathlib import Path
 
 WF_MAGIC = 0x1234A55A
+
+# Container version. Every stock watchface in the p67 romfs reports between
+# 0x0001000D and 0x0001002D, and the editor-exported Chaos-installer project
+# reports 0x00010100. 0x00010000 — the value inherited from the old Chaos
+# installer — is below all of them, which is why the result behaved wrongly on
+# device while still being accepted enough to list.
+WF_VERSION = 0x00010100
 HDR_SIZE = 0xA8
 PAIR_OFF = 0xA8
 PAIR_COUNT = 11
@@ -89,7 +96,7 @@ def build_installer_package(
         cursor += len(header) + len(data)
 
     buf = bytearray(cursor)
-    struct.pack_into("<II", buf, 0, WF_MAGIC, 0x00010000)
+    struct.pack_into("<II", buf, 0, WF_MAGIC, WF_VERSION)
     struct.pack_into("<I", buf, 0x10, 0x00000800)
     struct.pack_into("<I", buf, 0x14, 0x00010000)
     struct.pack_into("<HH", buf, 0x1C, 1, 0)
