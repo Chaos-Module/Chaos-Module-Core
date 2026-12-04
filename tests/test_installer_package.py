@@ -23,7 +23,9 @@ class InstallerPackageTests(unittest.TestCase):
             installer = Path(directory) / "installer.bin"
             build_installer_package(TARGET, profile, loader, [], installer, preview)
             container = installer.read_bytes()
-            self.assertEqual(struct.unpack_from("<II", container), (0x1234A55A, 0x00010207))
+            magic, version = struct.unpack_from("<II", container)
+            self.assertEqual(magic, 0x1234A55A)
+            self.assertGreater(version, 0x00010207, "P67 must upgrade 1.2.7 Alpha")
             self.assertEqual(container[0x28:0x35], b"979820260926\0")
             self.assertTrue(container[0x68:].startswith("Chaos 安装器 10p 3.101.043\0".encode()))
             offset, = struct.unpack_from("<I", container, 0x20)
