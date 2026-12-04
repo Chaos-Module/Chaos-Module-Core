@@ -18,7 +18,7 @@ local function scenario(options)
   options=options or {}
   local files={["/proc/modules"]=""}
   local memory={[0x200e4918]=0x80,[0x3cf7e208]=0x3cf7e210,[0x3cf7e210]=0x3cf7eff0,
-    [0x3cf7e214]=0x54,[0x3cf7eff4]=0x14,[0x3cf7effc]=4160}
+    [0x3cf7e214]=0xdeadbeef,[0x3cf7e218]=0x54,[0x3cf7eff4]=0x14,[0x3cf7effc]=4160}
   for address,text in pairs({[0x0c080810]=options.wrong_firmware and '3.1.191' or '3.1.190',
       [0x0c080850]=options.wrong_build and 'OTHER' or 'CONBINE_LTALM054_T1190_09161923_release_6006'}) do
     text=text..'\0';for offset=0,#text-1,4 do

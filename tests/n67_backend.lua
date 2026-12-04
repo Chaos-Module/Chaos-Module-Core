@@ -4,7 +4,7 @@ local file=assert(io.open(path,'rb'));local source=file:read('*a');file:close()
 local cases=0
 local function scenario(failure)
   local root,upvalue,object=0x3cf7f000,0x3cf7e200,0x3cf7eff0
-  local memory={[upvalue+8]=upvalue+16,[upvalue+16]=object,[upvalue+20]=0x54,
+  local memory={[upvalue+8]=upvalue+16,[upvalue+16]=object,[upvalue+20]=0xdeadbeef,[upvalue+24]=0x54,
     [object+4]=0x14,[object+12]=4160,[0x200e4918]=0x80}
   local writes,execs,publications={},{},{}
   local claim_read_pending=false

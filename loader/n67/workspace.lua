@@ -10,19 +10,25 @@ local function valid_pointer(value, bytes)
         and value >= RAM_FIRST and value + bytes <= RAM_END and value % 4 == 0
 end
 
+local function new_holder()
+    -- Returning from this factory closes root before acquire inspects UpVal.
+    -- A capture created inside acquire would still point into its active stack.
+    local root = string.rep("\0", SIZE)
+    return function() return root end
+end
+
 function M.acquire(read32, upvalue_id)
     if type(read32) ~= "function" then return nil, "missing read-only memory reader" end
     upvalue_id = upvalue_id or (debug and debug.upvalueid)
     if type(upvalue_id) ~= "function" then return nil, "debug.upvalueid unavailable" end
     -- This is the only upvalue. Keeping holder reachable owns the complete
     -- TString for the entire staged operation, including all error cleanup.
-    local root = string.rep("\0", SIZE)
-    local function holder() return root end
+    local holder = new_holder()
     local ok, token = pcall(upvalue_id, holder, 1)
     if not ok then return nil, "cannot identify held upvalue" end
     local digits = tostring(token):match("0[xX]([0-9a-fA-F]+)")
     local upvalue = digits and tonumber(digits, 16)
-    if not valid_pointer(upvalue, 24) then return nil, "upvalue outside target heap" end
+    if not valid_pointer(upvalue, 32) then return nil, "upvalue outside target heap" end
     local function read(address)
         if not valid_pointer(address, 4) then error("read outside target heap") end
         local value = read32(address)
@@ -32,7 +38,7 @@ function M.acquire(read32, upvalue_id)
         return value
     end
     local checked, result = pcall(function()
-        if read(upvalue + 8) ~= upvalue + 16 or read(upvalue + 20) % 256 ~= 0x54 then
+        if read(upvalue + 8) ~= upvalue + 16 or read(upvalue + 24) % 256 ~= 0x54 then
             error("unexpected closed UpVal/TValue layout")
         end
         local object = read(upvalue + 16)
