@@ -412,3 +412,14 @@ ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef5
 代码与回归提交 `32d6605`，关键文件 `build.py`、`tests/test_build_cli.py`；README、ADR-008同步使用语义。对应公共构建/安装链 CH-INSTALL-001，无新增业务模块，两个子仓及gitlink未修改，未推送。保留任务开始时已有的 `core/src/platform_lvgl8.rs`、N67 native symbols和ARM检查脚本修改，不纳入本次提交；生成包包含这些现有修复，报告如实记录 `source_dirty=true`。
 
 实际执行 `python3 -m unittest discover -s tests -p test_build_cli.py`，6项通过（含批量选项、空清单、选择冲突、失败传播、清理范围）。`python3 build.py --all` 成功构建N67、P67：安装包分别4,794,476、263,455字节。系统Python执行产物检查时缺Pillow，改用已有 `/tmp/chaos-validation-env/bin/python tests/verify_artifacts.py <target>`，两个目标的容器、ELF、载荷对应及资源像素检查均通过。真机未验证，本次不改变加载后端或阶段门禁；下一项仍为N67现有修复包的真机复测。
+
+
+## 2026-12-04：P67仅检查固件版本并修复资源目录创建失败
+
+对应CH-INSTALL-001/007及CH-INFO-003身份回退。用户直接要求P67与N67一样仅检测版本，并反馈[ERR]无法创建资源目录。2a8ce90将P67启动/资源部署的mkdir -p改为逐层普通mkdir；目录已存在返回非零不再中断，由真实资源暂存/回读/rename判断结果，真实缺目录或写入失败仍阻止核心提交和执行。此处不声称重新证明P67具有N67相同固件内部缺陷。
+
+23ed43a将P67 Profile设match_build=false，同步主机测试默认身份配置；Core启动及机型回退只要求3.101.043，不读取Build。Lua去掉Build模板和getprop比较，复用会话启动时的版本检测；同一安装器会话多次注入/更新只查一次版本。删除循环后多余的Core载荷重复校验，包损坏检查和暂存完整性检查保留。关键文件build.py、loader/watchface/loader.lua、P67 profile及身份/安装回归测试。两个子仓未改、gitlink未变，无推送。
+
+实际验证：python3 build.py --all成功；P67安装包dist/p67-3.101.043/chaos-installer.bin为262,847字节，Core KO 29,508字节。N67包4,793,976字节，包含任务开始时已有N67修复，报告如实source_dirty=true，本次不提交该三文件。Lua5.4.0执行tests/loader_updates.lua：P67 28场景、N67 5组通过，包括首次空目录、已有目录EEXIST、每层目录真失败、驻留更新失败保留旧KO、Build不同仍安装、版本错误仍拒绝、仅一次版本查询。实际包UI模型43节点/5图片/16点击区通过。/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：23 Rust及31 Python测试通过，含版本每字节/NUL错误拒绝与禁止读取Build。tests/run_arm_memory_checks.py对P67实际ELF 65项通过；tests/verify_artifacts.py两个目标容器/ELF/载荷/资源像素检查通过。
+
+本次为主机及静态产物通过，P67资源目录与新版本策略真机待复测。下一项为该默认安装包的P67首次/重复安装验证；已有N67真机与动态模块门禁不因本次通过。无新增业务模块或加载后端决策。

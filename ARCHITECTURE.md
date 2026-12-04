@@ -185,3 +185,6 @@ N67 构建器把本项目 ET_REL 编为完整检查的内部 flatbundle。Lua �
 
 
 2026-12-04用户明确调整N67身份策略：运行时只核对版本3.1.190，不要求Build。Profile boot_identity.match_build=false生成Core策略，Lua与两级stage同步，P67保持默认版本+Build。AP摘要继续描述绑定/包来源，不进行实时设备hash读取。N67部署使用逐层plain mkdir避开固件mkdir -p缺陷，不按EEXIST中止，以实际文件暂存/回读/rename报告写入错误。载荷、重定位和内存边界检查仍是加载器正确性要求。
+
+
+2026-12-04后续用户明确要求P67也仅核对版本：P67 Profile设为`boot_identity.match_build=false`，覆盖上段历史的P67版本+Build策略。Lua移除Build输入/比较并复用会话初始版本结果，Core手动及开机入口按Profile只比较版本含NUL，型号回退不再要求Build属性。两个目标共用逐层plain mkdir部署固定资源路径，不依赖mkdir -p返回值判定目录可用；目录已存在继续，真实文件暂存/回读/提交失败仍终止。包内损坏检测与加载边界检查维持现有契约。
