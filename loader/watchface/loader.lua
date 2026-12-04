@@ -75,6 +75,14 @@ local state = {
   inject_settings = true,
   inject_launcher = true,
 }
+if NATIVE_LOADER then
+  -- Keep failed-cleanup owners rooted even if this installer is reloaded in
+  -- the same Lua environment. Only confirmed MPU disable releases an owner.
+  local key = "__chaos_n67_staging_owners"
+  local owners = rawget(_G, key)
+  if type(owners) ~= "table" then owners = {}; rawset(_G, key, owners) end
+  state.native_staging_owners = owners
+end
 local log_lines = {}
 -- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
 -- 必须在 refresh_log_label 之前声明：Lua 的 local 不是提升的，
@@ -545,6 +553,7 @@ local function load_native_core()
     stage_path = CHAOS_DIR .. "/n67-stage1.bin", bundle_path = CHAOS_DIR .. "/chaos_core.n67b",
     stage_size=stage.size,stage_adler=stage.adler32,bundle_size=bundle.size,bundle_adler=bundle.adler32,
     single_loader_session=true,read32=native_read32,
+    staging_owners=state.native_staging_owners,
     write32=function(address,value) return exec(string.format("mw %08x=%08x",address,value)) end,
     exec=run_address,log=append_log,
     publish_bootstrap=function()
