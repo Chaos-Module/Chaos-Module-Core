@@ -104,3 +104,8 @@ Figma导出原文件保存为assets/nav_back.png（节点2:119，SHA-256 045276f
 本仓库独立编写更新状态机、分块载荷校验、原子暂存提交、资源内容命名空间、片段所有权识别及模拟故障用例；未复制旧 AGPL 管线、设备命令帧、DQ IPC 或资源。当前 Core 没有旧 IPC 设备，启动片段只加载本项目 KO。资源目录通过构建元数据由 Core/Loader 共用，已有设计资源许可边界保持不变。研究资料未修改、复制入构建或提交。高风险 native 启动路径安排未读取上述受限实现的独立审查，实际结果见 ROADMAP。
 
 精确 AP 的 Lua os 表、只读身份字符串及调用约定作为事实记录；没有把原始 AP 或原厂代码纳入发布包。Adler-32 仅用于检测载荷损坏，不能当作签名或可信来源验证；正式发行的可信包与恢复门禁仍未通过。
+
+
+本轮后续只读检索Canopus的uv_mutex、font_reload_vg_dispatch、feature_manager_post_task/feature_runtime_post/feature_runtime_enqueue等符号元数据，用于定位候选接口；未读取对应实现、未采用候选绑定。独立审查直接从精确AP排除UIKit刷新、私有页面表、媒体/data_proxy状态队列作为通用UI投递。没有把上游UIKit头文件检索结果当作本固件ABI证据。
+
+用户随后更新自启动Figma7:585：上卡“注册自启动”，下卡“取消注册自启动”。只读重新获取设计上下文，完整336×480 PNG导出到`loader/watchface/assets/loader_autostart.png`，SHA-256 `fc64b987803f6779909dac7fc0d83ef85b9aec5dc170689872584015612e71c6`，由现有遮罩/I8管线生成底图。只清时钟/状态动态区域，其余像素核对通过；未修改Figma或本地Research/设计原件。对应操作改为明确注册/撤销。注册的设备门禁仍关闭，不因图稿完成宣称自动启动可用。

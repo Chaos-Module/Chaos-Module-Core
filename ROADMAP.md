@@ -292,3 +292,28 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 用户实机截图显示型号被十字符硬切成三行，末行接近圆角。按明确要求修正，Figma只读复核运行设备卡片2:192的324宽/36圆角/20左右内边距及28字号。组件子仓86bb2ef新增按词换行wrap_words，ASCII一格、其他UTF8字符两格，型号用17格；Xiaomi Smart Band\n10 Pro及Ceramic型号均两行，不切开单词，不截断内容。多行正文保持284宽、每行37高，底部安全留白从14增加到20；单行设计不变。Core f249dbf按共享组件高度安排后续卡片，主仓1189689修正主机测试的跨换行空格归一化，未修改设备数据来源。
 
 实际python3 tests/run_native_checks.py通过22项Rust/15项Python；python3 build.py --target p67-3.101.043成功；临时审计环境执行tests/verify_artifacts.py和tests/run_arm_memory_checks.py，容器/ELF/资源及65项ARM检查通过。生产页集成断言型号正文精确两行、label284×74、卡片底部20px。仅构建默认dist/p67-3.101.043/chaos-installer.bin（230411字节），没有额外命名副本。新安全区与真实字体布局仍待设备复测；未宣称模拟字体测试等同实机。对应CH-INFO-003，ResourceMonitor未改，无推送。
+
+
+## 2026-12-04：表盘磁盘更新与自启动协议适配（自启动仍阻塞）
+
+用户要求参考旧Chaos更新行为及指定MIBAND10PRO-AUTORUN接入规范。对应CH-INSTALL-001/003/006/007。旧版仅作行为研究；外部仓库未修改，没有推送。
+
+| Commit | 内容 |
+|---|---|
+| 36ed044 | KO/表盘共享按资源内容生成的不可变目录，避免驻留Core更新中读到混合图片 |
+| a4f096c | Core入口先比对精确AP只读version/完整Build/NUL，再调用固件API；主机逐字节错误输入检查 |
+| 14ee56a | 完整包校验、分块临时文件/回读/rename、KO最后提交；驻留只更新磁盘；rc.d协议与故障用例 |
+| bb684f1 / 9592e17 | 来源及协议记录、容器实际脚本/KO/资源命名空间及校验表一致性检查 |
+| b479dff | 幂等注册无额外属性快照写盘，错误概要限定卡片宽度 |
+| e3c8727 | 最新Figma底图；上卡注册、下卡取消注册；重复注册不会反向取消 |
+| 0408e2e | 自启动能力按现有profile门禁渲染为false，禁止新增注册；仍允许在错误固件下撤销已知自己的片段 |
+
+自启动**没有完成**。独立审查核实lv_timer_create会直接修改全局链表并同步调用resume回调，不能把它当作NSH→UI投递。UIKit before/after刷新、平台页面表、媒体及data_proxy固定consumer都不满足；C++任务队列的UI实例及对象所有权未证实，未采用。保留`loader.persistent_autoload=false`；生产表盘注册按钮明确报未验证，不写片段，取消注册可用。没有添加新Loader后端、控制设备或假DQ实现，也未修改管理器的系统启动链、总闸或flash。下一项是精确固件主UI安全投递接口取证与最小非持久化NSH加载验证，通过后才能重新审查自启动门禁。
+
+实际验证：`python3 tests/run_native_checks.py`通过23项Rust/16项Python；后续仅Lua/打包改变再次运行16项Python通过。`python3 build.py --target p67-3.101.043`成功；`luac -p dist/p67-3.101.043/loader.lua`及`lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0`通过。`lua tests/loader_updates.lua dist/p67-3.101.043`最终21场景通过：首次安装、驻留更新、配置/旧资源保留、损坏包/开关并发/短写/关闭/回读/rename失败、未知驻留不加载不清理、未知固件拒绝、生产自启动门禁拒绝，以及错误固件仍可取消；协议注册分支仅使用显式host-only能力模型测试，不能混称生产自启动已通过。独立审查确认门禁前置是必需条件。
+
+临时审计环境运行`tests/verify_artifacts.py p67-3.101.043`及`tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf`，13资源容器、ELF、资源路径/校验表一致性、最新自启动底图非动态像素以及65项实际ARM内存指令检查通过。Core29,624字节，SHA-256 `50b6faaf1c881e55260eecb5e64c4884ed3f56f1b28c220faa24cdf6bb63845a`；默认安装包236,863字节，SHA-256 `f4aabbabd542335c457a8cebf7864789fb3e2b1d453f9aa4d6386e10f5134c19`，路径`dist/p67-3.101.043/chaos-installer.bin`，最终代码输入936b4bd（仅文案补正已有注册的取消提示）。没有另存带后缀安装包。两个子仓gitlink分别保持ResourceMonitor6ccb2d2、UI86bb2ef，无修改。
+
+本轮无真机更新、开机或断电恢复验证，不取代用户先前“注入正常、设置入口可打开”的已有反馈，也不宣告P2动态模块或持久化发布门禁通过。包载荷Adler-32不是签名，正式发行来源/恢复门禁继续保留。
+
+独立复核0408e2e确认生产包注册第一条即被门禁拒绝、RC_PATH没有写入旁路、取消路径只删除逐字匹配自己的片段，错误固件仍允许恢复撤销；显式主机协议模型未进入产物。936b4bd补正有旧片段时显示“已注册，请先取消”，重新完整构建与21场景通过。
