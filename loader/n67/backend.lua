@@ -9,6 +9,8 @@ local M = {}
 local BITMAP, RNR, RBAR, RLAR = 0x200e4918, 0xe000ed98, 0xe000ed9c, 0xe000eda0
 
 function M.load_core(ctx)
+    if type(ctx.staging_owners) ~= "table" then return nil, "missing persistent n67 staging owner" end
+    if next(ctx.staging_owners) then return nil, "previous n67 cleanup incomplete; restart required" end
     for _, name in ipairs({"read32", "write32", "exec", "publish_bootstrap"}) do
         if type(ctx[name]) ~= "function" then return nil, "missing n67 primitive: " .. name end
     end
@@ -23,6 +25,9 @@ function M.load_core(ctx)
     end
     local held, err = workspace.acquire(ctx.read32)
     if not held then return nil, err end
+    -- The caller roots this table beyond the backend invocation. A failed NSH
+    -- cleanup must not make a still-mapped string eligible for collection.
+    ctx.staging_owners[held] = true
     local base, region, claimed = held.base, nil, false
     local function read(address)
         local n = ctx.read32(address)
@@ -44,7 +49,8 @@ function M.load_core(ctx)
         local bitmap = read(BITMAP)
         for i = 0, 7 do if math.floor(bitmap / 2^i) % 2 == 0 then region = i; break end end
         if not region then error("no free MPU region") end
-        write(BITMAP, bitmap + 2^region); claimed = true
+        claimed = true -- the write can succeed even when its readback fails
+        write(BITMAP, bitmap + 2^region)
         for i, value in ipairs(stage_words) do write(base + (i - 1) * 4, value) end
         local request = {0x314e4843, ctx.stage_size, ctx.stage_adler, ctx.bundle_size, ctx.bundle_adler,
                          0x7fffffff, 0, 0, 0xff}
@@ -70,13 +76,13 @@ function M.load_core(ctx)
             write(RNR, region); write(RLAR, 0); barrier()
             -- Stage1 may have claimed another region. Clear only our own bit.
             local bitmap = read(BITMAP)
-            if math.floor(bitmap / 2^region) % 2 ~= 1 then error("bootstrap MPU ownership lost") end
-            write(BITMAP, bitmap - 2^region)
+            if math.floor(bitmap / 2^region) % 2 == 1 then write(BITMAP, bitmap - 2^region) end
         end
     end)
     -- Keep holder strongly reachable through the final cleanup operation.
     if #held.holder() ~= 4160 then return nil, "n67 staging owner lost" end
     if not cleaned then return nil, "n67 cleanup failed; restart required: " .. tostring(cleanup_error) end
+    ctx.staging_owners[held] = nil
     if not ok then return nil, tostring(result) end
     if ctx.log then ctx.log("n67 resident image loaded; requesting UI registration") end
     return true, result
