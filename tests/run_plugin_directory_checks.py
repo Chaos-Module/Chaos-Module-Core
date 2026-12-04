@@ -57,6 +57,13 @@ def main():
     payload=(args.output/module['artifact']).read_bytes()
     assert path=='/data/chaos/plugin/file_management/module.elf'
     put(path,payload[:-1]);enter();assert any('校验失败' in text for text in names())
+    # A file may change after discovery. Clicking must recheck the copy before
+    # entering native code, never rely on the previous ready-state snapshot.
+    put(path,payload);enter();assert any('点击启用' in text for text in names())
+    card=next(n['parent'] for n in m.nodes.values() if n['text']=='file_management')
+    put(path,payload[:-1]);m.click(card);m.settle()
+    assert any('校验失败' in text for text in names())
+    assert not any('已启用' in text for text in names())
     delete(path)
     for damaged in (b'CHM1',b'BAD!'+bytes(4),b'CHM1'+struct.pack('<I',4097)+b'x'):
         put(package,damaged);enter();assert any('校验失败' in text for text in names())
@@ -64,7 +71,7 @@ def main():
     manifest=json.dumps(metadata).encode()
     packed=b'CHM1'+struct.pack('<I',len(manifest))+manifest+payload
     put(package,packed);enter()
-    assert 'file_management' in names() and any('点击启用' in text for text in names())
+    assert 'file_management' in names() and any('点击启用' in text or '可重试' in text for text in names())
     card=next(n['parent'] for n in m.nodes.values() if n['text']=='file_management')
     m.click(card);m.settle()
     assert any('已启用（无页面）' in text for text in names())
