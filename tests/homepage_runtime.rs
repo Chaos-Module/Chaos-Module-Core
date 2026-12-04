@@ -367,7 +367,8 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     core_pages::on_resume(about_ptr);
     core_pages::on_resume(about_ptr);
     assert_eq!(active_timers(),1);
-    for text in ["Chaos","Core版本号","V0.1.0","编译时间","2025-01-01 08:00","运行设备",
+    let package_version = concat!("V", env!("CARGO_PKG_VERSION"));
+    for text in ["Chaos","Core版本号",package_version,"编译时间","2025-01-01 08:00","运行设备",
         "Xiaomi Smart Band 10 Pro Ceramic","固件版本","3.101.043","参与开发的人员",
         "@IKUN_CXKPRO","@文华逸洋","@谦虚的海鸥","@lhy","@无源流沙"] {
         assert!(text_is_visible(text),"missing About runtime text: {text}");

@@ -70,7 +70,7 @@ class TargetIsolationTests(unittest.TestCase):
         device, firmware, _ = build.load_target_config("n67-3.1.190")
         names = build.CORE_RESOURCES + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
         payloads = {name: {"size": 1, "adler32": 1} for name in names}
-        source = (build.ROOT / "loader/watchface/loader.lua").read_text()
+        source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")
         arguments = (source, "0.1.0", "/data/chaos/assets/" + "a" * 64)
         options = dict(device_id=device["device_id"], firmware_version=firmware["firmware_version"], native_loader=True)
         rendered = build.render_loader(*arguments, payloads, **options)

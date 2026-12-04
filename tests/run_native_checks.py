@@ -39,13 +39,12 @@ def main():
         sdk = out / "libchaos_sdk.rlib"
         run(["rustc", "--edition=2021", "--crate-name", "chaos_sdk", "--crate-type", "rlib", "sdk/src/lib.rs", "-o", sdk])
         libraries["chaos_sdk"] = sdk
-        for name, repository in (("hello_world", "Chaos-Module-HelloWorld"),
-                                 ("file_management", "Chaos-Module-FileManagement")):
-            library = out / f"lib{name}.rlib"
-            source = f"modules/{repository}/src/lib.rs"
-            run(["rustc", "--edition=2021", "--crate-name", name, "--crate-type", "rlib",
-                 source, "--extern", f"chaos_sdk={sdk}", "-o", library])
-            libraries[name] = library
+        file_management = out / "libfile_management.rlib"
+        module_source = "modules/Chaos-Module-FileManagement/src/lib.rs"
+        run(["rustc", "--edition=2021", "--crate-name", "file_management",
+             "--crate-type", "rlib", module_source, "--extern", f"chaos_sdk={sdk}",
+             "-o", file_management])
+        libraries["file_management"] = file_management
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("app_registration", "tests/app_registration.rs", []),
@@ -57,7 +56,7 @@ def main():
             ("resource_monitor", sources["chaos_module_resource_monitor"], []),
             ("homepage_runtime", "tests/homepage_runtime.rs", list(sources)),
             ("module_lifecycle", "tests/module_lifecycle.rs",
-             ["chaos_sdk", "hello_world", "file_management"]),
+             ["chaos_sdk", "file_management"]),
         ]
         for name, source, dependencies in tests:
             print(f"[native] {name}", flush=True)
