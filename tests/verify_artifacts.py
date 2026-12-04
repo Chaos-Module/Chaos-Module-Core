@@ -83,6 +83,7 @@ def verify_container(target_dir: Path) -> None:
     # but never run.
     for required in ("_lua/_Lua/loader.lua", "_lua/_Lua/chaos_core.bin",
                      "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
+                     "_lua/_Lua/nav_back.bin", "_lua/_Lua/about_logo.bin",
                      "_lua/_Lua/chaos_icon.bin"):
         check(required in names, f"container missing '{required}'")
     check(all(n.startswith("_lua/_Lua/") for n in names),
@@ -191,6 +192,22 @@ def verify_images(target_dir: Path) -> None:
 
     design = ROOT / "design" / "Chaos"
     assets = target_dir / "assets"
+    from PIL import Image
+    # These two exact source exports are checked in, independent of design/.
+    sources = ROOT / "loader/watchface/assets"
+    for name in ("nav_back", "about_logo"):
+        rgba, width, height = decode_for_verify((assets / f"{name}.bin").read_bytes())
+        source = Image.open(sources / f"{name}.png").convert("RGBA")
+        check(source.size == (width,height), f"{name}: exported dimensions changed")
+        if name == "about_logo":
+            background=Image.new("RGBA",source.size,(38,38,38,255))
+            background.alpha_composite(source)
+            source=background
+        delta=max(abs(a-b) for a,b in zip(rgba,source.tobytes()))
+        check(delta <= (8 if name=="about_logo" else 0), f"{name}: unexpected palette/pixel difference {delta}")
+        print(f"  {name}.bin          export checked; max channel difference={delta}")
+    _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
+    check((width,height)==(336,400), "homepage still contains the unimplemented tools region")
     if not design.exists():
         print("  (design source absent; skipping pixel comparison)")
         return
