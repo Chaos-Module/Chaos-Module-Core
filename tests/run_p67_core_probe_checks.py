@@ -19,6 +19,7 @@ CORE = b"/p2/module.ko"
 REQUEST = b"/data/chaos/p2.request"
 RESULT = b"/data/chaos/p2.result"
 RESULT_STAGE = RESULT + b".stage"
+CATALOG = b"/data/chaos/p2.catalog"
 HELLO = b"/data/chaos/p2-hello_world.ko"
 FILES = b"/data/chaos/p2-file_management.ko"
 
@@ -87,7 +88,7 @@ class CoreProbe(StockLoader):
 
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
-        assert path in (RESULT_STAGE, HELLO + b".stage", FILES + b".stage")
+        assert path in (RESULT_STAGE, CATALOG + b".stage", HELLO + b".stage", FILES + b".stage")
         assert offset == len(self.files[path])
         count = min(length, 37)
         data = bytes(self.cpu.mem_read(source, count))
@@ -253,6 +254,7 @@ def main():
     probe = report["p2_probe"]
     assert probe["protocol"] == 1 and probe["ap_sha256"] == profile["ap_sha256"]
     assert probe["request"].encode() == REQUEST and probe["result"].encode() == RESULT
+    assert probe["catalog"].encode() == CATALOG
     packages = {}
     for module in probe["modules"]:
         package = (args.probe / module["artifact"]).read_bytes()
@@ -272,6 +274,9 @@ def main():
     files_preview = b"/data\nphotos/\nnotes.txt"
     loader = CoreProbe(ap, {settings: b"config", user_file: b"user file"}, directory)
     loader.boot(image)
+    catalog_header = f"chaos-core 1 {TARGET} {probe['ap_sha256']}\n"
+    catalog_entries = "".join(f"{item['id']} {item['sha256']}\n" for item in probe["modules"])
+    assert loader.files[CATALOG] == (catalog_header + catalog_entries).encode("ascii")
 
     # A partial upload is inert until the sender publishes a valid request.
     loader.files[files_inbox] = packages[FILES][:100]

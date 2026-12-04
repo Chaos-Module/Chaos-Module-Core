@@ -350,12 +350,19 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
             "sdk_abi": report["manifest"]["sdk_abi"],
             "source_commit": report["source_commit"],
         })
-    output.write_text(f"const APPROVED: [Approved; {len(entries)}] = [\n" + "\n".join(entries) + "\n];\n", encoding="utf-8")
+    catalog = f"chaos-core 1 {target_id} {firmware['ap_sha256']}\n"
+    catalog += "".join(f"{module['id']} {module['sha256']}\n" for module in modules)
+    output.write_text(
+        f"const APPROVED: [Approved; {len(entries)}] = [\n" + "\n".join(entries) + "\n];\n"
+        + f"const CATALOG_CONTENT: &[u8] = b{json.dumps(catalog)};\n",
+        encoding="utf-8",
+    )
     report = {
         "protocol": 1,
         "ap_sha256": firmware["ap_sha256"],
         "request": "/data/chaos/p2.request",
         "result": "/data/chaos/p2.result",
+        "catalog": "/data/chaos/p2.catalog",
         "modules": modules,
         "loaded_on_device": False,
     }
