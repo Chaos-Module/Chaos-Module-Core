@@ -78,16 +78,17 @@ unsafe fn body(root:*mut c_void)->*mut c_void {
 unsafe fn mount(state:&State,id:u16) {
     let root=state.root.load(Ordering::Acquire);
     let b=components::backend();
-    let title=match id { SETTINGS_ID=>"更多\0",TOOLS_ID=>"工具\0",_=>"关于\0" };
+    let title=match id { SETTINGS_ID|TOOLS_ID=>"更多\0",_=>"关于\0" };
     ui::add_image(root,BACK_ICON,6,6);
     let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),root,title.as_bytes(),ui::back_clicked);
     state.clock.store(header.clock,Ordering::Release);
     let content=body(root);
     if content.is_null() { return; }
     if id==TOOLS_ID {
+        chaos_ui::section_heading(&b,content,6,"工具\0".as_bytes());
         // The user requested the entry only; its independent module follows later.
-        chaos_ui::action_card(&b,content,6,"文件管理\0".as_bytes(),None);
-        chaos_ui::list_spacer(&b,content,112,20);
+        chaos_ui::action_card(&b,content,56,"文件管理\0".as_bytes(),None);
+        chaos_ui::list_spacer(&b,content,162,20);
         return;
     }
     if id==SETTINGS_ID {

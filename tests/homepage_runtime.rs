@@ -288,22 +288,26 @@ fn tools_page_has_its_own_title_file_entry_return_and_clock_lifetime() {
     core_pages::on_resume(tools_ptr);
     assert_eq!(STATE.lock().unwrap().nodes.len(),count,"resume duplicated tool cards");
     assert_eq!(active_timers(),1);
-    assert!(text_is_visible("工具") && text_is_visible("文件管理") && text_is_visible("09:28"));
-    assert!(!text_is_visible("更多") && !text_is_visible("关于"));
+    assert!(text_is_visible("更多") && text_is_visible("工具") && text_is_visible("文件管理") && text_is_visible("09:28"));
+    assert!(!text_is_visible("关于"));
     let (back,stale,timer)={
         let s=STATE.lock().unwrap();
-        let title=s.nodes.iter().find(|n|n.text=="工具").unwrap();
+        let title=s.nodes.iter().find(|n|n.text=="更多").unwrap();
         assert_eq!(title.parent,root as usize);
         assert_eq!(title.position,(2,0,35));
         let file=s.nodes.iter().find(|n|n.text=="文件管理").unwrap();
         let card=&s.nodes[file.parent-1];
-        assert_eq!(card.position,(1,6,6));
+        assert_eq!(card.position,(1,6,56));
         assert_eq!(card.size,(324,106));
         assert_eq!(card.radius,36);
         assert_eq!(card.flags & (2|16|0x4000),0);
         assert_eq!(card.event,0,"file entry still waits for its independent module");
         assert_eq!(s.nodes[card.parent-1].parent,root as usize);
         assert_eq!(s.nodes[card.parent-1].scroll_dir,0xc);
+        let section=s.nodes.iter().find(|n|n.text=="工具").unwrap();
+        assert_eq!(section.parent,card.parent,"section and card must scroll together");
+        assert_eq!(section.position,(1,20,6));
+        assert!(section.position.2+42<=card.position.2,"section overlaps file card");
         let back=s.nodes.iter().find(|n|n.parent==root as usize&&n.event!=0&&n.position==(1,6,6)).unwrap().event;
         (back,s.timers[0].callback,1001usize as *mut c_void)
     };
