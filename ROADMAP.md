@@ -4,23 +4,27 @@
 
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
-`HelloWorld` 和 `DeviceInformation` 已拆成独立仓库，位于显示名 **Chaos-Studio**、地址为 [`Chaos-Module`](https://github.com/Chaos-Module) 的 GitHub 组织。Core 固定两份源码提交，分别是 `32452ff` 和 `a011ee3`。开发中的功能仓为私有，发布前要验证读权限和递归克隆。
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `6e28a14`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `32452ff` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
 
 | P2 检查 | 当前证据 |
 | --- | --- |
-| 两份独立 ARM 模块和 SDK | Rust 1.99.0 分别构建，描述符、回调重定位和零未定义符号通过检查 |
-| 原厂加载器 | 对照本地精确 `3.101.043` AP，模拟执行原厂 `insmod`，从返回的驻留记录取得模块描述符。两份官方模块和一份由 Cube 生成的 C 模块可同时驻留，各自通过模拟的 ABI 调用、停用和再次启用。相同加载名重复导入被拒绝 |
-| 启停安全 | 主机测试确认各模块互不影响，停用失败时保留包，启用后回滚失败时要求先重启。核心 UI、文件清理和实机设备链路待接入 |
-| Cube 第三方开发 | Cube 本地分支 `codex/chaos-module-authoring` 的 `c13922e` 新增 `--host chaos`，按 Chaos 的 C ABI 编译和校验 ARM ELF。发布容器、可信来源和手机导入后加载仍待实现 |
+| 两份独立 ARM 模块和 SDK | Rust 1.99.0 分别构建；描述符、回调重定位和未定义符号检查通过。文件管理通过 ABI 2 可选目录接口读取 `/data` 的首批记录，生成诊断预览 |
+| 原厂加载器 | 精确 `3.101.043` AP 的模拟中，原厂 `insmod` 加载两份模块，返回正确的驻留描述符并拒绝重复加载名。Core 实验产物还通过了工作任务校验、UI owner 激活、目录读取与篡改包拒绝的整链路模拟 |
+| 启停安全 | 主机测试确认各模块可独立停启，停用失败时保留包，启用后回滚失败时需要重启。仍需实现手环部署文件清理、手机重新投递和手环端验收 |
+| Cube 第三方开发 | Cube 本地分支 `codex/chaos-module-authoring` 的 `c13922e` 支持 `--host chaos`。重新构建的 C 示例在原厂加载模拟中与两份官方 ARM 模块共同加载并调用 SDK。发布容器、可信来源和手机导入后加载仍待实现 |
 
 ```sh
 python3 build.py --target p67-3.101.043 --module hello_world
-python3 build.py --target p67-3.101.043 --module device_information
+python3 build.py --target p67-3.101.043 --module file_management
 python3 tests/run_arm_module_checks.py dist/p67-3.101.043/modules
 python3 tests/run_p67_stock_module_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/modules
+python3 build.py --target p67-3.101.043 --p2-probe
+python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/p2-probe
 ```
 
-接下来要把经过验证的原厂加载结果接入 Core 的 UI owner，再在手环上验收注册和启停。P3–P9 范围照旧。P4 的停用流程要释放手环上的部署包，保留用户数据。P8 要实现从手机重新投递并启用，同时支持由 Cube 开发的第三方模块。
+`dist/p67-3.101.043/p2-probe/` 中的 `p2-hello_world.ko` 和 `p2-file_management.ko` 应在手动启动匹配的实验 Core 前传到 `/data/chaos/`。两份文件传完以后，把 `1` 写入 `/data/chaos/p2.request`。实验 Core 消费请求后会将结果写入 `/data/chaos/p2.result`。当前尚未在实机执行完整流程。
+
+下一步完成文件管理的导航、分页、文件预览和修改操作，并在手环验收。系统美化随后作为第二个优先分仓功能。P3–P9 范围照旧。P4 的停用流程释放手环部署包并保留用户数据。P8 从手机重新投递并启用，支持由 Cube 开发的第三方模块。
 
 以下保留 2026-12-04 的 P0 基线与各阶段原始验收记录。文档、主机检查、静态产物和真机结果分别记录。
 
@@ -91,7 +95,7 @@ python3 tests/verify_artifacts.py p67-3.101.043
 
 | 阶段 | 最小目标 | 通过条件 |
 |---|---|---|
-| P2 | HelloWorld、DeviceInformation两个真实子仓库；分别构建、加载、取Core API Table并存 | 主机构建/静态产物与真机结果分开；核验跨KO/注册桥、UI注册、错误/重复加载、生命周期及资源；据实选择后端。自研Loader或静态备选须实测ADR并经用户确认后扩大 |
+| P2 | HelloWorld 开发示例与 FileManagement 业务模块独立构建、加载并访问 Core API Table | 主机构建/静态产物与真机结果分开；核验跨KO/注册桥、UI注册、错误/重复加载、生命周期及资源；据实选择后端。自研Loader或静态备选须实测ADR并经用户确认后扩大 |
 | P3 | 最小第二固件/机型 | 同一业务源码另目标验证，严禁串用ABI；只冻结实际需要的SDK ABI、Manifest、模块格式与目标规则；二进制复用另证 |
 | P4 | 公共框架与最小管理闭环 | 独立安装、启停、诊断、数据管理；owner与在途回调清理明确，不安全撤销则重启生效 |
 | P5 | 基础功能逐项重写 | 设备信息完善→文件→应用→表盘→字体→图标，每项SDK/Adapter/模块/UI/构建/主机/真机证据闭环 |
