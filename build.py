@@ -72,6 +72,8 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
 
     with profile_path.open("rb") as f:
         fw_profile = tomllib.load(f)
+    if fw_profile.get("schema") != 1 or fw_profile.get("target_id") != target_id:
+        raise SystemExit(f"Error: firmware profile target/schema mismatch for {target_id}")
 
     device_id = fw_profile["device_id"]
     device_path = DEVICES_DIR / device_id / "device.toml"
@@ -80,6 +82,17 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
 
     with device_path.open("rb") as f:
         dev_profile = tomllib.load(f)
+    if dev_profile.get("schema") != 1 or dev_profile.get("device_id") != device_id:
+        raise SystemExit(f"Error: device profile identity/schema mismatch for {target_id}")
+    backend = fw_profile.get("loader", {}).get("type")
+    ui_abi = fw_profile.get("ui_abi")
+    expected_ui = {"nuttx-modlib-elf32-rel": "lvgl9", "n67-staged-owned-buffer": "lvgl8"}
+    if backend not in expected_ui or ui_abi != expected_ui[backend] or dev_profile.get("loader", {}).get("family") != backend:
+        raise SystemExit(f"Error: unsupported loader/UI ABI combination for {target_id}")
+    if backend == "n67-staged-owned-buffer":
+        from toolchain.n67_loader import AP_SHA256
+        if fw_profile.get("ap_sha256") != AP_SHA256.hex():
+            raise SystemExit("Error: N67 staged loader requires its exact verified AP identity")
 
     symbols: list[dict] = []
     sym_dir = fw_dir / "symbols"
@@ -114,7 +127,6 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
     abi_path = FIRMWARES_DIR / target_id / "abi" / "settings.toml"
     if not abi_path.exists():
         raise SystemExit(f"Error: missing settings ABI for {target_id}")
-    settings_supported = True
     with abi_path.open("rb") as f:
         abi = tomllib.load(f)
     if abi.get("schema") != 1 or abi.get("target_id") != target_id:
@@ -164,8 +176,8 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         *values,
         "};",
         "",
-        *(["pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
-           *[f"    0x{value:08X}," for value in original], "];"] if settings_supported else []),
+        "pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
+        *[f"    0x{value:08X}," for value in original], "];",
         *[f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};"
           for key in scalar_keys],
         *[f"pub const FS_{key.upper()}: i32 = 0x{io_abi[key]:X};" for key in io_keys],
@@ -357,7 +369,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
-    ui_abi = fw_profile.get("ui_abi", "lvgl9")
+    ui_abi = fw_profile["ui_abi"]
     assets_out = prepare_target_assets(target_id, ui_abi)
     asset_dir = core_asset_directory(target_id, assets_out)
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi)
@@ -373,12 +385,16 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
     report = {
         "core_asset_directory": asset_dir,
-        "autostart_registration": "rc.d",
+        "autostart_registration": "rc.d" if fw_profile["loader"]["type"] == "nuttx-modlib-elf32-rel" else "unsupported",
         "persistent_autoload_verified": fw_profile["loader"]["persistent_autoload"],
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"],
         "target_id": target_id,
         "device_id": dev_profile["device_id"],
         "firmware_version": fw_profile["firmware_version"],
+        "firmware_ap_sha256": fw_profile["ap_sha256"],
+        "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True).strip()),
+        "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "rust_target": rust_target,
         "elf": {"path": str(elf_out.relative_to(ROOT)), "sha256": sha256_file(elf_out)},
         "ko": {"path": str(ko_out.relative_to(ROOT)), "sha256": sha256_file(ko_out), **ko_report},
@@ -466,7 +482,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         "assets": [
             {"name": n, "sha256": sha256_file(assets_out / n),
              "size_bytes": (assets_out / n).stat().st_size}
-            for n in LOADER_RESOURCES + CORE_RESOURCES
+            for n, _ in resource_bytes
         ],
     })
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
