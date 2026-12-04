@@ -92,7 +92,7 @@ HOME_PAGES = {
     },
     "home_content": {
         "source": "主页.png",
-        # User requested removal of the unimplemented tools section/cards.
+        # Statistics bitmap only; native components extend the tools list below.
         "crop": (0, HEADER_H, SCREEN_W, SCREEN_H),
         # Clears are given in the *design frame* coordinate space; the crop
         # offset is applied when the frame is cut down to the page window.
@@ -109,6 +109,14 @@ HOME_PAGES = {
         ],
     },
 }
+
+
+def without_autostart_row(rgba: bytes, width: int, height: int) -> tuple[bytes, int, int]:
+    """Remove the settings page's autostart row plus its 14px inter-row gap."""
+    if (width, height) != (336, 517) or len(rgba) != width * height * 4:
+        raise ValueError("unexpected loader settings geometry")
+    stride = width * 4
+    return rgba[:259 * stride] + rgba[343 * stride:], width, height - 84
 
 
 def generate_app_icon(out: Path, size: int = 112) -> Path:

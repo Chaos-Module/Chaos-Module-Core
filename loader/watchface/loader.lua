@@ -23,6 +23,7 @@ local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
 local NATIVE_LOADER = false -- @CHAOS_NATIVE_LOADER@
+local AUTOSTART_SUPPORTED = TARGET_DEVICE == "p67"
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
@@ -341,7 +342,7 @@ local function read_registration()
 end
 
 local function autostart_text()
-  if NATIVE_LOADER then return "当前目标暂不支持" end
+  if not AUTOSTART_SUPPORTED then return "当前目标暂不支持" end
   local body, err = read_registration()
   if err then return "启动片段不可读" end
   if body == build_rc() then return "已注册，去管理器应用" end
@@ -350,6 +351,7 @@ local function autostart_text()
 end
 
 local function unregister_autostart()
+  if not AUTOSTART_SUPPORTED then return true end
   local body, err = read_registration()
   if err then return false, err end
   if body and body ~= build_rc() then return false, "同名片段非本安装器所有" end
@@ -402,7 +404,7 @@ local function installed_bundle_ready()
 end
 
 local function register_autostart()
-  if NATIVE_LOADER then return false, "当前目标不支持开机加载片段" end
+  if not AUTOSTART_SUPPORTED then return false, "当前目标不支持开机加载片段" end
   local body, err = read_registration()
   if err then return false, err end
   if body and body ~= build_rc() then return false, "同名片段冲突，请先撤销旧版注册" end
@@ -937,13 +939,15 @@ local function build_ui()
     refresh_log_label()
   end)
 
-  make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
-  make_hit(settings, 12, 347, 312, 70, function()
+  if AUTOSTART_SUPPORTED then
+    make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
+  end
+  make_hit(settings, 12, AUTOSTART_SUPPORTED and 347 or 263, 312, 70, function()
     if runner then return end
     show_page("reset")
     reset_pending = true
   end)
-  make_hit(settings, 12, 429, 312, 70, function() show_page("log") end)
+  make_hit(settings, 12, AUTOSTART_SUPPORTED and 429 or 345, 312, 70, function() show_page("log") end)
 
   -- ---- 注入日志 ----
   local log_page = make_page(root, "loader_log.bin")
@@ -956,32 +960,35 @@ local function build_ui()
   end)
 
   -- ---- 自启动 ----
-  local auto_page = make_page(root, "loader_autostart.bin")
-  views.auto = auto_page
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
-  ui.auto_status = make_label(auto_page, L.auto_status,
-    autostart_text())
+  local auto_page
+  if AUTOSTART_SUPPORTED then
+    auto_page = make_page(root, "loader_autostart.bin")
+    views.auto = auto_page
+    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
+    ui.auto_status = make_label(auto_page, L.auto_status,
+      autostart_text())
 
-  local function run_autostart(register)
-    if runner then return end
-    if register and not state.compatible then set_status("固件不匹配", V_ERR); return end
-    local operation = function()
-      -- Firmware identity is checked once when this watchface session starts;
-      -- OTA requires a reboot. Re-registering identical input must not rewrite
-      -- property snapshots, payloads, probes or the already correct slice.
-      local body, err = read_registration()
-      if err then return false, err end
-      if not register then return unregister_autostart() end
-      local ok, why = register_autostart()
-      if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
-      return ok, why
+    local function run_autostart(register)
+      if runner then return end
+      if register and not state.compatible then set_status("固件不匹配", V_ERR); return end
+      local operation = function()
+        -- Firmware identity is checked once when this watchface session starts;
+        -- OTA requires a reboot. Re-registering identical input must not rewrite
+        -- property snapshots, payloads, probes or the already correct slice.
+        local body, err = read_registration()
+        if err then return false, err end
+        if not register then return unregister_autostart() end
+        local ok, why = register_autostart()
+        if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
+        return ok, why
+      end
+      local ok, err = start_runner({ { name = "处理自启动片段", body = operation } }, "请到管理器重建")
+      if not ok then set_status(err, V_ERR) end
     end
-    local ok, err = start_runner({ { name = "处理自启动片段", body = operation } }, "请到管理器重建")
-    if not ok then set_status(err, V_ERR) end
+    -- Latest design: explicit register and unregister actions.
+    make_hit(auto_page, 12, 205, 312, 106, function() run_autostart(true) end)
+    make_hit(auto_page, 12, 319, 312, 106, function() run_autostart(false) end)
   end
-  -- Latest design: explicit register and unregister actions.
-  make_hit(auto_page, 12, 205, 312, 106, function() run_autostart(true) end)
-  make_hit(auto_page, 12, 319, 312, 106, function() run_autostart(false) end)
 
   -- ---- 清除重置：设计页118:875，左上返回，右上红色按钮确认 ----
   local reset_page = make_page(root, "loader_reset.bin")
@@ -1004,7 +1011,7 @@ local function build_ui()
       apply_launcher_switch(true)
       log_lines = {}
       append_log("配置和数据已清除；运行文件保留")
-      append_log("自启动已撤销，请到管理器应用/重建")
+      if AUTOSTART_SUPPORTED then append_log("自启动已撤销，请到管理器应用/重建") end
       return true
     end } }, "清除完成")
     if not ok then set_status(err, V_ERR) end

@@ -35,3 +35,17 @@ class InstallerPackageTests(unittest.TestCase):
                 build_installer_package("p67-other", profile, loader, [], installer, preview)
             with self.assertRaisesRegex(ValueError, "preview"):
                 build_installer_package(TARGET, profile, loader, [], installer, b"PNG")
+
+    def test_n67_preserves_its_installer_identity(self):
+        target = "n67-3.1.190"
+        profile = tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text(encoding="utf-8"))
+        preview = encode_preview(ROOT / "loader/watchface/assets/loader_main.bin")
+        with tempfile.TemporaryDirectory() as directory:
+            loader = Path(directory) / "loader.lua"
+            loader.write_bytes(b"return true\n")
+            installer = Path(directory) / "installer.bin"
+            build_installer_package(target, profile, loader, [], installer, preview)
+            container = installer.read_bytes()
+            self.assertEqual(struct.unpack_from("<II", container), (0x1234A55A, 0x00010000))
+            self.assertEqual(container[0x28:0x35], b"990000000029\0")
+            self.assertTrue(container[0x68:].startswith(b"N67 Chaos Installer\0"))

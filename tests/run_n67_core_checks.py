@@ -93,7 +93,7 @@ class Machine:
             self.driver=b
         elif name=='app_lookup':result=self.apps.get(a,0)
         elif name=='app_install':
-            assert self.phase=='ui','NSH phase touched the UI registry';assert c==3
+            assert self.phase=='ui','NSH phase touched the UI registry';assert c==4
             app=bytes(uc.mem_read(a,60));app_id=struct.unpack_from('<H',app,16)[0]
             assert self.string(self.words(a+8)[0])=='chaos'
             assert self.string(self.words(a+12)[0]).startswith('/data/chaos/assets/')
@@ -126,7 +126,8 @@ class Machine:
         elif name=='lv_obj_add_flag':self.nodes[a]['flags']|=b
         elif name=='lv_obj_clear_flag':self.nodes[a]['flags']&=~b
         elif name=='lv_obj_remove_style_all':self.nodes[a]['style'].clear()
-        elif name in ('lv_obj_set_scroll_dir','lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
+        elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
+        elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d));result=0x3c500000
         elif name=='lvx_font_create':
             assert self.string(a)=='MiSans-Medium';assert b in (24,28,32,40) and c==0
@@ -223,7 +224,7 @@ def main():
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
     assert len(m.cache)==4,'both stage and resident cache publication must run'
     m.phase='ui';command=0x20003000;m.cpu.mem_write(command,b'R')
-    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert len(m.pages)==3
+    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3}
     status=0x20004000;assert m.call(m.words(m.driver+8)[0],0,status,12)==12
     assert bytes(m.cpu.mem_read(status,9))==b'CHN1'+bytes(4)+b'\1'
     timers=len(m.timers);assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert len(m.timers)==timers
@@ -237,6 +238,31 @@ def main():
     checks+=1
     root=m.mount(0)
     assert any(n.get('source','').endswith('home_header.bin') for n in m.nodes.values())
+    tools=next(n for n in m.nodes.values() if n['text']=='工具')
+    assert (tools['style'][7],tools['style'][8])==(20,413)
+    assert not any(n['text']=='文件管理' for n in m.nodes.values())
+    for title,y,active in [('更多',463,True)]:
+        caption=next(n for n in m.nodes.values() if n['text']==title)
+        surface=caption['parent'];card=m.nodes[surface]
+        assert card['parent']==tools['parent'] and card['size']==(324,106)
+        assert (card['style'][7],card['style'][8],card['style'][11])==(6,y,36)
+        assert card['style'][32]==0xff262626
+        assert (caption['style'][9],caption['style'][7],caption['style'][8])==(7,20,0)
+        assert bool(card['flags']&2)==active and bool(card['events'])==active
+        assert m.nodes[card['parent']]['scroll_dir']==0xc
+        if active:
+            m.click(surface);assert m.navigation[-1]&65535==3
+    tools_root=m.mount(3)
+    title=next(n for n in m.nodes.values() if n['parent']==tools_root and n['text']=='工具')
+    assert title['style'][8]==35
+    file=next(n for n in m.nodes.values() if n['text']=='文件管理')
+    card=m.nodes[file['parent']]
+    assert card['size']==(324,106) and (card['style'][7],card['style'][8])==(6,6)
+    assert not card['events'] and not card['flags']&2
+    assert m.nodes[card['parent']]['parent']==tools_root
+    back=next(p for p,n in m.nodes.items() if n['parent']==tools_root and n['events'] and n.get('size')==(72,72))
+    m.click(back);assert m.navigation[-1]=='back'
+    checks+=1
     more=next(p for p,n in m.nodes.items() if n['events'] and n.get('size')==(72,72) and n['style'].get(7)==258)
     m.click(more);assert m.navigation[-1]&65535==1
     checks+=1

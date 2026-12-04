@@ -47,6 +47,7 @@ local function scenario(options)
   local mock=dofile('tests/mock_lvgl.lua')
   local function open(path,mode)
     mode=mode or 'r'
+    if native and path==RC then error('N67 must not access P67 autostart registration') end
     if options.proc_missing and path=="/proc/modules" then return nil,"missing",2 end
     if options.unreadable==path and mode~='wb' then return nil,'permission denied',13 end
     if native and path=='/dev/chaos_core' and mode=='wb' then
@@ -222,7 +223,7 @@ local function scenario(options)
     assert(files['/data/chaos/user.cfg']=='keep-user-data')
     assert(loads()==0,'updated a resident KO with insmod')
   end
-  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text}
+  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
@@ -255,7 +256,27 @@ if native then
     assert(s.loads()==0,'N67 used p67 loading command')
     assert(s.files['/data/chaos/native-word.txt'])
     s.click(324);assert(s.api.status().update_pending)
-    s.click(205);assert(not s.files[RC],'N67 wrote an unsupported boot script')
+    assert(not s.files[RC],'N67 wrote an unsupported boot script')
+  end)
+  test('N67 has no autostart page or actions; reset and log use the compact settings layout',function()
+    local s=scenario{foreign=true};s.click(324);s.click(402)
+    assert(s.visible('loader_settings'))
+    for _,node in ipairs(s.tree.nodes) do
+      if node.kind=='image' then assert(not node.props.src:find('loader_autostart',1,true)) end
+      if node.on_clicked and node.props.align then
+        assert(node.props.align.y_ofs~=205 and node.props.align.y_ofs~=319,'N67 retained autostart actions')
+      end
+    end
+    s.click(263);assert(s.visible('loader_reset'))
+    s.click(6,6);assert(s.visible('loader_settings'))
+    s.click(345);assert(s.visible('loader_log'))
+    s.click(0);assert(s.visible('loader_main'))
+    s.click(402);s.click(263);s.click(6,258)
+    assert(s.visible('loader_main') and s.action_text()=='清除完成')
+    assert(s.files[RC]=='foreign-owner\n','N67 reset touched P67 autostart registration')
+    for _,node in ipairs(s.tree.nodes) do
+      if node.kind=='label' then assert(not node.props.text:find('自启动',1,true)) end
+    end
   end)
   test('N67 accepts the requested version without reading its Build string',function()
     local s=scenario{wrong_build=true};s.click(324)

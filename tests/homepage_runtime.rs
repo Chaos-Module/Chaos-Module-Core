@@ -185,9 +185,10 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
     chaos_module_resource_monitor::chaos_module_init();
     unsafe { homepage::mount(node("root")); }
     assert_eq!(active_timers(), 2);
-    for text in ["09:28", "67.5%", "2.0M/8.0M", "48.0M/128.0M"] {
+    for text in ["09:28", "67.5%", "2.0M/8.0M", "48.0M/128.0M", "工具", "更多"] {
         assert!(text_is_visible(text), "missing visible production text: {text}");
     }
+    assert!(!text_is_visible("文件管理"),"file entry belongs to the tools page");
     let event_callback = {
         let s = STATE.lock().unwrap();
         let hit = s.nodes.iter().find(|n| n.event != 0).expect("back has a callback");
@@ -213,6 +214,29 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
     let more:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(more)};
     unsafe {more(7usize as *mut c_void);}
     assert_eq!(NAVIGATION.lock().unwrap().last(),Some(&0x00c80001));
+    let action={
+        let s=STATE.lock().unwrap();
+        let title=s.nodes.iter().find(|n|n.text=="工具"&&!n.dead).unwrap();
+        assert_eq!(title.position,(1,20,413));
+        let caption=s.nodes.iter().find(|n|n.text=="更多"&&!n.dead).unwrap();
+        assert_eq!(caption.position,(7,20,0));
+        let card=&s.nodes[caption.parent-1];
+        assert_eq!(card.position,(1,6,463));
+        assert_eq!(card.size,(324,106));
+        assert_eq!(card.radius,36);
+        assert_eq!(card.flags & (2|16|0x4000),2);
+        assert_eq!(card.parent,title.parent);
+        assert!(s.nodes[card.parent-1].scroll_dir==0xc);
+        assert!(s.nodes.iter().any(|n|n.parent==card.parent&&n.position==(1,0,569)&&n.size==(1,20)),
+            "scroll range must retain the design's trailing space");
+        card.event
+    };
+    let action:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(action)};
+    let navigations=NAVIGATION.lock().unwrap().len();
+    unsafe {action(core::ptr::null_mut());action(1usize as *mut c_void);}
+    assert_eq!(NAVIGATION.lock().unwrap().len(),navigations);
+    unsafe {action(7usize as *mut c_void);}
+    assert_eq!(NAVIGATION.lock().unwrap().last(),Some(&0x00c80003));
     unsafe { homepage::pause(); }
     assert_eq!(active_timers(), 0);
     TIME.fetch_add(60, Ordering::SeqCst);
@@ -249,6 +273,62 @@ fn reset() {
     TIME.store(91680,Ordering::SeqCst);
     PROPERTY_FAIL.store(false,Ordering::SeqCst);
     FAIL_CPU_LABEL.store(false,Ordering::SeqCst);
+}
+
+#[test]
+fn tools_page_has_its_own_title_file_entry_return_and_clock_lifetime() {
+    let _lock=TEST_LOCK.lock().unwrap();
+    reset();
+    let mut tools=app::FirmwarePageDescriptor {page_id:core_pages::TOOLS_ID};
+    let tools_ptr=core::ptr::from_mut(&mut tools).cast();
+    let root=node("tools-root");
+    core_pages::on_create(tools_ptr,root,core::ptr::null_mut());
+    core_pages::on_resume(tools_ptr);
+    let count=STATE.lock().unwrap().nodes.len();
+    core_pages::on_resume(tools_ptr);
+    assert_eq!(STATE.lock().unwrap().nodes.len(),count,"resume duplicated tool cards");
+    assert_eq!(active_timers(),1);
+    assert!(text_is_visible("工具") && text_is_visible("文件管理") && text_is_visible("09:28"));
+    assert!(!text_is_visible("更多") && !text_is_visible("关于"));
+    let (back,stale,timer)={
+        let s=STATE.lock().unwrap();
+        let title=s.nodes.iter().find(|n|n.text=="工具").unwrap();
+        assert_eq!(title.parent,root as usize);
+        assert_eq!(title.position,(2,0,35));
+        let file=s.nodes.iter().find(|n|n.text=="文件管理").unwrap();
+        let card=&s.nodes[file.parent-1];
+        assert_eq!(card.position,(1,6,6));
+        assert_eq!(card.size,(324,106));
+        assert_eq!(card.radius,36);
+        assert_eq!(card.flags & (2|16|0x4000),0);
+        assert_eq!(card.event,0,"file entry still waits for its independent module");
+        assert_eq!(s.nodes[card.parent-1].parent,root as usize);
+        assert_eq!(s.nodes[card.parent-1].scroll_dir,0xc);
+        let back=s.nodes.iter().find(|n|n.parent==root as usize&&n.event!=0&&n.position==(1,6,6)).unwrap().event;
+        (back,s.timers[0].callback,1001usize as *mut c_void)
+    };
+    let back:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(back)};
+    unsafe {back(7usize as *mut c_void);}
+    assert_eq!(STATE.lock().unwrap().backs,1);
+    core_pages::on_pause(tools_ptr);
+    assert_eq!(active_timers(),0);
+    let before=STATE.lock().unwrap().writes;
+    unsafe {stale(timer);}
+    assert_eq!(STATE.lock().unwrap().writes,before);
+
+    let mut settings=app::FirmwarePageDescriptor {page_id:core_pages::SETTINGS_ID};
+    let settings_ptr=core::ptr::from_mut(&mut settings).cast();
+    core_pages::on_create(settings_ptr,node("settings-root"),core::ptr::null_mut());
+    core_pages::on_resume(settings_ptr);
+    assert_eq!(active_timers(),1);
+    core_pages::on_destroy(tools_ptr);
+    assert_eq!(active_timers(),1,"tools destruction stopped the Core More clock");
+    let before=STATE.lock().unwrap().writes;
+    unsafe {stale(timer);}
+    core_pages::on_resume(tools_ptr);
+    assert_eq!(STATE.lock().unwrap().writes,before);
+    core_pages::on_destroy(settings_ptr);
+    assert_eq!(active_timers(),0);
 }
 
 #[test]

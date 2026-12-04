@@ -478,3 +478,38 @@ ResourceMonitor子仓ff1f058独立增加该NuttX文本格式解析及回归，99
 新探针对精确AP运行真实meminfo/procfs偏移指令，合成三类heap/mallinfo统计，验证1024及1/17/79字节读取与EOF；snprintf和外部ROM memcpy显式模型。旧编译模块对同样输入实际复现主页无内存读数，修复后实际编译模块→宿主IO→Core主页显示合成的6.0M/16.0M；坏值、截断和缺失文件变--，恢复正常输入后恢复显示，句柄无泄漏。固件原件仅作探针输入，不参与正式构建或提交。
 
 本次主机/静态产物通过，无新真机读数；下一项为默认N67包更新并重启后核对内存卡片、与设备procfs实际数值对照及长期采样。动态模块/P2与N67缓存等门禁不因本轮通过而改变。
+
+
+## 2026-12-05：Core主页工具区及组件库调用规则
+
+按用户要求在统计区下方加入工具标题、更多和文件管理两张卡片。只读检查最新Figma主页2:3、标题2:230、单卡2:168、列表7:673，标题32px、x20/y493；卡片324×106、圆角36、左20垂直居中、间距8。Core滚动内容从y80开始，标题/卡片相对坐标为413/463/577，尾部20留白；不改变已有统计底图和采样链。更多卡片打开现有Core页1，右上更多入口保留。文件管理按用户明确回复仅新增入口、暂不跳转，CH-FILE-001业务不标记完成。
+
+UI子仓5c91acf先登记卡片设计，ffe3158实现ActionCard；7ab8815登记持久化组件规则与标题/留白组件，5569fa9实现SectionHeading/ListSpacer，817fb77补充最终入口行为。主仓c496e43接入标题/卡片及回归，19a385f收口标题/留白调用并记录用户规则。主仓及UI子仓AGENTS明确：页面统一调用组件库，缺组件先加库再调用。关键文件core/src/homepage.rs、UI子仓src/lib.rs、tests/homepage_runtime.rs、tests/run_n67_core_checks.py；没有复制固件地址到组件库、扩展业务接口、改Figma或新增文件管理空仓。
+
+实际执行/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：25 Rust及31 Python测试通过，含卡片布局/颜色/父级滚动容器、更多有效点击与无效事件拒绝、文件入口不跳转、列表尾部空间、暂停/销毁无遗留计时器。UI子仓rustc --edition=2021 --test src/lib.rs的4项已有测试通过。python3 build.py --all成功：P67 Core30,272字节、默认安装包263,612字节；N67 Core32,280字节、默认安装包4,795,428字节。精确N67 AP上tests/run_n67_core_checks.py共12组ARM产物/固件控件及服务模型检查通过，新增实际编译的工具标题/卡片几何、颜色、动作和更多导航检查。tests/verify_artifacts.py两个目标的既有图片/资源、容器、ELF及载荷对应检查通过；静态图片校验不代表新增原生字形和滚动真机通过。
+
+对应CH-INSTALL-002/CH-INFO-001主页组合及CH-FILE-001入口准备。ResourceMonitor子仓仍9916081，未修改；UI子仓新gitlink817fb77。没有推送，新增子仓提交的远端可获取性未验证。真机尚未验收，下一项为两个默认包更新并重启后的主页向下滚动、更多进入/返回和文件卡片展示检查。
+
+
+## 2026-12-05：N67移除整个Lua自启动入口，仅P67保留
+
+用户明确要求仅P67可以有自启动。838fdeb修改公共Lua的目标显示策略：N67不创建自启动入口、页面、状态文本或注册/撤销回调，清除重置不再读写P67 rc.d片段，也不提示前往管理器重建。N67设置页去掉自启动行后，清除/日志点击区域由347/429上移至263/345。P67原按钮、页面和行为保留。
+
+build.py按目标筛选资源；N67不再打包loader_autostart.bin，并清理dist/assets内该旧生成页；已有编辑器资源复制流程同步清理副本。toolchain/assets.py只对N67派生设置图删除84px行段，336×517变336×433，不改原始图稿或规范资源。P67设置图逐字节与规范资源一致。Figma读取返回503，已按规范回退只读核对本地设置图并可视检查派生图，证据见REFERENCES。
+
+实际python3 build.py --all成功：N67默认dist/n67-3.1.190/chaos-installer.bin为4,037,693字节（16资源），P67为263,963字节（14资源）；两个Core未改源，KO仍32,280/30,272字节。Lua5.4.0执行tests/loader_updates.lua：N67六组（含无自启动页/回调、压缩后的重置/日志导航、重置不访问P67片段）和P67 28场景通过。tests/run_loader.lua对P67实际包43节点/5图片/16点击区通过。tests/verify_artifacts.py两个目标容器/ELF/载荷/资源像素检查通过；N67派生设置图与移行后的参考逐像素一致，P67保持原布局。新增目标隔离测试确认P67资源保留、N67裁行和旧生成页清理。
+
+对应CH-INSTALL-003及CH-INSTALL-007。只修改主仓build.py、Lua、资产处理和相关测试，两个子仓及gitlink未修改，没有推送。仅主机/静态检查通过，真机界面与导航待复测；下一项为默认N67新包的设置页、清除重置和日志入口验收。
+
+Python全量检查：系统python3执行32项通过但跳过1项Unicorn检查；改用已有/tmp/chaos-validation-env/bin/python -m unittest discover -s tests -p test_*.py后32项全部通过、无跳过。
+
+
+## 2026-12-05：区分工具更多与Core更多，文件管理移入工具页
+
+用户明确澄清：主页工具分组的更多应打开单独的工具页，标题为工具，文件管理卡片放在该页。9573149新增TOOLS_ID=3及独立State/timer、静态chaos_tools描述符，注册页数3→4；主页右上仍进入Core更多页1，工具更多进入页3。文件入口从主页移至工具页第一行（内容y6/全屏y86），按此前明确选择保持不可跳转，主页工具更多底部留20px。工具页标题/卡片/留白均复用组件库，返回交给系统导航，暂停/销毁取消自己的时钟。
+
+UI子仓ed3ebb3先登记PageContent，2288466实现共享页面内容容器，07bbc88更新最终导航说明；主仓ffe2984将Core更多/关于/工具的内容容器统一调用组件库，滚动方向/滚动条由目标适配继续配置。关键文件core/src/{homepage,core_pages,app}.rs、UI子仓src/lib.rs、tests/{app_registration,homepage_runtime}.rs及run_n67_core_checks.py。未新增文件管理业务或空仓，ResourceMonitor仍9916081，Lua的N67无自启动/P67有自启动策略保持。
+
+实际/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：26 Rust及32 Python通过，含四页注册、主页无文件卡片、两个更多路由分别1/3、工具标题及文件卡片属于独立根、返回、重复resume不重复建树/timer、工具销毁不影响Core更多时钟以及晚到回调拒绝。UI子仓rustc --edition=2021 --test src/lib.rs已有4测试通过。python3 build.py --all成功：N67 Core33,208字节/默认安装包4,039,042字节，P67 Core31,220字节/默认安装包264,911字节。
+
+精确N67 AP下tests/run_n67_core_checks.py 12组通过，实际编译ARM代码注册四页，工具更多路由3、工具页显示标题/文件入口并可返回，右上入口仍路由1，四页销毁后无计时器。tests/verify_artifacts.py两个目标容器/ELF/载荷对应/既有图像检查通过。固件UI/VFS模型与静态图像校验不替代新原生页面真机验收；本轮没有新真机结果。下一项为两默认包更新重启后复测两个入口、工具页返回与文件卡片。两个仓库独立提交，无远端推送。

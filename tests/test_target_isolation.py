@@ -8,6 +8,27 @@ import build
 
 
 class TargetIsolationTests(unittest.TestCase):
+    def test_only_p67_ships_autostart_and_n67_settings_close_the_gap(self):
+        from toolchain.imagegen import decode_for_verify
+        source = build.ASSET_SRC / "loader_settings.bin"
+        rgba, width, height = decode_for_verify(source.read_bytes())
+        self.assertEqual((width, height), (336, 517))
+        with tempfile.TemporaryDirectory() as directory, patch.object(build, "DIST_DIR", Path(directory)):
+            p67 = build.prepare_target_assets("p67-3.101.043", "lvgl9", "p67")
+            self.assertEqual((p67 / source.name).read_bytes(), source.read_bytes())
+            self.assertTrue((p67 / "loader_autostart.bin").exists())
+            old = Path(directory) / "n67-3.1.190/assets/loader_autostart.bin"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"stale generated page")
+            n67 = build.prepare_target_assets("n67-3.1.190", "lvgl8", "n67")
+            self.assertFalse(old.exists())
+            actual, w, h = decode_for_verify((n67 / source.name).read_bytes())
+            self.assertEqual((w, h), (336, 433))
+            stride = width * 4
+            self.assertEqual(actual, rgba[:259 * stride] + rgba[343 * stride:])
+            self.assertNotIn("loader_autostart.bin", build.loader_resources("n67"))
+            self.assertIn("loader_autostart.bin", build.loader_resources("p67"))
+
     def test_both_targets_generate_distinct_bindings_and_exact_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             generated = {}
