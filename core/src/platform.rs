@@ -10,6 +10,21 @@ use core::ffi::c_void;
 
 use crate::generated_symbols::*;
 
+pub unsafe fn object_create(parent: *mut c_void) -> *mut c_void {
+    let f: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void = core::mem::transmute(SYMBOLS.lv_obj_create);
+    f(parent, core::ptr::null())
+}
+
+pub unsafe fn object_remove_styles(object: *mut c_void) {
+    let f: unsafe extern "C" fn(*mut c_void) = core::mem::transmute(SYMBOLS.lv_obj_remove_style_all);
+    f(object)
+}
+
+pub unsafe fn text_opacity(object: *mut c_void, opacity: u8) {
+    let f: unsafe extern "C" fn(*mut c_void, u8, u32) = core::mem::transmute(SYMBOLS.lv_obj_set_style_text_opa);
+    f(object,opacity,0)
+}
+
 // ---- app registry -------------------------------------------------------
 
 pub type AppInstallFn = unsafe extern "C" fn(
