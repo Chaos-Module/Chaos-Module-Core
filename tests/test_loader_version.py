@@ -9,7 +9,7 @@ PAYLOADS={name:{'size':1,'adler32':1} for name in build.CORE_RESOURCES+['chaos_c
 
 class CoreVersionTests(unittest.TestCase):
     def test_loader_version_is_derived_from_selected_cargo_package(self):
-        source=(build.ROOT/'loader/watchface/loader.lua').read_text()
+        source=(build.ROOT/'loader/watchface/loader.lua').read_text(encoding="utf-8")
         rendered=build.render_loader(source,'3.2.1-test','/data/chaos/assets/'+'a'*64,PAYLOADS)
         self.assertIn('local CORE_VERSION = "3.2.1-test"',rendered)
         self.assertNotIn('@CHAOS_CORE_VERSION@',rendered)
@@ -22,6 +22,7 @@ class CoreVersionTests(unittest.TestCase):
     def test_resource_namespace_is_deterministic_and_content_sensitive(self):
         import tempfile
         import shutil
+        source=(build.ROOT/'loader/watchface/loader.lua').read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             for name in build.CORE_RESOURCES:
@@ -34,4 +35,4 @@ class CoreVersionTests(unittest.TestCase):
             self.assertNotEqual(before,build.core_asset_directory('p67-3.101.043',root))
         for invalid in ['/data/chaos/assets','/data/chaos/assets/../../rc','"']:
             with self.assertRaises(ValueError):
-                build.render_loader((build.ROOT/'loader/watchface/loader.lua').read_text(),'1.0.0',invalid,PAYLOADS)
+                build.render_loader(source,'1.0.0',invalid,PAYLOADS)

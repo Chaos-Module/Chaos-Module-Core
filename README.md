@@ -11,12 +11,12 @@
 
 P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建链及安装测试包。当前包含原生应用注册、主页与页面生命周期、资源指标采样，以及设置入口注入代码。注入卡死已定位并修正为 ARM 内存辅助函数递归问题；ARM 指令测试通过，用户已真机确认开启设置注入后正常、设置入口可打开。
 
-两个真实 Git Submodule：
+Core 依赖两个静态子仓库：
 
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-它们目前通过 Cargo path 依赖静态链接进 Core。独立业务 KO、版本化 SDK API Table、动态加载后端定型、第二目标真机及完整恢复流程尚未通过验收。主机测试、静态产物检查与真机结果分别记录在 [ROADMAP.md](ROADMAP.md)。
+通过 ABI 2 独立构建的子仓库包括 `Chaos-Module-FileManagement` 和 `Chaos-Module-HelloWorld`。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。第二目标 N67 的 Core 保有独立构建和绑定。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
 
 ## 获取与构建
 
@@ -40,6 +40,8 @@ python3 build.py --target n67-3.1.190
 N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer.bin`。还需要带 ARM 后端的 Clang/LLD（本轮为 Homebrew LLVM 23.1.0）。N67 原厂 NSH 没有 insmod/rmmod，因此参考 MC 的加载行为独立实现 Lua 持有缓冲与两级原生加载，不执行 p67 KO 安装命令；`chaos_core.ko` 仅为中间检查产物，实际加载 `chaos_core.n67b`。构建报告记录源码 Commit、工具链、AP 身份与各载荷摘要。
 
 两目标共用组件、主页、更多、关于和业务源码；N67 适配 LVGL8 结构、样式、字体及事件，现有图片逐像素无损转换为 v8 格式。固件地址不进入业务子仓，绑定与 Cargo 缓存按目标隔离。未知后端、错误 UI ABI 或 AP 身份拒绝构建。
+
+组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。`--p2-probe` 单独生成实验用 Core 和两份匹配的模块映像，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
 
 ## 主机检查
 

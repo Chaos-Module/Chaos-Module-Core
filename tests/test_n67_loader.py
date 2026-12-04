@@ -3,6 +3,7 @@ import ctypes
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -37,8 +38,13 @@ int chaos_n67_load(void) { bss[0] = helper(); return (int)*pointer; }
                         str(cls.directory / "sample.o"), "-o", str(cls.directory / "sample.elf")], check=True)
         cls.elf = (cls.directory / "sample.elf").read_bytes()
         cls.bundle, cls.report = build_bundle(cls.elf, "chaos_n67_load")
-        lib = cls.directory / "bundle.dylib"
-        subprocess.run([clang, "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-O2",
+        if sys.platform == "win32":
+            lib = cls.directory / "bundle.dll"
+            flags = ["-fuse-ld=lld", "-Xlinker", "/export:chaos_n67_materialize"]
+        else:
+            lib = cls.directory / ("bundle.dylib" if sys.platform == "darwin" else "bundle.so")
+            flags = ["-fPIC"]
+        subprocess.run([clang, "-shared", *flags, "-Wall", "-Wextra", "-Werror", "-O2",
                         str(ROOT / "loader/n67/bundle.c"), "-o", str(lib)], check=True)
         cls.library = ctypes.CDLL(str(lib))
         cls.native = cls.library.chaos_n67_materialize
@@ -48,6 +54,13 @@ int chaos_n67_load(void) { bss[0] = helper(); return (int)*pointer; }
 
     @classmethod
     def tearDownClass(cls):
+        if sys.platform == "win32":
+            # Windows keeps DLLs locked until the loader releases the handle.
+            release = ctypes.WinDLL("kernel32", use_last_error=True).FreeLibrary
+            release.argtypes = [ctypes.c_void_p]
+            release.restype = ctypes.c_int
+            if not release(cls.library._handle):
+                raise ctypes.WinError(ctypes.get_last_error())
         cls.temp.cleanup()
 
     def materialize(self, bundle=None, base=0x3C010000, capacity=None):
