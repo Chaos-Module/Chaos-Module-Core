@@ -80,7 +80,7 @@ pub(crate) enum LoadError {
 }
 
 pub(crate) unsafe fn load(
-    path: &'static [u8],
+    path: &[u8],
     name: &'static [u8],
 ) -> Result<*const ModuleDescriptor, LoadError> {
     type Insmod = unsafe extern "C" fn(*const u8, *const u8) -> *const u8;

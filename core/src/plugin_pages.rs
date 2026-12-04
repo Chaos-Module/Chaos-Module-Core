@@ -76,7 +76,7 @@ unsafe fn mount() {
             let title=registered.as_ref().map(|page|page.title.as_slice()).unwrap_or(&entry.id);
             let status=match entry.state {
                 FileState::Ready=>"点击启用",FileState::Active=>if registered.is_some(){"已启用"}else{"已启用（无页面）"},
-                FileState::Unapproved=>"未批准",FileState::Invalid=>"校验失败",
+                FileState::Duplicate=>"重复插件",FileState::Unapproved=>"未批准",FileState::Invalid=>"校验失败",
                 FileState::RestartRequired=>"需重启",FileState::Failed=>"启用失败，可重试",
             };
             let mut subtitle=[0u8;128];let mut used=0;
@@ -113,7 +113,7 @@ unsafe fn select(index:usize,event:*mut c_void) {
     if entry.approved>=LIMIT {return;}
     if entry.state==FileState::Active && PAGES[entry.approved].is_some() {
         SELECTED=Some(entry.approved);mount();
-    } else if matches!(entry.state,FileState::Ready|FileState::Failed) && crate::p2_probe::request_enable(entry.approved) {
+    } else if matches!(entry.state,FileState::Ready|FileState::Failed) && crate::p2_probe::request_enable(&entry) {
         PENDING=Some(entry.approved);SCANNING=true;mount();
     }
 }

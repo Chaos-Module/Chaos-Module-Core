@@ -90,7 +90,7 @@ unsafe fn map_code(base: u32, size: u32) -> bool {
     ok
 }
 
-pub(crate) unsafe fn load(path: &'static [u8], _: &'static [u8]) -> Result<*const ModuleDescriptor, LoadError> {
+pub(crate) unsafe fn load(path: &[u8], _: &'static [u8]) -> Result<*const ModuleDescriptor, LoadError> {
     let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0);
     if fd < 0 { return Err(LoadError::Failed); }
     let mut header = [0u8; 80];

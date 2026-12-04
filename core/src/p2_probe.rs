@@ -20,13 +20,14 @@ use core::{
 };
 use sha2::{Digest, Sha256};
 
-struct Approved {
+#[derive(Clone,Copy)]
+struct Approved<'a> {
     id: &'static str,
     version: &'static [u8],
-    path: &'static [u8],
-    package: &'static [u8],
-    inbox: &'static [u8],
-    stage: &'static [u8],
+    path: &'a [u8],
+    package: &'a [u8],
+    inbox: &'a [u8],
+    stage: &'a [u8],
     name: &'static [u8],
     length: usize,
     digest: [u8; 32],
@@ -51,6 +52,7 @@ static UI_REQUEST: AtomicPtr<UiRequest> = AtomicPtr::new(ptr::null_mut());
 static UI_DONE: AtomicBool = AtomicBool::new(false);
 static REFRESH:AtomicU32=AtomicU32::new(0);
 static ENABLE:AtomicUsize=AtomicUsize::new(NO_APPROVAL);
+static mut ENABLE_ENTRY:FileEntry=FileEntry::EMPTY;
 static mut SNAPSHOT:Snapshot=Snapshot::EMPTY;
 static mut REGISTRY: Registry<COUNT> =
     Registry::with_directory(read_identity, directory::read_data_directory);
@@ -75,6 +77,7 @@ struct Slot {
     residency: Residency,
     active: bool,
     failed:bool,
+    folder:[u8;plugin_files::MAX_FOLDER+1],
 }
 
 struct Preview {
@@ -100,8 +103,27 @@ struct UiRequest {
 }
 
 pub(crate) fn request_refresh()->u32 {REFRESH.fetch_add(1,Ordering::AcqRel).wrapping_add(1)}
-pub(crate) fn request_enable(index:usize)->bool {
-    index<COUNT && ENABLE.compare_exchange(NO_APPROVAL,index,Ordering::AcqRel,Ordering::Acquire).is_ok()
+// Single UI producer. The worker releases the mailbox only after copying the
+// complete entry, so a refresh cannot change the selected source directory.
+pub(crate) fn request_enable(entry:&FileEntry)->bool {
+    if entry.approved>=COUNT || ENABLE.load(Ordering::Acquire)!=NO_APPROVAL {return false;}
+    unsafe {ENABLE_ENTRY=*entry;}
+    ENABLE.store(entry.approved,Ordering::Release);
+    true
+}
+
+struct InstalledPaths {elf:plugin_files::Path,package:plugin_files::Path,
+    inbox:plugin_files::Path,stage:plugin_files::Path}
+impl InstalledPaths {
+    fn new(folder:&[u8])->Option<Self> {
+        Some(Self {elf:plugin_files::Path::new(folder,false)?,package:plugin_files::Path::new(folder,true)?,
+            inbox:plugin_files::Path::with_suffix(folder,b"/module.elf.incoming")?,
+            stage:plugin_files::Path::with_suffix(folder,b"/module.elf.stage")?})
+    }
+    fn bind<'a>(&'a self,module:&Approved)->Approved<'a> {
+        Approved {path:self.elf.as_bytes(),package:self.package.as_bytes(),
+            inbox:self.inbox.as_bytes(),stage:self.stage.as_bytes(),..*module}
+    }
 }
 
 pub(crate) unsafe fn start() {
@@ -122,6 +144,7 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
         residency: Residency::Unloaded,
         active: false,
         failed:false,
+        folder:[0;plugin_files::MAX_FOLDER+1],
     }; COUNT];
     let mut advertised = false;
     let mut scanned=0;
@@ -129,10 +152,16 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
         if !advertised {
             advertised = publish_file(CATALOG_STAGE, CATALOG, CATALOG_CONTENT);
         }
-        let selected=ENABLE.swap(NO_APPROVAL,Ordering::AcqRel);
+        let selected=ENABLE.load(Ordering::Acquire);
         if selected<COUNT {
+            let entry=unsafe {ENABLE_ENTRY};
+            ENABLE.store(NO_APPROVAL,Ordering::Release);
+            let folder=&entry.id[..entry.id.iter().position(|b|*b==0).unwrap_or(entry.id.len())];
+            let paths=InstalledPaths::new(folder).unwrap();
+            let module=paths.bind(&APPROVED[selected]);
             let mut preview=Preview::EMPTY;
-            let status=enable_module(&APPROVED[selected],&mut slots[selected],&mut preview);
+            let status=enable_module(&module,&mut slots[selected],&mut preview);
+            if matches!(status,"active"|"already_active"|"active_cleanup_pending") {slots[selected].folder=entry.id;}
             slots[selected].failed=!matches!(status,"active"|"already_active"|"active_cleanup_pending");
             request_refresh();
         }
@@ -151,7 +180,10 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
                     native_modules::delay(POLL_US);
                     continue;
                 };
-                let module = &APPROVED[index];
+                let folder=&slots[index].folder;
+                let paths=InstalledPaths::new(&folder[..folder.iter().position(|b|*b==0).unwrap_or(folder.len())]);
+                let installed=paths.as_ref().map(|p|p.bind(&APPROVED[index]));
+                let module = installed.as_ref().unwrap_or(&APPROVED[index]);
                 let mut preview = Preview::EMPTY;
                 let status = match action {
                     Action::Enable => enable_module(module, &mut slots[index], &mut preview),
@@ -444,7 +476,7 @@ fn scan_plugins(slots:&[Slot],generation:u32) {
     snapshot.len=0;snapshot.error=false;snapshot.truncated=false;
     let result=directory::visit_directory(plugin_files::ROOT,512,|entry| {
         let Some(id)=entry.name_bytes() else{return true;};
-        if entry.kind!=chaos_sdk::ENTRY_DIRECTORY || !plugin_files::valid_id(id) {return true;}
+        if entry.kind!=chaos_sdk::ENTRY_DIRECTORY || !plugin_files::valid_folder(id) {return true;}
         let path=plugin_files::Path::new(id,false).unwrap();
         let package=plugin_files::Path::new(id,true).unwrap();
         let mut selected_package=false;
@@ -456,7 +488,12 @@ fn scan_plugins(slots:&[Slot],generation:u32) {
         if fd<0 && native_modules::missing_file(fd) {return true;}
         let closed=fd>=0 && unsafe {platform::fs_close(fd)}==0;
         if snapshot.len==plugin_files::LIMIT {snapshot.truncated=true;return false;}
-        let approved=APPROVED.iter().position(|module|module.id.as_bytes()==id);
+        let selected=if selected_package {package.as_bytes()}else{path.as_bytes()};
+        // Folder names are not SDK IDs. Recognize renamed imports only by an
+        // exact approved payload, never by normalizing punctuation or metadata.
+        let approved=APPROVED.iter().position(|module|module.id.as_bytes()==id)
+            .or_else(||slots.iter().position(|slot|slot.folder[..id.len()]==*id && slot.folder[id.len()]==0))
+            .or_else(||if closed {APPROVED.iter().position(|module|verify_path(module,selected,selected_package).is_ok())}else{None});
         let mut view=FileEntry::EMPTY;
         view.id[..id.len()].copy_from_slice(id);
         view.state=if !closed {FileState::Invalid}else{FileState::Unapproved};
@@ -475,6 +512,16 @@ fn scan_plugins(slots:&[Slot],generation:u32) {
     });
     if let Err(error)=result {
         if error==-28 {snapshot.truncated=true;}else if error!=-2 {snapshot.error=true;snapshot.len=0;}
+    }
+    // Refuse ambiguous copies of one identity rather than depending on readdir
+    // order. Unknown files remain independent, non-executable entries.
+    for left in 0..snapshot.len {
+        for right in left+1..snapshot.len {
+            if snapshot.entries[left].approved!=NO_APPROVAL && snapshot.entries[left].approved==snapshot.entries[right].approved {
+                snapshot.entries[left].state=FileState::Duplicate;
+                snapshot.entries[right].state=FileState::Duplicate;
+            }
+        }
     }
     // Bounded selection sort avoids compiler-generated memmove helpers in this
     // no_std loading unit. At most 64 entries are copied, with no allocator.
