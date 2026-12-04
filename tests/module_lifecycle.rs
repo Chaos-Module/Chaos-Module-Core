@@ -33,32 +33,39 @@ fn directory(offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
     Ok(count)
 }
 
+unsafe extern "C" fn activate_fixture(api:*const ApiTable,context:*mut c_void)->i32 {
+    let host=unsafe {Host::from_raw(api,context)}.unwrap();
+    host.publish_text("Lifecycle fixture").unwrap();0
+}
+unsafe extern "C" fn stop_fixture()->i32 {0}
+static TEST_DESCRIPTOR:ModuleDescriptor=ModuleDescriptor::new("test_fixture",activate_fixture,stop_fixture);
+
 #[test]
-fn two_real_modules_can_be_enabled_and_disabled_independently() {
+fn independent_module_and_host_fixture_can_be_enabled_and_disabled_independently() {
     let mut registry = modules::Registry::<2>::with_directory(identity, directory);
-    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
+    let hello = &TEST_DESCRIPTOR;
     let files = &file_management::CHAOS_MODULE_DESCRIPTOR;
-    unsafe { registry.register("hello_world", hello) }.unwrap();
+    unsafe { registry.register("test_fixture", hello) }.unwrap();
     unsafe { registry.register("file_management", files) }.unwrap();
-    assert_eq!(registry.active_text("hello_world"), None);
+    assert_eq!(registry.active_text("test_fixture"), None);
     assert_eq!(registry.active_text("file_management"), None);
     assert_eq!(registry.set_enabled("file_management", true), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(false));
-    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
-    assert!(!registry.can_release_package("hello_world"));
+    assert_eq!(registry.set_enabled("test_fixture", true), Ok(true));
+    assert_eq!(registry.set_enabled("test_fixture", true), Ok(false));
+    assert_eq!(registry.active_text("test_fixture"), Some("Lifecycle fixture"));
+    assert!(!registry.can_release_package("test_fixture"));
     assert_eq!(
         registry.active_text("file_management"),
         Some("/data\nphotos/\nnotes.txt")
     );
 
-    assert_eq!(registry.set_enabled("hello_world", false), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", false), Ok(false));
-    assert_eq!(registry.active_text("hello_world"), None);
-    assert!(registry.can_release_package("hello_world"));
+    assert_eq!(registry.set_enabled("test_fixture", false), Ok(true));
+    assert_eq!(registry.set_enabled("test_fixture", false), Ok(false));
+    assert_eq!(registry.active_text("test_fixture"), None);
+    assert!(registry.can_release_package("test_fixture"));
     assert!(registry.active_text("file_management").is_some());
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
-    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
+    assert_eq!(registry.set_enabled("test_fixture", true), Ok(true));
+    assert_eq!(registry.active_text("test_fixture"), Some("Lifecycle fixture"));
 }
 
 #[test]
@@ -106,19 +113,19 @@ static CLEANUP_FAILURE: ModuleDescriptor =
 #[test]
 fn package_removal_is_blocked_while_running_or_after_failed_cleanup() {
     let mut registry = modules::Registry::<2>::new(identity);
-    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
+    let hello = &TEST_DESCRIPTOR;
     let refuse = Box::leak(Box::new(ModuleDescriptor {
         header: hello.header,
         id: hello.id,
         activate: hello.activate,
         deactivate: Some(refuse_stop),
     }));
-    unsafe { registry.register("hello_world", refuse) }.unwrap();
+    unsafe { registry.register("test_fixture", refuse) }.unwrap();
     unsafe { registry.register("cleanup_failure", &CLEANUP_FAILURE) }.unwrap();
-    assert_eq!(registry.set_enabled("hello_world", true), Ok(true));
-    assert_eq!(registry.set_enabled("hello_world", false), Err(UNAVAILABLE));
-    assert_eq!(registry.active_text("hello_world"), Some("Hello, Chaos!"));
-    assert!(!registry.can_release_package("hello_world"));
+    assert_eq!(registry.set_enabled("test_fixture", true), Ok(true));
+    assert_eq!(registry.set_enabled("test_fixture", false), Err(UNAVAILABLE));
+    assert_eq!(registry.active_text("test_fixture"), Some("Lifecycle fixture"));
+    assert!(!registry.can_release_package("test_fixture"));
     assert_eq!(
         registry.set_enabled("cleanup_failure", true),
         Err(RESTART_REQUIRED)
@@ -173,17 +180,17 @@ fn old_host_table_refuses_optional_ui_without_reading_its_suffix() {
 #[test]
 fn incompatible_duplicate_or_over_capacity_modules_are_refused() {
     let mut registry = modules::Registry::<1>::new(identity);
-    let hello = &hello_world::CHAOS_MODULE_DESCRIPTOR;
+    let hello = &TEST_DESCRIPTOR;
     assert_eq!(
-        unsafe { registry.register("hello_world", &WRONG_ABI) },
+        unsafe { registry.register("test_fixture", &WRONG_ABI) },
         Err(ABI_MISMATCH)
     );
     assert_eq!(
         unsafe { registry.register("unrelated", hello) },
         Err(INVALID)
     );
-    assert_eq!(unsafe { registry.register("hello_world", hello) }, Ok(()));
-    assert_eq!(unsafe { registry.register("hello_world", hello) }, Err(-17));
+    assert_eq!(unsafe { registry.register("test_fixture", hello) }, Ok(()));
+    assert_eq!(unsafe { registry.register("test_fixture", hello) }, Err(-17));
     assert_eq!(
         unsafe { registry.register("failing", &FAILING) },
         Err(NO_SPACE)
