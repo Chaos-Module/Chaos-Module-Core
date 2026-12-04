@@ -46,6 +46,7 @@ class Gallery(CoreProbe):
     def pause(self,ident):
         self.call(self.words(self.pages[ident]+92)[0],self.pages[ident])
 
+    management=ModuleMachine.management
     node=Machine.node
     def words(self,p,n=1):return struct.unpack('<'+'I'*n,self.cpu.mem_read(p,4*n))
     def string(self,p):return self.name(p,1024).decode() if p else ''
@@ -107,10 +108,15 @@ def main():
     args=parser.parse_args();ap=args.ap.read_bytes()
     assert hashlib.sha256(ap).hexdigest()=='519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec'
     report=json.loads((args.probe/'build-report.json').read_text())
-    entry=next(m for m in report['p2_probe']['modules'] if m['id']=='example_module')
+    entry=next((m for m in report['p2_probe']['modules'] if m['id']=='example_module'),None)
+    m=Gallery(ap);m.boot((args.probe/'chaos_core.ko').read_bytes())
+    if entry is None:
+        _,management=m.management()
+        assert any(n['text']=='暂无启用的插件页面' for n in management)
+        print('Default P67 Core: management entry under Core More, no Demo required; GUI is modeled.')
+        return
     payload=(args.probe/entry['artifact']).read_bytes()
     assert hashlib.sha256(payload).hexdigest()==entry['sha256']
-    m=Gallery(ap);m.boot((args.probe/'chaos_core.ko').read_bytes())
     m.files[entry['inbox'].encode()]=payload
     m.expect_result(1,b'enable',b'example_module',b'active',b'Chaos UI component gallery')
     ModuleMachine.gallery(m)
