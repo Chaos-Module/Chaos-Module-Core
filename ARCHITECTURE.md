@@ -288,3 +288,11 @@ incoming request is required from the simulator. Explicit disable keeps the
 existing delete-deployed/stage/incoming contract and preserves package/user
 files; deleting disk files does not unload active native callbacks. A refresh
 hides missing files, without claiming release of resident code or device proof.
+
+
+2026-12-05 插件导入与详情：文件夹名称不充当SDK身份，允许有界ASCII连字符文件夹，
+由当前Core记录的完整载荷长度/SHA识别别名，点击时仍重新回读校验。重复身份保留可见错误，
+不依赖遍历顺序选择。扫描/启停在worker，UI只接收快照；选择的目录通过单生产者邮箱复制，
+启停与加载路径跟随所选目录。worker驻留槽在静态有界数组，不随批准数增加挤占8KiB任务栈。
+列表/详情/插件页面分离，详情开关只启停行为，不删除安装文件；远程disable保持原有部署清理语义。
+所有控件调用公共组件库，ToggleCard几何来自Figma130:957/959。构建摘要批准机制未因UI用语改变而删除。

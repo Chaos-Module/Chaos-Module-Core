@@ -2,7 +2,12 @@
 
 ## 当前进度
 
-插件设备路径：`/data/chaos/plugin/<模块ID>/module.elf`，允许同目录`module.chaos-module`共存（ELF优先）；进入管理页后台自动重读，校验后点选启用。
+插件设备路径：`/data/chaos/plugin/<模块文件夹>/module.elf`，允许同目录`module.chaos-module`共存（ELF优先）。
+目录支持连字符，目录名与SDK ID分开；按可信载荷识别改名目录，重复身份拒绝操作。
+进入管理页后台重读，列表→详情→开启开关→进入插件页面；停用保留文件。
+详情按Figma130:934复用InfoCard/ActionCard，新ToggleCard在组件库实现。
+实际构建、目录/组件模拟与真机证据分开；构建摘要目录的加载限制仍存在。
+本轮功能提交f4e8f84，UI库9baa6ea，Example65d87c7；双目标目录与画廊模拟通过，34Rust/42Python主机检查通过，真机待验收。
 
 最新构建规则：`python3 build.py --all` 直接生成所有目标完整Core，包含插件管理和独立模块投递支持；不要求Example或--p2-probe。安装原路径dist/<target>/chaos-installer.bin。后端真机/恢复仍待验收。下方早期“仅实验构建启用”描述为历史状态。
 
