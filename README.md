@@ -16,7 +16,7 @@ Core 依赖两个静态子仓库：
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-通过 ABI 2 独立构建的子仓库包括 `Chaos-Module-FileManagement` 和 `Chaos-Module-HelloWorld`。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。第二目标 N67 的 Core 保有独立构建和绑定。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
+通过 ABI 2 独立构建的子仓库包括 `Chaos-Module-FileManagement` 和 `Chaos-Module-HelloWorld`。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。N67 已用现有分阶段后端支持独立模块，并与 P67 共用 SDK、投递和启停流程；两目标均通过编译产物的 ARM 模拟检查。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
 
 ## 获取与构建
 
@@ -41,7 +41,25 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 
 两目标共用组件、主页、更多、关于和业务源码；N67 适配 LVGL8 结构、样式、字体及事件，现有图片逐像素无损转换为 v8 格式。固件地址不进入业务子仓，绑定与 Cargo 缓存按目标隔离。未知后端、错误 UI ABI 或 AP 身份拒绝构建。
 
-组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。`--p2-probe` 单独生成实验用 Core 和两份匹配的模块映像，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
+组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。`--p2-probe` 在 P67、N67 分别生成实验用 Core 和匹配模块；普通 `--all` 不启用实验功能。第三方包通过 `--approve-module` 固定摘要，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
+
+## 第三方插件开发
+
+完整文档见 [plugin-docs](plugin-docs/README.md)，覆盖快速开始、当前全部 SDK API、
+组件库、包格式、投递协议、生命周期、验证与排障。
+[Chaos-Example-Module](https://github.com/Chaos-Module/Chaos-Example-Module)
+是独立仓库，不加入本仓子模块；其“组件测试”页面直接调用全部现有共享组件。
+
+```sh
+python3 build.py --target n67-3.1.190 --module-path ../Chaos-Example-Module
+python3 build.py --target n67-3.1.190 --p2-probe \
+  --approve-module ../Chaos-Example-Module/dist/n67-3.1.190/modules/example_module/example_module.chaos-module
+```
+
+实验包在 `dist/<target>/p2-probe/chaos-installer.bin`。重启后手动加载、投递并启用模块，
+从“主页 → 工具 → 更多 → 插件 → 组件测试”打开。SDK ABI 2 增加可选页面扩展，
+组件表 PluginUi ABI 1；Core 统一管理对象树及关闭回调。运行中加载/启停及同版本重传
+已通过 ARM 模拟；不同版本代码热替换、热卸载、真机蓝牙和恢复仍未完成。
 
 ## 主机检查
 

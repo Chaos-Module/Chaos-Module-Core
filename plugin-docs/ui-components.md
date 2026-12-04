@@ -1,0 +1,69 @@
+# 组件库和页面
+
+插件使用 `chaos-ui = "=0.1.0"`。Core 构建器 patch 到固定 gitlink 对应的组件库。
+**所有页面控件调用 Chaos-UI-Components**；需要新控件时先在组件库登记设计来源、
+实现、验证、提交，然后再接入页面，不在插件重复绘制一套 LVGL。
+
+## 获得绘制表
+
+```rust
+let drawing = unsafe { chaos_ui::PluginUi::from_raw(raw) }.ok_or(chaos_sdk::INVALID)?;
+let backend = &drawing.backend;
+let surface = unsafe { chaos_ui::page_surface(backend, root) };
+let content = unsafe { chaos_ui::page_content(backend, surface) };
+unsafe { (drawing.configure_content)(content); }
+```
+
+实际 extern render 返回 i32，需把错误转成负码，完整可编译写法见 Example。
+PluginUi ARM32 布局为 88 字节：size+0、version+4、Backend+8（52）、
+OverlayBackend+60（20）、back+80、configure_content+84。Backend/OverlayBackend
+使用 repr(C) 函数表；其他组件的 Rust spec/result 不跨 ABI，留在插件自身编译单元。
+表版本为 1；缺字段或错版本时拒绝渲染。业务不自行构造固件 Backend。
+
+`drawing.back` 是宿主返回动作，传入 header 即可返回插件目录。
+Core 在成功渲染后添加现有返回图标，插件不硬编码 Core 资源路径。
+`configure_content` 由目标适配设置垂直滚动与滚动条，插件不猜测固件枚举。
+
+## 全部现有组件和辅助函数
+
+| API / 组件 | 使用与 Demo 覆盖 |
+|---|---|
+| `THEME` / Theme | 336×480，页头80；卡片宽324/x6/r36/#262626；24/28/32/40字体；不使用未支持字号 |
+| `page_surface` | 全屏黑色容器，可由宿主单独删除；Demo 最外层 |
+| `page_content` | y80 / 336×400 内容区；调用 configure_content |
+| `page_header` / PageHeader | 时钟+72×72返回命中区；TitledHeader内部调用，不重复创建两个 header |
+| `titled_header` | 32px标题 y35；Demo“组件测试”，绑定宿主返回 |
+| `label` / LabelSpec | 文本、字号、颜色、坐标、居中；Demo状态文字 |
+| `label_set_text` / `label_set_color` | 点击更新状态和变色 |
+| `card` / CardSpec | 圆角表面；`CardSpec::at(x,y,h)` 默认宽324 |
+| `card_title` / `card_value` | 卡片内标题20/14，副行20/61；传 NUL 结尾静态字节串 |
+| `section_heading` | 左20、白色32；Demo分组标题 |
+| `action_card` | 324×106单行入口；Some回调可点、None不可点，两种均覆盖 |
+| `list_spacer` | 列表底部留白；height必须正数 |
+| `info_card` / InfoCardSpec | 112高双行信息；title/value为借用的NUL串 |
+| `info_card_lines` / `info_card_height` | 依行数扩高；Demo长中文和英文单词两例 |
+| `wrap_text` / `wrap_words` | 在288字节输出内插入UTF-8换行；返回Option，超限须处理 |
+| `navigation_card` | 带标题/副文的可点卡片；回调由插件决定导航/动作；Demo用于状态更新 |
+| `contributors_card` | 256高、标题32、5行24；Demo显示5行测试文字 |
+| `button` / ButtonSpec | Primary/Secondary/Danger三种；Demo危险样式仅更新UI |
+| `row` / RowSpec | 普通行或带开关行；整行点击，避免小开关成为唯一命中区 |
+| `switch` / `switch_apply` | 独立78×50开关；Demo独立示例和设置行切换 |
+| `card_readout` / ReadoutSpec | 文本+可选进度条；两种都展示；返回CardReadout |
+| `update_readout` | 同时更新文字/百分比；None进度显示0，百分比限制0..100 |
+| `usage_percent` | used/total的整数百分比；total0或used>total返回None，避免溢出 |
+
+函数完整参数以组件库 `src/lib.rs` 为准，Demo `src/lib.rs` 是编译验证过的整页调用。
+除表格标注的包装关系，Demo直接调用全部上述绘制/更新与辅助函数。
+
+## 字符串、回调与资源
+
+组件文本参数必须 NUL 结尾，不能传未终止的任意 &[u8]。普通文字通过宿主同步复制，
+临时换行缓冲只需活到本次调用结束。静态文本用 `"文字\0".as_bytes()`。
+
+共享组件的 object_on_click 绑定 CLICKED 事件，整行/按钮由组件管理命中区。
+回调可通过当前页面保存的句柄调用更新函数；不得保存 activate 的 Host/context。
+返回或停用后 close 清空所有句柄，迟到回调必须先检查页面是否仍有效。
+
+组件不创建 timer，不持有页面外的对象，不包含固件地址。所有对象归父页。
+插件不要 delete 固件 root；Core 删自己的子树。若自己引入无法撤销的回调、Hook或
+线程，会破坏这个生命周期契约，不应把 deactivate 返回0冒充已安全清理。
