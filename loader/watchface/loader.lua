@@ -400,6 +400,74 @@ local function register_autostart()
   return read_all(RC_PATH) == build_rc(), "注册回读失败"
 end
 
+-- Reset user data without uninstalling code or invalidating image paths held
+-- by the resident Core. Keep all asset generations, including legacy paths.
+local RESET_LIST = CHAOS_DIR .. "/.reset-list"
+local RESET_TRASH = CHAOS_DIR .. "/.reset-trash"
+local function reset_entries()
+  if not exec("ls " .. CHAOS_DIR .. " > " .. RESET_LIST) then
+    remove_file(RESET_LIST)
+    return nil, "无法读取清理目录"
+  end
+  local f = io.open(RESET_LIST, "rb")
+  if not f then return nil, "无法读取清理列表" end
+  local ok, raw, read_error = pcall(f.read, f, 65537)
+  local closed, result = pcall(f.close, f)
+  local removed = remove_file(RESET_LIST)
+  if not ok or read_error or not closed or not result or not removed or type(raw) ~= "string" or #raw > 65536 then
+    return nil, "清理列表读取失败"
+  end
+  raw = raw:gsub("\r\n", "\n")
+  -- Exact target NSH emits '<directory>:\n', then ' <name>[/]\n'.
+  local header = CHAOS_DIR .. ":\n"
+  if raw:sub(1, #header) ~= header or raw:sub(-1) ~= "\n" then return nil, "清理目录格式异常" end
+  local entries = {}
+  for line in raw:sub(#header + 1):gmatch("[^\n]+") do
+    local name = line:match("^ (.+)$")
+    if not name then return nil, "清理目录项异常" end
+    local directory = name:sub(-1) == "/"
+    if directory then name = name:sub(1, -2) end
+    if name ~= "." and name ~= ".." and name ~= ".reset-list" then
+      if name == "" or name:find("/", 1, true) or name:find("%c") or name:find(" ->", 1, true) then
+        return nil, "清理目录项不支持"
+      end
+      if name ~= "assets" and name ~= "chaos_core.ko" then
+        entries[#entries + 1] = {name = name, directory = directory}
+      end
+    end
+  end
+  return entries
+end
+
+local function clear_user_data()
+  local entries, err = reset_entries()
+  if not entries then return false, err end
+  -- All shell paths are fixed. Move arbitrary directory names using the Lua
+  -- file API before removing the fixed trash path; never interpolate names.
+  for _, entry in ipairs(entries) do
+    if entry.name == ".reset-trash" then
+      if not exec("rm -rf " .. RESET_TRASH) then return false, "残留数据清除失败" end
+    end
+  end
+  for _, entry in ipairs(entries) do
+    if entry.name ~= ".reset-trash" then
+      local path = CHAOS_DIR .. "/" .. entry.name
+      if entry.directory then
+        local ok, result = pcall(os.rename, path, RESET_TRASH)
+        if not ok or not result then return false, "数据目录清理失败" end
+        if not exec("rm -rf " .. RESET_TRASH) then return false, "数据目录删除失败" end
+      elseif not remove_file(path) then
+        return false, "数据文件清理失败"
+      end
+      cooperate()
+    end
+  end
+  local remaining, why = reset_entries()
+  if not remaining then return false, why end
+  if #remaining > 0 then return false, "部分数据未清除" end
+  return true
+end
+
 -- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
 local LANG_OUTPUT = "/data/chaos/lang.txt"
 local lang_zh, lang_seen = false, false
@@ -760,13 +828,13 @@ local function build_ui()
     return apply
   end
 
-  make_switch(101, 89, 74, state.inject_settings, function(v)
+  local apply_settings_switch = make_switch(101, 89, 74, state.inject_settings, function(v)
     settings_dirty = true
     state.inject_settings = v
     append_log("[CFG] 注入到设置=" .. tostring(v))
     refresh_log_label()
   end)
-  make_switch(187, 175, 74, state.inject_launcher, function(v)
+  local apply_launcher_switch = make_switch(187, 175, 74, state.inject_launcher, function(v)
     state.inject_launcher = v
     append_log("[CFG] 注册到启动器=" .. tostring(v))
     refresh_log_label()
@@ -827,26 +895,22 @@ local function build_ui()
     if runner or visible_page ~= "reset" or not reset_pending then return end
     -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
     reset_pending = false
-    local ok, err = unregister_autostart()
-    if not ok then
-      set_status(err, V_ERR)
-      show_page("log")
-      return
-    end
-    if state.loaded or module_loaded() ~= false then
-      set_status("请先重启再清理", V_ERR)
-      append_log("已撤销注册；请去管理器重建并重启，再清除数据")
-      show_page("log")
-      return
-    end
-    if not exec("rm -rf " .. CHAOS_DIR) then
-      set_status("清除失败", V_ERR)
-      show_page("log")
-      return
-    end
-    set_status("清除完成")
-    append_log("请到自启动管理器应用/重建")
     show_page("main")
+    local ok, err = start_runner({ { name = "正在清除数据", body = function()
+      local unregistered, why = unregister_autostart()
+      if not unregistered then return false, why end
+      local cleared, problem = clear_user_data()
+      if not cleared then return false, problem end
+      state.inject_settings, state.inject_launcher = true, true
+      settings_dirty = true
+      apply_settings_switch(true)
+      apply_launcher_switch(true)
+      log_lines = {}
+      append_log("配置和数据已清除；运行文件保留")
+      append_log("自启动已撤销，请到管理器应用/重建")
+      return true
+    end } }, "清除完成")
+    if not ok then set_status(err, V_ERR) end
   end)
 
   -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----

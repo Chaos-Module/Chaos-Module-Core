@@ -78,6 +78,23 @@ local function scenario(options)
         or key=='ro.build.customer_version' and (options.wrong_build and 'OTHER\n' or 'CONBINE_LTALM078_T3.101.043_08041658\n') or ''
       return 0
     end
+    if cmd=='ls /data/chaos > /data/chaos/.reset-list' then
+      if options.list_fail then return 1 end
+      local entries={['.reset-list']=false}
+      for path in pairs(files) do
+        local name,rest=path:match('^/data/chaos/([^/]+)(.*)$')
+        if name then entries[name]=entries[name] or rest~='' end
+      end
+      for path in pairs(dirs) do
+        local name=path:match('^/data/chaos/([^/]+)')
+        if name then entries[name]=true end
+      end
+      local names={};for name in pairs(entries) do names[#names+1]=name end;table.sort(names)
+      local lines={'/data/chaos:'}
+      for _,name in ipairs(names) do lines[#lines+1]=' '..name..(entries[name] and '/' or '') end
+      files['/data/chaos/.reset-list']=options.list_output or table.concat(lines,'\n')..'\n'
+      return 0
+    end
     if cmd:match('^insmod ') then
       assert(cmd=='insmod '..CORE..' chaos_core','unexpected load command')
       files['/proc/modules']='chaos_core,0,0,0\n';return options.insmod_fail and 1 or 0
@@ -86,7 +103,11 @@ local function scenario(options)
     if removed then files[removed]=nil;return 0 end
     removed=cmd:match('^rm %-rf (.+)$')
     if removed and options.reset_fail then return 1 end
-    if removed then for name in pairs(files) do if name:sub(1,#removed+1)==removed..'/' then files[name]=nil end end return 0 end
+    if removed then
+      for name in pairs(files) do if name==removed or name:sub(1,#removed+1)==removed..'/' then files[name]=nil end end
+      for name in pairs(dirs) do if name==removed or name:sub(1,#removed+1)==removed..'/' then dirs[name]=nil end end
+      return 0
+    end
     error('unexpected shell command '..cmd)
   end
   env.os.remove=function(path)
@@ -96,11 +117,23 @@ local function scenario(options)
   end
   env.os.rename=function(from,to)
     if options.rename_fail==to then return nil,'I/O error' end
-    assert(files[from],'missing rename source')
+    assert(files[from] or dirs[from],'missing rename source')
     if to==CORE then
       for _,name in ipairs(names) do assert(files[generation..'/'..name]==payloads['/package/'..name],'KO committed before resources') end
     end
-    renames[#renames+1]={from,to};files[to]=files[from];files[from]=nil;return true
+    renames[#renames+1]={from,to}
+    if dirs[from] then
+      assert(not dirs[to] and not files[to],'rename directory target occupied')
+      local moved={};for name,body in pairs(files) do
+        if name:sub(1,#from+1)==from..'/' then moved[to..name:sub(#from+1)]=body;files[name]=nil end
+      end
+      for name,body in pairs(moved) do files[name]=body end
+      local moved_dirs={};for name in pairs(dirs) do
+        if name==from or name:sub(1,#from+1)==from..'/' then moved_dirs[to..name:sub(#from+1)]=true;dirs[name]=nil end
+      end
+      for name in pairs(moved_dirs) do dirs[name]=true end
+    else files[to]=files[from];files[from]=nil end
+    return true
   end
   local api=assert(load(script,'packaged-loader','t',env))()
   local function hit(y,x)
@@ -130,6 +163,11 @@ local function scenario(options)
     end
     return false
   end
+  local function action_text()
+    for _,n in ipairs(mock.__tree.nodes) do
+      if n.kind=='label' and n.props.align and n.props.align.y_ofs==336 then return n.props.text end
+    end
+  end
   local function loads()
     local count=0
     for _,cmd in ipairs(commands) do if cmd:match('^insmod ') then count=count+1 end end
@@ -142,7 +180,7 @@ local function scenario(options)
     assert(files['/data/chaos/user.cfg']=='keep-user-data')
     assert(loads()==0,'updated a resident KO with insmod')
   end
-  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible}
+  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
@@ -205,16 +243,16 @@ test('registration rename failure does not claim registration',function()
 end)
 test('resident data clear unregisters first but preserves live assets',function()
   local s=scenario{manager=true};s.click(324);s.click(205);assert(s.files[RC])
-  s.click(347);s.click(6,258);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded);assert(s.visible('loader_log'))
+  s.click(347);s.click(6,258);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded);assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');assert(not s.files['/data/chaos/user.cfg'])
 end)
 test('deletion failure preserves registration and payload',function()
   local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347);s.click(6,258)
   assert(s.files[RC]);assert(s.files[CORE])
 end)
-test('unknown residency permits disk update but no insmod or data removal',function()
+test('unknown residency permits data reset while preserving runtime files',function()
   for _,options in ipairs({{proc_missing=true},{read_fail='/proc/modules'},{unreadable='/proc/modules'}}) do
     local s=scenario(options);s.click(324);assert(s.loads()==0);assert(s.api.status().update_pending)
-    s.click(347);s.click(6,258);assert(s.files[CORE]);assert(s.files['/data/chaos/user.cfg'])
+    s.click(347);s.click(6,258);assert(s.files[CORE]);assert(not s.files['/data/chaos/user.cfg'])
   end
 end)
 test('packaged registration stages only a slice; cancellation works on changed firmware',function()
@@ -253,13 +291,47 @@ test('reset confirmation removes owned registration and only Chaos data once',fu
   s.click(6,258);assert(not s.files[RC]);assert(not s.files['/data/chaos/user.cfg'])
   assert(s.files['/data/unrelated.txt']=='preserve')
   assert(s.files['/data/rc']=='manager-chain' and s.files['/data/rc.d/.autorun.on']=='manager-gate')
-  assert(s.visible('loader_main'));local commands=#s.commands;s.click(6,258)
+  assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');local commands=#s.commands;s.click(6,258)
   assert(#s.commands==commands,'duplicate reset repeated deletion')
-  assert(s.commands[#s.commands]=='rm -rf /data/chaos')
+  for _,command in ipairs(s.commands) do assert(command~='rm -rf /data/chaos','reset removed runtime directory') end
 end)
-test('failed deletion reports an error in the visible log and requires fresh confirmation',function()
-  local s=scenario{reset_fail=true};s.click(347);s.click(6,258)
-  assert(s.visible('loader_log'));assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+test('failed deletion stays on homepage and requires fresh confirmation',function()
+  local s=scenario{reset_fail=true}
+  s.dirs['/data/chaos/documents']=true;s.files['/data/chaos/documents/item']='data'
+  s.click(347);s.click(6,258)
+  assert(s.visible('loader_main'));assert(s.action_text()=='失败，请查看日志');assert(s.files['/data/chaos/.reset-trash/item']=='data')
   local commands=#s.commands;s.click(6,258);assert(#s.commands==commands,'failed deletion silently retried')
+end)
+test('online reset clears nested data and diagnostics but keeps all runtime generations',function()
+  local s=scenario{manager=true};s.click(324);s.click(205)
+  s.dirs['/data/chaos/custom dir']=true;s.dirs['/data/chaos/custom dir/nested']=true
+  s.files['/data/chaos/custom dir/nested/file']='private'
+  s.files['/data/chaos/settings.trace']='trace';s.files['/data/chaos/panic.state']='panic'
+  s.files['/data/chaos/.hidden']='hidden';s.files['/data/chaos/user name.cfg']='config'
+  s.files['/data/chaos/assets/old-generation/image.bin']='keep-old-image'
+  local runtime=snapshot(s.files)
+  s.click(347);s.click(6,258)
+  assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');assert(s.api.status().loaded);assert(not s.files[RC])
+  assert(s.api.status().inject_settings and s.api.status().inject_launcher)
+  for path,body in pairs(s.files) do
+    if path:match('^/data/chaos/') then
+      assert(path==CORE or path:match('^/data/chaos/assets/'),'data survived reset '..path)
+      assert(runtime[path]==body,'runtime was modified '..path)
+    end
+  end
+  assert(s.files[CORE]==runtime[CORE])
+  assert(s.files['/data/chaos/assets/old-generation/image.bin']=='keep-old-image')
+  for _,cmd in ipairs(s.commands) do
+    assert(not cmd:find('custom dir',1,true),'untrusted name interpolated into shell')
+    assert(cmd~='rm -rf /data/chaos')
+  end
+end)
+test('listing failure or malformed paths report failure without deleting user data',function()
+  for _,options in ipairs({{list_fail=true},{list_output='/data/chaos:\n ../outside\n'},
+      {list_output='garbled listing\n'},{list_output='/data/chaos:\n truncated'},{list_output='/data/chaos:\n link ->/data/outside\n'}}) do
+    local s=scenario(options);s.click(347);s.click(6,258)
+    assert(s.visible('loader_main'));assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^rm %-rf ')) end
+  end
 end)
 print(string.format('ALL %d UPDATE/AUTORUN/RESET SCENARIOS PASSED',cases))
