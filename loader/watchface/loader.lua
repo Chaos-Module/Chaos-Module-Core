@@ -511,7 +511,6 @@ local function detect_language()
 end
 
 -- Fail closed: unknown/OTA firmware must not load or register a native KO.
-local TARGET_BUILD = false -- @CHAOS_FIRMWARE_BUILD@
 local function native_read32(address)
   if type(address) ~= "number" or address % 4 ~= 0 then return nil end
   local output = CHAOS_DIR .. "/native-word.txt"
@@ -584,10 +583,8 @@ local function detect_firmware()
   local path = CHAOS_DIR .. "/firmware.txt"
   if not exec("getprop ro.build.version > " .. path) then return "未知", false end
   local version = (read_all(path) or ""):gsub("%s+$", "")
-  if not exec("getprop ro.build.customer_version > " .. path) then return version, false end
-  local build = (read_all(path) or ""):gsub("%s+$", "")
   remove_file(path)
-  return version ~= "" and version or "未知", version == TARGET_FIRMWARE and build == TARGET_BUILD
+  return version ~= "" and version or "未知", version == TARGET_FIRMWARE
 end
 
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
@@ -595,13 +592,13 @@ local function deployment_steps()
   return {
     { name = "1 校验安装包", body = function()
         if not ASSETS_DIR or not PAYLOADS then return false, "请使用构建后的安装包" end
-        local version, compatible = detect_firmware()
-        if not compatible then return false, "固件不匹配: " .. version end
+        -- Reuse the session's version result; OTA takes effect after reboot.
+        if not state.compatible then return false, "固件不匹配: " .. state.detected_fw end
         for name in pairs(PAYLOADS) do
           local ok, err = validate_payload(name)
           if not ok then return false, err end
         end
-        return validate_payload("chaos_core.bin")
+        return true
       end },
     { name = "2 部署独立资源", body = function()
         -- Use one-level fixed paths on both targets. A nonzero mkdir result

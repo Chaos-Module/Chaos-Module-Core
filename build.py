@@ -237,15 +237,13 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+",firmware_build):
-        raise ValueError("invalid firmware build")
     required = set(CORE_RESOURCES + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
@@ -261,7 +259,6 @@ def render_loader(source: str, core_version: str, asset_dir: str, firmware_build
         raise ValueError("invalid loader target identity")
     replacements = {'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
-                    'false -- @CHAOS_FIRMWARE_BUILD@':json.dumps(firmware_build),
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
@@ -431,7 +428,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir,
-        fw_profile["firmware_build"],{name:{"size":len(body),"adler32":zlib.adler32(body)}
+        {name:{"size":len(body),"adler32":zlib.adler32(body)}
         for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
         device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader),encoding="utf-8")
 
