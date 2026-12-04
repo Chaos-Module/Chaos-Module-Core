@@ -81,7 +81,7 @@ def verify_container(target_dir: Path) -> None:
     # Stock watchfaces put the entry point and its images under _lua/_Lua/, and
     # the runtime looks there. A bare name is a container the device will load
     # but never run.
-    for required in ("_lua/_Lua/main.lua", "_lua/_Lua/chaos_core.bin",
+    for required in ("_lua/_Lua/loader.lua", "_lua/_Lua/chaos_core.bin",
                      "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
                      "_lua/_Lua/chaos_icon.bin"):
         check(required in names, f"container missing '{required}'")
@@ -107,10 +107,10 @@ def verify_container(target_dir: Path) -> None:
               f"preview length field {total} does not match slot {len(prev) - 12}")
         print(f"  preview              {pw}x{ph} {len(prev)} bytes (RLE)")
 
-    script = next((r for r in records if r["name"] == "_lua/_Lua/main.lua"), None)
+    script = next((r for r in records if r["name"] == "_lua/_Lua/loader.lua"), None)
     if script:
         check(b"Chaos Watchface Lua Loader" in script["payload"] or
-              b"chaos-loader" in script["payload"], "main.lua payload looks wrong")
+              b"chaos-loader" in script["payload"], "loader.lua payload looks wrong")
 
 
 def verify_elf(target_dir: Path) -> None:
