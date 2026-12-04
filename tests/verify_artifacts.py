@@ -16,6 +16,8 @@ Run after `python3 build.py --target p67-3.101.043`:
 from __future__ import annotations
 
 import struct
+import argparse
+import json
 import hashlib
 import zlib
 import sys
@@ -37,6 +39,11 @@ failures: list[str] = []
 def check(cond: bool, msg: str) -> None:
     if not cond:
         failures.append(msg)
+
+
+def artifact_target(directory: Path) -> str:
+    """Probe is an output variant, never a target identity or asset namespace."""
+    return directory.parent.name if directory.name == "p2-probe" else directory.name
 
 
 def parse_container(blob: bytes) -> list[dict]:
@@ -73,6 +80,9 @@ def parse_container(blob: bytes) -> list[dict]:
 
 
 def verify_container(target_dir: Path) -> None:
+    target = artifact_target(target_dir)
+    report = json.loads((target_dir / "build-report.json").read_text())
+    check(report["target_id"] == target, "build report target differs from output target")
     path = target_dir / "chaos-installer.bin"
     check(path.exists(), "chaos-installer.bin missing")
     if not path.exists():
@@ -93,7 +103,7 @@ def verify_container(target_dir: Path) -> None:
     core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
-    if target_dir.name == "n67-3.1.190":
+    if target == "n67-3.1.190":
         check("_lua/_Lua/loader_autostart.bin" not in names, "N67 still ships the autostart page")
         from toolchain.n67_loader import build_bundle
         expected,_=build_bundle((target_dir/"chaos_core.elf").read_bytes(),"chaos_n67_load")
@@ -137,7 +147,7 @@ def verify_container(target_dir: Path) -> None:
                   "packaged KO differs from validated KO")
             from build import CORE_RESOURCES
             resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
-            digest=hashlib.sha256(target_dir.name.encode()+b"\0")
+            digest=hashlib.sha256(target.encode()+b"\0")
             for name in sorted(CORE_RESOURCES):
                 body=resources[name]
                 digest.update(name.encode()+b"\0"+len(body).to_bytes(8,"little")+body)
@@ -238,6 +248,7 @@ def verify_images(target_dir: Path) -> None:
 
     design = ROOT / "design" / "Chaos"
     assets = target_dir / "assets"
+    target = artifact_target(target_dir)
     from PIL import Image
     # These two exact source exports are checked in, independent of design/.
     sources = ROOT / "loader/watchface/assets"
@@ -255,7 +266,7 @@ def verify_images(target_dir: Path) -> None:
     _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
     check((width,height)==(336,400), "homepage still contains the unimplemented tools region")
     for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
-        if target_dir.name == "n67-3.1.190" and name == "loader_autostart":
+        if target == "n67-3.1.190" and name == "loader_autostart":
             check(not (assets / "loader_autostart.bin").exists(), "N67 retained an unused autostart image")
             continue
         if "checked_source" not in spec and not design.exists():
@@ -266,13 +277,18 @@ def verify_images(target_dir: Path) -> None:
             (sources / spec["checked_source"]) if "checked_source" in spec else design / spec["source"],
             spec["crop"],
             [(r["x"], r["y"], r["w"], r["h"]) for r in spec["clears"]],
-            omit_rows=(259,343) if target_dir.name == "n67-3.1.190" and name == "loader_settings" else None,
+            omit_rows=(259,343) if target == "n67-3.1.190" and name == "loader_settings" else None,
         )
 
 
 def main() -> int:
-    target = sys.argv[1] if len(sys.argv) > 1 else "p67-3.101.043"
-    target_dir = ROOT / "dist" / target
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", nargs="?", default="p67-3.101.043")
+    parser.add_argument("--p2-probe", action="store_true", help="Verify the experimental installer variant")
+    args = parser.parse_args()
+    target_dir = ROOT / "dist" / args.target
+    if args.p2_probe:
+        target_dir /= "p2-probe"
     if not target_dir.exists():
         print(f"no build output at {target_dir}")
         return 1
