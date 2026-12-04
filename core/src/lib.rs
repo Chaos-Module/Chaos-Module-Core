@@ -13,6 +13,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub mod app;
+pub mod about_data;
 pub mod generated_symbols;
 pub mod homepage;
 pub mod io;
