@@ -68,13 +68,8 @@ unsafe fn pause(state:&State) {
 
 unsafe fn body(root:*mut c_void)->*mut c_void {
     let b=components::backend();
-    let object=(b.object_create)(root);
+    let object=chaos_ui::page_content(&b,root);
     if object.is_null() { return object; }
-    (b.object_flatten)(object);
-    (b.object_set_size)(object,336,400);
-    (b.object_set_bg)(object,chaos_ui::THEME.bg);
-    (b.object_align)(object,chaos_ui::ALIGN_TOP_LEFT,0,80);
-    (b.object_add_flag)(object,chaos_ui::FLAG_SCROLLABLE);
     platform::lv_obj_set_scroll_dir(object,platform::LV_DIR_VER);
     platform::lv_obj_set_scrollbar_mode(object,platform::LV_SCROLLBAR_MODE_OFF);
     object
