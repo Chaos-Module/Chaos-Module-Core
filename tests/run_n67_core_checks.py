@@ -20,6 +20,7 @@ class Machine:
     def __init__(self,ap,variant=None):
         self.cpu=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
         self.cpu.mem_map(0x0c080000,0x800000);self.cpu.mem_write(0x0c080000,ap)
+        self.cpu.mem_map(0x2c080000,0x800000);self.cpu.mem_write(0x2c080000,ap)
         self.cpu.mem_map(0x20000000,0x200000);self.cpu.mem_map(0x3c000000,0x2000000)
         self.cpu.mem_map(0xe000e000,0x2000)
         self.stop=0x20001000;self.kernel=0x200f1000;self.user=0x3cf90000
@@ -110,6 +111,13 @@ class Machine:
         elif name=='activity_page_finish':pass
         elif name in ('lv_obj_create','lv_label_create','lv_img_create','lv_bar_create','settings_row_create'):
             self.gui_calls+=1;assert self.phase=='ui';result=self.node(name,a)
+        elif name=='lv_obj_class_create_obj':
+            self.gui_calls+=1;assert self.phase=='ui'
+            assert self.string(self.words(a+20)[0])=='bar','progress allocated the wrong native class'
+            assert (self.words(a+28)[0]>>4)&0xffff==96,'bar allocation cannot hold its fields'
+            result=self.node('lv_bar_create',b)
+        elif name=='lv_obj_class_init_obj':assert self.nodes[a]['kind']=='lv_bar_create'
+        elif name=='lv_obj_invalidate':pass
         elif name=='lv_obj_set_local_style_prop':
             self.nodes[a]['style'][b]=c
         elif name=='lv_obj_set_size':self.nodes[a]['size']=(b,c)
@@ -172,9 +180,38 @@ class Machine:
 def main():
     ap=Path(sys.argv[1]).read_bytes()
     assert hashlib.sha256(ap).hexdigest()=='3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f'
+    # Use exact firmware class data and real bar constructor/setter instructions.
+    # Previously these calls were mocked by name, hiding a LED/bar type mismatch.
+    widget=Machine(ap);widget.phase='ui'
+    symbols={s['name']:s['address'] for s in widget.bindings}
+    bar_class=symbols['lv_bar_class']
+    assert widget.string(widget.words(bar_class+20)[0])=='bar'
+    size=(widget.words(bar_class+28)[0]>>4)&0xffff
+    assert size==96
+    for name in ('lv_bar_set_range','lv_bar_set_value'):
+        widget.functions.pop(symbols[name]&~1)
+    widget.functions[0xc23b38a]='lv_obj_invalidate'
+    bar=widget.node('lv_bar_create')
+    canary=bytes([0xa5])*16
+    widget.cpu.mem_write(bar+size,canary)
+    widget.call(widget.words(bar_class+4)[0],bar_class,bar)
+    widget.call(symbols['lv_bar_set_range'],bar,0,100)
+    widget.call(symbols['lv_bar_set_value'],bar,65,0)
+    assert widget.words(bar+36)[0]==65
+    assert bytes(widget.cpu.mem_read(bar+size,16))==canary
+    # Reproduce the rejected binding: actual LED wrapper's class is 44 bytes;
+    # a real bar range write overwrites the guard immediately after it.
+    led_literal=widget.words(0xc24fd68)[0]
+    assert widget.string(widget.words(led_literal+20)[0])=='led'
+    led_size=(widget.words(led_literal+28)[0]>>4)&0xffff
+    assert led_size==44
+    led=widget.node('led');widget.cpu.mem_write(led+led_size,canary)
+    widget.call(symbols['lv_bar_set_range'],led,0,100)
+    assert bytes(widget.cpu.mem_read(led+led_size,16))!=canary,'old symbol did not reproduce its bounds violation'
+    print('N67 native bar constructor/setters: 96-byte bar guarded; former 44-byte LED binding reproduced overrun')
     resources,_=build_runtime(ROOT/'build/n67-3.1.190/loader')
     bundle,_=build_bundle((ROOT/'dist/n67-3.1.190/chaos_core.elf').read_bytes(),'chaos_n67_load')
-    checks=0
+    checks=1
     for variant in ('no_memory','mpu_failure','wrong_identity','corrupt_file','short_file'):
         m=Machine(ap,variant);result=m.stage(resources,bundle)
         assert result[0]!=0 and not m.driver and not m.apps;assert not m.allocations;assert m.regions=={7};assert not m.handles

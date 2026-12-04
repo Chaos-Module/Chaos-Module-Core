@@ -123,12 +123,27 @@ status = "static_recovered"
 evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
 
 [[symbol]]
-name = "lv_bar_create"
-address = 0x0C24FD51
+name = "lv_obj_class_create_obj"
+address = 0x0C23EF91
 isa = "thumb"
 calling_convention = "arm-aapcs"
 status = "static_recovered"
-evidence = "AP 3e264bc2...f82f; interface facts from exact target metadata, checked against instructions; details in abi/runtime.md"
+evidence = "Exact AP class allocator; instance size from class+28 bits4..19; see abi/runtime.md"
+
+[[symbol]]
+name = "lv_obj_class_init_obj"
+address = 0x0C23E909
+isa = "thumb"
+calling_convention = "arm-aapcs"
+status = "static_recovered"
+evidence = "Exact AP native constructor wrappers and bar call site 0x0C4181EA; see abi/runtime.md"
+
+[[symbol]]
+name = "lv_bar_class"
+address = 0x2C683310
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP class name bar, instance size96, constructor0x0C25BCF5; used at 0x0C4181E2"
 
 [[symbol]]
 name = "lv_bar_set_range"

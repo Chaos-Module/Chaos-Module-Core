@@ -43,7 +43,16 @@ pub unsafe fn lvx_page_content_create(parent:*mut c_void)->*mut c_void {
 }
 pub unsafe fn lvx_label_create(parent:*mut c_void)->*mut c_void {create(SYMBOLS.lv_label_create,parent)}
 pub unsafe fn lv_image_create(parent:*mut c_void)->*mut c_void {create(SYMBOLS.lv_img_create,parent)}
-pub unsafe fn lv_bar_create(parent:*mut c_void)->*mut c_void {create(SYMBOLS.lv_bar_create,parent)}
+pub unsafe fn lv_bar_create(parent:*mut c_void)->*mut c_void {
+    // This AP has no verified standalone bar-create wrapper. Its stock UI
+    // creates the actual bar class then initializes the object. The former
+    // candidate 0x0C24FD51 creates a 44-byte LED, too small for bar setters.
+    let allocate:unsafe extern "C" fn(*const c_void,*mut c_void)->*mut c_void=
+        core::mem::transmute(SYMBOLS.lv_obj_class_create_obj);
+    let object=allocate(SYMBOLS.lv_bar_class as *const c_void,parent);
+    if !object.is_null() {unary(SYMBOLS.lv_obj_class_init_obj,object);}
+    object
+}
 pub unsafe fn lvx_object_delete(object:*mut c_void) {unary(SYMBOLS.lv_obj_delete,object)}
 pub unsafe fn lvx_label_set_text(label:*mut c_void,text:*const u8) {
     let f:unsafe extern "C" fn(*mut c_void,*const u8)=core::mem::transmute(SYMBOLS.lv_label_set_text);f(label,text)
