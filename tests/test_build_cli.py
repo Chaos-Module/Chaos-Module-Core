@@ -1,5 +1,6 @@
 """Build CLI boundaries, using disposable directories for cleanup checks."""
 import sys
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,27 @@ import build
 
 
 class BuildCliTests(unittest.TestCase):
+    def test_catalog_without_helloworld_writes_ready_to_copy_plugin_tree(self):
+        target="n67-3.1.190"
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);output=root/'dist'/target;output.mkdir(parents=True)
+            source=root/'dist'/target/'modules/file_management/file_management.n67b'
+            source.parent.mkdir(parents=True);source.write_bytes(b'target module bytes')
+            report={'source_dirty':False,'source_commit':'fixed','source_gitlink':'fixed',
+                'artifact':source.name,'manifest':{'name':'Files','version':'0.1.0','sdk_abi':2},
+                'sha256':hashlib.sha256(source.read_bytes()).hexdigest()}
+            with patch.object(build,'BUILD_DIR',root/'build'),patch.object(build,'DIST_DIR',root/'dist'), \
+                    patch('toolchain.business_module.official_module_ids',return_value=['file_management']), \
+                    patch('toolchain.business_module.build_module',return_value=report):
+                specs,catalog=build.prepare_p2_probe(target,{'ap_sha256':'a'*64},'arm-target',output)
+            self.assertEqual(catalog['plugin_directory'],'/data/chaos/plugin')
+            module=catalog['modules'][0]
+            self.assertEqual(module['path'],'/data/chaos/plugin/file_management/module.elf')
+            self.assertEqual(module['inbox'],module['path']+'.incoming')
+            self.assertEqual(module['artifact'],'plugin/file_management/module.elf')
+            self.assertEqual((output/module['artifact']).read_bytes(),source.read_bytes())
+            self.assertIn('module.chaos-module',specs.read_text())
+
     def test_default_target_core_can_approve_packages_without_a_probe_switch(self):
         target="n67-3.1.190"
         package=Path("reviewed.chaos-module")

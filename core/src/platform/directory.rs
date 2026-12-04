@@ -11,26 +11,39 @@ pub(crate) fn read_data_directory(
     mut offset: u32,
     rows: &mut [DirectoryEntry],
 ) -> Result<usize, i32> {
+    let mut written=0;
+    visit_directory(b"/data\0",usize::MAX,|entry| {
+        if offset!=0 {offset-=1;return true;}
+        if written==rows.len() {return false;}
+        rows[written]=*entry;written+=1;
+        written<rows.len()
+    })?;
+    Ok(written)
+}
+
+/// Internal bounded directory traversal. SDK scope remains /data; only the
+/// Core plugin manager supplies the fixed plugin root. No allocation or shell.
+pub(crate) fn visit_directory(path:&[u8],limit:usize,
+    mut visit:impl FnMut(&DirectoryEntry)->bool)->Result<(),i32> {
     type OpenDirectory = unsafe extern "C" fn(*const u8) -> *mut i32;
     type CloseDirectory = unsafe extern "C" fn(*mut i32) -> i32;
     let open: OpenDirectory = unsafe { mem::transmute(SYMBOLS.nuttx_opendir) };
     let close: CloseDirectory = unsafe { mem::transmute(SYMBOLS.nuttx_closedir) };
-    let directory = unsafe { open(b"/data\0".as_ptr()) };
+    if path.last()!=Some(&0) {return Err(-22);}
+    let directory = unsafe { open(path.as_ptr()) };
     if directory.is_null() {
-        return Err(IO_ERROR);
+        let errno:unsafe extern "C" fn()->*const i32=unsafe {mem::transmute(SYMBOLS.nuttx_errno_location)};
+        return Err(unsafe {-errno().read().abs()});
     }
     let fd = unsafe { directory.read() };
-    let mut written = 0;
+    let mut seen = 0;
     let result = loop {
-        if written == rows.len() {
-            break Ok(written);
-        }
         // Read the same fixed-size record as the firmware's readdir into
         // initialized caller storage. A short record cannot yield a name.
         let mut raw = [0u8; RECORD_BYTES];
         let count = unsafe { fs_read(fd, raw.as_mut_ptr().cast(), RECORD_BYTES as u32) };
         if count == 0 {
-            break Ok(written);
+            break Ok(());
         }
         if count != RECORD_BYTES as i32 {
             break Err(IO_ERROR);
@@ -46,17 +59,14 @@ pub(crate) fn read_data_directory(
         if name.contains(&b'/') {
             break Err(IO_ERROR);
         }
-        if offset != 0 {
-            offset -= 1;
-            continue;
-        }
         entry.kind = match raw[0] {
             4 => ENTRY_DIRECTORY,
             8 => ENTRY_FILE,
             _ => ENTRY_OTHER,
         };
-        rows[written] = entry;
-        written += 1;
+        seen+=1;
+        if seen>limit {break Err(-28);}
+        if !visit(&entry) {break Ok(());}
     };
     if unsafe { close(directory) } == 0 {
         result

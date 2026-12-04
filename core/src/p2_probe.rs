@@ -1,9 +1,10 @@
-//! Opt-in delivery manager for the two build-approved modules.
+//! Core delivery manager and entry-triggered plugin filesystem discovery.
 
 use crate::{
     generated_symbols::FS_O_NOFOLLOW,
     io,
     modules::Registry,
+    plugin_files::{self,Entry as FileEntry,Snapshot,State as FileState,NO_APPROVAL},
     platform::{
         self, directory,
         native_modules::{self, LoadError},
@@ -15,7 +16,7 @@ use chaos_sdk::{
 use core::{
     ffi::c_void,
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering},
 };
 use sha2::{Digest, Sha256};
 
@@ -23,6 +24,7 @@ struct Approved {
     id: &'static str,
     version: &'static [u8],
     path: &'static [u8],
+    package: &'static [u8],
     inbox: &'static [u8],
     stage: &'static [u8],
     name: &'static [u8],
@@ -47,6 +49,9 @@ const CREATE_STAGE: i32 =
 static STARTED: AtomicBool = AtomicBool::new(false);
 static UI_REQUEST: AtomicPtr<UiRequest> = AtomicPtr::new(ptr::null_mut());
 static UI_DONE: AtomicBool = AtomicBool::new(false);
+static REFRESH:AtomicU32=AtomicU32::new(0);
+static ENABLE:AtomicUsize=AtomicUsize::new(NO_APPROVAL);
+static mut SNAPSHOT:Snapshot=Snapshot::EMPTY;
 static mut REGISTRY: Registry<COUNT> =
     Registry::with_directory(read_identity, directory::read_data_directory);
 
@@ -55,6 +60,7 @@ enum Action {
     Enable,
     Disable,
     Status,
+    Refresh,
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +74,7 @@ enum Residency {
 struct Slot {
     residency: Residency,
     active: bool,
+    failed:bool,
 }
 
 struct Preview {
@@ -88,6 +95,13 @@ struct UiRequest {
     descriptor: *const ModuleDescriptor,
     result: Result<(), i32>,
     preview: Preview,
+    snapshot:*const Snapshot,
+    generation:u32,
+}
+
+pub(crate) fn request_refresh()->u32 {REFRESH.fetch_add(1,Ordering::AcqRel).wrapping_add(1)}
+pub(crate) fn request_enable(index:usize)->bool {
+    index<COUNT && ENABLE.compare_exchange(NO_APPROVAL,index,Ordering::AcqRel,Ordering::Acquire).is_ok()
 }
 
 pub(crate) unsafe fn start() {
@@ -107,11 +121,25 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
     let mut slots = [Slot {
         residency: Residency::Unloaded,
         active: false,
+        failed:false,
     }; COUNT];
     let mut advertised = false;
+    let mut scanned=0;
     loop {
         if !advertised {
             advertised = publish_file(CATALOG_STAGE, CATALOG, CATALOG_CONTENT);
+        }
+        let selected=ENABLE.swap(NO_APPROVAL,Ordering::AcqRel);
+        if selected<COUNT {
+            let mut preview=Preview::EMPTY;
+            let status=enable_module(&APPROVED[selected],&mut slots[selected],&mut preview);
+            slots[selected].failed=!matches!(status,"active"|"already_active"|"active_cleanup_pending");
+            request_refresh();
+        }
+        let generation=REFRESH.load(Ordering::Acquire);
+        if generation!=scanned {
+            scan_plugins(&slots,generation);
+            scanned=generation;
         }
         let mut input = [0; TOKEN_LEN + 1 + 7 + 1 + MAX_ID + 2];
         let count =
@@ -129,8 +157,10 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
                     Action::Enable => enable_module(module, &mut slots[index], &mut preview),
                     Action::Disable => disable_module(module, &mut slots[index]),
                     Action::Status => module_status(module, &slots[index], Some(&mut preview)),
+                    Action::Refresh=>unreachable!(),
                 };
                 write_result(token, module.id, status, &preview);
+                if !matches!(action,Action::Status) {request_refresh();}
             }
         }
         native_modules::delay(POLL_US);
@@ -177,7 +207,9 @@ fn enable_module(module: &Approved, slot: &mut Slot, preview: &mut Preview) -> &
         };
     }
 
-    if let Err(status) = stage_upload(module) {
+    if let Err(status) = stage_upload(module).or_else(|status| {
+        if status=="delivery_required" {stage_installed(module)}else{Err(status)}
+    }) {
         return status;
     }
     if !native_modules::rename_path(module.stage, module.path) {
@@ -244,7 +276,7 @@ fn module_status(module: &Approved, slot: &Slot, preview: Option<&mut Preview>) 
     }
     for path in [module.path, module.stage, module.inbox] {
         let fd = unsafe { platform::fs_open(path.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0) };
-        if fd == -2 {
+        if native_modules::missing_file(fd) {
             continue;
         }
         return if fd >= 0 && unsafe { platform::fs_close(fd) } == 0 {
@@ -262,7 +294,7 @@ fn stage_upload(module: &Approved) -> Result<(), &'static str> {
     }
     let input =
         unsafe { platform::fs_open(module.inbox.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0) };
-    if input == -2 {
+    if native_modules::missing_file(input) {
         return Err("delivery_required");
     }
     if input < 0 {
@@ -324,11 +356,15 @@ fn copy_upload(expected: usize, input: i32, output: i32) -> Result<(), &'static 
 }
 
 fn verify_stage(module: &Approved) -> Result<(), &'static str> {
-    let fd =
-        unsafe { platform::fs_open(module.stage.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0) };
+    verify_path(module,module.stage,false)
+}
+
+fn verify_path(module:&Approved,path:&[u8],package:bool)->Result<(), &'static str> {
+    let fd=unsafe {platform::fs_open(path.as_ptr(),platform::O_RDONLY|FS_O_NOFOLLOW,0)};
     if fd < 0 {
         return Err("delivery_failed");
     }
+    if package && !skip_package(fd) {unsafe {platform::fs_close(fd);};return Err("unverified");}
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 512];
     let mut total = 0;
@@ -358,6 +394,102 @@ fn verify_stage(module: &Approved) -> Result<(), &'static str> {
     result
 }
 
+fn read_exact(fd:i32,buffer:&mut [u8])->bool {
+    let mut done=0;
+    while done<buffer.len() {
+        let count=unsafe {platform::fs_read(fd,buffer[done..].as_mut_ptr().cast(),(buffer.len()-done) as u32)};
+        if count<=0 || count as usize>buffer.len()-done {return false;}
+        done+=count as usize;
+    }
+    true
+}
+fn skip_package(fd:i32)->bool {
+    let mut header=[0;8];
+    if !read_exact(fd,&mut header) || &header[..4]!=b"CHM1" {return false;}
+    let mut left=u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+    if left==0 || left>4096 {return false;}
+    let mut bytes=[0;256];
+    while left>0 {
+        let count=left.min(bytes.len());
+        if !read_exact(fd,&mut bytes[..count]) {return false;}
+        left-=count;
+    }
+    true
+}
+fn open_installed(module:&Approved)->Result<(i32,bool), &'static str> {
+    let fd=unsafe {platform::fs_open(module.path.as_ptr(),platform::O_RDONLY|FS_O_NOFOLLOW,0)};
+    if fd>=0 {return Ok((fd,false));}
+    if !native_modules::missing_file(fd) {return Err("delivery_failed");}
+    let fd=unsafe {platform::fs_open(module.package.as_ptr(),platform::O_RDONLY|FS_O_NOFOLLOW,0)};
+    if fd>=0 {Ok((fd,true))}else if native_modules::missing_file(fd) {Err("delivery_required")}else{Err("delivery_failed")}
+}
+fn stage_installed(module:&Approved)->Result<(), &'static str> {
+    let (input,package)=open_installed(module)?;
+    let mut result=Err("unverified");
+    if !package || skip_package(input) {
+        let output=unsafe {platform::fs_open(module.stage.as_ptr(),CREATE_STAGE,0o600)};
+        if output>=0 {
+            result=copy_upload(module.length,input,output);
+            if unsafe {platform::fs_close(output)}!=0 {result=Err("delivery_failed");}
+        }else{result=Err("delivery_failed");}
+    }
+    if unsafe {platform::fs_close(input)}!=0 {result=Err("delivery_failed");}
+    result.and_then(|()|verify_stage(module)).map_err(|status|cleanup_status(module.stage,status))
+}
+
+fn scan_plugins(slots:&[Slot],generation:u32) {
+    // Worker-only buffer; the UI borrows it until submit_ui returns, then owns
+    // its own copy. No filesystem/hash operations run on the UI owner.
+    let snapshot=unsafe {&mut *ptr::addr_of_mut!(SNAPSHOT)};
+    snapshot.len=0;snapshot.error=false;snapshot.truncated=false;
+    let result=directory::visit_directory(plugin_files::ROOT,512,|entry| {
+        let Some(id)=entry.name_bytes() else{return true;};
+        if entry.kind!=chaos_sdk::ENTRY_DIRECTORY || !plugin_files::valid_id(id) {return true;}
+        let path=plugin_files::Path::new(id,false).unwrap();
+        let package=plugin_files::Path::new(id,true).unwrap();
+        let mut selected_package=false;
+        let mut fd=unsafe {platform::fs_open(path.as_bytes().as_ptr(),platform::O_RDONLY|FS_O_NOFOLLOW,0)};
+        if fd<0 && native_modules::missing_file(fd) {
+            selected_package=true;
+            fd=unsafe {platform::fs_open(package.as_bytes().as_ptr(),platform::O_RDONLY|FS_O_NOFOLLOW,0)};
+        }
+        if fd<0 && native_modules::missing_file(fd) {return true;}
+        let closed=fd>=0 && unsafe {platform::fs_close(fd)}==0;
+        if snapshot.len==plugin_files::LIMIT {snapshot.truncated=true;return false;}
+        let approved=APPROVED.iter().position(|module|module.id.as_bytes()==id);
+        let mut view=FileEntry::EMPTY;
+        view.id[..id.len()].copy_from_slice(id);
+        view.state=if !closed {FileState::Invalid}else{FileState::Unapproved};
+        if let Some(index)=approved {
+            view.approved=index;
+            view.version=APPROVED[index].version;
+            view.state=if matches!(slots[index].residency,Residency::RestartRequired) {FileState::RestartRequired}
+            else if !closed || verify_path(&APPROVED[index],
+                if selected_package {package.as_bytes()}else{path.as_bytes()},selected_package).is_err() {FileState::Invalid}
+            else if slots[index].active {FileState::Active}
+            else if slots[index].failed {FileState::Failed}
+            else{FileState::Ready};
+        }
+        snapshot.entries[snapshot.len]=view;snapshot.len+=1;
+        true
+    });
+    if let Err(error)=result {
+        if error==-28 {snapshot.truncated=true;}else if error!=-2 {snapshot.error=true;snapshot.len=0;}
+    }
+    // Bounded selection sort avoids compiler-generated memmove helpers in this
+    // no_std loading unit. At most 64 entries are copied, with no allocator.
+    for left in 0..snapshot.len {
+        for right in left+1..snapshot.len {
+            if snapshot.entries[right].id<snapshot.entries[left].id {
+                snapshot.entries.swap(left,right);
+            }
+        }
+    }
+    let mut request=UiRequest {id:"",action:Action::Refresh,descriptor:ptr::null(),
+        result:Ok(()),preview:Preview::EMPTY,snapshot,generation};
+    submit_ui(&mut request);
+}
+
 fn run_on_ui(id: &'static str, action: Action, descriptor: *const ModuleDescriptor) -> UiRequest {
     let mut request = UiRequest {
         id,
@@ -365,15 +497,20 @@ fn run_on_ui(id: &'static str, action: Action, descriptor: *const ModuleDescript
         descriptor,
         result: Err(UNAVAILABLE),
         preview: Preview::EMPTY,
+        snapshot:ptr::null(),generation:0,
     };
+    submit_ui(&mut request);
+    request
+}
+
+fn submit_ui(request:&mut UiRequest) {
     // Only the worker owns the request storage. It lends exclusive access to
     // the UI callback and waits for that borrow to end before accessing it.
     UI_DONE.store(false, Ordering::Relaxed);
-    UI_REQUEST.store(ptr::addr_of_mut!(request), Ordering::Release);
+    UI_REQUEST.store(request, Ordering::Release);
     while !UI_DONE.load(Ordering::Acquire) {
         native_modules::delay(50_000);
     }
-    request
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
@@ -382,6 +519,10 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         return;
     }
     let request = &mut *request;
+    if matches!(request.action,Action::Refresh) {
+        if !request.snapshot.is_null() {crate::plugin_pages::apply_scan(&*request.snapshot,request.generation);}
+        UI_DONE.store(true,Ordering::Release);return;
+    }
     let registry = &mut *ptr::addr_of_mut!(REGISTRY);
     let page_index = APPROVED.iter().position(|module| module.id==request.id);
     if matches!(request.action,Action::Disable) {
@@ -396,11 +537,12 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             Action::Enable => registry.set_enabled(request.id, true).map(|_| ()),
             Action::Disable => registry.set_enabled(request.id, false).map(|_| ()),
             Action::Status => Ok(()),
+            Action::Refresh=>unreachable!(),
         }
     };
     if !matches!(request.action,Action::Status) {
         if let Some(index)=page_index {
-            crate::plugin_pages::set(index,registry.active_page(request.id),APPROVED[index].version);
+            crate::plugin_pages::set(index,registry.active_page(request.id));
         }
     }
     if request.result.is_ok() && !matches!(request.action, Action::Disable) {
