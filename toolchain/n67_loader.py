@@ -20,6 +20,39 @@ FIXUP = struct.Struct("<III")
 MAX_IMAGE = 2 * 1024 * 1024
 
 
+def validate_module_bundle(data: bytes, module_id: str) -> dict:
+    """Check the descriptor transport before approving its exact digest."""
+    if len(data) < HEADER.size:
+        raise ValueError("truncated N67 module bundle")
+    magic, identity, version, header_size, size, count, entry, image_sum, plan_sum, total, mode, reserved = HEADER.unpack_from(data)
+    if (magic != MAGIC or identity != AP_SHA256 or version != 1 or header_size != 80
+            or mode != 1 or reserved or total != len(data) or total > 1024 * 1024
+            or not 48 <= size <= MAX_IMAGE or entry != 0 or 80 + size + count * 12 != total):
+        raise ValueError("invalid N67 module header/target/descriptor")
+    image, plan = data[80:80 + size], data[80 + size:]
+    if zlib.adler32(image) != image_sum or zlib.adler32(plan) != plan_sum:
+        raise ValueError("N67 module checksum mismatch")
+    if struct.unpack_from("<II", image) != (48, 2) or image[8:40] != module_id.encode().ljust(32, b"\0"):
+        raise ValueError("N67 module descriptor ID/ABI mismatch")
+    previous = 0
+    fixups = {}
+    for site, value, kind in struct.iter_unpack("<III", plan):
+        if site & 1 or site < previous or site > size - 4 or kind not in (2, 47, 48) or value > 0xFFFFFFFF - 0x3DFF0000:
+            raise ValueError("invalid N67 module fixup")
+        if kind != 2:
+            instruction, = struct.unpack_from("<I", image, site)
+            if instruction & 0xFBF0 != (0xF240 if kind == 47 else 0xF2C0) or instruction & 0x80000000:
+                raise ValueError("invalid N67 module MOV fixup")
+        previous = site + 4
+        fixups[site] = (value, kind)
+    for site in (40, 44):
+        value, = struct.unpack_from("<I", image, site)
+        if not value & 1 or not 48 <= value & ~1 < size or fixups.get(site) != (value, 2):
+            raise ValueError("invalid N67 module callback")
+    return {"format": "experimental-flatbundle-module-v1", "image_bytes": size,
+            "runtime_fixups": count, "size_bytes": total}
+
+
 def _slice(data, start, size):
     if start < 0 or size < 0 or start + size > len(data):
         raise ValueError("ELF range exceeds file")
@@ -45,7 +78,7 @@ def _encode_mov(h1, h2, value):
             (h2 & ~0x70FF) | (((value >> 8) & 7) << 12) | (value & 255))
 
 
-def build_bundle(data: bytes, entry_symbol: str) -> tuple[bytes, dict]:
+def build_bundle(data: bytes, entry_symbol: str, *, descriptor: bool = False) -> tuple[bytes, dict]:
     """Reject unsupported ELF features instead of guessing their semantics."""
     if len(data) < 52 or data[:7] != b"\x7fELF\x01\x01\x01":
         raise ValueError("expected ELF32 little-endian v1")
@@ -105,8 +138,10 @@ def build_bundle(data: bytes, entry_symbol: str) -> tuple[bytes, dict]:
                 raise ValueError("undefined/unallocated symbol: " + label)
             table.append((value, relative, info & 15, section))
             if label == entry_symbol:
-                if entry is not None or not relative or info & 15 != 2 or not value & 1 or not sections[section]["flags"] & 4:
-                    raise ValueError("entry must be a unique allocated Thumb function")
+                valid_entry = (info & 15 == 1 and value % 4 == 0 and size == 48
+                               if descriptor else info & 15 == 2 and value & 1)
+                if entry is not None or not relative or not valid_entry or not sections[section]["flags"] & 4:
+                    raise ValueError("entry must be a unique allocated descriptor or Thumb function")
                 entry = value
         symbols[i] = table
     if entry is None:
@@ -178,7 +213,7 @@ def build_bundle(data: bytes, entry_symbol: str) -> tuple[bytes, dict]:
     plan = b"".join(FIXUP.pack(*item) for item in plans)
     size = HEADER.size + len(image) + len(plan)
     header = HEADER.pack(MAGIC, AP_SHA256, 1, HEADER.size, len(image), len(plans), entry,
-                         zlib.adler32(image), zlib.adler32(plan), size, 0, 0)
+                         zlib.adler32(image), zlib.adler32(plan), size, int(descriptor), 0)
     return header + image + plan, {"format": "experimental-flatbundle-v1", "entry_symbol": entry_symbol,
         "entry_offset": entry, "image_bytes": len(image), "runtime_fixups": len(plans),
         "relocations": counts, "input_sha256": hashlib.sha256(data).hexdigest(),

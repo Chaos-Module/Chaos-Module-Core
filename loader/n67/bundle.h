@@ -10,4 +10,7 @@
 int chaos_n67_materialize(const uint8_t *bundle, uint32_t bundle_size,
                           uint8_t *output, uint32_t capacity, uint32_t base,
                           uint32_t *entry);
+int chaos_n67_materialize_module(const uint8_t *bundle, uint32_t bundle_size,
+                          uint8_t *output, uint32_t capacity, uint32_t base,
+                          uint32_t *descriptor);
 #endif

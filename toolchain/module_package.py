@@ -18,6 +18,16 @@ MODULE_ID = re.compile(r"[a-z][a-z0-9_]{0,30}")
 VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-zA-Z0-9.-]{1,32})?")
 
 
+def validate_image(image: bytes, firmware: dict, module_id: str) -> dict:
+    if firmware["loader"]["type"] == "n67-staged-owned-buffer":
+        from toolchain.n67_loader import validate_module_bundle
+        return validate_module_bundle(image, module_id)
+    with tempfile.TemporaryDirectory(prefix="chaos-approve-") as directory:
+        elf = Path(directory) / "module.elf"
+        elf.write_bytes(image)
+        return validate_artifact(elf, descriptor_id=module_id)
+
+
 def validate_manifest(manifest: dict, firmware: dict, image: bytes) -> None:
     module_id = manifest.get("id")
     name = manifest.get("name")
@@ -51,10 +61,7 @@ def unpack_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
         raise ValueError("Module package manifest must be an object")
     image = data[8 + size:]
     validate_manifest(metadata, firmware, image)
-    with tempfile.TemporaryDirectory(prefix="chaos-approve-") as directory:
-        elf = Path(directory) / "module.elf"
-        elf.write_bytes(image)
-        validate_artifact(elf, descriptor_id=metadata["id"])
+    validate_image(image, firmware, metadata["id"])
     return metadata, image
 
 
@@ -71,7 +78,7 @@ def create_package(image_path: Path, source_manifest: Path, output: Path, firmwa
         sdk_abi=DESCRIPTOR_ABI, size_bytes=len(image), sha256=hashlib.sha256(image).hexdigest(),
     )
     validate_manifest(metadata, firmware, image)
-    validate_artifact(image_path, descriptor_id=metadata["id"])
+    validate_image(image, firmware, metadata["id"])
     manifest_bytes = json.dumps(metadata, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     output.write_bytes(MAGIC + struct.pack("<I", len(manifest_bytes)) + manifest_bytes + image)
 
@@ -81,8 +88,9 @@ def main() -> None:
     parser.add_argument("image", type=Path)
     parser.add_argument("source_manifest", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--target", default="p67-3.101.043")
     args = parser.parse_args()
-    profile = Path(__file__).resolve().parents[1] / "firmwares/p67-3.101.043/profile.toml"
+    profile = Path(__file__).resolve().parents[1] / "firmwares" / args.target / "profile.toml"
     firmware = tomllib.loads(profile.read_text(encoding="utf-8"))
     try:
         create_package(args.image, args.source_manifest, args.output, firmware)

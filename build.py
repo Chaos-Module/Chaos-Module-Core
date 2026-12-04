@@ -334,10 +334,10 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
     return objs[0]
 
 
-def link_module(raw_obj: Path, elf_out: Path) -> None:
+def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = ()) -> None:
     ld_lld = shutil.which("ld.lld") or "/opt/homebrew/bin/ld.lld"
     subprocess.run(
-        [ld_lld, "-r", "-T", str(LINKER_SCRIPT), "-o", str(elf_out), str(raw_obj)],
+        [ld_lld, "-r", "-T", str(LINKER_SCRIPT), "-o", str(elf_out), str(raw_obj), *map(str,extra_objects)],
         check=True,
     )
 
@@ -445,8 +445,6 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
                  p2_probe: bool = False, approved_modules: list[Path] | None = None) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
-    if p2_probe and target_id != "p67-3.101.043":
-        raise ValueError("the module delivery probe requires p67-3.101.043")
     rust_target = dev_profile["cpu"]["rust_target"]
 
     print(f"[build] Target: {target_id} ({dev_profile['device_name']}, {rust_target})")
@@ -483,7 +481,15 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
-    link_module(raw_obj, elf_out)
+    extra_objects = []
+    if p2_probe and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
+        relocator = BUILD_DIR / target_id / "p2-probe" / "bundle.o"
+        clang = "/opt/homebrew/opt/llvm/bin/clang" if Path("/opt/homebrew/opt/llvm/bin/clang").exists() else "clang"
+        subprocess.run([clang,"--target=armv8m.main-none-eabi","-mcpu=cortex-m33","-mthumb",
+            "-mfloat-abi=soft","-Oz","-ffreestanding","-fno-builtin","-ffunction-sections",
+            "-c",str(ROOT/"loader/n67/bundle.c"),"-o",str(relocator)],check=True)
+        extra_objects.append(relocator)
+    link_module(raw_obj, elf_out, extra_objects)
 
     from toolchain.elf_postprocess import validate_and_postprocess
 
@@ -634,8 +640,8 @@ def main() -> None:
     if not targets:
         parser.error("no registered targets found")
 
-    if args.p2_probe and args.target != "p67-3.101.043":
-        parser.error("--p2-probe requires --target p67-3.101.043")
+    if args.p2_probe and args.target is None:
+        parser.error("--p2-probe requires one explicit --target")
     if args.approve_module and not args.p2_probe:
         parser.error("Module catalog options require --p2-probe")
     if args.module is not None:

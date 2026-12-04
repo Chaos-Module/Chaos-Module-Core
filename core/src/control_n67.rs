@@ -29,7 +29,9 @@ extern "C" fn write(_file:*mut c_void,input:*const u8,length:u32)->i32 {
     // Device-node writes are synchronous. This command is sent only by the
     // watchface's Lua/UI callback after the staged NSH operation has returned.
     let result=app::register();
-    if result==0 {unsafe{crate::schedule_settings_entry();}}
+    if result==0 {unsafe{crate::schedule_settings_entry();}
+        #[cfg(feature="p2-probe")] unsafe{crate::p2_probe::start();}
+    }
     RESULT.store(result,Ordering::Release);
     REGISTERING.store(false,Ordering::Release);
     if result==0 {1}else{result}

@@ -38,7 +38,7 @@ pub mod platform;
 pub mod platform;
 pub mod settings_entry;
 pub mod ui;
-#[cfg(all(feature = "p2-probe", not(chaos_lvgl8)))]
+#[cfg(feature = "p2-probe")]
 mod p2_probe;
 
 #[panic_handler]
