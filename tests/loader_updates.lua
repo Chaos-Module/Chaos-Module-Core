@@ -1,0 +1,208 @@
+-- Execute the packaged production loader, including its real coroutine runner.
+-- lua tests/loader_updates.lua dist/p67-3.101.043
+local root=assert(arg[1],"expected built target directory")
+local function disk(path)
+  local f=assert(io.open(path,"rb"));local value=f:read("*a");f:close();return value
+end
+local script=disk(root.."/loader.lua")
+local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
+local names={"home_header.bin","home_content.bin","chaos_icon.bin","settings_chaos_icon.bin","nav_back.bin","about_logo.bin"}
+local payloads={['/package/chaos_core.bin']=disk(root..'/chaos_core.ko')}
+for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) end
+local CORE='/data/chaos/chaos_core.ko'
+local RC='/data/rc.d/chaos.sh'
+local cases=0
+local function scenario(options)
+  options=options or {}
+  local files={["/proc/modules"]=""}
+  for path,body in pairs(payloads) do files[path]=body end
+  files['/data/chaos/settings.cfg']='\0'
+  files['/data/chaos/loader.cfg']='user-preference'
+  files['/data/chaos/user.cfg']='keep-user-data'
+  files['/data/chaos/assets/home_header.bin']='legacy-running-resource'
+  if options.loaded then
+    files['/proc/modules']='chaos_core,0,0,0,0x20010000,29116,0,0\n'
+    files[CORE]='old-core'
+  elseif options.similar then files['/proc/modules']='chaos_core_backup,0,0,0\n' end
+  if options.foreign then files[RC]='foreign-owner\n' end
+  if options.corrupt then files['/package/'..options.corrupt]=files['/package/'..options.corrupt]..'damaged' end
+  local commands,renames,writes={}, {}, {}
+  local dirs={['/data']=true,['/data/chaos']=true}
+  if options.manager then dirs['/data/rc.d']=true end
+  local mock=dofile('tests/mock_lvgl.lua')
+  local function open(path,mode)
+    mode=mode or 'r'
+    if options.proc_missing and path=="/proc/modules" then return nil,"missing",2 end
+    if options.unreadable==path and mode~='wb' then return nil,'permission denied',13 end
+    if mode=='wb' then
+      local parent=path:match('^(.*)/[^/]+$')
+      if not dirs[parent] then return nil,'no directory',2 end
+      if options.open_fail==path then return nil,'full',28 end
+      files[path]='';writes[#writes+1]=path
+      return {
+        write=function(_,body)
+          if options.write_fail==path then return nil,'full' end
+          files[path]=files[path]..(options.short_write==path and body:sub(1,-2) or body)
+          return true
+        end,
+        close=function() if options.close_fail==path then return nil,'I/O error' end return true end,
+      }
+    end
+    local value=files[path]
+    if not value then return nil,'missing',2 end
+    local pos=1
+    return {
+      read=function(_,n)
+        if options.read_fail==path then return nil,'I/O error' end
+        if n=='*a' then local rest=value:sub(pos);pos=#value+1;return rest end
+        if pos>#value then return nil end
+        local result=value:sub(pos,pos+n-1);pos=pos+#result;return result
+      end,
+      close=function() return true end,
+    }
+  end
+  local env=setmetatable({SCRIPT_PATH='/package/',require=function(n) assert(n=='lvgl');return mock end,
+    print=function()end,io={open=open},os={date=os.date}}, {__index=_G})
+  env.os.execute=function(cmd)
+    commands[#commands+1]=cmd
+    local dir=cmd:match('^mkdir %-p (.+)$')
+    if dir then
+      local prefix=''
+      for word in dir:gmatch('[^/]+') do prefix=prefix..'/'..word;dirs[prefix]=true end
+      return 0
+    end
+    local key,path=cmd:match('^getprop ([%w._]+) > (.+)$')
+    if key then
+      files[path]=key=='ro.build.version' and (options.wrong_firmware and '3.101.044\n' or '3.101.043\n')
+        or key=='ro.build.customer_version' and (options.wrong_build and 'OTHER\n' or 'CONBINE_LTALM078_T3.101.043_08041658\n') or ''
+      return 0
+    end
+    if cmd:match('^insmod ') then
+      assert(cmd=='insmod '..CORE..' chaos_core','unexpected load command')
+      files['/proc/modules']='chaos_core,0,0,0\n';return options.insmod_fail and 1 or 0
+    end
+    local removed=cmd:match('^rm %-f (.+)$')
+    if removed then files[removed]=nil;return 0 end
+    removed=cmd:match('^rm %-rf (.+)$')
+    if removed then for name in pairs(files) do if name:sub(1,#removed+1)==removed..'/' then files[name]=nil end end return 0 end
+    error('unexpected shell command '..cmd)
+  end
+  env.os.remove=function(path)
+    if options.remove_fail==path then return nil,'I/O error' end
+    if not files[path] then return nil,'missing',2 end
+    files[path]=nil;return true
+  end
+  env.os.rename=function(from,to)
+    if options.rename_fail==to then return nil,'I/O error' end
+    assert(files[from],'missing rename source')
+    if to==CORE then
+      for _,name in ipairs(names) do assert(files[generation..'/'..name]==payloads['/package/'..name],'KO committed before resources') end
+    end
+    renames[#renames+1]={from,to};files[to]=files[from];files[from]=nil;return true
+  end
+  local api=assert(load(script,'packaged-loader','t',env))()
+  local function hit(y)
+    for _,n in ipairs(mock.__tree.nodes) do
+      if n.on_clicked and n.props.align and n.props.align.y_ofs==y then return n end
+    end
+    error('missing hit '..y)
+  end
+  local function drain()
+    for iteration=1,2000 do
+      local pending=false
+      for _,n in ipairs(mock.__tree.nodes) do
+        if n.kind=='timer' and n.timer.running and not n.timer.deleted then
+          pending=true;n.timer.cb(n.timer)
+        end
+      end
+      if not pending then return end
+    end
+    error('runner did not finish')
+  end
+  local function click(y) hit(y):click();drain() end
+  local function loads()
+    local count=0
+    for _,cmd in ipairs(commands) do if cmd:match('^insmod ') then count=count+1 end end
+    return count
+  end
+  local function unchanged()
+    assert(files[CORE]=='old-core','prior KO changed on failed update')
+    assert(files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
+    assert(files['/data/chaos/loader.cfg']=='user-preference')
+    assert(files['/data/chaos/user.cfg']=='keep-user-data')
+    assert(loads()==0,'updated a resident KO with insmod')
+  end
+  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs}
+end
+local function test(name,body) body();cases=cases+1;print('PASS '..name) end
+
+test('fresh install and similar module name load exactly once',function()
+  local s=scenario{similar=true};s.click(324)
+  assert(s.loads()==1);assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  s.click(324);assert(s.loads()==1);assert(s.api.status().update_pending)
+end)
+test('resident update preserves config, assets and callbacks; duplicate tap/clear/switch are blocked',function()
+  local s=scenario{loaded=true}
+  s.hit(324):click();s.hit(324):click();s.hit(347):click();s.hit(89):click();s.drain()
+  assert(s.loads()==0);assert(s.api.status().update_pending)
+  assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  assert(s.files['/data/chaos/settings.cfg']=='\0');assert(s.files['/data/chaos/loader.cfg']=='user-preference')
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
+end)
+for name,opts in pairs({
+  corrupt_core={corrupt='chaos_core.bin'},corrupt_image={corrupt='home_header.bin'},
+  open_error={open_fail=CORE..'.new'},write_error={write_fail=CORE..'.new'},
+  short_write={short_write=CORE..'.new'},close_error={close_fail=CORE..'.new'},
+  readback_error={read_fail=CORE..'.new'},rename_error={rename_fail=CORE},
+  unknown_firmware={wrong_firmware=true},unknown_build={wrong_build=true},
+}) do test(name..' keeps the prior boot payload',function()
+  opts.loaded=true;local s=scenario(opts);s.click(324);s.unchanged()
+  assert(not s.api.status().update_pending)
+end) end
+
+test('missing manager neither creates rc.d nor registers a slice',function()
+  local s=scenario();s.click(324);s.click(205)
+  assert(not s.files[RC]);assert(not s.dirs['/data/rc.d'])
+  for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p /data/rc.d',1,true)) end
+end)
+test('registration needs complete installed payloads',function()
+  local s=scenario{manager=true};s.click(205);assert(not s.files[RC])
+end)
+test('register, idempotent repair, toggle removal and re-registration',function()
+  local s=scenario{manager=true};s.click(324);s.click(205)
+  local rc=assert(s.files[RC]);assert(rc:sub(1,7)=='set +e\n')
+  assert(rc:find('insmod '..CORE..' chaos_core',1,true))
+  for _,bad in ipairs({'sleep','if ','&','/data/rc.d/.autorun','/data/rc '}) do assert(not rc:find(bad,1,true)) end
+  for line in rc:gmatch('[^\n]+') do assert(#line<=255) end
+  local before=#s.writes;s.click(319);assert(#s.writes==before,'idempotent repair rewrote slice or probe')
+  s.click(205);assert(not s.files[RC]);s.click(205);assert(s.files[RC]==rc)
+  for _,path in ipairs(s.writes) do
+    assert(path~='/data/rc' and not path:find('.autorun',1,true) and not path:find('autorun.json',1,true))
+  end
+end)
+
+test('foreign and unreadable slices are never replaced or removed',function()
+  for _,options in ipairs({{manager=true,foreign=true},{manager=true,foreign=true,unreadable=RC}}) do
+    local s=scenario(options);s.click(324);s.click(205);s.click(319);s.click(347)
+    assert(s.files[RC]=='foreign-owner\n');assert(s.files[CORE])
+  end
+end)
+test('registration rename failure does not claim registration',function()
+  local s=scenario{manager=true,rename_fail=RC};s.click(324);s.click(205);assert(not s.files[RC])
+end)
+test('resident data clear unregisters first but preserves live assets',function()
+  local s=scenario{manager=true};s.click(324);s.click(205);assert(s.files[RC])
+  s.click(347);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded)
+end)
+test('deletion failure preserves registration and payload',function()
+  local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(205);s.click(347)
+  assert(s.files[RC]);assert(s.files[CORE])
+end)
+test('unknown residency permits disk update but no insmod or data removal',function()
+  for _,options in ipairs({{proc_missing=true},{read_fail='/proc/modules'},{unreadable='/proc/modules'}}) do
+    local s=scenario(options);s.click(324);assert(s.loads()==0);assert(s.api.status().update_pending)
+    s.click(347);assert(s.files[CORE]);assert(s.files['/data/chaos/user.cfg'])
+  end
+end)
+print(string.format('ALL %d UPDATE/AUTORUN SCENARIOS PASSED',cases))

@@ -9,16 +9,21 @@ local assets_dir = arg[1] or "dist/p67-3.101.043"
 SCRIPT_PATH = assets_dir .. "/"
 local real_exec = os.execute
 local executed = {}
+local files = { ["/proc/modules"]="", ["/data/chaos/settings.state"] = string.char(0) }
 os.execute = function(cmd)
   executed[#executed + 1] = cmd
-  if cmd:match("^getprop") then return 0 end
+  if cmd:match("^getprop") then
+    local key,path=cmd:match("^getprop ([%w._]+) > (.+)$")
+    if path then files[path] = key=="ro.build.version" and "3.101.043\n"
+      or key=="ro.build.customer_version" and "CONBINE_LTALM078_T3.101.043_08041658\n" or "" end
+    return 0
+  end
   if cmd:match("^rm ") then return 0 end
   if cmd:match("^mkdir") then return 0 end
   if cmd:match("^insmod") then return 0 end
   return 0
 end
 
-local files = { ["/data/chaos/settings.state"] = string.char(0) }
 local real_open = io.open
 io.open = function(path, mode)
   if mode == "wb" then
@@ -53,7 +58,7 @@ local mock = dofile("tests/mock_lvgl.lua")
 package.loaded["lvgl"] = mock
 
 -- ---- run the loader ----
-local chunk, err = loadfile(arg[2] or "loader/watchface/loader.lua")
+local chunk, err = loadfile(arg[2] or "dist/p67-3.101.043/loader.lua")
 if not chunk then error("load failed: " .. tostring(err)) end
 local ok, result = pcall(chunk)
 if not ok then error("loader raised: " .. tostring(result)) end
@@ -161,10 +166,13 @@ if action then
   local before = #tree.nodes
   files["/proc/modules"] = "chaos_core,0,0,0,0x20010000,16272,0x20020000,512\n"
   action:click()
-  check(#tree.nodes == before, "resident Core started another injection timer")
+  check(#tree.nodes == before + 1, "resident Core did not start a disk-update timer")
+  -- A second tap must not start a concurrent deployment.
+  action:click()
+  check(#tree.nodes == before + 1, "duplicate tap started another deployment")
   files["/proc/modules"] = "chaos_core_backup,0,0,0,0x20010000,16272,0x20020000,512\n"
   action:click()
-  check(#tree.nodes == before + 1, "a different module name incorrectly blocked injection")
+  check(#tree.nodes == before + 1, "running deployment was not serialized")
 end
 
 print(string.format("nodes=%d images=%d labels=%d objects=%d timers=%d clickable=%d execs=%d",
