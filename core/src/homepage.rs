@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use crate::{metrics, platform, ui};
+use crate::{components, metrics, platform, ui};
 use chaos_ui::{CardReadout, ReadoutSpec};
 
 static CLOCK_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -86,6 +86,14 @@ pub unsafe fn mount(root: *mut c_void) {
             progress:Some((27,376,284,13)) });
         STORAGE_LABEL.store(storage.value, Ordering::Release);
         STORAGE_BAR.store(storage.progress, Ordering::Release);
+        // Figma 2:230 / 2:168: y493 title, y543 first card in frame space.
+        // These objects extend the existing scroller below the statistics.
+        let cards = components::backend();
+        chaos_ui::section_heading(&cards, list, 413, "工具\0".as_bytes());
+        chaos_ui::action_card(&cards, list, 463, "更多\0".as_bytes(),
+            Some(crate::core_pages::open_tools));
+        // Preserve the design's 20px trailing space when the list reaches its end.
+        chaos_ui::list_spacer(&cards, list, 569,20);
     }
     resume();
 }

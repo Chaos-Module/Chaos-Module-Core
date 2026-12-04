@@ -413,17 +413,30 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     return output, report
 
 
-def prepare_target_assets(target_id: str, ui_abi: str, *, dist: Path | None = None) -> Path:
+def loader_resources(device_id: str) -> list[str]:
+    return [name for name in LOADER_RESOURCES
+            if device_id == "p67" or name != "loader_autostart.bin"]
+
+
+def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
+                          *, dist: Path | None = None) -> Path:
     if ui_abi not in ("lvgl8", "lvgl9"):
         raise ValueError("unsupported UI ABI")
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
     output.mkdir(parents=True, exist_ok=True)
-    from toolchain.imagegen import decode_for_verify, encode_lvgl8
-    for name in LOADER_RESOURCES + CORE_RESOURCES:
+    from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
+    from toolchain.assets import without_autostart_row
+    resources = loader_resources(device_id)
+    if device_id != "p67":
+        (output / "loader_autostart.bin").unlink(missing_ok=True)
+    for name in resources + CORE_RESOURCES:
         raw = (ASSET_SRC / name).read_bytes()
-        if ui_abi == "lvgl8":
+        trim_settings = device_id != "p67" and name == "loader_settings.bin"
+        if ui_abi == "lvgl8" or trim_settings:
             rgba, width, height = decode_for_verify(raw)
-            raw = encode_lvgl8(rgba, width, height)
+            if trim_settings:
+                rgba, width, height = without_autostart_row(rgba, width, height)
+            raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
             assert decode_for_verify(raw) == (rgba, width, height)
         (output / name).write_bytes(raw)
     return output
@@ -465,7 +478,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
                                                   approved_modules)
                                  if p2_probe else (None, None))
     ui_abi = fw_profile["ui_abi"]
-    assets_out = prepare_target_assets(target_id, ui_abi, dist=dist_target)
+    assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target)
     asset_dir = core_asset_directory(target_id, assets_out)
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs)
     elf_out = dist_target / "chaos_core.elf"
@@ -480,7 +493,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     report = {
         "core_asset_directory": asset_dir,
-        "autostart_registration": "rc.d" if fw_profile["loader"]["type"] == "nuttx-modlib-elf32-rel" else "unsupported",
+        "autostart_registration": "rc.d" if dev_profile["device_id"] == "p67" else "unsupported",
         "persistent_autoload_verified": fw_profile["loader"]["persistent_autoload"],
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
         "target_id": target_id,
@@ -507,7 +520,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     # Copy the resources the loader ships and the core reads.
     resource_bytes = [(name, (assets_out / name).read_bytes())
-                      for name in LOADER_RESOURCES + CORE_RESOURCES]
+                      for name in loader_resources(dev_profile["device_id"]) + CORE_RESOURCES]
 
     native_loader = fw_profile["loader"]["type"] == "n67-staged-owned-buffer"
     if native_loader:
