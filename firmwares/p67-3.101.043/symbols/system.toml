@@ -111,3 +111,39 @@ calling_convention = "arm-aapcs"
 prototype = "int(DIR *dir)"
 status = "static_recovered"
 evidence = "Exact AP C1E4564 closes the fd at offset 0, frees DIR and returns the close result."
+
+[[symbol]]
+name = "nuttx_usleep"
+address = 0x0C1F5D0D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t microseconds)"
+status = "static_recovered"
+evidence = "Exact AP C1F5D0C fast-exits for zero; C1F5D1C converts microseconds to seconds and nanoseconds and calls C2089DC."
+
+[[symbol]]
+name = "nuttx_unlink"
+address = 0x0C1D2445
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path)"
+status = "static_recovered"
+evidence = "Exact AP Lua os.remove routes through C1EABE0 into C1D2444 first; that function dispatches to the VFS unlink slot at C1D24AC and uses the current task's errno on failure."
+
+[[symbol]]
+name = "nuttx_rename"
+address = 0x0C1D12E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *source, const char *destination)"
+status = "static_recovered"
+evidence = "Exact AP Lua os.rename calls with two path pointers at C6E877E and checks the zero or nonzero result."
+
+[[symbol]]
+name = "nuttx_errno_location"
+address = 0x0C1E45BD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int *(void)"
+status = "static_recovered"
+evidence = "Exact AP resolves current task with C1F5444 and returns its errno field at +0x3C or a static fallback. C1EABEE uses it after unlink fails."

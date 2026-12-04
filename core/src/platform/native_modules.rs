@@ -13,6 +13,26 @@ struct TaskOptions([u8; 20]);
 
 pub(crate) type Entry = extern "C" fn(i32, *mut *mut u8) -> i32;
 
+pub(crate) fn delay(microseconds: u32) {
+    type Sleep = unsafe extern "C" fn(u32) -> i32;
+    let sleep: Sleep = unsafe { mem::transmute(SYMBOLS.nuttx_usleep) };
+    unsafe { sleep(microseconds) };
+}
+
+pub(crate) fn unlink_if_present(path: &[u8]) -> bool {
+    type Unlink = unsafe extern "C" fn(*const u8) -> i32;
+    type Errno = unsafe extern "C" fn() -> *const i32;
+    let unlink: Unlink = unsafe { mem::transmute(SYMBOLS.nuttx_unlink) };
+    let errno: Errno = unsafe { mem::transmute(SYMBOLS.nuttx_errno_location) };
+    unsafe { unlink(path.as_ptr()) == 0 || errno().read() == 2 }
+}
+
+pub(crate) fn rename_path(source: &[u8], destination: &[u8]) -> bool {
+    type Rename = unsafe extern "C" fn(*const u8, *const u8) -> i32;
+    let rename: Rename = unsafe { mem::transmute(SYMBOLS.nuttx_rename) };
+    unsafe { rename(source.as_ptr(), destination.as_ptr()) == 0 }
+}
+
 pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
     type Init = unsafe extern "C" fn(*mut TaskOptions) -> i32;
     type SetStack = unsafe extern "C" fn(*mut TaskOptions, u32) -> i32;
@@ -49,15 +69,23 @@ pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
 /// The selected target has returned a new resident record whose executable
 /// allocation begins with the descriptor. Both callback words must point to
 /// Thumb code inside that allocation before the SDK reads them as pointers.
+pub(crate) enum LoadError {
+    Failed,
+    BadDescriptor,
+}
+
 pub(crate) unsafe fn load(
     path: &'static [u8],
     name: &'static [u8],
-) -> Option<*const ModuleDescriptor> {
+) -> Result<*const ModuleDescriptor, LoadError> {
     type Insmod = unsafe extern "C" fn(*const u8, *const u8) -> *const u8;
     let insmod: Insmod = mem::transmute(SYMBOLS.nuttx_insmod);
     let handle = insmod(path.as_ptr(), name.as_ptr());
-    if handle.is_null() || !handle.cast::<u32>().is_aligned() {
-        return None;
+    if handle.is_null() {
+        return Err(LoadError::Failed);
+    }
+    if !handle.cast::<u32>().is_aligned() {
+        return Err(LoadError::BadDescriptor);
     }
     let start = handle
         .add(RESIDENT_TEXT_ADDRESS_OFFSET)
@@ -66,14 +94,14 @@ pub(crate) unsafe fn load(
     let size = handle.add(RESIDENT_TEXT_SIZE_OFFSET).cast::<u32>().read() as usize;
     let descriptor_size = mem::size_of::<ModuleDescriptor>();
     if start == 0 || start % mem::align_of::<ModuleDescriptor>() != 0 || size <= descriptor_size {
-        return None;
+        return Err(LoadError::BadDescriptor);
     }
-    let end = start.checked_add(size)?;
+    let end = start.checked_add(size).ok_or(LoadError::BadDescriptor)?;
     if !(start as *const Header)
         .read()
         .accepts::<ModuleDescriptor>()
     {
-        return None;
+        return Err(LoadError::BadDescriptor);
     }
     for offset in [
         mem::offset_of!(ModuleDescriptor, activate),
@@ -82,8 +110,8 @@ pub(crate) unsafe fn load(
         let callback = ((start + offset) as *const u32).read() as usize;
         let address = callback & !1;
         if callback & 1 == 0 || address < start + descriptor_size || address >= end {
-            return None;
+            return Err(LoadError::BadDescriptor);
         }
     }
-    Some(start as *const ModuleDescriptor)
+    Ok(start as *const ModuleDescriptor)
 }
