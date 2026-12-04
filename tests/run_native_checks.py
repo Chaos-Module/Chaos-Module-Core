@@ -37,6 +37,7 @@ def main():
             run(["rustc", "--edition=2021", "--crate-name", name, "--crate-type", "rlib", source, "-o", library])
             libraries[name] = library
         tests = [
+            ("device_identity","tests/device_identity.rs",[]),
             ("app_registration", "tests/app_registration.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
             ("io_access", "tests/io_access.rs", []),

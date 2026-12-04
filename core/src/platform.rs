@@ -9,6 +9,11 @@
 use core::ffi::c_void;
 
 use crate::generated_symbols::*;
+pub mod identity;
+
+pub fn runtime_model(value:&mut[u8;256])->bool {
+    identity::read_model(runtime_property,value)
+}
 
 pub unsafe fn object_create(parent: *mut c_void) -> *mut c_void {
     let f: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void = core::mem::transmute(SYMBOLS.lv_obj_create);

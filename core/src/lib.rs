@@ -17,6 +17,7 @@ pub mod about_data;
 pub mod components;
 pub mod core_pages;
 pub mod generated_symbols;
+pub mod generated_identity;
 pub mod homepage;
 pub mod io;
 pub mod mem;
