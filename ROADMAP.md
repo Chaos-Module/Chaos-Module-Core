@@ -286,3 +286,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 实际执行python3 tests/run_native_checks.py；rustc --edition=2021 --test core/build.rs -o /tmp/chaos-build-time-tests并运行；python3 build.py --target p67-3.101.043；临时Python环境执行tests/verify_artifacts.py及tests/run_arm_memory_checks.py；Lua运行tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0。
 
 代码输入fdccf1e80984e18b0399e8e9e48428e7d7618340，Core27324字节，SHA-256 49bc5530265a94215c18382b8ada0a69f9f08349685c7187fa3ba3df20b64895。dist/p67-3.101.043/chaos-installer-core-info-fdccf1e.bin与默认包相同，228619字节，SHA-256 49703e44af3dc8e8a830c8bbbf48244ddf6279114ec6d1745630c749b9f45fe9。实际嵌入BUILD_TIME为2026-12-04 19:12。下一步在设备重启后验证表盘Core版本、关于页设备名及分钟时间；显示回退机型不等同于读到了缺失的型号属性，不掩盖未知固件或其他属性读取失败。
+
+## 2026-12-04：运行设备两行与圆角安全区
+
+用户实机截图显示型号被十字符硬切成三行，末行接近圆角。按明确要求修正，Figma只读复核运行设备卡片2:192的324宽/36圆角/20左右内边距及28字号。组件子仓86bb2ef新增按词换行wrap_words，ASCII一格、其他UTF8字符两格，型号用17格；Xiaomi Smart Band\n10 Pro及Ceramic型号均两行，不切开单词，不截断内容。多行正文保持284宽、每行37高，底部安全留白从14增加到20；单行设计不变。Core f249dbf按共享组件高度安排后续卡片，主仓1189689修正主机测试的跨换行空格归一化，未修改设备数据来源。
+
+实际python3 tests/run_native_checks.py通过22项Rust/15项Python；python3 build.py --target p67-3.101.043成功；临时审计环境执行tests/verify_artifacts.py和tests/run_arm_memory_checks.py，容器/ELF/资源及65项ARM检查通过。生产页集成断言型号正文精确两行、label284×74、卡片底部20px。仅构建默认dist/p67-3.101.043/chaos-installer.bin（230411字节），没有额外命名副本。新安全区与真实字体布局仍待设备复测；未宣称模拟字体测试等同实机。对应CH-INFO-003，ResourceMonitor未改，无推送。
