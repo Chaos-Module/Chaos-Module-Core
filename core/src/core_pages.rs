@@ -1,0 +1,150 @@
+//! Core settings and About pages. Each firmware page owns its tree and clock.
+use core::{ffi::c_void, ptr, sync::atomic::{AtomicBool, AtomicPtr, Ordering}};
+use crate::{about_data, app, components, platform, ui};
+
+pub const SETTINGS_ID:u16=1;
+pub const ABOUT_ID:u16=2;
+const BACK_ICON:&[u8]=b"/data/chaos/assets/nav_back.bin\0";
+const LOGO:&[u8]=b"/data/chaos/assets/about_logo.bin\0";
+
+struct State {
+    root:AtomicPtr<c_void>, clock:AtomicPtr<c_void>, timer:AtomicPtr<c_void>, built:AtomicBool,
+}
+impl State {
+    const fn new()->Self { Self { root:AtomicPtr::new(ptr::null_mut()),clock:AtomicPtr::new(ptr::null_mut()),
+        timer:AtomicPtr::new(ptr::null_mut()),built:AtomicBool::new(false) } }
+}
+static SETTINGS:State=State::new();
+static ABOUT:State=State::new();
+
+unsafe fn state(page:*mut c_void)->Option<(&'static State,u16)> {
+    if page.is_null() { return None; }
+    let id=(*page.cast::<app::FirmwarePageDescriptor>()).page_id;
+    match id { SETTINGS_ID=>Some((&SETTINGS,id)),ABOUT_ID=>Some((&ABOUT,id)),_=>None }
+}
+
+fn clicked(event:*mut c_void)->bool {
+    !event.is_null() && unsafe { platform::lv_event_get_code(event)==7 }
+}
+pub unsafe extern "C" fn open_settings(event:*mut c_void) {
+    if clicked(event) { open(SETTINGS_ID); }
+}
+unsafe extern "C" fn open_about(event:*mut c_void) {
+    if clicked(event) { open(ABOUT_ID); }
+}
+unsafe fn open(id:u16) {
+    if app::registered() && app::app_id()!=0 {
+        platform::activity_page_goto((u32::from(app::app_id())<<16)|u32::from(id),0,0,0);
+    }
+}
+
+fn clock(state:&State) {
+    let label=state.clock.load(Ordering::Acquire);
+    if label.is_null() { return; }
+    let mut text=*b"--:--\0";
+    ui::format_clock(&mut text);
+    unsafe { platform::lvx_label_set_text(label,text.as_ptr()); }
+}
+unsafe extern "C" fn settings_tick(timer:*mut c_void) {
+    if SETTINGS.timer.load(Ordering::Acquire)==timer && !timer.is_null() { clock(&SETTINGS); }
+}
+unsafe extern "C" fn about_tick(timer:*mut c_void) {
+    if ABOUT.timer.load(Ordering::Acquire)==timer && !timer.is_null() { clock(&ABOUT); }
+}
+unsafe fn pause(state:&State) {
+    let timer=state.timer.load(Ordering::Acquire);
+    state.timer.store(ptr::null_mut(),Ordering::Release);
+    if !timer.is_null() { platform::lv_timer_del(timer); }
+}
+
+unsafe fn body(root:*mut c_void)->*mut c_void {
+    let b=components::backend();
+    let object=(b.object_create)(root);
+    if object.is_null() { return object; }
+    (b.object_flatten)(object);
+    (b.object_set_size)(object,336,400);
+    (b.object_set_bg)(object,chaos_ui::THEME.bg);
+    (b.object_align)(object,chaos_ui::ALIGN_TOP_LEFT,0,80);
+    (b.object_add_flag)(object,chaos_ui::FLAG_SCROLLABLE);
+    platform::lv_obj_set_scroll_dir(object,platform::LV_DIR_VER);
+    platform::lv_obj_set_scrollbar_mode(object,platform::LV_SCROLLBAR_MODE_OFF);
+    object
+}
+
+unsafe fn mount(state:&State,id:u16) {
+    let root=state.root.load(Ordering::Acquire);
+    let b=components::backend();
+    let title=if id==SETTINGS_ID { "更多\0" } else { "关于\0" };
+    ui::add_image(root,BACK_ICON,6,6);
+    let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),root,title.as_bytes(),ui::back_clicked);
+    state.clock.store(header.clock,Ordering::Release);
+    let content=body(root);
+    if content.is_null() { return; }
+    if id==SETTINGS_ID {
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
+            title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
+        return;
+    }
+    let brand=chaos_ui::card(&b,content,chaos_ui::CardSpec::at(6,11,126));
+    if !brand.is_null() {
+        ui::add_image(brand,LOGO,12,15);
+        chaos_ui::label(&b,brand,chaos_ui::LabelSpec {text:b"Chaos\0",size:40,
+            color:chaos_ui::THEME.text,x:135,y:37,centered:false});
+    }
+    for (y,title,value) in [(146,"Core版本号\0",about_data::VERSION),
+        (267,"编译时间\0",about_data::BUILD_DATE)] {
+        chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y,title:title.as_bytes(),value});
+    }
+    let runtime=about_data::runtime_info();
+    let model=chaos_ui::wrap_text(&runtime.model,10);
+    let lines=model.as_ref().map(|text|text.lines).unwrap_or(1);
+    let model=model.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.model);
+    chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:388,
+        title:"运行设备\0".as_bytes(),value:model},lines);
+    let firmware_y=509+37*(i32::from(lines)-1);
+    let firmware=chaos_ui::wrap_text(&runtime.firmware,10);
+    let fw_lines=firmware.as_ref().map(|text|text.lines).unwrap_or(1);
+    let firmware=firmware.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.firmware);
+    chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:firmware_y,
+        title:"固件版本\0".as_bytes(),value:firmware},fw_lines);
+    chaos_ui::contributors_card(&b,content,firmware_y+121+37*(i32::from(fw_lines)-1),
+        "参与开发的人员\0".as_bytes(),about_data::CONTRIBUTORS);
+}
+
+pub extern "C" fn on_create(page:*mut c_void,root:*mut c_void,_data:*mut c_void)->i32 {
+    if let Some((state,_))=unsafe {state(page)} {
+        unsafe { pause(state); }
+        state.root.store(root,Ordering::Release);
+        state.clock.store(ptr::null_mut(),Ordering::Release);
+        state.built.store(false,Ordering::Release);
+    }
+    0
+}
+pub extern "C" fn on_resume(page:*mut c_void)->i32 {
+    if let Some((state,id))=unsafe {state(page)} {
+        if state.root.load(Ordering::Acquire).is_null() { return 0; }
+        if !state.built.load(Ordering::Acquire) {
+            state.built.store(true,Ordering::Release);
+            unsafe { mount(state,id); }
+        }
+        if !state.clock.load(Ordering::Acquire).is_null() && state.timer.load(Ordering::Acquire).is_null() {
+            let cb:platform::LvTimerCb=if id==SETTINGS_ID {settings_tick} else {about_tick};
+            state.timer.store(unsafe {platform::lv_timer_create(cb,1000,ptr::null_mut())},Ordering::Release);
+        }
+        clock(state);
+    }
+    0
+}
+pub extern "C" fn on_pause(page:*mut c_void)->i32 {
+    if let Some((state,_))=unsafe {state(page)} { unsafe {pause(state);} }
+    0
+}
+pub extern "C" fn on_destroy(page:*mut c_void)->i32 {
+    if let Some((state,_))=unsafe {state(page)} {
+        unsafe {pause(state);}
+        state.root.store(ptr::null_mut(),Ordering::Release);
+        state.clock.store(ptr::null_mut(),Ordering::Release);
+        state.built.store(false,Ordering::Release);
+    }
+    0
+}

@@ -64,6 +64,7 @@ pub unsafe fn mount(root: *mut c_void) {
     ui::add_image(root, ui::ASSET_HEADER, 0, 0);
     let backend = ui::overlay_backend();
     let header = chaos_ui::page_header(&backend, root, ui::back_clicked);
+    (backend.hit_create)(root,258,6,72,72,crate::core_pages::open_settings);
     CLOCK_LABEL.store(header.clock, Ordering::Release);
     CLOCK_VALUE.store(u32::MAX, Ordering::Release);
     let list = platform::lvx_page_content_create(root);

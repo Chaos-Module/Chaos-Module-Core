@@ -1,0 +1,41 @@
+//! Actual target driver for shared native components; no business content.
+use core::ffi::c_void;
+use crate::{platform, generated_symbols::SYMBOLS};
+
+unsafe extern "C" fn create(parent:*mut c_void)->*mut c_void { platform::object_create(parent) }
+unsafe extern "C" fn label(parent:*mut c_void)->*mut c_void { platform::lvx_label_create(parent) }
+unsafe extern "C" fn text(object:*mut c_void,text:*const u8) { platform::lvx_label_set_text(object,text) }
+unsafe extern "C" fn size(object:*mut c_void,w:i32,h:i32) { platform::lvx_object_set_size(object,w,h) }
+unsafe extern "C" fn align(object:*mut c_void,a:u32,x:i32,y:i32) { platform::lvx_object_align(object,a,x,y) }
+unsafe extern "C" fn add(object:*mut c_void,flags:u32) { platform::lvx_object_add_flag(object,flags) }
+unsafe extern "C" fn clear(object:*mut c_void,flags:u32) { platform::lv_obj_clear_flag(object,flags) }
+unsafe extern "C" fn flatten(object:*mut c_void) { platform::object_remove_styles(object) }
+unsafe extern "C" fn background(object:*mut c_void,color:u32) {
+    platform::lv_obj_set_style_bg_color(object,color,0);
+    platform::lv_obj_set_style_bg_opa(object,255,0);
+}
+unsafe extern "C" fn radius(object:*mut c_void,r:i32) { platform::lv_obj_set_style_radius(object,r,0) }
+unsafe extern "C" fn color(object:*mut c_void,c:u32) {
+    platform::text_color(object,c);
+    platform::text_opacity(object,255);
+}
+unsafe extern "C" fn font(object:*mut c_void,size:i32) {
+    let style=match size {
+        24=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
+        32=>SYMBOLS.style_misans_medium_32,40=>SYMBOLS.style_misans_medium_40,
+        _=>return, // unsupported sizes are not silently mapped to another font
+    };
+    platform::lvx_style_apply(object,style,255,0);
+    platform::lv_obj_clear_flag(object,platform::LV_OBJ_FLAG_CLICKABLE|platform::LV_OBJ_FLAG_SCROLLABLE);
+}
+unsafe extern "C" fn click(object:*mut c_void,cb:unsafe extern "C" fn(*mut c_void)) {
+    platform::lv_obj_clear_flag(object,platform::LV_OBJ_FLAG_EVENT_BUBBLE);
+    platform::lv_obj_add_event_cb(object,cb as *const () as *const c_void,7,core::ptr::null_mut());
+}
+
+pub fn backend()->chaos_ui::Backend {
+    chaos_ui::Backend { label_create:label,label_set_text:text,object_create:create,
+        object_set_size:size,object_align:align,object_add_flag:add,object_clear_flag:clear,
+        object_flatten:flatten,object_set_bg:background,object_set_radius:radius,
+        label_set_color:color,label_set_font_size:font,object_on_click:click }
+}
