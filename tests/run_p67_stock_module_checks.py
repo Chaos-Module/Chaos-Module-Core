@@ -25,6 +25,7 @@ RAM = 0x20000000
 SCRATCH = 0x21000000
 RETURN = SCRATCH + 0x100
 API, PUBLISH, READ_IDENTITY = SCRATCH + 0x1200, SCRATCH + 0x1300, SCRATCH + 0x1400
+READ_DIRECTORY = SCRATCH + 0x1500
 HEAP = 0x30000000
 REGISTERS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 
@@ -65,10 +66,12 @@ class StockLoader:
             0x0C1F8FF8: self.free,
             PUBLISH: self.publish,
             READ_IDENTITY: self.read_identity,
+            READ_DIRECTORY: self.read_directory,
         }
         for address in self.services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
-        self.cpu.mem_write(API, struct.pack("<4I", 16, DESCRIPTOR_ABI, READ_IDENTITY | 1, PUBLISH | 1))
+        self.cpu.mem_write(API, struct.pack("<5I", 20, DESCRIPTOR_ABI,
+                                          READ_IDENTITY | 1, PUBLISH | 1, READ_DIRECTORY | 1))
 
     def run_service(self, cpu, address, _size, _data):
         handler = self.services[address]
@@ -177,6 +180,13 @@ class StockLoader:
         self.cpu.mem_write(output, value)
         return len(value)
 
+    def read_directory(self, owner, offset, output, capacity):
+        assert owner != 0 and 0 < capacity <= 8
+        rows = [(1, b"photos"), (2, b"notes.txt")][offset:offset + capacity]
+        for index, entry in enumerate(rows):
+            self.cpu.mem_write(output + 98 * index, struct.pack("<B97s", *entry))
+        return len(rows)
+
     def load(self, image, identifier):
         self.image = image
         self.cpu.mem_write(SCRATCH + 0x1000, b"/p2/module.ko\0")
@@ -197,7 +207,7 @@ def main():
     assert hashlib.sha256(ap).hexdigest() == profile["ap_sha256"], "AP does not match p67-3.101.043"
     loader = StockLoader(ap)
     prior = {}
-    paths = [args.modules / name / f"{name}.elf" for name in ("hello_world", "device_information")]
+    paths = [args.modules / name / f"{name}.elf" for name in ("hello_world", "file_management")]
     for owner, path in enumerate([*paths, *args.extra], 1):
         name = path.stem
         image = path.read_bytes()
@@ -213,9 +223,9 @@ def main():
         assert all(address + size <= callback < address + code_size and callback & 1
                    for callback in (activate, deactivate))
         assert loader.call(activate, API, owner) == 0
-        expected = {"hello_world": "Hello, Chaos!", "device_information": "Xiaomi Smart Band 10 Pro\n3.101.043"}
+        expected = {"hello_world": "Hello, Chaos!", "file_management": "/data\nphotos/\nnotes.txt"}
         message = loader.published.pop(owner)
-        assert message == expected[name] if name in expected else message
+        assert message and message == expected.get(name, message)
         assert loader.call(deactivate) == 0
         assert loader.call(activate, API, owner) == 0 and loader.published[owner] == message
         assert loader.load(image, name.encode("ascii")) == 0, "native loader accepted duplicate"

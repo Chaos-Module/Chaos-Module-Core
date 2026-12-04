@@ -53,9 +53,9 @@ pub(crate) unsafe fn start() {
 }
 
 extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
-    let mut marker = [0; 2];
-    let request = unsafe { io::chaos_fs_read(REQUEST.as_ptr(), marker.as_mut_ptr(), 2) };
-    if !(request == 1 && marker[0] == b'1' || request == 2 && marker == *b"1\n") {
+    let mut marker = [0; 3];
+    let request = unsafe { io::chaos_fs_read(REQUEST.as_ptr(), marker.as_mut_ptr(), 3) };
+    if !(request == 1 && marker[0] == b'1' || request == 2 && marker[..2] == *b"1\n") {
         DONE.store(true, Ordering::Release);
         return 0;
     }

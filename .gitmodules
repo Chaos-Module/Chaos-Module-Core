@@ -7,6 +7,6 @@
 [submodule "modules/Chaos-Module-HelloWorld"]
 	path = modules/Chaos-Module-HelloWorld
 	url = https://github.com/Chaos-Module/Chaos-Module-HelloWorld.git
-[submodule "modules/Chaos-Module-DeviceInformation"]
-	path = modules/Chaos-Module-DeviceInformation
-	url = https://github.com/Chaos-Module/Chaos-Module-DeviceInformation.git
+[submodule "modules/Chaos-Module-FileManagement"]
+	path = modules/Chaos-Module-FileManagement
+	url = https://github.com/Chaos-Module/Chaos-Module-FileManagement.git
