@@ -9,18 +9,24 @@ logic execute unchanged. ARM compilation/ELF and device checks remain separate.
 import subprocess
 import sys
 import tempfile
+import os
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(args):
-    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True)
+def run(args, env=None):
+    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True,env=env)
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix="chaos-native-checks-") as directory:
         out = Path(directory)
+        run(["rustc","--edition=2021","core/build.rs","-o",out/"build-info"])
+        version=tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"]
+        environment={**os.environ,"OUT_DIR":str(out),"CARGO_PKG_VERSION":version,"SOURCE_DATE_EPOCH":"1735689600"}
+        run([out/"build-info"],env=environment)
         libraries = {}
         sources = {
             "chaos_ui": "modules/Chaos-UI-Components/src/lib.rs",
@@ -45,7 +51,7 @@ def main():
             command = ["rustc", "--edition=2021", "--test", source, "-o", out / name]
             for dependency in dependencies:
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
-            run(command)
+            run(command,env=environment)
             run([out / name])
         run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
 

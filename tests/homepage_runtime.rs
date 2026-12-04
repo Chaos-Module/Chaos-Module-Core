@@ -9,12 +9,22 @@ use std::sync::{Mutex, atomic::{AtomicBool, AtomicI64, Ordering}};
 #[path = "../core/src/ui.rs"] mod ui;
 #[path = "../core/src/io.rs"] mod io;
 #[path = "../core/src/metrics.rs"] mod metrics;
+#[path = "../core/src/about_data.rs"] mod about_data;
+#[path = "../core/src/core_pages.rs"] mod core_pages;
+#[path = "../core/src/components.rs"] mod components;
+
+mod app {
+    pub fn registered()->bool {true}
+    pub fn app_id()->u16 {0xc8}
+    #[repr(C)] pub struct FirmwarePageDescriptor {pub page_id:u16}
+}
 
 #[derive(Default)]
 struct Node {
     kind: &'static str, text: String, opacity: u8, style: usize,
     position: (u32,i32,i32), size: (i32,i32), flags: u32,
-    event: usize, value: i32, scroll_dir: u32, dead: bool,
+    event: usize, value: i32, scroll_dir: u32, dead: bool, parent:usize,
+    color:u32, radius:i32,flat:bool,
 }
 struct Timer { callback: unsafe extern "C" fn(*mut c_void), active: bool }
 struct File { body: Vec<u8>, position: usize, flags: i32, closed: bool }
@@ -24,6 +34,9 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 static TIME: AtomicI64 = AtomicI64::new(91680); // UTC 01:28 -> current presentation UTC+8 09:28
 static FAIL_CPU_LABEL: AtomicBool = AtomicBool::new(false);
+static PROPERTY_FAIL: AtomicBool = AtomicBool::new(false);
+static TEST_LOCK:Mutex<()> = Mutex::new(());
+static NAVIGATION:Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 fn node(kind: &'static str) -> *mut c_void {
     let mut state = STATE.lock().unwrap();
@@ -38,7 +51,7 @@ fn mutate(p: *mut c_void, update: impl FnOnce(&mut Node)) {
     state.writes += 1;
 }
 fn text_is_visible(text: &str) -> bool {
-    STATE.lock().unwrap().nodes.iter().any(|n| n.text == text && n.opacity > 0 && !n.dead)
+    STATE.lock().unwrap().nodes.iter().any(|n| n.text.replace('\n',"") == text && n.opacity > 0 && !n.dead)
 }
 fn active_timers() -> usize { STATE.lock().unwrap().timers.iter().filter(|t| t.active).count() }
 
@@ -51,6 +64,7 @@ mod platform {
     pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x4000;
     pub const LV_DIR_VER: u32 = 0xc;
     pub const LV_SCROLLBAR_MODE_OFF: u32 = 0;
+    pub type LvTimerCb=unsafe extern "C" fn(*mut c_void);
     pub use generated_symbols::{FS_O_RDONLY as O_RDONLY, FS_O_WRONLY as O_WRONLY,
         FS_O_CREAT as O_CREAT, FS_O_TRUNC as O_TRUNC};
 
@@ -60,11 +74,25 @@ mod platform {
         assert!(s.starts_with("/data/chaos/assets/"));
         mutate(image, |_| {});
     }
-    pub unsafe fn lvx_label_create(_: *mut c_void) -> *mut c_void {
+    pub unsafe fn lvx_label_create(parent: *mut c_void) -> *mut c_void {
         let count = STATE.lock().unwrap().nodes.iter().filter(|n| n.kind == "label" && !n.dead).count();
-        if count == 2 && FAIL_CPU_LABEL.swap(false, Ordering::SeqCst) { return core::ptr::null_mut(); }
-        node("label")
+        // Header owns clock, back hit and more hit before the CPU readout.
+        if count == 3 && FAIL_CPU_LABEL.swap(false, Ordering::SeqCst) { return core::ptr::null_mut(); }
+        let object=node("label");mutate(object,|n|n.parent=parent as usize);object
     }
+    pub unsafe fn object_create(parent:*mut c_void)->*mut c_void {
+        let object=node("object");mutate(object,|n|n.parent=parent as usize);object
+    }
+    pub unsafe fn object_remove_styles(object:*mut c_void) {mutate(object,|n|n.flat=true);}
+    pub unsafe fn text_color(object:*mut c_void,color:u32) {mutate(object,|n|n.color=color);}
+    pub unsafe fn text_opacity(object:*mut c_void,opacity:u8) {mutate(object,|n|n.opacity=opacity);}
+    pub fn runtime_property(key:&[u8],output:&mut[u8;256])->bool {
+        if PROPERTY_FAIL.load(Ordering::SeqCst) {return false;}
+        let text:&[u8]=match key {b"ro.product.model\0"=>b"Xiaomi Smart Band 10 Pro Ceramic\0",
+            b"ro.build.version\0"=>b"3.101.043\0",_=>panic!("unexpected property")};
+        output[..text.len()].copy_from_slice(text);true
+    }
+    pub unsafe fn activity_page_goto(key:u32,_:u32,_:u32,_:u32)->i32 {NAVIGATION.lock().unwrap().push(key);0}
     pub unsafe fn lvx_label_set_text(label: *mut c_void, text: *const u8) {
         let text = core::ffi::CStr::from_ptr(text.cast()).to_str().unwrap().to_owned();
         mutate(label, |n| n.text = text);
@@ -83,7 +111,7 @@ mod platform {
     pub unsafe fn lvx_object_add_flag(obj: *mut c_void, flags: u32) { mutate(obj, |n| n.flags |= flags); }
     pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, _: u8, _: u32) { mutate(obj, |_| {}); }
     pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, _: u32, _: u32) { mutate(obj, |_| {}); }
-    pub unsafe fn lv_obj_set_style_radius(obj: *mut c_void, _: i32, _: u32) { mutate(obj, |_| {}); }
+    pub unsafe fn lv_obj_set_style_radius(obj: *mut c_void, radius: i32, _: u32) { mutate(obj, |n|n.radius=radius); }
     pub unsafe fn lv_obj_add_event_cb(obj: *mut c_void, cb: *const c_void, code: u32, _: *mut c_void) {
         assert_eq!(code, 7);
         mutate(obj, |n| n.event = cb as usize);
@@ -149,6 +177,8 @@ mod platform {
 
 #[test]
 fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
+    let _lock=TEST_LOCK.lock().unwrap();
+    reset();
     chaos_module_resource_monitor::chaos_module_init();
     unsafe { homepage::mount(node("root")); }
     assert_eq!(active_timers(), 2);
@@ -176,6 +206,10 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
         callback(7usize as *mut c_void);
     }
     assert_eq!(STATE.lock().unwrap().backs, 1);
+    let more=STATE.lock().unwrap().nodes.iter().find(|n|n.position==(1,258,6)&&n.event!=0).unwrap().event;
+    let more:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(more)};
+    unsafe {more(7usize as *mut c_void);}
+    assert_eq!(NAVIGATION.lock().unwrap().last(),Some(&0x00c80001));
     unsafe { homepage::pause(); }
     assert_eq!(active_timers(), 0);
     TIME.fetch_add(60, Ordering::SeqCst);
@@ -204,4 +238,87 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
     assert!(text_is_visible("48.0M/128.0M"));
     unsafe { homepage::unmount(); }
     assert_eq!(active_timers(), 0);
+}
+
+fn reset() {
+    *STATE.lock().unwrap()=State {nodes:Vec::new(),timers:Vec::new(),files:Vec::new(),backs:0,writes:0};
+    NAVIGATION.lock().unwrap().clear();
+    TIME.store(91680,Ordering::SeqCst);
+    PROPERTY_FAIL.store(false,Ordering::SeqCst);
+    FAIL_CPU_LABEL.store(false,Ordering::SeqCst);
+}
+
+#[test]
+fn core_settings_about_use_native_components_real_metadata_and_independent_lifetimes() {
+    let _lock=TEST_LOCK.lock().unwrap();
+    reset();
+    let mut settings=app::FirmwarePageDescriptor {page_id:1};
+    let mut about=app::FirmwarePageDescriptor {page_id:2};
+    let settings_ptr=core::ptr::from_mut(&mut settings).cast();
+    let about_ptr=core::ptr::from_mut(&mut about).cast();
+    core_pages::on_create(settings_ptr,node("settings-root"),core::ptr::null_mut());
+    core_pages::on_resume(settings_ptr);
+    core_pages::on_resume(settings_ptr);
+    assert_eq!(active_timers(),1);
+    assert!(text_is_visible("更多") && text_is_visible("关于") && text_is_visible("09:28"));
+    assert!(!text_is_visible("ChaosConnect") && !text_is_visible("应用图标"));
+    let item={
+        let s=STATE.lock().unwrap();
+        let cards:Vec<_>=s.nodes.iter().filter(|n|n.radius==36).collect();
+        assert_eq!(cards.len(),1,"unrequested setting cards must be absent");
+        assert_eq!(cards[0].position,(1,6,6));
+        assert_eq!(cards[0].size,(324,112));
+        assert!(cards[0].flat);
+        cards[0].event
+    };
+    let click:unsafe extern "C" fn(*mut c_void)=unsafe {core::mem::transmute(item)};
+    unsafe {click(core::ptr::null_mut());click(1usize as *mut c_void);click(7usize as *mut c_void);}
+    assert_eq!(*NAVIGATION.lock().unwrap(),[0x00c80002]);
+    core_pages::on_pause(settings_ptr);
+    assert_eq!(active_timers(),0);
+    core_pages::on_create(about_ptr,node("about-root"),core::ptr::null_mut());
+    core_pages::on_resume(about_ptr);
+    core_pages::on_resume(about_ptr);
+    assert_eq!(active_timers(),1);
+    for text in ["Chaos","Core版本号","V0.1.0","编译时间","2025-01-01","运行设备",
+        "Xiaomi Smart Band 10 Pro Ceramic","固件版本","3.101.043","参与开发的人员",
+        "@IKUN_CXKPRO","@文华逸洋","@谦虚的海鸥","@lhy","@无源流沙"] {
+        assert!(text_is_visible(text),"missing About runtime text: {text}");
+    }
+    assert!(!text_is_visible("V0.0.0") && !text_is_visible("2026-01-01"));
+    {
+        let s=STATE.lock().unwrap();
+        let model=s.nodes.iter().find(|n|n.text.replace('\n',"")=="Xiaomi Smart Band 10 Pro Ceramic").unwrap();
+        assert!(model.size.0==284 && model.size.1>=74,"long actual model must wrap");
+        let card=&s.nodes[model.parent-1];
+        assert_eq!(card.size.1,model.size.1+75);
+        assert!(s.nodes.iter().any(|n|n.style==generated_symbols::SYMBOLS.style_misans_medium_32));
+        assert!(s.nodes.iter().any(|n|n.style==generated_symbols::SYMBOLS.style_misans_medium_40));
+        let scrollers:Vec<_>=s.nodes.iter().filter(|n|n.scroll_dir==0xc).collect();
+        assert_eq!(scrollers.len(),2);
+        assert!(scrollers.iter().all(|n|n.size==(336,400)));
+        assert!(s.nodes.iter().filter(|n|n.radius==36).all(|n|n.flags & 16==0));
+    }
+    let (stale,timer)={let s=STATE.lock().unwrap();let index=s.timers.len()-1;
+        (s.timers[index].callback,(1001+index) as *mut c_void)};
+    core_pages::on_pause(about_ptr);
+    core_pages::on_resume(settings_ptr);
+    assert_eq!(active_timers(),1);
+    TIME.fetch_add(60,Ordering::SeqCst);
+    core_pages::on_resume(settings_ptr);
+    assert!(text_is_visible("09:29"));
+    core_pages::on_destroy(about_ptr);
+    core_pages::on_destroy(settings_ptr);
+    assert_eq!(active_timers(),0);
+    let before=STATE.lock().unwrap().writes;
+    unsafe {stale(timer);}
+    core_pages::on_resume(about_ptr);
+    assert_eq!(STATE.lock().unwrap().writes,before,"destroyed page received late writes");
+    // Property errors never replace live values with the design's sample data.
+    PROPERTY_FAIL.store(true,Ordering::SeqCst);
+    core_pages::on_create(about_ptr,node("new-about-root"),core::ptr::null_mut());
+    core_pages::on_resume(about_ptr);
+    assert!(text_is_visible("读取失败"));
+    core_pages::on_destroy(about_ptr);
+    assert_eq!(active_timers(),0);
 }

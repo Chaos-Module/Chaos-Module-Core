@@ -206,7 +206,7 @@ static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
     _reserved_61: [0; 3],
 };
 
-static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     parent_descriptor: core::ptr::null(),
     _reserved_04: [0; 12],
     page_name: PAGE_NAME.as_ptr(),
@@ -241,6 +241,20 @@ static mut PAGE_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     _reserved_112: [0; 4],
 };
 
+static mut PAGE_DESC: FirmwarePageDescriptor = PAGE_TEMPLATE;
+static mut SETTINGS_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name:b"chaos_settings\0".as_ptr(), page_id:crate::core_pages::SETTINGS_ID,
+    on_create:Some(crate::core_pages::on_create),on_resume:Some(crate::core_pages::on_resume),
+    on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
+    on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
+};
+static mut ABOUT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name:b"chaos_about\0".as_ptr(), page_id:crate::core_pages::ABOUT_ID,
+    on_create:Some(crate::core_pages::on_create),on_resume:Some(crate::core_pages::on_resume),
+    on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
+    on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
+};
+
 pub fn register() -> i32 {
     if REGISTERED.load(Ordering::Acquire) {
         return 0;
@@ -271,15 +285,18 @@ pub fn register() -> i32 {
         let page = &mut *core::ptr::addr_of_mut!(PAGE_DESC);
         page.app_id = chosen;
         page.page_id = CHAOS_PAGE_ID;
+        (*core::ptr::addr_of_mut!(SETTINGS_DESC)).app_id=chosen;
+        (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id=chosen;
 
-        let pages: [*const c_void; 1] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>()];
+        let pages: [*const c_void; 3] = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
+            core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>()];
         // This firmware's installer has no status return. R0 after the call
         // can be a logging result or the input pointer; neither is an errno.
         // The registry lookup below is the installation acknowledgement.
         platform::app_install(
             core::ptr::addr_of!(APP_DESC).cast::<c_void>(),
             pages.as_ptr(),
-            1,
+            pages.len() as u32,
         );
         // Registering writes the record; whether it *took* is a separate
         // question. The old supervisor verifies with app_lookup before touching

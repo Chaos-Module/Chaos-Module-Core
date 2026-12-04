@@ -14,6 +14,8 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub mod app;
 pub mod about_data;
+pub mod components;
+pub mod core_pages;
 pub mod generated_symbols;
 pub mod homepage;
 pub mod io;
