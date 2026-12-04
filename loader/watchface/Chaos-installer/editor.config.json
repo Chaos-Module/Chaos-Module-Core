@@ -26,18 +26,17 @@
             "_isLocked": false,
             "temperatureUnitType": "celsius",
             "fileRef": "layout引用",
-            "jsFilename": "_lua/_Lua/main.lua",
+            "jsFilename": "_lua/_Lua/loader.lua",
             "jsImgNames": [
-              "_lua/_Lua/loader_main.bin",
-              "_lua/_Lua/loader_settings.bin",
-              "_lua/_Lua/loader_log.bin",
+              "_lua/_Lua/chaos_icon.bin",
+              "_lua/_Lua/home_content.bin",
+              "_lua/_Lua/home_header.bin",
               "_lua/_Lua/loader_autostart.bin",
               "_lua/_Lua/loader_incompatible.bin",
-              "_lua/_Lua/home_header.bin",
-              "_lua/_Lua/home_content.bin",
-              "_lua/_Lua/chaos_icon.bin",
-              "_lua/_Lua/settings_chaos_icon.bin",
-              "_lua/_Lua/chaos_core.bin"
+              "_lua/_Lua/loader_log.bin",
+              "_lua/_Lua/loader_main.bin",
+              "_lua/_Lua/loader_settings.bin",
+              "_lua/_Lua/settings_chaos_icon.bin"
             ]
           }
         }
