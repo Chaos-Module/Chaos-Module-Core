@@ -44,6 +44,8 @@ CORE_RESOURCES = [
     "home_header.bin",
     "home_content.bin",
     "chaos_icon.bin",
+    # 设置页行图标：系统设置列表的行高比应用列表小，112 的图标会被裁。
+    "settings_chaos_icon.bin",
 ]
 
 
