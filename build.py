@@ -185,6 +185,22 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def generate_identity(device: dict, firmware: dict, output: Path) -> None:
+    fields = {"DEVICE_NAME": device["device_name"],
+              "FIRMWARE_VERSION": firmware["firmware_version"],
+              "FIRMWARE_BUILD": firmware["firmware_build"]}
+    if any(not isinstance(v,str) or not v or len(v.encode()) >= 256
+           or any(c in v for c in '\x00\r\n') for v in fields.values()):
+        raise ValueError("invalid runtime device identity")
+    lines = ["// Generated from the selected Device/Firmware profiles by build.py."]
+    for key,value in fields.items():
+        literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
+        lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
+    content='\n'.join(lines)+'\n'
+    if not output.exists() or output.read_text()!=content:
+        output.write_text(content)
+
+
 def ensure_assets(regen: bool) -> list[dict]:
     """Make sure every device image exists; optionally re-derive them from design."""
     if not regen:
@@ -263,6 +279,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         )
 
     generate_bindings(symbols, target_id, ROOT / "core" / "src" / "generated_symbols.rs")
+    generate_identity(dev_profile, fw_profile, ROOT / "core/src/generated_identity.rs")
 
     dist_target = DIST_DIR / target_id
     dist_target.mkdir(parents=True, exist_ok=True)

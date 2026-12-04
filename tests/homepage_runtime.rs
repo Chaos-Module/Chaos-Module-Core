@@ -92,6 +92,7 @@ mod platform {
             b"ro.build.version\0"=>b"3.101.043\0",_=>panic!("unexpected property")};
         output[..text.len()].copy_from_slice(text);true
     }
+    pub fn runtime_model(output:&mut[u8;256])->bool {runtime_property(b"ro.product.model\0",output)}
     pub unsafe fn activity_page_goto(key:u32,_:u32,_:u32,_:u32)->i32 {NAVIGATION.lock().unwrap().push(key);0}
     pub unsafe fn lvx_label_set_text(label: *mut c_void, text: *const u8) {
         let text = core::ffi::CStr::from_ptr(text.cast()).to_str().unwrap().to_owned();

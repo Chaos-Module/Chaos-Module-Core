@@ -14,9 +14,10 @@ pub struct RuntimeInfo {
 
 pub fn runtime_info() -> RuntimeInfo {
     let mut info=RuntimeInfo { model:[0;256], firmware:[0;256] };
-    for (key, output) in [(b"ro.product.model\0".as_slice(), &mut info.model),
-                           (b"ro.build.version\0".as_slice(), &mut info.firmware)] {
-        if !crate::platform::runtime_property(key,output) {
+    let model_ok=crate::platform::runtime_model(&mut info.model);
+    let firmware_ok=crate::platform::runtime_property(b"ro.build.version\0",&mut info.firmware);
+    for (ok, output) in [(model_ok, &mut info.model),(firmware_ok,&mut info.firmware)] {
+        if !ok {
             let fallback="读取失败\0".as_bytes();
             output.fill(0);
             output[..fallback.len()].copy_from_slice(fallback);
