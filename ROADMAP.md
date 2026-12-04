@@ -404,3 +404,11 @@ ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef5
 实际运行python3 build.py --target n67-3.1.190成功，Lua5.4.0实际打包流程5组通过，覆盖空根目录、已有generation返回EEXIST、目录真失败阻止Core提交/native执行、版本正确Build不同仍加载且不读Build、错误版本/损坏载荷拒绝。实际ARM stage/Core10项通过，本轮把ROM Build改为OTHER_BUILD后仍成功注册/导航，错误版本仍拒绝。Rust23项/Python27项、65项ARM内存、17资源包/ELF对应/像素检查通过。P67重新构建并通过26组实际包安装/更新/自启动/重置回归，规则未改变。独立审查通过，无代码遗漏。
 
 默认dist/n67-3.1.190/chaos-installer.bin为4,794,443字节，SHA-256 4533086764072cd5cadc311be2874eb6773bd691b40ace050036fa440d41154d；Core31,496字节，SHA-256 6f136cf84e15623159f088c46e6b1e6178ae33012927f8dd8492b3150bcb3350；stage0/1为519/1210字节。没有后缀副本、子仓修改或推送。对应CH-INSTALL-001/007，真机第二步及后续注入待复测，下一项为此默认新包的N67验收；既有缓存/MPU并发等门禁状态不变。
+
+## 2026-12-04：批量构建所有已登记目标安装包
+
+构建器新增 `python3 build.py --all`，自动发现 `firmwares/*/profile.toml`，依次沿用完整单目标流程生成 `dist/<target>/chaos-installer.bin` 及构建报告；目标失败即停止并返回失败。与 `--target`、`--list-targets` 互斥，空目标清单报错。支持 `--core`、`--regen-assets`；`--all --clean` 仅清理登记目标，附加 `--core` 时清理后构建Core，保留未登记输出。
+
+代码与回归提交 `32d6605`，关键文件 `build.py`、`tests/test_build_cli.py`；README、ADR-008同步使用语义。对应公共构建/安装链 CH-INSTALL-001，无新增业务模块，两个子仓及gitlink未修改，未推送。保留任务开始时已有的 `core/src/platform_lvgl8.rs`、N67 native symbols和ARM检查脚本修改，不纳入本次提交；生成包包含这些现有修复，报告如实记录 `source_dirty=true`。
+
+实际执行 `python3 -m unittest discover -s tests -p test_build_cli.py`，6项通过（含批量选项、空清单、选择冲突、失败传播、清理范围）。`python3 build.py --all` 成功构建N67、P67：安装包分别4,794,476、263,455字节。系统Python执行产物检查时缺Pillow，改用已有 `/tmp/chaos-validation-env/bin/python tests/verify_artifacts.py <target>`，两个目标的容器、ELF、载荷对应及资源像素检查均通过。真机未验证，本次不改变加载后端或阶段门禁；下一项仍为N67现有修复包的真机复测。

@@ -78,7 +78,7 @@ Link 是否需要独立服务，取决于实际 BT owner、IPC 与生命周期�
 
 设备侧 Rust 为主，必要时 C/ASM/Lua；主机构建 Python 优先。根据实际探针固定 Rust/LLVM 版本、依赖锁、no_std/ISA/浮点 ABI/运行库/入口和段格式；不继承旧项目浮动 nightly。
 
-阶段一实际只实现了 `build.py --list-targets` / `--target ... [--core|--clean|--regen-assets]`；`--module` / `--all-modules` / `--profile` 尚无实现。构建自动发现目标，隔离目标/ABI/工具链缓存，正式构建不依赖 Research。显式不支持的模块请求失败；all-modules 报告排除项。
+当前实现了 `build.py --list-targets` / `--target ... [--core|--clean|--regen-assets]`，以及 `--all` 按发现顺序逐目标构建安装包；三个目标选择参数互斥，批量构建沿用各目标校验与输出隔离，失败立即返回。`--module` / `--all-modules` / `--profile` 尚无实现。构建自动发现目标，隔离目标/ABI/工具链缓存，正式构建不依赖 Research。显式不支持的模块请求失败；all-modules 报告排除项。
 
 ## ADR-009：页面外观以设计稿整页图为准（P1 采用）
 
