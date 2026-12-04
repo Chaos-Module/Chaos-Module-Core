@@ -166,7 +166,11 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         *[f"pub const FS_{key.upper()}: i32 = 0x{io_abi[key]:X};" for key in io_keys],
         "",
     ]
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    content = "\n".join(lines)
+    # Cargo watches source mtimes. Rewriting an identical generated table on
+    # every invocation needlessly recompiles Core, including installer-only work.
+    if not out_path.exists() or out_path.read_text(encoding="utf-8") != content:
+        out_path.write_text(content, encoding="utf-8")
 
 
 def sha256_file(path: Path) -> str:
@@ -236,7 +240,7 @@ def link_module(raw_obj: Path, elf_out: Path) -> None:
     )
 
 
-def build_target(target_id: str, regen_assets: bool) -> None:
+def build_target(target_id: str, regen_assets: bool, core_only: bool = False) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
 
@@ -270,6 +274,22 @@ def build_target(target_id: str, regen_assets: bool) -> None:
     ko_report = validate_and_postprocess(elf_out, ko_out)
     print(f"[build] Generated {ko_out.name} ({ko_report['size_bytes']} bytes, "
           f"{ko_report['sections']} sections)")
+
+    report = {
+        "target_id": target_id,
+        "device_id": dev_profile["device_id"],
+        "firmware_version": fw_profile["firmware_version"],
+        "rust_target": rust_target,
+        "elf": {"path": str(elf_out.relative_to(ROOT)), "sha256": sha256_file(elf_out)},
+        "ko": {"path": str(ko_out.relative_to(ROOT)), "sha256": sha256_file(ko_out), **ko_report},
+    }
+    if regen_assets:
+        report["assets_regenerated"] = True
+    report_path = dist_target / "build-report.json"
+    if core_only:
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"[build] Report: {report_path.relative_to(ROOT)}")
+        return
 
     # Copy the resources the loader ships and the core reads.
     assets_out = dist_target / "assets"
@@ -308,13 +328,7 @@ def build_target(target_id: str, regen_assets: bool) -> None:
         preview_blob=preview_path.read_bytes(),
     )
 
-    report = {
-        "target_id": target_id,
-        "device_id": dev_profile["device_id"],
-        "firmware_version": fw_profile["firmware_version"],
-        "rust_target": rust_target,
-        "elf": {"path": str(elf_out.relative_to(ROOT)), "sha256": sha256_file(elf_out)},
-        "ko": {"path": str(ko_out.relative_to(ROOT)), "sha256": sha256_file(ko_out), **ko_report},
+    report.update({
         "loader": {"path": str(loader_out.relative_to(ROOT)), "sha256": sha256_file(loader_out)},
         "installer": {
             "path": str(installer_out.relative_to(ROOT)),
@@ -327,11 +341,7 @@ def build_target(target_id: str, regen_assets: bool) -> None:
              "size_bytes": (assets_out / n).stat().st_size}
             for n in LOADER_RESOURCES + CORE_RESOURCES
         ],
-    }
-    if regen_assets:
-        report["assets_regenerated"] = True
-
-    report_path = dist_target / "build-report.json"
+    })
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"[build] Report: {report_path.relative_to(ROOT)}")
     print(f"[build] Installer: {installer_out.name} "
@@ -357,6 +367,11 @@ def main() -> None:
     if not args.target:
         parser.error("--target is required unless --list-targets is specified")
 
+    # Validate before cleanup: joining an arbitrary --target such as ../keep
+    # must never turn a target-specific clean into deletion outside its output.
+    if args.target not in discover_targets():
+        parser.error(f"unknown target '{args.target}'")
+
     if args.clean:
         for d in (BUILD_DIR / args.target, DIST_DIR / args.target):
             if d.exists():
@@ -365,7 +380,7 @@ def main() -> None:
         if not args.core:
             return
 
-    build_target(args.target, args.regen_assets)
+    build_target(args.target, args.regen_assets, core_only=args.core)
 
 
 if __name__ == "__main__":

@@ -70,3 +70,9 @@ R-OTHER 文档指纹（SHA-256，本次实际计算）：
 本次发现 Research/Chaos-Module、Research/Canopus 副本均无自身 `.git`，`git -C` 会向上落到主仓库；不可用其 HEAD 证明历史表中的固定 Commit。本次读取的实际文件已在 PROVENANCE 用 SHA-256 另行固定，不声称重新验证了旧版 Commit。历史盘点基线不变。
 
 新增可复核输入为 R-P67-043 的 AP 十字表字节和调用点反汇编；本次重新核实 AP 完整摘要及设置表 offset `0xD0FB8C`。接口事实与审查边界见 `firmwares/p67-3.101.043/abi/runtime.md`。原始资料仍只读、排除构建与提交。
+
+## 2026-12-04：重新取得精确 AP 用于设置注入排查
+
+R-P67-043-PUBLIC：公开来源 [DDlhy/Miband-qemu-simulator](https://github.com/DDlhy/Miband-qemu-simulator/tree/aa2af3d2ce9d3d053c3ed939fc191a41b8a15eb7/firmware/band10pro)，固定 Commit `aa2af3d2ce9d3d053c3ed939fc191a41b8a15eb7`。按该目录 `manifest.json` 核对四个分卷和合并 ZIP 的摘要，仅提取 AP 进行只读分析。实际 AP 为 13,795,728 字节，SHA-256 `519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec`，与原登记身份完全一致。
+
+本轮用 Capstone 5.0.6 独立查看设置页创建/回调派发、40 字节表复制（`0x0CA5B520`）及列表刷新（`0x0CA5BCC8`）路径；没有据此宣称设备 Hook 已通过。AP 的 procfs 表含 `modules`，模块记录格式字符串在 `0x0CB2BB30`，为以模块名开头的 CSV；与 [open-vela mod_procfs.c](https://github.com/open-vela/nuttx/blob/dev/sched/module/mod_procfs.c) 的接口事实交叉核对。原厂镜像及分卷未进入源码、构建输入或上传产物；公开来源不构成再分发许可。

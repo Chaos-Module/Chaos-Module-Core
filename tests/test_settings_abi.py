@@ -3,6 +3,7 @@
     python3 -m unittest discover -s tests -p test_settings_abi.py
 """
 import copy
+import os
 import sys
 import tempfile
 import tomllib
@@ -40,6 +41,13 @@ class SettingsAbiTests(unittest.TestCase):
         self.assertIn("SETTINGS_LIVE_VTABLE_OFFSET: u32 = 0x5C", output)
         self.assertIn("FS_O_RDONLY: i32 = 0x1", output)
         self.assertIn("FS_O_TRUNC: i32 = 0x20", output)
+
+    def test_unchanged_bindings_preserve_the_compiler_input_mtime(self):
+        self.generate(self.abi)
+        timestamp = 1_600_000_000_000_000_000
+        os.utime(self.out, ns=(timestamp, timestamp))
+        self.generate(self.abi)
+        self.assertEqual(self.out.stat().st_mtime_ns, timestamp)
 
     def test_invalid_io_flags_are_rejected(self):
         for value in [0, -1, 3, True, "1", 0x80000000, 2]:

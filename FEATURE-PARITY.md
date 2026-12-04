@@ -350,5 +350,5 @@ P0在本固定提交上形成109条独立需求/边界记录和可复核入口�
 | 旧功能 ID | 本次对应实现 / 关键文件 | 当前验证 | 剩余范围 |
 |---|---|---|---|
 | CH-INSTALL-002 | Core 原生注册：app_install 无状态返回，通过 lookup 确认；页面0生命周期；`core/src/{app,platform}.rs` | 主机注册/生命周期通过；ARM ELF/KO 静态通过 | 真机入口、退出/息屏、通知与其他旧 IPC 行为未验收 |
-| CH-INSTALL-004（settings 子项） | 设置底部附加一行；`core/src/{lib,settings_entry}.rs`、`firmwares/p67-3.101.043/abi/settings.toml` | 固件十字指纹核验、预检/重试及构建配置拒绝测试通过 | 真机追加、点击待测；系统更新入口与全部三开关联动不在本次完成范围 |
+| CH-INSTALL-004（settings 子项） | 设置底部附加一行；`core/src/{lib,settings_entry}.rs`、`firmwares/p67-3.101.043/abi/settings.toml`；ARM 内存辅助函数递归修正 `f4bc49e` | 固件十字指纹核验、预检/重试、ARM 指令及构建检查通过；用户真机反馈注入正常、设置入口可打开 | 系统更新入口、完整生命周期与全部三开关联动不在本次验收范围 |
 | CH-INFO-001（主页显示前置条件） | `core/src/{ui,platform}.rs` 创建图片后显式设置资源 | 图片调用顺序主机通过，七张页面资源静态比对通过 | 不代表统计功能全面等效或真机显示通过 |

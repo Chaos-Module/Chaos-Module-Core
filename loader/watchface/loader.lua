@@ -242,8 +242,16 @@ local function stage_resource(res, dest)
   return true
 end
 
--- do 存在即说明核心已驻留。本项目不做 rmmod：卸载会留下悬空的 app 注册链。
+-- p67 exposes resident module names as the first CSV field in /proc/modules.
+-- Core does not create /dev/chaos; retain that probe only for a legacy module.
+-- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
 local function module_loaded()
+  local modules = read_all("/proc/modules", "r")
+  if modules then
+    for line in modules:gmatch("[^\r\n]+") do
+      if line:match("^%s*([^,%s]+)") == MODULE_NAME then return true end
+    end
+  end
   local fh = io.open(DEVICE_PATH, "rb")
   if not fh then return false end
   fh:close()

@@ -1,39 +1,55 @@
 # Chaos
 
-面向 Xiaomi Vela / NuttX 穿戴设备的原生框架与模块体系全量重写。首发研究目标为 Xiaomi Smart Band 10 Pro，固件 **3.101.043**，初始 Target ID **`p67-3.101.043`**。设备侧以 Rust 为主，必要时 C / ASM / Lua；主机构建优先 Python，具体工具链以实测为准。
+面向 Xiaomi Vela / NuttX 穿戴设备的原生框架与模块体系重写。当前目标为 Xiaomi Smart Band 10 Pro，固件 **3.101.043**，Target ID **`p67-3.101.043`**。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
 
-本仓库已完成 **P0 文档、资料治理与静态功能盘点**，P1未开始。没有运行时代码、业务模块、构建入口或可安装产物。动态加载是优先验证方向，加载后端尚未选择；不能用本文或旧项目结果认定设备可用。本次工作已停在P0，P1另行开始。
+## 当前实现
 
-## 目标与边界
+P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建链及安装测试包。当前包含原生应用注册、主页与页面生命周期、资源指标采样，以及设置入口注入代码。注入卡死已定位并修正为 ARM 内存辅助函数递归问题；ARM 指令测试通过，用户已真机确认开启设置注入后正常、设置入口可打开。
 
-通过新SDK与适配层逐项独立实现旧Chaos的实际用户行为、系统效果、配置与资源生命周期；每个独立业务功能采用真实独立Git仓库，以固定Commit的Submodule集成。Core不含具体业务逻辑，设备/固件差异集中于Adapter，Presentation适配屏幕与输入。
+两个真实 Git Submodule：
 
-新项目及官方业务仓库使用 [Apache-2.0](LICENSE)。研究资料包括AGPL项目、专有固件与未确认许可资源，仅供研究，不属于本项目许可范围；不复制、翻译或机械改写其实现。研究接触与未来独立实现要求见来源记录。
+- `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
+- `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-## 当前资料
+它们目前通过 Cargo path 依赖静态链接进 Core。独立业务 KO、版本化 SDK API Table、动态加载后端、第二目标及完整真机恢复流程尚未通过验收。主机测试、静态产物检查与真机结果分别记录在 [ROADMAP.md](ROADMAP.md)。
 
-| 文件 | 内容 |
-|---|---|
-| [AGENTS.md](AGENTS.md) | 完整开发规范、阶段与提交要求 |
-| [REFERENCES.md](REFERENCES.md) | 固定旧版/Canopus/Minecraft提交、固件与文档指纹、资料缺口 |
-| [PROVENANCE.md](PROVENANCE.md) | 逐组件许可边界、实际接触范围与独立实现约束 |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 已确定的职责/依赖规则和未验证的加载/ABI决策 |
-| [FEATURE-PARITY.md](FEATURE-PARITY.md) | 109项功能与边界，64个p67页面、122个固定控制项、36个协议码及14个RW6页面映射 |
-| [ROADMAP.md](ROADMAP.md) | P0验收、P1最小任务及后续阶段门禁 |
+## 获取与构建
 
-旧版功能基线固定为 [b2dcd6b9315552d5becce52a2181cc322f8f9a51](https://github.com/WenHuaYiYang/Chaos-Module/tree/b2dcd6b9315552d5becce52a2181cc322f8f9a51)。台账区分静态源码存在、实验、历史移除与未确认；所有新版功能仍未实现，所有真机行为仍未由本次复测。
+```sh
+git clone --recurse-submodules https://github.com/Chaos-Module/Chaos-Module2.git
+cd Chaos-Module2
+```
 
-## 项目目录与本地资料
+依赖 Python 3.11+、Rust 1.99.0、`thumbv8m.main-none-eabi` 标准库和 PATH 中的 `ld.lld`。Rust 版本及目标见 `rust-toolchain.toml`。
 
-当前只创建P0必需的九个根文件（含隐藏的 `.gitignore`）；不预建Cargo workspace、空crate、模块仓库、Target绑定或发行目录。长期目录按AGENTS与实际纵向需求增长。
+```sh
+python3 build.py --list-targets
+python3 build.py --target p67-3.101.043
+python3 build.py --target p67-3.101.043 --core
+```
 
-- `Research/`：已有参考Git仓库、固件及本地文档，默认只读、忽略、不参与正式构建。保留现有本地改动，不重写历史。
-- `Chaos-Module/`：用户现有本地图稿目录，已忽略且保持原位置；不是新项目源码目录，也不是业务Submodule。P0没有开展UI实现；UI前应通过Figma+EX查看最新设计。
-- `.local/`：忽略的私人资料定位与核验记录，包含原始REFERENCES清单备份；不进入公开Git。公开文档只给相对位置/来源与摘要。
-- `.git/`：本次建立的主仓库，`main`分支；无远端、无推送，无业务子仓库或gitlink。
+完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--core` 只生成 Core 及构建报告；`--clean` 只接受已登记目标。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
 
-## 验证与下一步
+## 主机检查
 
-P0只执行资料/提交身份、AP与文档摘要、功能入口映射、文档链接、Git与忽略规则检查；不运行旧安装器或有副作用固件代码。具体命令与结果见ROADMAP。当前无构建命令可运行，`python3 build.py`等是P1以后待实现接口，不是现有能力。
+```sh
+python3 tests/run_native_checks.py
+luac -p loader/watchface/loader.lua
+lua tests/run_loader.lua loader/watchface/assets
+```
 
-P1先确认精确镜像/运行时身份及最小ABI，固定实测工具链，独立建立ELF/KO构建与校验、非持久化手动Loader、Core原生入口及HelloWorld UI；须在界面实现前研究设计稿。两个独立模块、API Table调用及加载后端选择由P2门禁控制，不能提前宣布成功。
+Rust/文件系统/固件调用及 Lua LVGL 部分由主机桩替代；通过这些检查不代表设备验收通过。`tests/verify_artifacts.py` 的整页像素比对还需要本地设计稿。
+
+ARM 构建会检查内存辅助函数的调用图，拒绝递归陷阱。可选的指令级检查需要主机依赖 `pyelftools==0.32`、`unicorn==2.1.4`，构建后运行：
+
+```sh
+python3 tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
+```
+
+当前设置诊断包会在 `/data/chaos/settings.trace` 保存最后一个首次经过的阶段；Rust panic 会写 `/data/chaos/panic.state`。阶段写入有次数上限，避免重试时反复写闪存。卡死时 NSH 仍能响应，可读取这两个文件定位，见 ROADMAP 的诊断记录。
+
+## 设计与来源
+
+依赖方向和 ABI/加载门禁见 [ARCHITECTURE.md](ARCHITECTURE.md)，完整开发约束见 [AGENTS.md](AGENTS.md)。旧功能基线、来源及许可边界分别维护在 [FEATURE-PARITY.md](FEATURE-PARITY.md)、[REFERENCES.md](REFERENCES.md)、[PROVENANCE.md](PROVENANCE.md)。
+
+主仓库与官方模块使用 [Apache-2.0](LICENSE)。研究资料中的 AGPL 实现、专有固件和来源未确认的资源不因此获得再分发授权；`Research/` 与本地设计资料保持只读、忽略，不参与正式构建。

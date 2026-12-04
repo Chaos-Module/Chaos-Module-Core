@@ -47,7 +47,7 @@ def main():
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
             run(command)
             run([out / name])
-        run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_settings_abi.py"])
+        run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ mod app {
 }
 mod metrics {
     pub unsafe fn chaos_fs_read(_: *const u8, _: *mut u8, _: u32) -> i32 { unreachable!() }
+    pub unsafe fn fs_write_file(_: *const u8, _: &[u8]) -> bool { true }
 }
 mod platform {
     use super::*;

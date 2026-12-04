@@ -12,8 +12,80 @@ ELFDATA2LSB = 1
 ET_REL = 1
 EM_ARM = 40
 SHT_SYMTAB = 2
+SHT_REL = 9
 SHN_UNDEF = 0
+STT_FUNC = 2
 STT_FILE = 4
+
+
+def _check_memory_helper_calls(data: bytes, sections: list[dict]) -> int:
+    """Reject recursive compiler runtime helpers, including function aliases.
+
+    A no_std module can have zero undefined symbols yet loop forever when LLVM
+    lowers an AEABI wrapper's call to memcpy back into that same wrapper.
+    Inspect relocations rather than source names or unresolved branch bytes.
+    """
+    functions: dict[tuple[int, int], dict] = {}
+    symbol_nodes: dict[int, dict[int, tuple[int, int]]] = {}
+    for table in sections:
+        if table["type"] != SHT_SYMTAB or not table["entsize"]:
+            continue
+        strings = sections[table["link"]]
+        names = data[strings["offset"]:strings["offset"] + strings["size"]]
+        nodes = {}
+        for index in range(1, table["size"] // table["entsize"]):
+            offset = table["offset"] + index * table["entsize"]
+            name, value, size, info, _, section = struct.unpack_from("<IIIBBH", data, offset)
+            if info & 15 != STT_FUNC or not 0 < section < len(sections) or not size:
+                continue
+            end = names.find(b"\0", name)
+            label = names[name:end].decode("utf-8", "replace")
+            node = (section, value & ~1)  # aliases share a Thumb entry point
+            function = functions.setdefault(node, {"size": size, "names": set()})
+            function["size"] = max(function["size"], size)
+            function["names"].add(label)
+            nodes[index] = node
+        symbol_nodes[table["index"]] = nodes
+
+    graph: dict[tuple[int, int], set] = {}
+    for table in sections:
+        if table["type"] != SHT_REL:
+            continue
+        symbols = symbol_nodes.get(table["link"], {})
+        for index in range(table["size"] // (table["entsize"] or 8)):
+            offset, info = struct.unpack_from("<II", data, table["offset"] + index * (table["entsize"] or 8))
+            if info & 255 not in (10, 28, 29, 30):  # ARM/Thumb call or tail call
+                continue
+            target = symbols.get(info >> 8)
+            if target is None:
+                continue
+            for node, function in functions.items():
+                if node[0] == table["info"] and node[1] <= offset < node[1] + function["size"]:
+                    graph.setdefault(node, set()).add(target)
+
+    roots = [node for node, f in functions.items() if any(
+        n in {"memcpy", "memmove", "memset", "memcmp", "bcmp"} or n.startswith("__aeabi_mem")
+        for n in f["names"])]
+    path, active, done = [], set(), set()
+
+    def visit(node):
+        if node in active:
+            cycle = path[path.index(node):] + [node]
+            labels = ["/".join(sorted(functions[n]["names"])) for n in cycle]
+            raise ValueError("Recursive memory helper call: " + " -> ".join(labels))
+        if node in done:
+            return
+        active.add(node)
+        path.append(node)
+        for target in graph.get(node, ()):
+            visit(target)
+        path.pop()
+        active.remove(node)
+        done.add(node)
+
+    for root in roots:
+        visit(root)
+    return len(roots)
 
 
 def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
@@ -49,6 +121,7 @@ def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
             "offset": sh_offset,
             "size": sh_size,
             "link": sh_link,
+            "info": sh_info,
             "entsize": sh_entsize,
         })
 
@@ -83,6 +156,8 @@ def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
     if undef_symbols:
         raise ValueError(f"Undefined symbols found in ET_REL: {undef_symbols}")
 
+    memory_helpers = _check_memory_helper_calls(data, sections)
+
     ko_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(elf_path, ko_path)
 
@@ -94,6 +169,7 @@ def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
         "sections": len(sections),
         "has_init_array": has_init_array,
         "undefined_symbols": len(undef_symbols),
+        "memory_helpers_checked": memory_helpers,
         "size_bytes": ko_path.stat().st_size,
     }
 
