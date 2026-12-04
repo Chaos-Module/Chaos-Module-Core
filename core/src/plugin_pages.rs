@@ -3,7 +3,7 @@
 use core::{ffi::c_void, ptr};
 use chaos_sdk::PageRegistration;
 use crate::{app, components, platform, ui};
-use crate::plugin_files::{Snapshot,State as FileState,NO_APPROVAL};
+use crate::plugin_files::{Snapshot,State as FileState};
 
 pub const PAGE_ID: u16 = 4;
 const LIMIT: usize = 64;
@@ -16,7 +16,9 @@ static mut VISIBLE: bool = false;
 static mut FILES:Snapshot=Snapshot::EMPTY;
 static mut SCANNING:bool=false;
 static mut REQUESTED:u32=0;
-static mut PENDING:Option<usize>=None;
+static mut DETAIL:Option<crate::plugin_files::Entry>=None;
+static mut NOTICE:&[u8]=b"\0";
+static mut PENDING:Option<bool>=None;
 const BACK_ICON:&[u8]=concat!(env!("CHAOS_ASSET_DIR"),"/nav_back.bin\0").as_bytes();
 
 unsafe extern "C" fn configure_content(content:*mut c_void) {
@@ -62,6 +64,9 @@ unsafe fn mount() {
     if !header.clock.is_null() {platform::lvx_label_set_text(header.clock,clock.as_ptr());}
     let content=chaos_ui::page_content(&b,TREE);configure_content(content);
     if content.is_null() {return;}
+    if let Some(entry)=DETAIL {
+        mount_detail(&b,content,entry);return;
+    }
     let mut y=6;
     if SCANNING {
         chaos_ui::section_heading(&b,content,y,"正在读取插件…\0".as_bytes());
@@ -75,8 +80,8 @@ unsafe fn mount() {
             let registered=if entry.approved<LIMIT {PAGES[entry.approved]}else{None};
             let title=registered.as_ref().map(|page|page.title.as_slice()).unwrap_or(&entry.id);
             let status=match entry.state {
-                FileState::Ready=>"点击启用",FileState::Active=>if registered.is_some(){"已启用"}else{"已启用（无页面）"},
-                FileState::Duplicate=>"重复插件",FileState::Unapproved=>"未批准",FileState::Invalid=>"校验失败",
+                FileState::Ready=>"未启用",FileState::Active=>"已启用",
+                FileState::Duplicate=>"重复插件",FileState::Unapproved=>"未启用",FileState::Invalid=>"校验失败",
                 FileState::RestartRequired=>"需重启",FileState::Failed=>"启用失败，可重试",
             };
             let mut subtitle=[0u8;128];let mut used=0;
@@ -90,10 +95,7 @@ unsafe fn mount() {
             }
             subtitle[used..used+status.len()].copy_from_slice(status.as_bytes());
             let spec=chaos_ui::InfoCardSpec {y,title,value:&subtitle};
-            if entry.approved!=NO_APPROVAL && matches!(entry.state,FileState::Ready|FileState::Failed)
-                || entry.state==FileState::Active && registered.is_some() {
-                chaos_ui::navigation_card(&b,content,spec,OPEN[index]);
-            }else{chaos_ui::info_card(&b,content,spec);}
+            chaos_ui::navigation_card(&b,content,spec,OPEN[index]);
             y+=120;
         }
     }
@@ -107,20 +109,71 @@ unsafe fn mount() {
     chaos_ui::list_spacer(&b,content,y,20);
 }
 
+fn status(entry:&crate::plugin_files::Entry)->&'static [u8] {
+    match entry.state {
+        FileState::Unapproved=>"缺少插件校验信息\0".as_bytes(),
+        FileState::Invalid=>"插件文件校验失败\0".as_bytes(),
+        FileState::Duplicate=>"同一插件有多份文件，请保留一份\0".as_bytes(),
+        FileState::RestartRequired=>"需要重启后再试\0".as_bytes(),
+        FileState::Failed=>"操作失败，请重试\0".as_bytes(),
+        _=>b"\0",
+    }
+}
+unsafe fn mount_detail(b:&chaos_ui::Backend,content:*mut c_void,entry:crate::plugin_files::Entry) {
+    let active=entry.state==FileState::Active;
+    chaos_ui::toggle_card(b,content,6,"开启\0".as_bytes(),active,
+        if SCANNING {None}else{Some(toggle)});
+    let mut metadata=[0u8;192];let mut used=0;
+    for part in [entry.version," 作者:".as_bytes(),entry.author] {
+        let len=part.iter().position(|b|*b==0).unwrap_or(part.len());
+        if used+len<metadata.len() {metadata[used..used+len].copy_from_slice(&part[..len]);used+=len;}
+    }
+    let title=if entry.title.first()!=Some(&0) {entry.title}else{&entry.id};
+    let wrapped=chaos_ui::wrap_words(&metadata,19);
+    let lines=wrapped.as_ref().map(|text|text.lines).unwrap_or(1);
+    chaos_ui::info_card_lines(b,content,chaos_ui::InfoCardSpec {y:120,title,
+        value:wrapped.as_ref().map(|text|text.as_bytes()).unwrap_or(&metadata)},lines);
+    let y=120+chaos_ui::info_card_height(lines)+8;
+    let has_page=entry.approved<LIMIT && PAGES[entry.approved].is_some();
+    chaos_ui::action_card(b,content,y,"进入插件页面\0".as_bytes(),
+        if active && has_page && !SCANNING {Some(enter_plugin)}else{None});
+    let message=if SCANNING {"正在处理…\0".as_bytes()}else if NOTICE!=b"\0" {NOTICE}
+        else if active && !has_page {"此插件没有独立页面\0".as_bytes()}else{status(&entry)};
+    let mut bottom=y+114;
+    if message!=b"\0" {
+        let wrapped=chaos_ui::wrap_words(message,19);
+        chaos_ui::label(b,content,chaos_ui::LabelSpec {text:wrapped.as_ref().map(|t|t.as_bytes()).unwrap_or(message),
+            x:20,y:bottom,size:24,..Default::default()});bottom+=90;
+    }
+    chaos_ui::list_spacer(b,content,bottom,20);
+}
 unsafe fn select(index:usize,event:*mut c_void) {
     if event.is_null() || platform::lv_event_get_code(event)!=7 || SCANNING || index>=FILES.len {return;}
-    let entry=FILES.entries[index];
-    if entry.approved>=LIMIT {return;}
-    if entry.state==FileState::Active && PAGES[entry.approved].is_some() {
-        SELECTED=Some(entry.approved);mount();
-    } else if matches!(entry.state,FileState::Ready|FileState::Failed) && crate::p2_probe::request_enable(&entry) {
-        PENDING=Some(entry.approved);SCANNING=true;mount();
+    DETAIL=Some(FILES.entries[index]);NOTICE=b"\0";mount();
+}
+unsafe extern "C" fn toggle(event:*mut c_void) {
+    if event.is_null() || platform::lv_event_get_code(event)!=7 || SCANNING {return;}
+    let Some(entry)=DETAIL else{return;};
+    if matches!(entry.state,FileState::Ready|FileState::Failed|FileState::Active)
+        && crate::p2_probe::request_enabled(&entry,entry.state!=FileState::Active) {
+        NOTICE=b"\0";PENDING=Some(entry.state!=FileState::Active);SCANNING=true;mount();
+    }else{NOTICE=status(&entry);mount();}
+}
+unsafe extern "C" fn enter_plugin(event:*mut c_void) {
+    if event.is_null() || platform::lv_event_get_code(event)!=7 || SCANNING {return;}
+    if let Some(entry)=DETAIL {
+        if entry.state==FileState::Active && entry.approved<LIMIT && PAGES[entry.approved].is_some() {
+            SELECTED=Some(entry.approved);mount();
+        }
     }
 }
 unsafe extern "C" fn back(event:*mut c_void) {
     if event.is_null() || platform::lv_event_get_code(event)!=7 {return;}
     let selected=SELECTED;SELECTED=None;
-    if selected.is_some() {refresh();} else {platform::activity_page_back();}
+    let detail=DETAIL;
+    if selected.is_some() {reload();}
+    else if detail.is_some() {DETAIL=None;NOTICE=b"\0";PENDING=None;reload();}
+    else {platform::activity_page_back();}
 }
 pub unsafe extern "C" fn open(event:*mut c_void) {
     if !event.is_null() && platform::lv_event_get_code(event)==7 && app::registered() {
@@ -141,29 +194,34 @@ pub unsafe fn set(index:usize,page:Option<PageRegistration>) {
     PAGES[index]=page;
 }
 unsafe fn refresh() {
-    clear();SELECTED=None;PENDING=None;SCANNING=true;
+    DETAIL=None;NOTICE=b"\0";PENDING=None;reload();
+}
+unsafe fn reload() {
+    clear();SELECTED=None;SCANNING=true;
     REQUESTED=crate::p2_probe::request_refresh();mount();
 }
 pub unsafe fn apply_scan(snapshot:&Snapshot,generation:u32) {
     if generation.wrapping_sub(REQUESTED)>i32::MAX as u32 {return;}
     FILES=*snapshot;SCANNING=false;
     if !VISIBLE {return;}
-    if let Some(index)=PENDING {
-        PENDING=None;
-        if FILES.entries[..FILES.len].iter().any(|entry|entry.approved==index && entry.state==FileState::Active)
-            && PAGES[index].is_some() {SELECTED=Some(index);}
+    if let Some(entry)=DETAIL {
+        DETAIL=FILES.entries[..FILES.len].iter().find(|item|item.id==entry.id).copied();
+        let pending=PENDING;PENDING=None;
+        if pending==Some(false) && DETAIL.map(|item|item.state==FileState::Active).unwrap_or(false) {
+            NOTICE="停用失败，请重试\0".as_bytes();
+        }
     }
     let (selected,mounted)=(SELECTED,MOUNTED);
     if selected.is_none() || mounted.is_none() {mount();}
 }
 pub extern "C" fn on_create(_: *mut c_void,root:*mut c_void,_:*mut c_void)->i32 {
-    unsafe {clear();ROOT=root;SELECTED=None;VISIBLE=false;}0
+    unsafe {clear();ROOT=root;SELECTED=None;DETAIL=None;VISIBLE=false;}0
 }
 pub extern "C" fn on_resume(_: *mut c_void)->i32 {
     unsafe {VISIBLE=true;refresh();}0
 }
 pub extern "C" fn on_pause(_: *mut c_void)->i32 {
-    unsafe {VISIBLE=false;clear();SELECTED=None;PENDING=None;}0
+    unsafe {VISIBLE=false;clear();SELECTED=None;DETAIL=None;NOTICE=b"\0";PENDING=None;}0
 }
 pub extern "C" fn on_destroy(page:*mut c_void)->i32 {
     on_pause(page);unsafe{ROOT=ptr::null_mut();}0

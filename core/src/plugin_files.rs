@@ -12,9 +12,11 @@ pub struct Entry {
     pub approved:usize,
     pub state:State,
     pub version:&'static [u8],
+    pub title:&'static [u8],
+    pub author:&'static [u8],
 }
 impl Entry {
-    pub const EMPTY:Self=Self {id:[0;MAX_FOLDER+1],approved:NO_APPROVAL,state:State::Unapproved,version:b"\0"};
+    pub const EMPTY:Self=Self {id:[0;MAX_FOLDER+1],approved:NO_APPROVAL,state:State::Unapproved,version:"版本未知\0".as_bytes(),title:b"\0",author:"未提供\0".as_bytes()};
 }
 #[derive(Clone,Copy)]
 pub struct Snapshot {

@@ -48,9 +48,15 @@ def main():
     # Unknown files must be discoverable, but never executable without approval.
     unknown='/data/chaos/plugin/example-module/module.elf'
     put(unknown,b'not approved');enter()
-    assert 'example-module' in names() and '未批准' in names()
+    assert 'example-module' in names() and '未启用' in names()
     node=next(n for n in m.nodes.values() if n['text']=='example-module')
-    assert not m.nodes[node['parent']]['events']
+    m.click(node['parent'])
+    assert '开启' in names() and '进入插件页面' in names()
+    switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
+    track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
+    assert track['style'][32]&0xffffff==0x3a3a3c
+    m.click(switch)
+    assert any('缺少插件校验信息' in text for text in names())
     delete(unknown);enter();assert 'example-module' not in names()
     module=next(x for x in report['module_delivery']['modules'] if x['id']=='file_management')
     path=module['path'];package=path.removesuffix('module.elf')+'module.chaos-module'
@@ -59,9 +65,10 @@ def main():
     put(path,payload[:-1]);enter();assert any('校验失败' in text for text in names())
     # A file may change after discovery. Clicking must recheck the copy before
     # entering native code, never rely on the previous ready-state snapshot.
-    put(path,payload);enter();assert any('点击启用' in text for text in names())
+    put(path,payload);enter();assert any('未启用' in text for text in names())
     card=next(n['parent'] for n in m.nodes.values() if n['text']=='file_management')
-    put(path,payload[:-1]);m.click(card);m.settle()
+    m.click(card)
+    put(path,payload[:-1]);m.click(next(n['parent'] for n in m.nodes.values() if n['text']=='开启'));m.settle()
     assert any('校验失败' in text for text in names())
     assert not any('已启用' in text for text in names())
     delete(path)
@@ -77,23 +84,54 @@ def main():
     path='/data/chaos/plugin/example-module/module.elf'
     package=path.removesuffix('module.elf')+'module.chaos-module'
     put(package,packed);enter()
-    assert 'example-module' in names() and any('点击启用' in text or '可重试' in text for text in names())
+    assert 'example-module' in names() and any('未启用' in text or '可重试' in text for text in names())
     # Two folders with one approved identity must both be non-executable.
     put(canonical,payload);enter()
     assert len([text for text in names() if '重复插件' in text])==2
     for title in ('example-module','file_management'):
         node=next(n for n in m.nodes.values() if n['text']==title)
-        assert not m.nodes[node['parent']]['events']
+        m.click(node['parent'])
+        assert any('同一插件有多份' in text for text in names())
+        enter()
     delete(canonical);enter()
-    assert 'example-module' in names() and any('点击启用' in text or '可重试' in text for text in names())
+    assert 'example-module' in names() and any('未启用' in text or '可重试' in text for text in names())
     card=next(n['parent'] for n in m.nodes.values() if n['text']=='example-module')
-    m.click(card);m.settle()
-    assert any('已启用（无页面）' in text for text in names())
+    m.click(card)
+    assert 'File Management' in names() and any('作者:未提供' in text for text in names())
+    switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
+    assert m.nodes[switch]['size']==(324,106) and m.nodes[switch]['style'][8]==6
+    track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
+    assert (track['style'][7],track['style'][8])==(228,30)
+    m.click(switch);m.settle()
+    assert '此插件没有独立页面' in names()
+    switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
+    track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
+    assert track['style'][32]&0xffffff==0x2478f5
+    page=next(n['parent'] for n in m.nodes.values() if n['text']=='进入插件页面')
+    assert not m.nodes[page]['events']
+    if not n67:
+        m.watch_deactivation(b'file_management');m.fail_deactivate=True
+        m.click(switch);m.settle()
+        assert '停用失败，请重试' in names()
+        assert m.files[key(path)]==payload
+        switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
+        track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
+        assert track['style'][32]&0xffffff==0x2478f5
+        m.fail_deactivate=False
+    # UI off preserves both formats, and the same resident code can enable again.
+    m.click(switch);m.settle()
+    assert m.files[key(path)]==payload and m.files[key(package)]==packed
+    switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
+    track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
+    assert track['style'][32]&0xffffff==0x3a3a3c
+    m.click(switch);m.settle()
+    enter()
+    assert any('已启用' in text for text in names())
     assert m.files[key(path)]==payload and m.files[key(package)]==packed
     # Both formats may coexist. A damaged ELF must not be hidden by falling
     # back to a valid package; replacing it is picked up on the next entry.
     put(path,b'broken');enter();assert any('校验失败' in text for text in names())
-    put(path,payload);enter();assert any('已启用（无页面）' in text for text in names())
+    put(path,payload);enter();assert any('已启用' in text for text in names())
     delete(path);delete(package);enter();assert 'example-module' not in names()
     # Refresh must not run callbacks after leaving the page.
     put(path,payload);m.pause(4);m.mount(4);m.pause(4)

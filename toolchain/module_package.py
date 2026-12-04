@@ -32,6 +32,7 @@ def validate_manifest(manifest: dict, firmware: dict, image: bytes) -> None:
     module_id = manifest.get("id")
     name = manifest.get("name")
     version = manifest.get("version")
+    author = manifest.get("author", "")
     expected = {
         "target_id": firmware["target_id"],
         "ap_sha256": firmware["ap_sha256"],
@@ -39,7 +40,9 @@ def validate_manifest(manifest: dict, firmware: dict, image: bytes) -> None:
         "size_bytes": len(image),
         "sha256": hashlib.sha256(image).hexdigest(),
     }
-    if (not isinstance(module_id, str) or not MODULE_ID.fullmatch(module_id)
+    if (not isinstance(author,str) or len(author.encode("utf-8"))>64
+            or any(ord(c)<32 or ord(c)==127 for c in author)
+            or not isinstance(module_id, str) or not MODULE_ID.fullmatch(module_id)
             or not isinstance(name, str) or not name.strip() or len(name.encode("utf-8")) > 96
             or any(ord(c) < 32 or ord(c) == 127 for c in name)
             or not isinstance(version, str) or not VERSION.fullmatch(version)
@@ -73,6 +76,7 @@ def create_package(image_path: Path, source_manifest: Path, output: Path, firmwa
         raise ValueError("Module ELF exceeds the package limit")
     image = image_path.read_bytes()
     metadata = {key: source.get(key) for key in ("id", "name", "version")}
+    if "author" in source: metadata["author"] = source["author"]
     metadata.update(
         target_id=firmware["target_id"], ap_sha256=firmware["ap_sha256"],
         sdk_abi=DESCRIPTOR_ABI, size_bytes=len(image), sha256=hashlib.sha256(image).hexdigest(),

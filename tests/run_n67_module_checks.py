@@ -179,9 +179,18 @@ class ModuleMachine(Machine):
         assert card['size']==(324,112) and card['style'][8]==6
         assert any(n['parent']==caption['parent'] and n['text'].startswith('v0.1.0 / ') for n in management)
         self.click(caption['parent'])
+        detail_text={n['text'] for n in self.nodes.values()}
+        assert '开启' in detail_text and '进入插件页面' in detail_text
+        assert 'Chaos 组件测试' in detail_text
+        switch=next(n['parent'] for n in self.nodes.values() if n['text']=='开启')
+        track=next(n for n in self.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
+        assert track['style'][32]&0xffffff==0x2478f5
+        entry=next(n['parent'] for n in self.nodes.values() if n['text']=='进入插件页面')
+        assert self.nodes[entry]['style'][8]==240
+        self.click(entry)
         required=['文字与基础卡片','基础卡片','点击测试','不可用入口','信息卡片',
             '多行信息卡片','单词换行','交互卡片','按钮与开关','主要按钮','次要按钮',
-            '危险样式测试','开关行','普通设置行','独立开关','数值与进度','进度条','纯数值','五行文本卡片']
+            '危险样式测试','卡片开关','开关行','普通设置行','独立开关','数值与进度','进度条','纯数值','五行文本卡片']
         assert set(required)<={n['text'] for n in self.nodes.values()}
         assert {'24px Aa','28px Aa','32px Aa','40px Aa'}<={n['text'] for n in self.nodes.values()}
         content=next(n for n in self.nodes.values() if n.get('scroll_dir')==12)
@@ -193,7 +202,14 @@ class ModuleMachine(Machine):
         switch_row=next(n for n in self.nodes.values() if n['text']=='开关行')['parent']
         track=next(p for p,n in self.nodes.items() if n['parent']==switch_row and n.get('size')==(78,50))
         assert self.nodes[track]['style'][32]&0xffffff==0x3a3a3c
+        toggle_card=next(n['parent'] for n in self.nodes.values() if n['text']=='卡片开关')
+        small_track=next(p for p,n in self.nodes.items() if n['parent']==toggle_card and n.get('size')==(76,46))
+        small_knob=next(n for n in self.nodes.values() if n['parent']==small_track)
+        assert small_knob['size']==(36,36) and small_knob['style'][7]==5
         self.click(button)
+        small_knob=next(n for n in self.nodes.values() if n['parent']==small_track)
+        assert self.nodes[small_track]['style'][32]&0xffffff==0x2478f5
+        assert small_knob['style'][7]==(-5 & 0xffffffff)
         assert self.nodes[track]['style'][32]&0xffffff==0x2478f5
         status=next(n for n in self.nodes.values() if n['text']=='点击成功')
         assert status['style'][85]==0xff2478f5
@@ -211,7 +227,7 @@ class ModuleMachine(Machine):
         # Calling the old module callback directly after close is harmless: the
         # module has forgotten all UI pointers even though its code is resident.
         self.call(callback,0x20002000)
-        caption=next(n for n in self.nodes.values() if n['text']=='组件测试')
+        caption=next(n for n in self.nodes.values() if n['text']=='进入插件页面')
         self.click(caption['parent'])
         assert any(n['text']=='等待点击' for n in self.nodes.values())
         assert not any(n['text']=='点击成功' for n in self.nodes.values())
