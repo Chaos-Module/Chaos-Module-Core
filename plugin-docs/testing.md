@@ -21,6 +21,8 @@ python3 -m unittest discover -s tests -p test_module_package.py
 
 ```sh
 python3 tests/run_n67_module_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190
+python3 tests/run_plugin_directory_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190
+python3 tests/run_plugin_directory_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
 python3 tests/run_p67_core_probe_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
 python3 tests/run_p67_gallery_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
 python3 tests/verify_artifacts.py n67-3.1.190
@@ -50,7 +52,8 @@ GUI/VFS/线程调度/MPU/cache由模型提供，像素渲染、触控、蓝牙�
 | 现象 | 核对 |
 |---|---|
 | 没有“插件”入口 | 重新运行--all生成当前完整Core；确认安装dist/<target>/chaos-installer.bin；旧Core驻留须重启 |
-| 插件目录为空 | 是否收到active，模块是否register_page成功？纯诊断模块没有页面 |
+| 插件目录为空 | 文件是否位于plugin/<模块ID>/module.elf或module.chaos-module？重新进入自动刷新；只有incoming不会列出 |
+| 未批准 / 校验失败 | 核对当前Core批准目录及目标载荷；两格式共存优先ELF，不会用包掩盖损坏ELF |
 | 新Demo仍显示旧内容 | 同版本驻留代码会复用；新代码需要更新批准Core并重启 |
 | unverified | 上传的是包内目标载荷还是CHM1整包？catalog/report是否与当前Core一致？ |
 | build报--locked | 提交正确Cargo.lock，用相同SDK/UI patch生成；不要静默去掉正式构建锁 |
