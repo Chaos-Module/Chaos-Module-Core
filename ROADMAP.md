@@ -328,3 +328,14 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 构建报告分为`autostart_registration=rc.d`和`persistent_autoload_verified=false`，后者只记录实机验证状态。21组Lua场景直接执行实际打包脚本，删除先前host-only替换开关；覆盖实际注册/取消、幂等、不执行启动命令、缺管理器、片段写入失败、外来/不可读脚本保护和错误固件下撤销。Python16项、Lua语法/38节点UI模拟、安装器13资源/ELF/资源路径校验及非动态像素比对通过。
 
 实际执行`python3 build.py --target p67-3.101.043`成功，只更新默认安装包`dist/p67-3.101.043/chaos-installer.bin`，236,619字节，SHA-256 `82bbdf4c147030fc6432a4f78ddf2b2f80ba67e8b6cb1de2448055c9da4ecfda`。Core仍为29,624字节，SHA-256 `50b6faaf1c881e55260eecb5e64c4884ed3f56f1b28c220faa24cdf6bb63845a`，未改native行为，无须重复ARM指令检查。两个子仓保持ResourceMonitor6ccb2d2/UI86bb2ef且工作树无修改，没有推送。对应CH-INSTALL-003；设备上的注册、管理器应用、开机UI及恢复仍需真机验证，不将主机通过标为开机通过。
+
+
+## 2026-12-04：清除重置确认提示（CH-INSTALL-006）
+
+按用户更新Figma“Lua清除重置”118:875实现。`caf05ea`新增原始PNG、动态时钟遮罩/I8资源及打包清单，14资源容器与非动态像素核对通过；`11968de`将设置页“清除重置”改为只打开提示，左上返回设置并取消，右上红色垃圾桶仅在本次确认页仍有效时执行清除。打开/取消不进行文件IO，确认在IO之前消费，返回/导航/重复/迟到点击不能继承旧确认；加载流水线运行时不能打开或执行清除。
+
+确认后沿用已有边界：先撤销内容匹配的自有启动片段；驻留/状态不可知时保留KO及资源，自动进入日志说明去管理器重建并重启后再清除。外来/不可读/无法删除的启动片段拒绝，清除命令失败时进入日志，不展示成功、不自动重试；成功返回主页。没有更改Core、固件绑定、自启动注册行为或业务子仓。
+
+实际执行`python3 build.py --target p67-3.101.043`成功，默认`dist/p67-3.101.043/chaos-installer.bin`255,541字节，SHA-256 `138d8c173fafacbdaedb8803ead3580bd967ab5a575561f952128d3a2807128a`。Core保持29,624字节及上轮摘要不变，没有另存安装包副本。`luac -p loader/watchface/loader.lua`、`lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0`通过（43节点、5底图、16点击区）；`lua tests/loader_updates.lua dist/p67-3.101.043`24场景通过，新增打开/取消零写盘、未打开时确认无效、确认后仅清理自己数据、重复确认、删除失败可见错误，并让既有驻留/未知状态/外来脚本测试经过确认页再执行。16项Python通过；临时验证环境执行`tests/verify_artifacts.py p67-3.101.043`，14资源、容器脚本/KO一致性、ELF、八张整页非动态像素检查通过，新提示页除时钟外与设计相同。未改ARM代码，不重复指令测试。
+
+ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef527a2026f3f0a6f32dc0d8f1cc181c885，主仓和两子仓状态已核对，无推送。实机字体时钟/触控返回、重启后实际清除仍待设备验收，不把主机模拟标为真机通过。
