@@ -6,7 +6,7 @@
 	url = https://github.com/Chaos-Module/Chaos-UI-Components.git
 [submodule "modules/Chaos-Module-HelloWorld"]
 	path = modules/Chaos-Module-HelloWorld
-	url = C:/Users/YiYang/Documents/Chaos-Module-Local/Chaos-Module-HelloWorld
+	url = https://github.com/Chaos-Module/Chaos-Module-HelloWorld.git
 [submodule "modules/Chaos-Module-DeviceInformation"]
 	path = modules/Chaos-Module-DeviceInformation
-	url = C:/Users/YiYang/Documents/Chaos-Module-Local/Chaos-Module-DeviceInformation
+	url = https://github.com/Chaos-Module/Chaos-Module-DeviceInformation.git
