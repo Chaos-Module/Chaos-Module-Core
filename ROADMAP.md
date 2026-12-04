@@ -12,7 +12,7 @@ P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢�
 | 原厂加载器 | 精确 `3.101.043` AP 的模拟中，原厂 `insmod` 加载两份模块，返回正确的驻留描述符并拒绝重复加载名。Core 实验产物通过了运行中接收已投递文件、工作任务校验、UI owner 激活、目录读取与篡改包拒绝的整链路模拟 |
 | P4 启停闭环 | P67 实验 Core 能在运行中加载模块，停用后清除部署与暂存文件并保留用户文件和设置。重新启用须重新投递同一构建的文件，校验完成后可复用驻留记录。重启后可识别和清理残留文件，由用户重新启用。ARM 模拟已通过，手环验收待完成 |
 | 手机投递 | [Chaos Android 同步器](https://github.com/Chaos-Module/Chaos-Android-Sync/tree/main) 已独立迁入 `main`，保留 P4 验证提交 `427eb3d`。内置文件管理实验模块，支持 60% 可拖动抽屉、状态刷新、批量启停、进度、失败重试和诊断预览。迁移后的全量 Flutter 回归通过 217 项，实际蓝牙联调待完成 |
-| Cube 第三方开发 | Cube 本地分支 `codex/chaos-module-authoring` 的 `c13922e` 支持 `--host chaos`。重新构建的 C 示例在原厂加载模拟中与两份官方 ARM 模块共同加载并调用 SDK。发布容器、可信来源和手机导入后加载仍待实现 |
+| Cube 第三方开发 | Cube 支持 `--host chaos`，生成 ARM ELF 与 `.chaos-module`。Core 构建者通过 `--approve-module` 固定已审查包的摘要。Android 导入后与官方模块共用队列；Cube 示例通过原厂 ARM 加载器模拟的启停、清理和重传。实机蓝牙、发行签名与运行时更换批准目录待验收 |
 
 ```sh
 python3 build.py --target p67-3.101.043 --module hello_world
@@ -26,6 +26,8 @@ python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.0
 ### P4 实验投递协议
 
 手动启动 `--p2-probe` 生成的 Core 后，可以连续发起多次请求。后台发布 `/data/chaos/p2.catalog`，供同步器只读核对协议、目标固件和各模块摘要。`dist/p67-3.101.043/p2-probe/build-report.json` 的 `p2_probe` 列出目标 AP、长度、SHA-256、模块 ID 和手环投递路径。`file_management` 的投递路径为 `/data/chaos/p2-file_management.ko.incoming`。
+
+新版 Android 同步器将官方模块和 Cube 包收口到同一抽屉。`--official-module ID` 可加入同一工作树已登记且使用 ABI 2 的官方子模块。`--approve-module FILE` 可加入经审查的第三方包，构建前校验目标、ABI、ELF 结构、长度与摘要。手环仅接受该次构建批准的摘要。同步器内置资产更新时跳过 Hello World 与第三方包，后者由用户导入并保存在手机私有目录。开发与验收见 Android 仓库的 `docs/CORE-MODULES.md`。
 
 请求每次使用一个新的 16 位小写十六进制 token，文本以换行结束。启用先上传并关闭文件，再将临时请求文件同目录重命名为 `p2.request`。停用和查询只提交请求。等待 `p2.result` 中出现对应 token 后继续发下一条，防止单请求邮箱被覆盖。
 
