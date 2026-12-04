@@ -128,3 +128,8 @@ ARM 官方 [CMSIS MPU v8](https://arm-software.github.io/CMSIS_6/main/Core/group
 
 
 2026-12-04后续目录创建复核：仍使用同一N67精确AP，独立检查cmd_mkdir0x0C10038D及nsh_fullpath0x0C0FC894。已证-p绝对路径首slash截断为mkdir空串、EEXIST分支保留负返回值；指令点见目标abi/runtime.md。只读对照open-vela nsh_fscmds.c的mkdir接口语义，未复制代码。用户同时明确授权N67仅核对运行时版本3.1.190，历史完整Build要求已由本次配置覆盖。
+
+
+## 2026-12-04：N67 内存识别
+
+继续只读使用用户提供的R-N67-190精确AP，实际重算7,775,288字节、SHA-256 `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`。独立检查meminfo_read 0x0C3859A0、mallinfo 0x0C0F0900、堆初始化及用户memalign：确认名称前置带冒号、六个数字列、Umem用户堆和bytes单位。指令点、格式字符串、模型边界及可复现探针见目标abi/runtime.md和tests/run_n67_memory_checks.py。固件来源/许可仍沿用R-N67-190，无新增外部源码或构建依赖。

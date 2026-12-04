@@ -56,6 +56,7 @@ ARM 构建会检查内存辅助函数的调用图，拒绝递归陷阱。可选�
 
 ```sh
 python3 tests/run_arm_memory_checks.py dist/p67-3.101.043/chaos_core.elf
+python3 tests/run_n67_memory_checks.py /path/to/exact/n67/vela_ap.bin
 ```
 
 N67 另有 `lua tests/loader_updates.lua dist/n67-3.1.190`、`lua tests/n67_backend.lua dist/n67-3.1.190/assets/n67_backend.bin` 和 `lua tests/n67_workspace.lua`。`tests/run_n67_core_checks.py <精确AP路径>` 执行实际 ARM stage/Core 指令，固件服务、MPU、缓存和显示均为模型边界；不代表真机执行通过。

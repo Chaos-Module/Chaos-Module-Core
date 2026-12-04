@@ -423,3 +423,16 @@ ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef5
 实际验证：python3 build.py --all成功；P67安装包dist/p67-3.101.043/chaos-installer.bin为262,847字节，Core KO 29,508字节。N67包4,793,976字节，包含任务开始时已有N67修复，报告如实source_dirty=true，本次不提交该三文件。Lua5.4.0执行tests/loader_updates.lua：P67 28场景、N67 5组通过，包括首次空目录、已有目录EEXIST、每层目录真失败、驻留更新失败保留旧KO、Build不同仍安装、版本错误仍拒绝、仅一次版本查询。实际包UI模型43节点/5图片/16点击区通过。/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：23 Rust及31 Python测试通过，含版本每字节/NUL错误拒绝与禁止读取Build。tests/run_arm_memory_checks.py对P67实际ELF 65项通过；tests/verify_artifacts.py两个目标容器/ELF/载荷/资源像素检查通过。
 
 本次为主机及静态产物通过，P67资源目录与新版本策略真机待复测。下一项为该默认安装包的P67首次/重复安装验证；已有N67真机与动态模块门禁不因本次通过。无新增业务模块或加载后端决策。
+
+
+## 2026-12-04：修复 N67 资源模块用户内存识别（CH-INFO-001）
+
+已只读核对用户指定N67 AP，7,775,288字节，SHA-256 3e264bc2…f82f。实际meminfo_read 0x0C3859A0的输出为Umem名称前置带冒号、六数字列；原模块只接受名称后置七数字列，导致内存样本无效。独立检查初始化与用户memalign共用的堆cell，确认Umem而非Kmem/img_cache，以及total/used/free的bytes单位，指令与来源记录在目标abi/runtime.md。
+
+ResourceMonitor子仓ff1f058独立增加该NuttX文本格式解析及回归，9916081补充输入说明；主仓77f0c0c更新gitlink并新增tests/run_n67_memory_checks.py。模块仍只使用宿主chaos_fs_read、无固件地址或机型分支；Core/SDK未新增业务接口。先前保留的platform_lvgl8、N67 native symbols及run_n67_core_checks三个未提交修改未纳入本次提交，产物包含这些已有修复，构建报告如实source_dirty=true。UI子仓86bb2ef未变，无推送；ResourceMonitor新提交尚未推送，远端可获取性仍未验证。
+
+实际验证：子仓rustc --edition=2021 --test src/lib.rs -o /tmp/chaos-resource-n67-tests及运行，6项通过；主仓/tmp/chaos-validation-env/bin/python tests/run_native_checks.py共25 Rust/31 Python通过。python3 build.py --all成功，N67 Core KO31,652字节、默认安装包dist/n67-3.1.190/chaos-installer.bin为4,794,177字节，P67安装包262,988字节。tests/verify_artifacts.py两个目标的容器/ELF/载荷/资源像素检查通过；N67实际ELF的65项ARM内存辅助函数检查通过。
+
+新探针对精确AP运行真实meminfo/procfs偏移指令，合成三类heap/mallinfo统计，验证1024及1/17/79字节读取与EOF；snprintf和外部ROM memcpy显式模型。旧编译模块对同样输入实际复现主页无内存读数，修复后实际编译模块→宿主IO→Core主页显示合成的6.0M/16.0M；坏值、截断和缺失文件变--，恢复正常输入后恢复显示，句柄无泄漏。固件原件仅作探针输入，不参与正式构建或提交。
+
+本次主机/静态产物通过，无新真机读数；下一项为默认N67包更新并重启后核对内存卡片、与设备procfs实际数值对照及长期采样。动态模块/P2与N67缓存等门禁不因本轮通过而改变。

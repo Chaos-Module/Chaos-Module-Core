@@ -130,3 +130,37 @@ read/compare the Build string. Profile boot_identity.match_build=false drives
 Core/model fallback policy; p67 defaults to version-and-Build. AP SHA remains
 provenance for target bindings and package transport, not a live device hash
 check. Buffer/relocation/payload validity remains part of loader correctness.
+
+
+## 2026-12-04: user heap memory statistics
+
+Same exact AP SHA-256 as above, inspected read-only. The resource module's
+previous name-last/seven-number parser does not match this target's procfs.
+
+- `meminfo_read` at `0x0C3859A0` uses header format at LMA `0x2C6F1861`:
+  `%13s%11s%11s%11s%11s%7s%7s\n`. Header arguments are empty name, total,
+  used, free, largest, nused, nfree (`0x0C3859D2..0x0C3859FA`).
+- Row format LMA `0x2C6F1885` is
+  `%12s:%11lu%11lu%11lu%11lu%7lu%7lu\n`. Heap name precedes six numbers;
+  capacities are byte counts, with no KiB scaling in the print path.
+- The heap list head is at `0x200B83F4`; each record has name+0, heap+4,
+  next+8. `0x0C385A34..0x0C385A68` calls mallinfo `0x0C0F0900` and prints
+  arena, uordblks, fordblks, mxordblk, aordblks, ordblks in that order.
+  Its result is six u32 words; this is evidence for procfs, not a new SDK ABI.
+- Startup `0x0C0C1064..0x0C0C107C` initializes the heap with name `Umem`
+  (LMA `0x2C5D9CE9`, literal `0x0C0C1290`), byte range
+  `0x3CF7E080..0x3DFF0000`, then stores the returned heap at `0x200B0D44`.
+  User memalign at `0x0C0F0E7C` loads that same cell (literal
+  `0x0C0F0EA4`). Kmem and img_cache are separate registered heaps.
+- The reader uses procfs offset/copy helper `0x0C37EF38` and updates file
+  position at+8. Reads can split rows; the host file API collects chunks before
+  the module parses the text. Missing/corrupt/full-buffer samples stay invalid.
+
+`tests/run_n67_memory_checks.py <exact AP>` executes the real meminfo handler
+and procfs copy helper with synthetic linked heaps/statistics, checking full
+and 1/17/79-byte reads plus EOF. mallinfo, snprintf and the external-ROM memcpy
+trampoline are explicit mocks. The generated text then passes through the
+actual compiled staged Core, host IO, resource module and homepage: 6 MiB of
+16 MiB displays `6.0M/16.0M`; this is a synthetic regression value, never a
+claimed physical-device measurement. Bad, truncated and missing data clear
+that label to `--`, and valid input restores it. Firmware UI/VFS remain models.
