@@ -21,12 +21,15 @@ class ModuleMachine(Machine):
         self.worker_context = None
         self.interval = 0
         self.errno = 0x20005000
+        self.fail_module_alloc = False
         self.directory = b''.join(struct.pack('<B97s', kind, name) for kind, name in
             [(4,b'.'),(4,b'..'),(4,b'photos'),(8,b'notes.txt')])
 
     def hook(self, uc, address, size, data):
         name = self.functions.get(address)
         a,b,c,d = self.args()
+        if name in ('user_memalign','memalign') and self.phase=='worker' and self.fail_module_alloc:
+            return self.ret(0)
         if name == 'nuttx_pthread_attr_init':
             uc.mem_write(a,bytes(12)); return self.ret(0)
         if name == 'nuttx_pthread_attr_setstacksize':
@@ -120,6 +123,7 @@ class ModuleMachine(Machine):
             '多行信息卡片','单词换行','交互卡片','按钮与开关','主要按钮','次要按钮',
             '危险样式测试','开关行','普通设置行','独立开关','数值与进度','进度条','纯数值','五行文本卡片']
         assert set(required)<={n['text'] for n in self.nodes.values()}
+        assert {'24px Aa','28px Aa','32px Aa','40px Aa'}<={n['text'] for n in self.nodes.values()}
         content=next(n for n in self.nodes.values() if n.get('scroll_dir')==12)
         assert content['size']==(336,400)
         disabled=next(n for n in self.nodes.values() if n['text']=='不可用入口')
@@ -196,6 +200,29 @@ def main():
         nonce+=1;m.request(nonce,'enable',ident,'active')
         assert len(m.allocations)==count and m.regions==regions
     nonce+=1;m.request(nonce,'status','*','statuses')
+    # A failed first load must not leak input/resident memory, descriptors or
+    # MPU slots; a later valid delivery must still succeed without reboot.
+    for failure in ('allocation','regions','configuration'):
+        refused=ModuleMachine(ap)
+        assert refused.stage(resources,bundle)[0]==0
+        refused.phase='ui';refused.cpu.mem_write(0x20003000,b'R')
+        assert refused.call(refused.words(refused.driver+12)[0],0,0x20003000,1)==1
+        refused.advance()
+        baseline=dict(refused.allocations);regions=set(refused.regions)
+        module=next(x for x in report['p2_probe']['modules'] if x['id']=='hello_world')
+        image=(args.probe/module['artifact']).read_bytes()
+        if failure=='allocation':refused.fail_module_alloc=True
+        elif failure=='regions':refused.regions=set(range(8))
+        else:refused.variant='mpu_failure'
+        refused.files[module['inbox']]=image
+        refused.request(1,'enable','hello_world','load_failed')
+        assert refused.allocations==baseline
+        assert refused.regions==(set(range(8)) if failure=='regions' else regions)
+        assert refused.cpu.reg_read(UC_ARM_REG_PRIMASK)==0
+        refused.fail_module_alloc=False;refused.regions=regions;refused.variant=None
+        refused.files[module['inbox']]=image
+        refused.request(2,'enable','hello_world','active')
+    print('N67 failed allocation, MPU exhaustion/configuration rollback and later retry passed.')
     print('N67 compiled Core + independent modules: delivery, SHA refusal, activation, directory, stop, redelivery passed.')
     print('Scheduler/VFS/MPU/cache/GUI are modeled; physical-device verification remains pending.')
 
