@@ -104,3 +104,6 @@ R-TIMETABLE-P67：用户指定的本地“vela课程表”固件p67-3.101.043资
 
 
 2026-12-04追加：用户更新Figma“Lua清除重置”节点118:875（页面2:2）。只读获取设计上下文、逐层尺寸/文字/交互与336×480 PNG。标题“清除重置”、左上返回(6,6,72,72)、右上红色删除(258,6,72,72)，主体提示“确认清除重置吗？Chaos的数据将被清除”。未修改设计稿。链接：https://figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=118-875 。
+
+
+2026-12-04在线数据重置：只读交叉核对[open-vela nsh_fscmds.c](https://github.com/open-vela/apps/blob/dev/nshlib/nsh_fscmds.c)的ls文本接口（Apache-2.0），未复制实现。精确043 AP中，目录列举回调0x0C239A20从dirent+1取名称，0x0C239A42通过literal0x0C239D00引用` %s`（LMA0x2CB4C0AC），普通行结束literal0x0C239D04引用LF；目录输出`/`后LF，cmd_ls的literal0x0C23A62C引用`%s:`后LF。仅使用已核实的`ls <目录>`格式，不添加未经核实的-a/-1/glob或依赖Research构建。外部autorun管理器Apache代码仅复核已有ls重定向用法，未导入代码或修改外部项目。

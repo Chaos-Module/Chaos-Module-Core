@@ -339,3 +339,14 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 实际执行`python3 build.py --target p67-3.101.043`成功，默认`dist/p67-3.101.043/chaos-installer.bin`255,541字节，SHA-256 `138d8c173fafacbdaedb8803ead3580bd967ab5a575561f952128d3a2807128a`。Core保持29,624字节及上轮摘要不变，没有另存安装包副本。`luac -p loader/watchface/loader.lua`、`lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0`通过（43节点、5底图、16点击区）；`lua tests/loader_updates.lua dist/p67-3.101.043`24场景通过，新增打开/取消零写盘、未打开时确认无效、确认后仅清理自己数据、重复确认、删除失败可见错误，并让既有驻留/未知状态/外来脚本测试经过确认页再执行。16项Python通过；临时验证环境执行`tests/verify_artifacts.py p67-3.101.043`，14资源、容器脚本/KO一致性、ELF、八张整页非动态像素检查通过，新提示页除时钟外与设计相同。未改ARM代码，不重复指令测试。
 
 ResourceMonitor保持6ccb2d224e58cac8af5ae2d2f6112f2ddbaa32b4、UI保持86bb2ef527a2026f3f0a6f32dc0d8f1cc181c885，主仓和两子仓状态已核对，无推送。实机字体时钟/触控返回、重启后实际清除仍待设备验收，不把主机模拟标为真机通过。
+
+
+## 2026-12-04：修正在线重置和确认后的导航（CH-INSTALL-006）
+
+用户实机反馈：清除被要求先重启，确认后进入日志。原因是此前把整个安装目录与用户数据一起删除，驻留保护又直接中止并跳日志。`f16fde7`改为保留`chaos_core.ko`和完整`assets/`资源树，仅重置其他配置、诊断、用户文件/子目录及自己的启动片段，无需重启；未知驻留状态同样可清理数据，不重复加载或卸载Core。
+
+红色按钮消费本次确认后立即回主页，通过已有协程timer分拍清理，完成显示“清除完成”；失败留在主页显示失败概要，详细日志由用户主动打开。成功后两个开关及内存设置恢复默认，旧确认不再生效。只读NSH ls在64KiB上限内枚举根目录项，解析完整列表并校验范围；普通文件通过Lua API删除，子目录通过Lua rename移至固定`.reset-trash`再删除，任意目录名不进入shell。清理结束再次枚举核对，不用整目录rm绕过运行文件保护。目录异常、截断、符号链接格式、路径越界或删除错误不冒称成功；不存在强制日志导航。
+
+实际`python3 build.py --target p67-3.101.043`成功，默认`dist/p67-3.101.043/chaos-installer.bin`258,605字节，SHA-256 `fbec6db565b5ae1d3b2f798c61c04bd489435445883a69b6af04b6c7ec0db635`。Core29,624字节、SHA-256 `50b6faaf1c881e55260eecb5e64c4884ed3f56f1b28c220faa24cdf6bb63845a`与前轮完全相同，未改native ABI/代码，不重复ARM指令检查，没有额外安装包副本。
+
+`luac -p loader/watchface/loader.lua`、实际打包Lua UI模拟（43节点、5底图、16点击区）及`tests/loader_updates.lua`26场景通过；新增驻留/未知状态在线清理、配置/日志/隐藏文件及含空格嵌套子目录删除、所有新旧资源保持、主页成功/失败结果、固定shell路径和目录列表错误拒绝，既有取消零写盘/重复确认等保留。16项Python与`tests/verify_artifacts.py p67-3.101.043`14资源容器/ELF/脚本及资源一致性/非动态像素检查通过。两个业务子仓gitlink及内容未变，无推送。真机在线清理仍待复测；此前“需要重启/进入日志”反馈不算本轮修正通过，旧章节只记录历史行为。
