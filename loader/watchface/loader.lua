@@ -635,9 +635,13 @@ end
 
 local views = {}
 local OFF_Y = 3000
+local visible_page, reset_pending = "main", false
 
 local function show_page(name)
   local target = views[name] or views.main
+  visible_page = views[name] and name or "main"
+  -- Leaving/re-entering a page never carries a previous destructive consent.
+  reset_pending = false
   for _, v in pairs(views) do
     v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
                       y_ofs = (v == target) and 0 or OFF_Y } }
@@ -771,17 +775,8 @@ local function build_ui()
   make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
   make_hit(settings, 12, 347, 312, 70, function()
     if runner then return end
-    local ok, err = unregister_autostart()
-    if not ok then set_status(err, V_ERR); return end
-    if state.loaded or module_loaded() ~= false then
-      set_status("请先重启再清理", V_ERR)
-      append_log("已撤销注册；请去管理器重建并重启，再清除数据")
-      refresh_log_label()
-      return
-    end
-    if not exec("rm -rf " .. CHAOS_DIR) then set_status("清除失败", V_ERR); return end
-    set_status("已清除，请到管理器重建")
-    show_page("main")
+    show_page("reset")
+    reset_pending = true
   end)
   make_hit(settings, 12, 429, 312, 70, function() show_page("log") end)
 
@@ -822,6 +817,37 @@ local function build_ui()
   -- Latest design: explicit register and unregister actions.
   make_hit(auto_page, 12, 205, 312, 106, function() run_autostart(true) end)
   make_hit(auto_page, 12, 319, 312, 106, function() run_autostart(false) end)
+
+  -- ---- 清除重置：设计页118:875，左上返回，右上红色按钮确认 ----
+  local reset_page = make_page(root, "loader_reset.bin")
+  views.reset = reset_page
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, os.date("%H:%M"))
+  make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
+  make_hit(reset_page, 258, 6, 72, 72, function()
+    if runner or visible_page ~= "reset" or not reset_pending then return end
+    -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
+    reset_pending = false
+    local ok, err = unregister_autostart()
+    if not ok then
+      set_status(err, V_ERR)
+      show_page("log")
+      return
+    end
+    if state.loaded or module_loaded() ~= false then
+      set_status("请先重启再清理", V_ERR)
+      append_log("已撤销注册；请去管理器重建并重启，再清除数据")
+      show_page("log")
+      return
+    end
+    if not exec("rm -rf " .. CHAOS_DIR) then
+      set_status("清除失败", V_ERR)
+      show_page("log")
+      return
+    end
+    set_status("清除完成")
+    append_log("请到自启动管理器应用/重建")
+    show_page("main")
+  end)
 
   -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
   for _, page in pairs({ settings, log_page, auto_page }) do
