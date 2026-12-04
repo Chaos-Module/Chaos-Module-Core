@@ -16,8 +16,8 @@ P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建
 ## 获取与构建
 
 ```sh
-git clone --recurse-submodules https://github.com/Chaos-Module/Chaos-Module2.git
-cd Chaos-Module2
+git clone --recurse-submodules https://github.com/Chaos-Module/Chaos-Module-Core.git
+cd Chaos-Module-Core
 ```
 
 依赖 Python 3.11+、Rust 1.99.0、`thumbv8m.main-none-eabi` 标准库和 PATH 中的 `ld.lld`。Rust 版本及目标见 `rust-toolchain.toml`。
