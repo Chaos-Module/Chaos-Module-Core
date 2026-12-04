@@ -471,3 +471,12 @@ UI子仓ed3ebb3先登记PageContent，2288466实现共享页面内容容器，07
 实际/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：26 Rust及32 Python通过，含四页注册、主页无文件卡片、两个更多路由分别1/3、工具标题及文件卡片属于独立根、返回、重复resume不重复建树/timer、工具销毁不影响Core更多时钟以及晚到回调拒绝。UI子仓rustc --edition=2021 --test src/lib.rs已有4测试通过。python3 build.py --all成功：N67 Core33,208字节/默认安装包4,039,042字节，P67 Core31,220字节/默认安装包264,911字节。
 
 精确N67 AP下tests/run_n67_core_checks.py 12组通过，实际编译ARM代码注册四页，工具更多路由3、工具页显示标题/文件入口并可返回，右上入口仍路由1，四页销毁后无计时器。tests/verify_artifacts.py两个目标容器/ELF/载荷对应/既有图像检查通过。固件UI/VFS模型与静态图像校验不替代新原生页面真机验收；本轮没有新真机结果。下一项为两默认包更新重启后复测两个入口、工具页返回与文件卡片。两个仓库独立提交，无远端推送。
+
+
+## 2026-12-05：工具更多页的顶部标题与分组层级
+
+按用户最新澄清，独立页3顶部标题为更多，内容区新增工具分组标题，并位于文件管理卡片上方。dfd1d81复用组件库TitledHeader/SectionHeading/ActionCard/ListSpacer：页头更多y35，内容区工具x20/y6（全屏y86），文件管理卡片x6/y56（全屏y136），卡片下留20px。文件管理仍暂不跳转，两个更多入口的路由、四页注册及timer生命周期不变。UI子仓d03f6f8仅同步使用说明，没有组件代码/API变化；ResourceMonitor未修改。
+
+实际/tmp/chaos-validation-env/bin/python tests/run_native_checks.py的26 Rust及32 Python通过；主机断言确认更多属于固定页头、工具和文件卡片属于同一滚动容器且无重叠。python3 build.py --all成功：N67 Core33,380字节/默认包4,039,265字节，P67 Core31,384字节/默认包265,075字节。精确AP下tests/run_n67_core_checks.py的12组ARM产物/服务模型检查通过，新增布局断言同步验证顶部更多、分组工具及下方卡片。没有新资源或原生绑定变更，不重复固件/图片来源研究。
+
+对应CH-INSTALL-002工具页展示，CH-FILE-001仍仅入口。关键文件core/src/core_pages.rs、tests/homepage_runtime.rs、tests/run_n67_core_checks.py；同步README和UI子仓说明，未推送。主机及构建检查通过，真机显示待复测；下一项为默认安装包更新重启后确认该页标题层级、滚动及返回。

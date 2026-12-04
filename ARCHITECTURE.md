@@ -197,3 +197,6 @@ N67 构建器把本项目 ET_REL 编为完整检查的内部 flatbundle。Lua �
 
 
 2026-12-05用户澄清工具更多的独立导航：主页工具卡片路由至TOOLS_ID=3，右上入口继续路由SETTINGS_ID=1；工具页标题为“工具”，文件管理卡片移至该页且仍无业务动作。Core现在注册0主页/1更多/2关于/3工具四个原生页面，每页独立对象树、clock/timer和pause/destroy。工具页复用TitledHeader、ActionCard、ListSpacer，页面内容容器补为UI库PageContent，Core只组合内容和适配滚动方向，不添加文件管理业务。
+
+
+2026-12-05后续文案/层级调整：TOOLS_ID=3仍为独立页面，顶部标题改为更多；内容区先放工具分组标题，再放文件管理卡片。使用现有TitledHeader、SectionHeading、ActionCard、ListSpacer，不改变路由、四页注册或生命周期。
