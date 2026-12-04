@@ -160,12 +160,12 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None) -> di
         if has_init_array or len(descriptors) != 1:
             raise ValueError("Business image must contain one descriptor and no constructor")
         section_index, value, size, kind = descriptors[0]
-        if not 0 < section_index < len(sections) or size != 48 or kind != 0x11 or value % 4:
+        if not 0 < section_index < len(sections) or size != 48 or kind != 0x11 or value != 0:
             raise ValueError("Invalid ARM module descriptor symbol")
         section = sections[section_index]
         start = section["offset"] + value
-        if section["name"] != ".rodata" or value + size > section["size"]:
-            raise ValueError("Module descriptor is outside read-only data")
+        if section["name"] != ".text" or size > section["size"] or section["flags"] & 0x7 != 0x6:
+            raise ValueError("Module descriptor must begin the executable read-only allocation")
         if (struct.unpack_from("<II", data, start) != (48, 1)
                 or data[start+8:start+40] != descriptor_id.encode("ascii").ljust(32, b"\0")):
             raise ValueError("Module descriptor ABI or ID differs from the manifest")
@@ -178,9 +178,11 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None) -> di
                 if place in (value + 40, value + 44) and info & 255 == 2:  # R_ARM_ABS32
                     symbols = sections[rel["link"]]
                     entry = symbols["offset"] + (info >> 8) * symbols["entsize"]
-                    _, _, _, fn_kind, _, fn_section = struct.unpack_from("<IIIBBH", data, entry)
+                    _, fn_value, _, fn_kind, _, fn_section = struct.unpack_from("<IIIBBH", data, entry)
                     if (fn_kind & 15 == STT_FUNC and 0 < fn_section < len(sections)
-                            and sections[fn_section]["name"] == ".text"):
+                            and sections[fn_section]["name"] == ".text" and fn_value & 1
+                            and size <= fn_value < sections[fn_section]["size"]
+                            and data[start+place:start+place+4] == b"\0" * 4):
                         callbacks.add(place)
         if callbacks != {value + 40, value + 44}:
             raise ValueError("Module descriptor callbacks must relocate to functions in .text")
