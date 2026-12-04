@@ -209,6 +209,12 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         if type(address) is not int or not start <= address < end - 256:
             raise ValueError("invalid read-only boot identity cell")
         lines.append(f"pub const BOOT_{key.upper()}: usize = 0x{address:08X};")
+    resident = firmware["loader"]["resident_image"]
+    for key in ("text_address_offset", "text_size_offset"):
+        offset = resident[key]
+        if type(offset) is not int or not 0 < offset <= 252 or offset % 4:
+            raise ValueError("invalid resident image word offset")
+        lines.append(f"pub const RESIDENT_{key.upper()}: usize = 0x{offset:X};")
     content='\n'.join(lines)+'\n'
     if not output.exists() or output.read_text(encoding="utf-8")!=content:
         output.write_text(content)
@@ -282,18 +288,25 @@ def verify_assets() -> list[str]:
     return missing
 
 
-def build_core_object(rust_target: str, asset_dir: str) -> Path:
+def build_core_object(rust_target: str, asset_dir: str, probe_specs: Path | None = None) -> Path:
+    environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir}
+    target_dir = ROOT / "target"
+    features = []
+    if probe_specs is not None:
+        features = ["--features", "p2-probe"]
+        target_dir = probe_specs.parent / "cargo"
+        environment.update(CHAOS_P2_SPECS=str(probe_specs), CARGO_TARGET_DIR=str(target_dir))
     subprocess.run(
         [
-            "cargo", "rustc", "-p", "chaos_core", "--release",
+            "cargo", "rustc", "-p", "chaos_core", "--release", "--locked", *features,
             "--target", rust_target,
             "--", "--emit=obj",
             "-C", "relocation-model=static",
             "-C", "force-unwind-tables=no",
         ],
-        cwd=ROOT, check=True, env={**os.environ, "CHAOS_ASSET_DIR": asset_dir},
+        cwd=ROOT, check=True, env=environment,
     )
-    deps_dir = ROOT / "target" / rust_target / "release" / "deps"
+    deps_dir = target_dir / rust_target / "release" / "deps"
     objs = sorted(deps_dir.glob("chaos_core-*.o"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not objs:
         raise SystemExit(f"Error: no chaos_core-*.o found in {deps_dir}")
@@ -308,7 +321,26 @@ def link_module(raw_obj: Path, elf_out: Path) -> None:
     )
 
 
-def build_target(target_id: str, regen_assets: bool, core_only: bool = False) -> None:
+def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path) -> Path:
+    from toolchain.business_module import build_module
+    output = BUILD_DIR / target_id / "p2-probe" / "approved.rs"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for module_id in ("hello_world", "device_information"):
+        report = build_module(ROOT, BUILD_DIR, DIST_DIR, firmware, rust_target, module_id)
+        if report["source_dirty"]:
+            raise ValueError(f"P2 probe requires a committed {module_id} module")
+        artifact = DIST_DIR / target_id / "modules" / module_id / report["artifact"]
+        name = "p2-" + module_id + ".ko"
+        shutil.copyfile(artifact, dist / name)
+        digest = list(bytes.fromhex(report["sha256"]))
+        entries.append(f'    Approved {{ id: "{module_id}", path: b"/data/chaos/{name}\\0", '
+                       f'name: b"chaos_p2_{module_id}\\0", length: {artifact.stat().st_size}, digest: {digest} }},')
+    output.write_text("const APPROVED: [Approved; 2] = [\n" + "\n".join(entries) + "\n];\n", encoding="utf-8")
+    return output
+
+
+def build_target(target_id: str, regen_assets: bool, core_only: bool = False, p2_probe: bool = False) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
 
@@ -330,11 +362,14 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     generate_identity(dev_profile, fw_profile, ROOT / "core/src/generated_identity.rs")
 
     dist_target = DIST_DIR / target_id
+    if p2_probe:
+        dist_target /= "p2-probe"
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
     asset_dir = core_asset_directory(target_id)
-    raw_obj = build_core_object(rust_target, asset_dir)
+    probe_specs = prepare_p2_probe(target_id, fw_profile, rust_target, dist_target) if p2_probe else None
+    raw_obj = build_core_object(rust_target, asset_dir, probe_specs)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     link_module(raw_obj, elf_out)
@@ -359,6 +394,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     }
     if regen_assets:
         report["assets_regenerated"] = True
+    if p2_probe:
+        report["p2_probe"] = {"request": "/data/chaos/p2.request", "loaded_on_device": False}
     report_path = dist_target / "build-report.json"
     if core_only:
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -449,6 +486,7 @@ def main() -> None:
     parser.add_argument("--core", action="store_true",
                         help="Build only the core module (skips the installer package)")
     parser.add_argument("--module", metavar="ID", help="Build one independent P2 module for ABI testing")
+    parser.add_argument("--p2-probe", action="store_true", help="Build an opt-in native-loader probe for manual device testing")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
@@ -468,8 +506,8 @@ def main() -> None:
         parser.error(f"unknown target '{args.target}'")
 
     if args.module is not None:
-        if args.core or args.clean or args.regen_assets:
-            parser.error("--module cannot be combined with --core, --clean or --regen-assets")
+        if args.core or args.clean or args.regen_assets or args.p2_probe:
+            parser.error("--module requires a separate invocation")
         from toolchain.business_module import build_module
         device, firmware, _ = load_target_config(args.target)
         try:
@@ -486,7 +524,7 @@ def main() -> None:
         if not args.core:
             return
 
-    build_target(args.target, args.regen_assets, core_only=args.core)
+    build_target(args.target, args.regen_assets, core_only=args.core, p2_probe=args.p2_probe)
 
 
 if __name__ == "__main__":

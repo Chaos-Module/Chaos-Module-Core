@@ -105,7 +105,7 @@ def main():
     source, dest = RAM + 4096, RAM + 8192
     pattern = bytes(range(256)) * 5
     for length in (0, 1, 40, 255, 1024):
-        for name in ("memcpy", "__aeabi_memcpy", "__aeabi_memcpy4"):
+        for name in ("memcpy", "__aeabi_memcpy", "__aeabi_memcpy4", "__aeabi_memcpy8"):
             cpu.mem_write(source, pattern)
             cpu.mem_write(dest, b"\xEE" * 1040)
             result = call(name, dest, source, length)

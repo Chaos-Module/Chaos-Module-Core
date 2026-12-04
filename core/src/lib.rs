@@ -26,6 +26,8 @@ pub mod modules;
 pub mod platform;
 pub mod settings_entry;
 pub mod ui;
+#[cfg(feature = "p2-probe")]
+mod p2_probe;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -52,6 +54,8 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
     REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
     if app::register() == 0 {
         unsafe { schedule_settings_entry() };
+        #[cfg(feature = "p2-probe")]
+        unsafe { p2_probe::start() };
     }
 }
 

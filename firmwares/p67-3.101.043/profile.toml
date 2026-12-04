@@ -47,3 +47,7 @@ readable_start = 0x0C000000
 readable_end = 0x0D000000
 version_address = 0x0C0C0810
 build_address = 0x0C0C0850
+
+[loader.resident_image]
+text_address_offset = 0x74
+text_size_offset = 0x80
