@@ -15,7 +15,7 @@
 
 use core::ffi::c_void;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::app;
 use crate::generated_symbols::*;
@@ -30,6 +30,15 @@ const ICON: &[u8] = b"/data/chaos/assets/chaos_icon.bin\0";
 const LABEL: &[u8] = b"Chaos\0";
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static TRACE_STEPS: AtomicU32 = AtomicU32::new(0);
+
+/// Diagnostic build: record each boundary at most once, including across
+/// rebuild retries. The NSH shell remains usable when a UI callback blocks.
+pub fn trace_step(step: u32, message: &[u8]) {
+    if TRACE_STEPS.fetch_or(step, Ordering::AcqRel) & step == 0 {
+        unsafe { crate::metrics::fs_write_file(b"/data/chaos/settings.trace\0".as_ptr(), message); }
+    }
+}
 
 unsafe fn read_slot(table: usize, index: usize) -> u32 {
     read_volatile((table + index * 4) as *const u32)
@@ -184,12 +193,14 @@ pub unsafe fn install() -> i32 {
     }
     let table = SYMBOLS.settings_vtable;
     let installed = INSTALLED.load(Ordering::Acquire);
+    trace_step(2, b"02 global-preflight\n");
     let global = read_table(table);
     // Refuse a foreign global hook even if the live page is rebuilding.
     if let Err(code) = preflight(&global, None, installed) {
         return code;
     }
 
+    trace_step(4, b"03 live-preflight\n");
     let list = read_volatile(SYMBOLS.settings_list_head as *const u32);
     let shadow = read_volatile(SYMBOLS.settings_list_shadow as *const u32);
     if list != shadow {
@@ -208,6 +219,7 @@ pub unsafe fn install() -> i32 {
         Err(code) => return code,
     };
     let replacement = replacement_table();
+    trace_step(8, b"04 patch-callbacks\n");
     for slot in [SLOT_KIND, SLOT_CREATE, SLOT_BIND, SLOT_COUNT] {
         write_slot(table, slot, replacement[slot]);
         if refresh_live {
@@ -216,8 +228,10 @@ pub unsafe fn install() -> i32 {
     }
     INSTALLED.store(true, Ordering::Release);
     if refresh_live {
+        trace_step(16, b"05 refresh-begin\n");
         let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(SYMBOLS.settings_list_refresh);
         refresh(list);
+        trace_step(32, b"06 refresh-returned\n");
     }
     0
 }

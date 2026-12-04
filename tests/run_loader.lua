@@ -144,6 +144,23 @@ for _, l in ipairs(labels) do
 end
 check(status_visible, "log did not display the Core settings result")
 
+-- A fresh Lua session must detect an already resident KO even though Core
+-- does not expose the legacy /dev/chaos device. Exact CSV names matter.
+local action
+for _, o in ipairs(objects) do
+  if o.on_clicked and o.props.align and o.props.align.y_ofs == 324 then action = o end
+end
+check(action ~= nil, "injection action missing")
+if action then
+  local before = #tree.nodes
+  files["/proc/modules"] = "chaos_core,0,0,0,0x20010000,16272,0x20020000,512\n"
+  action:click()
+  check(#tree.nodes == before, "resident Core started another injection timer")
+  files["/proc/modules"] = "chaos_core_backup,0,0,0,0x20010000,16272,0x20020000,512\n"
+  action:click()
+  check(#tree.nodes == before + 1, "a different module name incorrectly blocked injection")
+end
+
 print(string.format("nodes=%d images=%d labels=%d objects=%d timers=%d clickable=%d execs=%d",
   #tree.nodes, #images, #labels, #objects, #timers, clickable, #executed))
 

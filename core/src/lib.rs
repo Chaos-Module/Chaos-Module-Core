@@ -26,6 +26,7 @@ pub mod ui;
 fn panic(_info: &PanicInfo) -> ! {
     // A panic inside a loaded module cannot unwind into the firmware: the only
     // safe response is to stop this thread's work and leave the UI thread alone.
+    unsafe { metrics::fs_write_file(b"/data/chaos/panic.state\0".as_ptr(), b"Rust panic\n"); }
     loop {}
 }
 
@@ -55,6 +56,7 @@ static SETTINGS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 /// extra row waits for a stable list without a deadline. Opening settings may
 /// happen long after loading Core; a temporary rebuild must not lose the row.
 extern "C" fn install_settings_entry(timer: *mut c_void) {
+    settings_entry::trace_step(1, b"01 config-read\n");
     // The loader writes this file from the "注入到设置" switch. No file means
     // the user has not asked for the row, so leave the settings page alone.
     if !unsafe { settings_entry::enabled() } {
@@ -65,9 +67,11 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
         return;
     }
     let rc = unsafe { settings_entry::install() };
+    settings_entry::trace_step(64, b"07 install-returned\n");
     // Report the outcome where the loader's log page can read it. Without this
     // a refused injection looks exactly like one the user never asked for.
     report_settings_state(rc);
+    settings_entry::trace_step(128, b"08 state-written\n");
     // -301: the vtable is not what we expect on this firmware — never retry.
     // -303: the page is mid-rebuild — retry next tick.
     if !settings_entry::retry_after(rc) {

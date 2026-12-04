@@ -11,10 +11,11 @@
 
 #![allow(non_snake_case)]
 
-use core::ptr;
+use core::{ffi::c_void, ptr};
 
 #[no_mangle]
-pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+    let (a, b) = (a.cast::<u8>(), b.cast::<u8>());
     let mut i = 0usize;
     while i < n {
         let x = ptr::read_volatile(a.add(i));
@@ -27,19 +28,22 @@ pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+// AEABI wrappers must call these ordinary Rust helpers, never the C-named
+// memcpy/memmove functions. LLVM recognizes calls to the latter as intrinsics
+// and lowers them back to __aeabi_memcpy/__aeabi_memmove on ARM, causing a
+// wrapper to call itself forever even though the C implementation is volatile.
+#[inline(always)]
+unsafe fn copy_bytes(dest: *mut u8, src: *const u8, n: usize) {
     let mut i = 0usize;
     while i < n {
         let v = ptr::read_volatile(src.add(i));
         ptr::write_volatile(dest.add(i), v);
         i += 1;
     }
-    dest
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+#[inline(always)]
+unsafe fn move_bytes(dest: *mut u8, src: *const u8, n: usize) {
     if (dest as usize) <= (src as usize) {
         let mut i = 0usize;
         while i < n {
@@ -55,18 +59,30 @@ pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mu
             ptr::write_volatile(dest.add(i), v);
         }
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+    copy_bytes(dest.cast(), src.cast(), n);
     dest
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn memset(dest: *mut u8, value: i32, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memmove(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+    move_bytes(dest.cast(), src.cast(), n);
+    dest
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn memset(dest: *mut c_void, value: i32, n: usize) -> *mut c_void {
+    let dest = dest.cast::<u8>();
     let byte = value as u8;
     let mut i = 0usize;
     while i < n {
         ptr::write_volatile(dest.add(i), byte);
         i += 1;
     }
-    dest
+    dest.cast()
 }
 
 unsafe fn clear(dest: *mut u8, n: usize) {
@@ -108,15 +124,15 @@ pub unsafe extern "C" fn __aeabi_memset4(dest: *mut u8, n: usize, value: i32) {
 
 #[no_mangle]
 pub unsafe extern "C" fn __aeabi_memcpy(dest: *mut u8, src: *const u8, n: usize) {
-    memcpy(dest, src, n);
+    copy_bytes(dest, src, n);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn __aeabi_memcpy4(dest: *mut u8, src: *const u8, n: usize) {
-    memcpy(dest, src, n);
+    copy_bytes(dest, src, n);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn __aeabi_memmove(dest: *mut u8, src: *const u8, n: usize) {
-    memmove(dest, src, n);
+    move_bytes(dest, src, n);
 }

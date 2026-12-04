@@ -7,7 +7,7 @@ use std::sync::Mutex;
 #[path = "../core/src/io.rs"] mod io;
 #[path = "../core/src/generated_symbols.rs"] mod generated_symbols;
 #[path = "../core/src/settings_entry.rs"] mod settings_entry;
-mod metrics { pub use crate::io::chaos_fs_read; }
+mod metrics { pub use crate::io::{chaos_fs_read, fs_write_file}; }
 mod app {
     pub fn app_id() -> u16 { unreachable!() }
     pub fn registered() -> bool { unreachable!() }
