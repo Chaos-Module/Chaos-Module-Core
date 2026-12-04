@@ -16,6 +16,8 @@ Run after `python3 build.py --target p67-3.101.043`:
 from __future__ import annotations
 
 import struct
+import hashlib
+import zlib
 import sys
 from pathlib import Path
 
@@ -112,6 +114,28 @@ def verify_container(target_dir: Path) -> None:
     if script:
         check(b"Chaos Watchface Lua Loader" in script["payload"] or
               b"chaos-loader" in script["payload"], "loader.lua payload looks wrong")
+        check(script["payload"] == (target_dir / "loader.lua").read_bytes(),
+              "packaged loader differs from the validated script")
+        if core:
+            check(core["payload"] == (target_dir / "chaos_core.ko").read_bytes(),
+                  "packaged KO differs from validated KO")
+            from build import CORE_RESOURCES
+            resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
+            digest=hashlib.sha256(target_dir.name.encode()+b"\0")
+            for name in sorted(CORE_RESOURCES):
+                body=resources[name]
+                digest.update(name.encode()+b"\0"+len(body).to_bytes(8,"little")+body)
+            directory="/data/chaos/assets/"+digest.hexdigest()
+            check(('local ASSETS_DIR = "'+directory+'"').encode() in script["payload"],
+                  "loader namespace differs from packaged resource digest")
+            for name in CORE_RESOURCES:
+                check((directory+"/"+name+"\0").encode() in core["payload"],
+                      "Core and loader resource paths disagree: "+name)
+            for name in CORE_RESOURCES+["chaos_core.bin"]:
+                body=resources[name]
+                row=f'["{name}"] = {{size = {len(body)}, adler32 = {zlib.adler32(body)}}}'
+                check(row.encode() in script["payload"],"incorrect packaged checksum: "+name)
+
 
 
 def verify_elf(target_dir: Path) -> None:
