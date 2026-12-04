@@ -13,6 +13,14 @@ for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) e
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
 local RC='/data/rc.d/chaos.sh'
+local BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
+-- A caller can supply the emitted script from their original 1.2.7 Alpha package.
+-- CI uses a synthetic 420-byte body and a known SHA-256 so it needs no legacy code.
+local alpha=arg[2] and disk(arg[2]) or string.rep('a',420)
+local alpha_script=arg[2] and script or script:gsub(
+  'local LEGACY_RC_SHA256 = "%x+"',
+  'local LEGACY_RC_SHA256 = "e10a85cf760672a5088673b6d22c476d64e9fac89a050717a0b87bd253869ac4"')
+
 local cases=0
 local function scenario(options)
   options=options or {}
@@ -40,6 +48,7 @@ local function scenario(options)
   elseif options.similar then files['/proc/modules']='chaos_core_backup,0,0,0\n' end
   if options.foreign then files[RC]='foreign-owner\n' end
   if options.registration then files[RC]=options.registration end
+  if options.backup then files[BACKUP]=options.backup end
   if options.corrupt then files['/package/'..options.corrupt]=files['/package/'..options.corrupt]..'damaged' end
   local commands,renames,writes={}, {}, {}
   local dirs={['/data']=true,['/data/chaos']=true}
@@ -179,7 +188,7 @@ local function scenario(options)
     else files[to]=files[from];files[from]=nil end
     return true
   end
-  local api=assert(load(script,'packaged-loader','t',env))()
+  local api=assert(load(options.alpha_fixture and alpha_script or script,'packaged-loader','t',env))()
   local function hit(y,x)
     for _,n in ipairs(mock.__tree.nodes) do
       if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then return n end
@@ -327,6 +336,43 @@ test('resident 1.2.7 Alpha defers Core load and preserves legacy data',function(
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
   assert(s.files[RC]=='foreign-owner\n')
+end)
+test('explicit Alpha cancellation backs up the registration and permits a staged update',function()
+  local s=scenario{legacy_loaded=true,manager=true,registration=alpha,alpha_fixture=true}
+  s.click(324)
+  assert(s.files[RC]==alpha and not s.files[BACKUP])
+  s.click(205)
+  assert(s.files[RC]==alpha and not s.files[BACKUP])
+  s.click(319)
+  assert(not s.files[RC] and s.files[BACKUP]==alpha)
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  assert(s.files['/data/chaos/settings.cfg']=='\0')
+  s.click(89);s.click(324)
+  assert(s.files['/data/chaos/settings.cfg']=='\1')
+  assert(s.api.status().update_pending and s.loads()==0)
+  s.click(319)
+  assert(s.files[BACKUP]==alpha)
+end)
+test('changed Alpha scripts, occupied backups and failed renames stay untouched',function()
+  local changed=string.char(alpha:byte(1) ~ 1)..alpha:sub(2)
+  for _,options in ipairs({
+    {registration=changed}, {registration=alpha,backup='other backup'},
+    {registration=alpha,rename_fail=BACKUP},
+  }) do
+    options.manager=true;options.alpha_fixture=true
+    local s=scenario(options);s.click(319)
+    assert(s.files[RC]==options.registration and s.files[BACKUP]==options.backup)
+    assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  end
+end)
+test('reset cannot silently migrate the Alpha registration and preserves existing backup',function()
+  local s=scenario{manager=true,registration=alpha,alpha_fixture=true}
+  s.click(347);s.click(6,258)
+  assert(s.files[RC]==alpha and not s.files[BACKUP])
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  s.click(319);s.click(347);s.click(6,258)
+  assert(not s.files[RC] and s.files[BACKUP]==alpha)
+  assert(not s.files['/data/chaos/user.cfg'])
 end)
 for name,opts in pairs({
   corrupt_core={corrupt='chaos_core.bin'},corrupt_image={corrupt='home_header.bin'},
