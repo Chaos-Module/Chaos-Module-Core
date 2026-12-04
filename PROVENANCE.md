@@ -59,6 +59,14 @@
 | 仓库 | 位置 | 许可 | 远端 | 状态 |
 |---|---|---|---|---|
 | Chaos-Module-ResourceMonitor | `modules/Chaos-Module-ResourceMonitor`（submodule，gitlink `f128583` 起点） | Apache-2.0 | **本地路径** `~/Projects/Chaos-Module-ResourceMonitor` | 需真实远端才能对外递归克隆；未获授权前不推送 |
+| Chaos-Module-HelloWorld | `modules/Chaos-Module-HelloWorld`，`32452ff` | Apache-2.0 | [Chaos-Module/Chaos-Module-HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) | Cube 开发参考和 ABI 样例，开发期间私有 |
+| Chaos-Module-FileManagement | `modules/Chaos-Module-FileManagement`，`6e28a14` | Apache-2.0 | [Chaos-Module/Chaos-Module-FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement) | 独立实现，依据功能台账和新版 SDK，开发期间私有 |
+
+## P2 原生加载与目录读取
+
+本地精确 AP 用于核验任务属性布局、原厂加载器返回的模块记录、目录流布局和关闭契约。测试在模拟 VFS 和调度环境运行原厂加载指令，原始 AP 不随源码或产物分发。目录类型取值和结束条件以 [OpenVela NuttX `dirent.h`](https://github.com/open-vela/nuttx/blob/9eb6537886a576edf35402e72a410de4ec570b8c/include/dirent.h) 与 [VFS 目录读取](https://github.com/open-vela/nuttx/blob/9eb6537886a576edf35402e72a410de4ec570b8c/fs/vfs/fs_dir.c) 交叉核对。只登记协议事实，目录 SDK、实现和测试由本项目独立编写。
+
+实验构建链接 [RustCrypto `sha2` 0.10.9](https://crates.io/crates/sha2)，原许可为 MIT 或 Apache-2.0，依赖及校验和锁定在 `Cargo.lock`。用于实验模块文件的 SHA-256 比对。正式发行前应随包核验附带许可声明。
 
 ## 2026-12-04 设置入口 / 空白主页修复
 

@@ -1,6 +1,48 @@
 # 开发路线与验收记录
 
-更新：2026-12-04。当前仅执行P0；P0完成后停止，不自动进入P1。状态必须分别表述文档/研究、主机、静态产物与真机，不能互相代替。
+## 当前进度
+
+P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
+
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `6e28a14`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `32452ff` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
+
+| P2 检查 | 当前证据 |
+| --- | --- |
+| 两份独立 ARM 模块和 SDK | Rust 1.99.0 分别构建；描述符、回调重定位和未定义符号检查通过。文件管理通过 ABI 2 可选目录接口读取 `/data` 的首批记录，生成诊断预览 |
+| 原厂加载器 | 精确 `3.101.043` AP 的模拟中，原厂 `insmod` 加载两份模块，返回正确的驻留描述符并拒绝重复加载名。Core 实验产物通过了运行中接收已投递文件、工作任务校验、UI owner 激活、目录读取与篡改包拒绝的整链路模拟 |
+| P4 启停闭环 | P67 实验 Core 能在运行中加载模块，停用后清除部署与暂存文件并保留用户文件和设置。重新启用须重新投递同一构建的文件，校验完成后可复用驻留记录。重启后可识别和清理残留文件，由用户重新启用。ARM 模拟已通过，手环验收待完成 |
+| 手机投递 | [Chaos Android 同步器](https://github.com/Chaos-Module/Chaos-Android-Sync/tree/main) 已独立迁入 `main`，保留 P4 验证提交 `427eb3d`。内置文件管理实验模块，支持 60% 可拖动抽屉、状态刷新、批量启停、进度、失败重试和诊断预览。迁移后的全量 Flutter 回归通过 217 项，实际蓝牙联调待完成 |
+| Cube 第三方开发 | Cube 支持 `--host chaos`，生成 ARM ELF 与 `.chaos-module`。Core 构建者通过 `--approve-module` 固定已审查包的摘要。Android 导入后与官方模块共用队列；Cube 示例通过原厂 ARM 加载器模拟的启停、清理和重传。实机蓝牙、发行签名与运行时更换批准目录待验收 |
+
+```sh
+python3 build.py --target p67-3.101.043 --module hello_world
+python3 build.py --target p67-3.101.043 --module file_management
+python3 tests/run_arm_module_checks.py dist/p67-3.101.043/modules
+python3 tests/run_p67_stock_module_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/modules
+python3 build.py --target p67-3.101.043 --p2-probe
+python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/p2-probe
+```
+
+### P4 实验投递协议
+
+手动启动 `--p2-probe` 生成的 Core 后，可以连续发起多次请求。后台发布 `/data/chaos/p2.catalog`，供同步器只读核对协议、目标固件和各模块摘要。`dist/p67-3.101.043/p2-probe/build-report.json` 的 `p2_probe` 列出目标 AP、长度、SHA-256、模块 ID 和手环投递路径。`file_management` 的投递路径为 `/data/chaos/p2-file_management.ko.incoming`。
+
+新版 Android 同步器将官方模块和 Cube 包收口到同一抽屉。Core 构建自动选取已登记、匹配目标且使用 ABI 2 的官方子模块，要求清洁工作树和精确 gitlink。`--approve-module FILE` 可加入经审查的第三方包，构建前校验目标、ABI、ELF 结构、长度与摘要。手环仅接受该次构建批准的摘要。同步器内置资产更新时跳过 Hello World 与第三方包，后者由用户导入并保存在手机私有目录。开发与验收见 Android 仓库的 `docs/CORE-MODULES.md`。
+
+请求每次使用一个新的 16 位小写十六进制 token，文本以换行结束。启用先上传并关闭文件，再将临时请求文件同目录重命名为 `p2.request`。停用和查询只提交请求。等待 `p2.result` 中出现对应 token 后继续发下一条，防止单请求邮箱被覆盖。
+
+```text
+0000000000000001 enable file_management
+0000000000000002 disable file_management
+0000000000000003 status file_management
+0000000000000004 status *
+```
+
+结果首行是 `token 模块ID 状态`，启用成功与单项状态查询可附诊断预览。目录协议 2 支持 `status *`，返回 `token * statuses` 及多行 `模块ID 状态`，用于一次刷新全部模块。`active` 和 `already_active` 表示启用，`disabled` 表示相关部署文件已清除。`stop_failed` 保留包，`cleanup_pending` 可再次停用以重试，`inactive_with_files` 表示有文件但模块处于停用状态。`delivery_required` 表示缺少新投递文件，`unverified` 表示长度或摘要不符。其他文件读写、装载及激活错误分别返回 `delivery_failed`、`deployment_failed`、`load_failed` 和 `activation_failed`。`restart_required` 表示驻留描述符异常或失败激活后无法安全回收。请求无法解析时丢弃，调用端使用超时恢复。手环侧由 ARM 模拟验证，同步器客户端由 CCN1 回环验证。
+
+P4 最小管理闭环已交付 P67 实验实现。蓝牙传输、设备端长期运行与恢复仍待手环联调。文件管理首版部署件只有 `.ko`，携带独立资源目录的模块还需覆盖资源清理。文件管理的导航、分页、文件预览和修改操作属于 P5，系统美化仍按实际功能独立拆仓。P8 继续完成可信包来源、独立发行和 Cube 第三方模块投递。
+
+以下保留 2026-12-04 的 P0 基线与各阶段原始验收记录。文档、主机检查、静态产物和真机结果分别记录。
 
 ## P0：初始化与完整静态功能基线
 
@@ -65,11 +107,11 @@ python3 tests/verify_artifacts.py p67-3.101.043
 
 主页 CPU / 内存读数为真实采样（由子模块发布）；存储暂无提供者，保持 `--`。
 
-## P2–P9门禁（均未开始）
+## P2–P9 验收条件
 
 | 阶段 | 最小目标 | 通过条件 |
 |---|---|---|
-| P2 | HelloWorld、DeviceInformation两个真实子仓库；分别构建、加载、取Core API Table并存 | 主机构建/静态产物与真机结果分开；核验跨KO/注册桥、UI注册、错误/重复加载、生命周期及资源；据实选择后端。自研Loader或静态备选须实测ADR并经用户确认后扩大 |
+| P2 | HelloWorld 开发示例与 FileManagement 业务模块独立构建、加载并访问 Core API Table | 主机构建/静态产物与真机结果分开；核验跨KO/注册桥、UI注册、错误/重复加载、生命周期及资源；据实选择后端。自研Loader或静态备选须实测ADR并经用户确认后扩大 |
 | P3 | 最小第二固件/机型 | 同一业务源码另目标验证，严禁串用ABI；只冻结实际需要的SDK ABI、Manifest、模块格式与目标规则；二进制复用另证 |
 | P4 | 公共框架与最小管理闭环 | 独立安装、启停、诊断、数据管理；owner与在途回调清理明确，不安全撤销则重启生效 |
 | P5 | 基础功能逐项重写 | 设备信息完善→文件→应用→表盘→字体→图标，每项SDK/Adapter/模块/UI/构建/主机/真机证据闭环 |

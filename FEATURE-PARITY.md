@@ -5,10 +5,10 @@
 ## 状态与阅读方法
 
 - 旧版证据等级：`S`＝已找到源码菜单/处理逻辑与静态行为；`E`＝实验实现，未证明可用；`H`＝历史/已移除；`U`＝文档或设计提到，但未确认真实实现；`P`＝明确占位/未接通。所有旧版真机操作、持久化副作用及回收均未由本次复测。
-- 新版每项 `N0`＝未实现；验证 `V0`＝仅完成旧版静态盘点，新版主机/ELF/真机均未验证。表中的 `S/N0/V0` 不能解释成旧功能真机通过或新版完成。
-- “新仓库”全部为**规划名称**，没有创建、URL 或 gitlink。表中 `DeviceInformation` 表示计划 `Chaos-Module-DeviceInformation`，其他同理；运行 ID 将独立定义。Core、Framework、Platform、Presentation、Installer、Toolchain、ChaosConnect client 是公共基础设施/交付边界，不冒充业务模块仓库。
+- 新版 `N0`＝未实现，`N1`＝部分实现。验证 `V0`＝仅完成旧版静态盘点，`V1`＝已通过主机或 ARM 模拟验证，仍待实机验收。
+- “新仓库”栏目记录功能归属。`FileManagement` 已建立 [独立仓库](https://github.com/Chaos-Module/Chaos-Module-FileManagement) 并通过 gitlink 集成。其他规划与实际进度见 [ROADMAP.md](ROADMAP.md)。Core、Framework、Platform、Presentation、Installer、Toolchain、ChaosConnect client 是公共基础设施或交付边界。
 - SDK 栏均为能力需求，不是已存在的 API。设备栏的 `043` 指精确 p67 3.101.043，所有固件接口仍需新项目核验。
-- 默认差异：新版实现为空，没有宣布删除任何旧真实功能；先逐个纵向迁移。未确认/已移除项保留证据与决策，不能算作已迁移。旧文件路径用于研究数据行为，不冻结新版数据格式或未经授权迁移用户配置。
+- 新版按功能逐个迁移，已实现的范围在对应条目登记。未确认及已移除项保留证据与决策。旧文件路径用于研究数据行为，新版数据格式与用户配置迁移另行验收。
 - 证据路径均相对固定旧仓库；可复核：`git -C Research/Chaos-Module show b2dcd6b9315552d5becce52a2181cc322f8f9a51:<路径>`。下文行号对应该提交，后续 Commit 不改变本基线。
 
 ## A. 信息、应用、表盘与本机文件
@@ -28,7 +28,7 @@
 | CH-WF-001 | 表盘管理 10 → 切换 8 | 枚举内置/市场表盘，显示名称/ID、当前勾选、8项翻页及内置筛选，调用切换和刷新 | 固件表盘目录/节点；运行态筛选 | 043 表盘 API | WatchfaceManagement / 枚举、切换、UI | S/N0/V0 | `supervisor/src/page/watchface.rs:22`、`:61`；`supervisor/src/watchface.rs:163` | 不能把返回0单独当作显示生效 |
 | CH-WF-002 | 页 10 摇一摇 → 9 | 启停摇动轮换，选择参与表盘、是否包含内置项 | `/data/chaos/shake.cfg`、`shake-wfaces.cfg` | 043 手势订阅、表盘生命周期 | WatchfaceManagement / 手势、配置、表盘切换 | S/N0/V0 | `supervisor/src/page/watchface.rs:84`；`supervisor/src/watchface.rs:665` | 节点变化/重启参与表保存、资源撤销待验证 |
 | CH-WF-003 | USAGE 表盘管理描述 | 文档称可看占用和删除；页10实际只有摇动开关和两个列表入口，切换分支未见删除 | 表盘文件与登记 | 043 删除 API 未确认 | WatchfaceManagement / 待确认枚举与删除能力 | U/N0/V0 | `docs/USAGE.md`；`supervisor/src/page/watchface.rs:128` | 保留需求，不能标成旧版已可删除；RW6 明确删除未接通 |
-| CH-FILE-001 | 主页 → 文件 50 | 默认 /data，上级/根目录浏览、刷新、8项分页、目录详情 | 文件系统；运行态路径/页码 | 043 VFS | FileManagement / 限域VFS、UI、目录句柄 | S/N0/V0 | `supervisor/src/page/file_manager.rs`；`supervisor/src/file_manager.rs` | 本机不依赖 ChaosConnect；/dev、/proc、/sys 限制须保持 |
+| CH-FILE-001 | 主页 → 文件 50 | 默认 /data，上级/根目录浏览、刷新、8项分页、目录详情 | 文件系统；运行态路径/页码 | 043 VFS | FileManagement / 限域VFS、UI、目录句柄 | S/N1/V1 | `supervisor/src/page/file_manager.rs`；`supervisor/src/file_manager.rs` | 新版实验加载已读 `/data` 的首批条目并生成诊断预览；导航、分页界面、目录详情与实机验证待完成 |
 | CH-FILE-002 | 文件详情 51 | 前2KiB文本；二进制前256字节HEX，避免执行文件 | 文件读取缓冲 | 043 VFS；有界文本展示 | FileManagement / 有界读取、文本/HEX展示 | S/N0/V0 | `docs/USAGE.md` 本机文件管理器；`supervisor/src/file_manager.rs` | 设计中的独立图片查看/独立HEX页不等于此提交实现 |
 | CH-FILE-003 | 页50新建目录；51重命名/删除 | 名称及路径≤255字节，拒绝斜杠/点/控制字符/覆盖；仅删空目录，根不可删改，弹窗确认 | 目标路径及原生文件操作 | 043 VFS、键盘 | FileManagement / 路径验证、mkdir/rename/remove、确认 | S/N0/V0 | `supervisor/src/file_manager.rs:53`；`supervisor/src/file_path.rs` | 系统权限、短I/O、错误状态及资源释放待真机 |
 

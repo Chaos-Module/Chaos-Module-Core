@@ -27,14 +27,19 @@ pub unsafe extern "C" fn chaos_fs_read(path: *const u8, out: *mut u8, cap: u32) 
 pub unsafe fn fs_write_file(path: *const u8, bytes: &[u8]) -> bool {
     let fd = platform::fs_open(path, platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC, 0o644);
     if fd < 0 { return false; }
+    let wrote = fs_write_all(fd, bytes);
+    platform::fs_close(fd) == 0 && wrote
+}
+
+/// Write the entire buffer to a caller-owned descriptor.
+pub unsafe fn fs_write_all(fd: i32, bytes: &[u8]) -> bool {
     let mut total = 0;
     while total < bytes.len() {
         let n = platform::fs_write(fd, bytes.as_ptr().add(total).cast::<c_void>(), (bytes.len() - total) as u32);
         if n <= 0 || n as usize > bytes.len() - total {
-            platform::fs_close(fd);
             return false;
         }
         total += n as usize;
     }
-    platform::fs_close(fd) == 0
+    true
 }

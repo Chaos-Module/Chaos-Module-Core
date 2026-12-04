@@ -101,7 +101,6 @@ Chaos/
 ├── presentation/                 # 组件、主题、设备布局
 ├── modules/                      # 每个直接子目录均为独立 Git Submodule
 │   ├── Chaos-Module-HelloWorld/
-│   ├── Chaos-Module-DeviceInformation/
 │   └── Chaos-Module-FileManagement/
 ├── loader/                       # bootstrap / module backend / validator
 ├── services/                     # 必要独立底层服务，如 Link（待验证）
@@ -197,7 +196,7 @@ dist/p67-3.101.043/
 ├── core/chaos_core.elf
 ├── core/chaos_core.ko
 ├── modules/hello_world.ko
-├── modules/device_information.ko
+├── modules/file_management.ko
 ├── profiles/lite.json
 ├── profiles/full.json
 ├── installer/chaos-installer.bin
@@ -214,7 +213,7 @@ dist/p67-3.101.043/
 |---|---|
 | P0 | 初始化新仓库、Apache-2.0、研究清单；固定旧版 Commit、建立完整功能台账。 |
 | P1 | 最小构建链、首个 Target、独立 Loader、Core 原生应用注册及 HelloWorld UI；生成实际 ELF/KO 与安装产物，验证手动加载。 |
-| P2 | 创建 HelloWorld 与 DeviceInformation 两个真实子仓库；分别构建、加载并调用 Core API，验证同时运行和基本资源生命周期；选择加载后端。 |
+| P2 | 使用 HelloWorld 开发示例和 FileManagement 业务子仓库验证两份独立映像同时运行、访问 Core API、启停和资源生命周期；选择加载后端。 |
 | P3 | 最小第二固件/机型验证；冻结必要 SDK ABI、Manifest、模块格式和目标适配规则。 |
 | P4 | 按模块需要完善公共框架；建立最小模块安装、启停、诊断与数据管理闭环。 |
 | P5 | 逐个重写基础功能：设备信息完善、文件管理、应用管理、表盘管理、字体管理、图标管理；每次只推进一个主要业务功能。 |

@@ -57,3 +57,93 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "int32_t(int fd, const void *buf, uint32_t len)"
 status = "static"
+
+[[symbol]]
+name = "nuttx_insmod"
+address = 0x0C203A51
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *path, const char *name)"
+status = "static_recovered"
+evidence = "Exact AP wrapper calls C1E8650; C1E878C returns the retained module record. P2 stock-loader simulation verifies null on duplicate and read-only allocation pointer/size."
+
+[[symbol]]
+name = "nuttx_spawnattr_init"
+address = 0x0C1EA725
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr20)"
+status = "static_recovered"
+evidence = "Exact AP writes flags, byte priority, byte policy, signal mask, and stack fields. Stock system initializes attributes before C2403FE."
+
+[[symbol]]
+name = "nuttx_spawnattr_setstacksize"
+address = 0x0C1EA7C5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr20, uint32_t size)"
+status = "static_recovered"
+evidence = "Stock system passes 0x2000 in R1 at C2403CE; the setter and C209788 use attribute offset 0x0C."
+
+[[symbol]]
+name = "nuttx_task_spawn"
+address = 0x0C209771
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *name, int (*worker)(int, char **), void *actions, void *attr20, char **argv, char **envp)"
+status = "static_recovered"
+evidence = "Exact AP C209770 copies optional action head, stack size and stack address; C2097C8 initializes the task and C2097E6 activates it. Stock caller C2403EA passes argv and envp on the stack."
+
+[[symbol]]
+name = "nuttx_opendir"
+address = 0x0C1E4529
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "DIR *(const char *path)"
+status = "static_recovered"
+evidence = "Exact AP C1E4528 opens with flags 0xC01 and stores the owned fd at offset 0; C1E4590 reads 0x62-byte records into DIR+4 via C1D129C. OpenVela dirent.h confirms type byte then NUL-terminated filename."
+
+[[symbol]]
+name = "nuttx_closedir"
+address = 0x0C1E4565
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(DIR *dir)"
+status = "static_recovered"
+evidence = "Exact AP C1E4564 closes the fd at offset 0, frees DIR and returns the close result."
+
+[[symbol]]
+name = "nuttx_usleep"
+address = 0x0C1F5D0D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t microseconds)"
+status = "static_recovered"
+evidence = "Exact AP C1F5D0C fast-exits for zero; C1F5D1C converts microseconds to seconds and nanoseconds and calls C2089DC."
+
+[[symbol]]
+name = "nuttx_unlink"
+address = 0x0C1D2445
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path)"
+status = "static_recovered"
+evidence = "Exact AP Lua os.remove routes through C1EABE0 into C1D2444 first; that function dispatches to the VFS unlink slot at C1D24AC and uses the current task's errno on failure."
+
+[[symbol]]
+name = "nuttx_rename"
+address = 0x0C1D12E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *source, const char *destination)"
+status = "static_recovered"
+evidence = "Exact AP Lua os.rename calls with two path pointers at C6E877E and checks the zero or nonzero result."
+
+[[symbol]]
+name = "nuttx_errno_location"
+address = 0x0C1E45BD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int *(void)"
+status = "static_recovered"
+evidence = "Exact AP resolves current task with C1F5444 and returns its errno field at +0x3C or a static fallback. C1EABEE uses it after unlink fails."
