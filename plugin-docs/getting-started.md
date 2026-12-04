@@ -54,7 +54,7 @@ python3 build.py --target n67-3.1.190 \
 
 每个额外包重复一次 `--approve-module`；最多 64 个批准模块（含官方模块）。
 未知目标、重复 ID、错 ABI、包不完整或不支持的 ELF/载荷格式会失败。
-HelloWorld/FileManagement 官方子模块必须清洁且精确匹配主仓 gitlink。默认发现并批准当前目标的官方模块，但不自动加载或启用它们。
+当前已登记的官方子模块必须清洁且精确匹配主仓 gitlink。默认发现并批准当前目标的官方模块，但不自动加载或启用它们。
 
 输出 `dist/n67-3.1.190/chaos-installer.bin`。默认Core已经包含全部当前管理能力。
 旧 `--p2-probe` 仅将同样能力的Core输出到 `p2-probe/` 子目录，方便隔离测试。
@@ -64,7 +64,8 @@ HelloWorld/FileManagement 官方子模块必须清洁且精确匹配主仓 gitli
 ## 投递并打开
 
 用 [投递协议](packages-and-delivery.md) 上传包内的运行载荷，提交 enable 请求，
-等待相同 token 的 `active`。随后打开：
+等待相同 token 的 `active`，或将构建输出的 `plugin/example_module/module.elf`
+或 `module.chaos-module` 导入模拟器 `/data/chaos/plugin/example_module/`。随后打开：
 
 `Chaos 主页右上角 ⋯ → 更多 → 插件管理 → 组件测试`
 
@@ -72,7 +73,9 @@ Core 的“工具更多”页面仍是顶部“更多”、内容“工具”；
 “插件管理”属于Core，放在主页右上角打开的“更多”中、“关于”之前；副标题为
 “管理第三方chaos插件”。管理页双行卡片显示注册页标题和批准包的真实版本，
 未登记的作者不会使用设计样例代替。
-插件目录只展示已启用且注册页面的模块，不要求所有插件都有 UI。
+进入插件管理会重新读取目录，显示未启用、已启用、未批准或校验失败的文件。
+点击“点击启用”的模块即可加载；不要求所有插件都有UI。
+独立构建的 `dist/<target>/plugin/example_module/` 已包含两种可直接导入的文件。
 新版 Android 同步器是否接受 N67 目标需单独联调，本项目未修改 Android 仓库。
 
 ## 从示例创建自己的插件

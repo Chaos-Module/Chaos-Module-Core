@@ -256,3 +256,35 @@ one target. --core skips packaging but retains all Core functionality. Legacy
 --p2-probe selects only a separate output path, not additional capabilities.
 Reports expose plugin_management_enabled=true and module_delivery; p2_probe
 is retained as a compatibility alias for existing test/client report readers.
+
+
+### Plugin filesystem discovery and simulator imports (2026-12-05)
+
+At the user's request, device deployment uses
+/data/chaos/plugin/<stable-module-id>/module.elf. A module.chaos-module may
+coexist in the same directory. The ELF-named target payload takes priority;
+only its absence selects CHM1 extraction. P67 uses ARM ET_REL; N67 keeps its
+verified descriptor bundle backend under the common deployment filename.
+Build output includes a ready-to-copy plugin/<id> tree and report device paths.
+
+Each plugin page resume and return from a plugin page requests a fresh worker
+scan. The UI displays a reading state; worker performs bounded directory/file
+IO and SHA verification, then hands a snapshot to the UI owner via the existing
+single-request handshake. Generation numbers reject stale results; hidden
+pages are not rebuilt. No scanning runs in draw/click callbacks or continuously
+per frame. Missing directories yield an empty state; errors and overflow are
+visible. Safe IDs only, at most 64 cards and 512 directory records per scan.
+
+Discovery does not imply approval or execution. Unknown modules are visible
+but inert. Known payloads must match the build-pinned length/SHA before they
+are marked ready; clicking stages/copies/rechecks the payload before native
+load. Package metadata on-device is untrusted and not used to authorize or
+label execution: host approval already validated target/AP/ABI and pinned exact
+payload, UI uses the approved version. CHM1 magic and bounded manifest span
+only locate that payload. File changes never hot-replace resident code.
+
+Same-image reactivation may use a directly imported payload or package; no
+incoming request is required from the simulator. Explicit disable keeps the
+existing delete-deployed/stage/incoming contract and preserves package/user
+files; deleting disk files does not unload active native callbacks. A refresh
+hides missing files, without claiming release of resident code or device proof.
