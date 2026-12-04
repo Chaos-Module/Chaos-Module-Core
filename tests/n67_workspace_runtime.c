@@ -31,6 +31,7 @@ static int identify(lua_State *L) {
 
 static int read_word(lua_State *L) {
     uint32_t address = (uint32_t)luaL_checkinteger(L, 1);
+    lua_gc(L, LUA_GCCOLLECT, 0); /* model allocation/GC between NSH reads */
     assert(observed && ttislngstring(observed->v));
     TString *string = tsvalue(observed->v);
     uint32_t result;
