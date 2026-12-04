@@ -1,0 +1,63 @@
+# 测试、验收与排障
+
+## 主机与包检查
+
+```sh
+python3 tests/run_native_checks.py
+cargo test --locked -p chaos-sdk --lib
+python3 -m unittest discover -s tests -p test_module_package.py
+```
+
+测试依赖 Unicorn/pyelftools/Pillow 等；本地验证使用临时Python环境，
+它们不是设备端依赖。缺失依赖时应安装到独立环境，不把跳过当测试通过。
+模块构建器已检查ARM/描述符/未定义符号；N67额外检查bundle/fixup和入口模式。
+包回归覆盖两个真实ARM载荷、错误目标、损坏、截断、尾部追加、ID/ABI和回调校验。
+
+## 两目标真实ARM指令模拟
+
+先构建Example两个目标、批准并构建各自的 `--p2-probe` 实验包。
+使用对应**原始精确AP**（不提交或分发固件）：
+
+```sh
+python3 tests/run_n67_module_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190/p2-probe
+python3 tests/run_p67_core_probe_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043/p2-probe
+python3 tests/run_p67_gallery_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043/p2-probe
+```
+
+N67运行实际编译的stage/Core/materializer和三个独立模块。P67运行精确AP的原厂
+loader和实际Core/Example。检查缺投递、错SHA拒绝、模块同时驻留、目录输出、启停、
+保留用户数据、同版本重传及页面渲染。Gallery覆盖组件、滚动配置、按钮/开关/进度/
+文字变色、返回、关闭清空句柄、重进及当前页停用。
+
+GUI/VFS/线程调度/MPU/cache由模型提供，像素渲染、触控、蓝牙、耗电、缓存一致性
+与断电持久性没有因此通过。当前没有本轮独立插件真机结果。
+
+## 真机测试顺序
+
+1. 确认目标版本和恢复通道；重启清理旧驻留Core，手动启动对应实验安装包。
+2. 读取catalog，核对target/AP/批准摘要；先投递一个模块，等待匹配token的active。
+3. 从工具页打开插件目录和组件测试，逐屏滚动检查全部控件、字体、留白、返回图标。
+4. 点三种按钮/交互卡片/设置行，检查文字变色、开关及进度；危险样式不做文件操作。
+5. 返回、重进、息屏恢复、停用当前页面、重新投递同版本；检查没有遗留回调或错误入口。
+6. 测错目标包/损坏包，确认被拒绝；重启后检查inactive_with_files与清理/恢复。
+7. 分别记录P67/N67真实结果与日志，不把正常Core既有实机反馈当独立插件通过。
+
+## 常见问题
+
+| 现象 | 核对 |
+|---|---|
+| 没有“插件”入口 | 是否运行p2-probe对应Core？普通--all包未启用实验；旧Core驻留须重启 |
+| 插件目录为空 | 是否收到active，模块是否register_page成功？纯诊断模块没有页面 |
+| 新Demo仍显示旧内容 | 同版本驻留代码会复用；新代码需要更新批准Core并重启 |
+| unverified | 上传的是包内目标载荷还是CHM1整包？catalog/report是否与当前Core一致？ |
+| build报--locked | 提交正确Cargo.lock，用相同SDK/UI patch生成；不要静默去掉正式构建锁 |
+| N67 load_failed | 检查MPU/内存余量、bundle目标/头、cache/固件日志；不要尝试P67 insmod |
+| 页面创建失败 | PluginUi版本/表长、root、内存和render返回值；close须处理部分初始化 |
+| stop_failed / restart_required | 保留驻留文件，记录日志；无法安全恢复则重启 |
+| 目录预览失败 | `/data`是否可读、read_data_directory扩展是否存在；当前不是任意路径接口 |
+
+## 当前发布边界
+
+没有发行签名、运行时更新批准目录、任意第三方包即装即用、不同版本热替换、热卸载、
+插件资源目录安装/恢复、多模块依赖拓扑、通用timer/task/hook服务或稳定第三方市场。
+这些不应作为已实现能力写进插件介绍。N67自启动仍不支持，只有P67保留该入口。

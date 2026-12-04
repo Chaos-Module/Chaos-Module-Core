@@ -222,3 +222,20 @@ No hot code replacement or unload is introduced. Each first load consumes a
 resident mapping; exhausted MPU regions refuse loading. Exact AP evidence and
 modeled ARM verification are in firmwares/n67-3.1.190/abi/runtime.md. This does
 not freeze a production backend or pass device/recovery gates.
+
+
+### Plugin page ABI (2026-12-05)
+
+ABI 2 keeps its existing base/directory prefixes and appends optional page
+registration. Activation stages a copied title and resident render/close
+callbacks; only successful activation publishes a directory entry. The UI
+owner supplies a separate size/version-checked PluginUi ABI 1 containing the
+repr(C) shared drawing tables. Components compile in the independent plugin;
+firmware addresses and ABI translation remain in Core. Core owns a detachable
+page subtree, invokes close before deleting it on pause/destroy/disable, and
+rolls back partial renders. No activation-context pointer survives the call.
+
+Plugins may be independent Git roots built with --module-path; they need not
+be official submodules. The Example is intentionally external at the user's
+request. New controls must first extend the shared component library. The
+package/deployment and host API contracts are documented in plugin-docs.

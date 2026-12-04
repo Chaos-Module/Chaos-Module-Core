@@ -4,7 +4,7 @@
 
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
-业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `6e28a14`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `32452ff` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `03bb895`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
 
 | P2 检查 | 当前证据 |
 | --- | --- |
@@ -22,6 +22,20 @@ python3 tests/run_p67_stock_module_checks.py /path/to/vela_ap.bin dist/p67-3.101
 python3 build.py --target p67-3.101.043 --p2-probe
 python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/p2-probe
 ```
+
+### N67 和独立组件插件（2026-12-05）
+
+N67 同样支持 `--target n67-3.1.190 --p2-probe`，复用本仓 N67 materializer，
+将 Core bootstrap / module descriptor 入口模式分开；共用投递、SHA、UI owner启停协议。
+HelloWorld/FileManagement 两个子仓分别提交 N67 target 声明，未下沉固件分支。
+SDK ABI 2 可选页面扩展和 UI ABI 1 已接入；插件页资源由 Core 管理。
+
+独立 [Chaos-Example-Module](https://github.com/Chaos-Module/Chaos-Example-Module)
+不加入 Submodule，使用 `--module-path` 构建。已在两个目标生成包，并通过真实编译
+Core/模块的组件画廊模拟（按钮、设置开关、进度、文字更新/变色、关闭/重进/停用）。
+P67 用精确 AP 原厂加载器，N67 用实际 staged/Core/materializer；GUI/VFS/调度/
+MPU/cache 为模型边界。实际命令及支持范围见 [插件文档](plugin-docs/README.md)。
+普通包不启用实验，N67不增加自启动。新版本热替换、卸载、真机及恢复仍未通过。
 
 ### P4 实验投递协议
 
@@ -531,3 +545,26 @@ UI子仓ed3ebb3先登记PageContent，2288466实现共享页面内容容器，07
 合并验证实际执行：/tmp/chaos-validation-env/bin/python tests/run_native_checks.py通过31 Rust/34 Python，无跳过；cargo test --locked -p chaos-sdk --lib编译通过（该crate无内置测试）。python3 build.py --all成功生成两个默认安装包，另运行--target p67-3.101.043 --p2-probe生成独立实验目录。run_arm_module_checks.py、run_p67_stock_module_checks.py和run_p67_core_probe_checks.py均通过，验证两个模块共享SDK、原厂加载器描述符、实时投递/拒绝/释放/再次投递；后两者使用精确P67 AP和固件服务模型。
 
 N67的run_n67_core_checks.py十二组及run_n67_memory_checks.py通过，保持本地标题布局和内存失效/恢复行为；两目标verify_artifacts.py通过。Lua5.4.0的loader_updates.lua保持P67 28场景、N67六组通过，N67无自启动、P67有自启动策略保留。正式包仍位于dist/<target>/chaos-installer.bin，实验Core位于dist/p67-3.101.043/p2-probe/，不把实验后端标为真机完成。仅合并并验证本地仓库，没有推送或设备安装；下一项为用户复核合并结果及后续真机验收。
+
+
+## 2026-12-05：N67 独立插件、组件示例和插件文档
+
+用户明确要求 N67 支持第三方插件，以及独立 Example 仓库和 plugin-docs。
+对应 CH-INSTALL-002 / CH-CONNECT-003 的模块开发基础，并未完成旧版远程安装权限或
+第三方市场。文件管理原入口继续按用户选择只展示，不把目录预览当完整业务。
+
+主仓关键实现：toolchain/business_module.py、module_package.py、n67_loader.py，
+core/src/platform/n67_modules.rs、modules.rs、plugin_pages.rs、p2_probe.rs及SDK。
+N67固件新绑定有精确AP反汇编证据，见目标abi/runtime.md；只读参考符号JSON，
+未导入MC/Canopus实现或固件。独立Example remote已配置为用户给定URL，不登记gitlink。
+
+实际运行主机检查33 Rust / 37 Python通过（无跳过），SDK测试构建通过；
+Example两个目标分别生成运行载荷和.chaos-module，批准后两份实验安装包均构建通过。
+run_n67_module_checks.py实际执行三个独立模块和组件画廊；run_p67_core_probe_checks.py
+验证原厂加载器实时投递/拒绝/启停/重传，run_p67_gallery_checks.py验证编译Demo的
+全部组件展示和互动、关闭后旧回调不再访问句柄、重进和停用当前页。均为主机ARM模型。
+包回归新增错目标/长度/损坏/尾随数据及Core/模块模式混用拒绝。
+普通--all仍可生成两目标安装包，原有UI与N67无自启动规则保留。
+
+本轮未真机安装、未做蓝牙或断电验收、未推送。各仓Commit由任务报告列出；
+主机通过不冻结生产后端。下一项为两目标实验包重启后手动注入和独立插件真机验收。
