@@ -122,7 +122,7 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
                 let status = match action {
                     Action::Enable => enable_module(module, &mut slots[index], &mut preview),
                     Action::Disable => disable_module(module, &mut slots[index]),
-                    Action::Status => module_status(module, &slots[index]),
+                    Action::Status => module_status(module, &slots[index], &mut preview),
                 };
                 write_result(token, module.id, status, &preview);
             }
@@ -223,11 +223,12 @@ fn disable_module(module: &Approved, slot: &mut Slot) -> &'static str {
     }
 }
 
-fn module_status(module: &Approved, slot: &Slot) -> &'static str {
+fn module_status(module: &Approved, slot: &Slot, preview: &mut Preview) -> &'static str {
     if matches!(slot.residency, Residency::RestartRequired) {
         return "restart_required";
     }
     if slot.active {
+        *preview = run_on_ui(module.id, Action::Status, ptr::null()).preview;
         return "active";
     }
     for path in [module.path, module.stage, module.inbox] {
@@ -371,15 +372,18 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     }
     let request = &mut *request;
     let registry = &mut *ptr::addr_of_mut!(REGISTRY);
-    let enable = matches!(request.action, Action::Enable);
     request.result = if !request.descriptor.is_null()
         && registry.register(request.id, &*request.descriptor).is_err()
     {
         Err(RESTART_REQUIRED)
     } else {
-        registry.set_enabled(request.id, enable).map(|_| ())
+        match request.action {
+            Action::Enable => registry.set_enabled(request.id, true).map(|_| ()),
+            Action::Disable => registry.set_enabled(request.id, false).map(|_| ()),
+            Action::Status => Ok(()),
+        }
     };
-    if request.result.is_ok() && enable {
+    if request.result.is_ok() && !matches!(request.action, Action::Disable) {
         if let Some(text) = registry.active_text(request.id) {
             request.preview.bytes[..text.len()].copy_from_slice(text.as_bytes());
             request.preview.len = text.len();
