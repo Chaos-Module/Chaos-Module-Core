@@ -1,6 +1,8 @@
 //! Actual target driver for shared native components; no business content.
 use core::ffi::c_void;
-use crate::{platform, generated_symbols::SYMBOLS};
+use crate::platform;
+#[cfg(not(chaos_lvgl8))]
+use crate::generated_symbols::SYMBOLS;
 
 unsafe extern "C" fn create(parent:*mut c_void)->*mut c_void { platform::object_create(parent) }
 unsafe extern "C" fn label(parent:*mut c_void)->*mut c_void { platform::lvx_label_create(parent) }
@@ -20,12 +22,17 @@ unsafe extern "C" fn color(object:*mut c_void,c:u32) {
     platform::text_opacity(object,255);
 }
 unsafe extern "C" fn font(object:*mut c_void,size:i32) {
-    let style=match size {
-        24=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
-        32=>SYMBOLS.style_misans_medium_32,40=>SYMBOLS.style_misans_medium_40,
-        _=>return, // unsupported sizes are not silently mapped to another font
-    };
-    platform::lvx_style_apply(object,style,255,0);
+    #[cfg(chaos_lvgl8)]
+    platform::lvx_style_apply(object, size as usize, 255, 0);
+    #[cfg(not(chaos_lvgl8))]
+    {
+        let style=match size {
+            24=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
+            32=>SYMBOLS.style_misans_medium_32,40=>SYMBOLS.style_misans_medium_40,
+            _=>return,
+        };
+        platform::lvx_style_apply(object,style,255,0);
+    }
     platform::lv_obj_clear_flag(object,platform::LV_OBJ_FLAG_CLICKABLE|platform::LV_OBJ_FLAG_SCROLLABLE);
 }
 unsafe extern "C" fn click(object:*mut c_void,cb:unsafe extern "C" fn(*mut c_void)) {

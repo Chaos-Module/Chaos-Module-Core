@@ -16,6 +16,8 @@ pub mod app;
 pub mod about_data;
 pub mod components;
 pub mod core_pages;
+#[cfg(chaos_lvgl8)]
+pub mod control_n67;
 #[cfg(not(chaos_target_generated))]
 pub mod generated_symbols;
 #[cfg(chaos_target_generated)]
@@ -28,6 +30,10 @@ pub mod homepage;
 pub mod io;
 pub mod mem;
 pub mod metrics;
+#[cfg(not(chaos_lvgl8))]
+pub mod platform;
+#[cfg(chaos_lvgl8)]
+#[path="platform_lvgl8.rs"]
 pub mod platform;
 pub mod settings_entry;
 pub mod ui;
@@ -40,6 +46,7 @@ fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
 
+#[cfg(not(chaos_lvgl8))]
 static REGISTER_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 /// Register from an LVGL timer, never from `insmod`'s init thread.
@@ -50,6 +57,7 @@ static REGISTER_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 /// heap badly enough to take the system down on the next watchface switch.
 /// `insmod` runs init on the module loader thread, which is exactly the wrong
 /// place — hence the timer.
+#[cfg(not(chaos_lvgl8))]
 extern "C" fn register_on_ui_thread(timer: *mut c_void) {
     if !timer.is_null() {
         unsafe { platform::lv_timer_del(timer) };
@@ -127,6 +135,7 @@ unsafe fn schedule_settings_entry() {
 /// Deliberately does nothing but schedule work. Touching the registry here is
 /// what crashed the first on-device attempt.
 #[no_mangle]
+#[cfg(not(chaos_lvgl8))]
 pub extern "C" fn chaos_core_init() {
     if !platform::identity::boot_target_matches() { return; }
     chaos_module_resource_monitor::chaos_module_init();
@@ -135,6 +144,10 @@ pub extern "C" fn chaos_core_init() {
         REGISTER_TIMER.store(timer, Ordering::Release);
     }
 }
+
+#[cfg(chaos_lvgl8)]
+#[no_mangle]
+pub extern "C" fn chaos_core_init() { let _=control_n67::chaos_n67_load(); }
 
 #[used]
 #[link_section = ".init_array"]

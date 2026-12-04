@@ -1,0 +1,7 @@
+schema = 1
+target_id = "n67-3.1.190"
+evidence = "Exact AP VFS open/read/write; access flags bit0/bit1, creation bit2, truncate bit5; independent ABI audit recorded in runtime.md"
+o_rdonly = 1
+o_wronly = 2
+o_creat = 4
+o_trunc = 0x20

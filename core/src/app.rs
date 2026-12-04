@@ -58,7 +58,10 @@ pub struct LauncherAppDescriptor {
     pub owned_string_20: *const u8,
     pub owned_string_24: *const u8,
     pub launcher_metadata_callback: *const c_void,
+    #[cfg(not(chaos_lvgl8))]
     pub _reserved_32: [u8; 16],
+    #[cfg(chaos_lvgl8)]
+    pub _reserved_32: [u8; 12],
     /// Assigned by `app_install`: the allocated page registry.
     pub page_registry: *const c_void,
     pub _reserved_52: [u8; 8],
@@ -78,6 +81,7 @@ pub struct FirmwarePageDescriptor {
     pub _reserved_26: [u8; 2],
     /// Registration initialises to INT_MAX.
     pub scheduler_deadline: i32,
+    #[cfg(not(chaos_lvgl8))]
     pub scheduler_priority: i32,
     pub async_destroy_state: u32,
     /// Registration defaults zero to 4.
@@ -122,25 +126,37 @@ extern "C" fn chaos_display_name() -> *const u8 {
     DISPLAY_NAME.as_ptr()
 }
 
-// The firmware copies and reads these by fixed offset, so a layout regression
-// has to be a build error rather than a device-side memory corruption.
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<LauncherAppDescriptor>() == 64);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<FirmwarePageDescriptor>() == 116);
+// Every production ABI keeps independently checked descriptor boundaries.
+#[cfg(all(target_pointer_width = "32", not(chaos_lvgl8)))]
+const _: () = {
+    assert!(core::mem::size_of::<LauncherAppDescriptor>() == 64);
+    assert!(core::mem::size_of::<FirmwarePageDescriptor>() == 116);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, page_registry) == 48);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, hidden_flags) == 60);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, root_object) == 48);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_create) == 76);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_ui_destroy) == 100);
+};
+#[cfg(all(target_pointer_width = "32", chaos_lvgl8))]
+const _: () = {
+    assert!(core::mem::size_of::<LauncherAppDescriptor>() == 60);
+    assert!(core::mem::size_of::<FirmwarePageDescriptor>() == 112);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, page_registry) == 44);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, hidden_flags) == 56);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, activity_context) == 40);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, root_object) == 44);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_signal) == 48);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_create) == 72);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_resume) == 76);
+    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_ui_destroy) == 96);
+};
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(core::mem::offset_of!(LauncherAppDescriptor, package_name) == 8);
     assert!(core::mem::offset_of!(LauncherAppDescriptor, launcher_icon_resource) == 12);
-    assert!(core::mem::offset_of!(LauncherAppDescriptor, app_id) == 16);
-    assert!(core::mem::offset_of!(LauncherAppDescriptor, hidden_flags) == 60);
+    assert!(core::mem::offset_of!(LauncherAppDescriptor, launcher_metadata_callback) == 28);
     assert!(core::mem::offset_of!(FirmwarePageDescriptor, page_name) == 16);
     assert!(core::mem::offset_of!(FirmwarePageDescriptor, page_id) == 20);
-    assert!(core::mem::offset_of!(FirmwarePageDescriptor, app_id) == 22);
-    assert!(core::mem::offset_of!(FirmwarePageDescriptor, root_object) == 48);
-    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_create) == 76);
-    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_pause) == 92);
-    assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_ui_destroy) == 100);
 };
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -199,7 +215,10 @@ static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
     owned_string_20: core::ptr::null(),
     owned_string_24: core::ptr::null(),
     launcher_metadata_callback: chaos_display_name as *const () as *const c_void,
+    #[cfg(not(chaos_lvgl8))]
     _reserved_32: [0; 16],
+    #[cfg(chaos_lvgl8)]
+    _reserved_32: [0; 12],
     page_registry: core::ptr::null(),
     _reserved_52: [0; 8],
     hidden_flags: 0,
@@ -215,6 +234,7 @@ const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     flags: 0,
     _reserved_26: [0; 2],
     scheduler_deadline: i32::MAX,
+    #[cfg(not(chaos_lvgl8))]
     scheduler_priority: i32::MAX,
     async_destroy_state: 0,
     lifecycle_state: 0,
