@@ -550,7 +550,7 @@ N67的run_n67_core_checks.py十二组及run_n67_memory_checks.py通过，保持�
 ## 2026-12-05：N67 独立插件、组件示例和插件文档
 
 用户明确要求 N67 支持第三方插件，以及独立 Example 仓库和 plugin-docs。
-对应 CH-INSTALL-002 / CH-CONNECT-003 的模块开发基础，并未完成旧版远程安装权限或
+对应 CH-INSTALL-002 的模块注册基础，并新增独立插件开发能力；并未完成旧版远程安装权限或
 第三方市场。文件管理原入口继续按用户选择只展示，不把目录预览当完整业务。
 
 主仓关键实现：toolchain/business_module.py、module_package.py、n67_loader.py，
