@@ -460,3 +460,14 @@ build.py按目标筛选资源；N67不再打包loader_autostart.bin，并清理d
 对应CH-INSTALL-003及CH-INSTALL-007。只修改主仓build.py、Lua、资产处理和相关测试，两个子仓及gitlink未修改，没有推送。仅主机/静态检查通过，真机界面与导航待复测；下一项为默认N67新包的设置页、清除重置和日志入口验收。
 
 Python全量检查：系统python3执行32项通过但跳过1项Unicorn检查；改用已有/tmp/chaos-validation-env/bin/python -m unittest discover -s tests -p test_*.py后32项全部通过、无跳过。
+
+
+## 2026-12-05：区分工具更多与Core更多，文件管理移入工具页
+
+用户明确澄清：主页工具分组的更多应打开单独的工具页，标题为工具，文件管理卡片放在该页。9573149新增TOOLS_ID=3及独立State/timer、静态chaos_tools描述符，注册页数3→4；主页右上仍进入Core更多页1，工具更多进入页3。文件入口从主页移至工具页第一行（内容y6/全屏y86），按此前明确选择保持不可跳转，主页工具更多底部留20px。工具页标题/卡片/留白均复用组件库，返回交给系统导航，暂停/销毁取消自己的时钟。
+
+UI子仓ed3ebb3先登记PageContent，2288466实现共享页面内容容器，07bbc88更新最终导航说明；主仓ffe2984将Core更多/关于/工具的内容容器统一调用组件库，滚动方向/滚动条由目标适配继续配置。关键文件core/src/{homepage,core_pages,app}.rs、UI子仓src/lib.rs、tests/{app_registration,homepage_runtime}.rs及run_n67_core_checks.py。未新增文件管理业务或空仓，ResourceMonitor仍9916081，Lua的N67无自启动/P67有自启动策略保持。
+
+实际/tmp/chaos-validation-env/bin/python tests/run_native_checks.py：26 Rust及32 Python通过，含四页注册、主页无文件卡片、两个更多路由分别1/3、工具标题及文件卡片属于独立根、返回、重复resume不重复建树/timer、工具销毁不影响Core更多时钟以及晚到回调拒绝。UI子仓rustc --edition=2021 --test src/lib.rs已有4测试通过。python3 build.py --all成功：N67 Core33,208字节/默认安装包4,039,042字节，P67 Core31,220字节/默认安装包264,911字节。
+
+精确N67 AP下tests/run_n67_core_checks.py 12组通过，实际编译ARM代码注册四页，工具更多路由3、工具页显示标题/文件入口并可返回，右上入口仍路由1，四页销毁后无计时器。tests/verify_artifacts.py两个目标容器/ELF/载荷对应/既有图像检查通过。固件UI/VFS模型与静态图像校验不替代新原生页面真机验收；本轮没有新真机结果。下一项为两默认包更新重启后复测两个入口、工具页返回与文件卡片。两个仓库独立提交，无远端推送。
