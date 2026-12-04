@@ -11,6 +11,12 @@
 
 P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建链及安装测试包。当前包含原生应用注册、主页与页面生命周期、资源指标采样，以及设置入口注入代码。注入卡死已定位并修正为 ARM 内存辅助函数递归问题；ARM 指令测试通过，用户已真机确认开启设置注入后正常、设置入口可打开。
 
+Core 全量编译（全部机型，包含插件管理，不要求 Demo）：
+
+```sh
+python3 build.py --all
+```
+
 Core 依赖两个静态子仓库：
 
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
@@ -41,7 +47,7 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 
 两目标共用组件、主页、更多、关于和业务源码；N67 适配 LVGL8 结构、样式、字体及事件，现有图片逐像素无损转换为 v8 格式。固件地址不进入业务子仓，绑定与 Cargo 缓存按目标隔离。未知后端、错误 UI ABI 或 AP 身份拒绝构建。
 
-组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。`--p2-probe` 在 P67、N67 分别生成实验用 Core 和匹配模块；普通 `--all` 不启用实验功能。第三方包通过 `--approve-module` 固定摘要，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
+组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。默认 `--all` / `--target` 构建完整 Core，包含插件管理、SDK 页面和独立模块投递能力；不需要外部 Example 仓库。`--p2-probe` 仅保留为输出到独立测试目录的兼容选项，功能不比默认包更多。第三方包通过 `--approve-module` 固定摘要，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
 
 ## 第三方插件开发
 
@@ -52,11 +58,11 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 
 ```sh
 python3 build.py --target n67-3.1.190 --module-path ../Chaos-Example-Module
-python3 build.py --target n67-3.1.190 --p2-probe \
+python3 build.py --target n67-3.1.190 \
   --approve-module ../Chaos-Example-Module/dist/n67-3.1.190/modules/example_module/example_module.chaos-module
 ```
 
-实验包在 `dist/<target>/p2-probe/chaos-installer.bin`。重启后手动加载、投递并启用模块，
+完整 Core 安装包在 `dist/<target>/chaos-installer.bin`；不需要 `--p2-probe`。重启后手动加载、投递并启用模块，
 从“主页右上角 ⋯ → 更多 → 插件管理 → 组件测试”打开。SDK ABI 2 增加可选页面扩展，
 组件表 PluginUi ABI 1；Core 统一管理对象树及关闭回调。运行中加载/启停及同版本重传
 已通过 ARM 模拟；不同版本代码热替换、热卸载、真机蓝牙和恢复仍未完成。
@@ -95,7 +101,7 @@ N67 另有 `lua tests/loader_updates.lua dist/n67-3.1.190`、`lua tests/n67_back
 
 ## 更新与自启动
 
-安装新版表盘后，Core已驻留时主按钮显示“更新模块”。点击后校验完整载荷、部署独立资源目录，再以临时文件回读和rename提交KO，显示“已更新，请重启”。现有配置默认保留，当前驻留代码继续运行；不会执行rmmod或重复insmod。更新失败保留原KO与原资源，不回收旧资源目录，避免影响仍在运行的Core。当前业务模块仍静态链接进Core，更新的是整份KO，不代表P2独立业务模块更新已经实现。包内Core版本是待部署版本，不冒充驻留版本。
+安装新版表盘后，Core已驻留时主按钮显示“更新模块”。点击后校验完整载荷、部署独立资源目录，再以临时文件回读和rename提交KO，显示“已更新，请重启”。现有配置默认保留，当前驻留代码继续运行；不会执行rmmod或重复insmod。更新失败保留原KO与原资源，不回收旧资源目录，避免影响仍在运行的Core。资源监视仍静态链接进Core，独立模块使用Core自带的投递流程；表盘更新的是整份Core，不会热替换驻留代码。包内Core版本是待部署版本，不冒充驻留版本。
 
 自启动设置第一张卡“注册自启动”，第二张卡“取消注册自启动”；重复注册保持幂等。先安装用户指定的MIBAND10PRO-AUTORUN管理器，并先成功注入或更新本包，即可注册自己的启动片段。注册只写片段，不在按钮回调中执行开机命令；`persistent_autoload=false`记录开机尚未完成真机验证，不再禁用注册功能。只注册`/data/rc.d/chaos.sh`；不创建`rc.d`、不改`/data/rc`、管理器总闸或flash。同名片段若属于旧安装器则拒绝覆盖，请先用旧安装器撤销注册。注册或撤销后到管理器点击“应用／重建自启动”。片段存在只表示已注册，开机执行及防砖恢复须另做实机验收。
 
