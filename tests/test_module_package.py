@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -39,6 +40,15 @@ CHAOS_MODULE("sample",start,stop);
         (cls.root/'sample.n67b').write_bytes(cls.bundle)
         cls.profiles={target:tomllib.loads((ROOT/'firmwares'/target/'profile.toml').read_text())
             for target in ('p67-3.101.043','n67-3.1.190')}
+        library=cls.root/('bundle.dylib' if sys.platform=='darwin' else 'bundle.so')
+        subprocess.run([clang,'-shared','-fPIC','-Wall','-Wextra','-Werror','-O2',
+            str(ROOT/'loader/n67/bundle.c'),'-o',str(library)],check=True)
+        cls.library=ctypes.CDLL(str(library))
+        for name in ('chaos_n67_materialize','chaos_n67_materialize_module'):
+            method=getattr(cls.library,name)
+            method.argtypes=[ctypes.c_void_p,ctypes.c_uint32,ctypes.c_void_p,
+                ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32)]
+            method.restype=ctypes.c_int
 
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()
@@ -75,6 +85,24 @@ CHAOS_MODULE("sample",start,stop);
         struct.pack_into('<I',bad,80+40,0x11)
         struct.pack_into('<I',bad,60,zlib.adler32(bad[80:80+size]))
         with self.assertRaises(ValueError):validate_module_bundle(bad,'sample')
+
+    def test_native_module_materializer_relocates_descriptor_and_core_rejects_it(self):
+        size=struct.unpack_from('<I',self.bundle,48)[0]
+        source=ctypes.create_string_buffer(self.bundle)
+        for base in (0x3cf80000,0x3df00000):
+            output=ctypes.create_string_buffer(b'\xa5'*(size+16),size+16)
+            descriptor=ctypes.c_uint32(0xdeadbeef)
+            self.assertLess(self.library.chaos_n67_materialize(source,len(self.bundle),
+                output,size,base,ctypes.byref(descriptor)),0)
+            self.assertEqual(output.raw,b'\xa5'*(size+16))
+            self.assertEqual(descriptor.value,0xdeadbeef)
+            self.assertEqual(self.library.chaos_n67_materialize_module(source,len(self.bundle),
+                output,size,base,ctypes.byref(descriptor)),0)
+            self.assertEqual(descriptor.value,base)
+            self.assertEqual(output.raw[size:],b'\xa5'*16)
+            for site in (40,44):
+                relative=struct.unpack_from('<I',self.bundle,80+site)[0]
+                self.assertEqual(struct.unpack_from('<I',output.raw,site)[0],base+relative)
 
 
 if __name__=='__main__':unittest.main()

@@ -69,6 +69,8 @@ class ModuleMachine(Machine):
         if name == 'user_free':
             self.freed.append(a);del self.allocations[a];return self.ret(0)
         if name == 'mpu_alloc' and len(self.regions)==8: return self.ret(255)
+        if name == 'mpu_config' and self.phase=='worker':
+            assert self.cpu.reg_read(UC_ARM_REG_PRIMASK)==1, 'module MPU transaction was not protected'
         if name in ('cache_publish','mpu_alloc','mpu_config','mpu_release'):
             # These entries are already modeled under the stage's canonical names.
             if name == 'cache_publish': self.cache.append(a);return self.ret(0)
