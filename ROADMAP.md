@@ -558,13 +558,18 @@ core/src/platform/n67_modules.rs、modules.rs、plugin_pages.rs、p2_probe.rs及
 N67固件新绑定有精确AP反汇编证据，见目标abi/runtime.md；只读参考符号JSON，
 未导入MC/Canopus实现或固件。独立Example remote已配置为用户给定URL，不登记gitlink。
 
-实际运行主机检查33 Rust / 37 Python通过（无跳过），SDK测试构建通过；
+实际运行主机检查33 Rust / 38 Python通过（无跳过），SDK测试构建通过；
 Example两个目标分别生成运行载荷和.chaos-module，批准后两份实验安装包均构建通过。
 run_n67_module_checks.py实际执行三个独立模块和组件画廊；run_p67_core_probe_checks.py
 验证原厂加载器实时投递/拒绝/启停/重传，run_p67_gallery_checks.py验证编译Demo的
 全部组件展示和互动、关闭后旧回调不再访问句柄、重进和停用当前页。均为主机ARM模型。
-包回归新增错目标/长度/损坏/尾随数据及Core/模块模式混用拒绝。
+包回归新增错目标/长度/损坏/尾随数据及Core/模块模式混用拒绝，实际C重定位器验证descriptor偏移和回调在两基址下正确修正；N67分配失败、MPU耗尽/配置失败均释放临时内存、恢复PRIMASK，并可重新投递成功。
 普通--all仍可生成两目标安装包，原有UI与N67无自启动规则保留。
 
 本轮未真机安装、未做蓝牙或断电验收、未推送。各仓Commit由任务报告列出；
 主机通过不冻结生产后端。下一项为两目标实验包重启后手动注入和独立插件真机验收。
+
+
+本轮固定源码：Example `b93823d`，共享组件库 `b1e185e`，HelloWorld `84708af`，
+FileManagement `03bb895`；ResourceMonitor仍为 `9916081`。Example在用户指定Projects目录，
+remote为用户提供的真实URL，源码/锁文件/许可证已提交，全部仓库无推送。

@@ -11,7 +11,7 @@ python3 -m unittest discover -s tests -p test_module_package.py
 测试依赖 Unicorn/pyelftools/Pillow 等；本地验证使用临时Python环境，
 它们不是设备端依赖。缺失依赖时应安装到独立环境，不把跳过当测试通过。
 模块构建器已检查ARM/描述符/未定义符号；N67额外检查bundle/fixup和入口模式。
-包回归覆盖两个真实ARM载荷、错误目标、损坏、截断、尾部追加、ID/ABI和回调校验。
+包回归覆盖两个真实ARM载荷、错误目标、损坏、截断、尾部追加、ID/ABI和回调校验；实际C物化器核对两基址的descriptor/回调重定位。N67还验证分配失败、MPU耗尽/配置失败的清理和后续重试。
 
 ## 两目标真实ARM指令模拟
 
