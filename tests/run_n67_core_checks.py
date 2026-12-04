@@ -253,13 +253,15 @@ def main():
         if active:
             m.click(surface);assert m.navigation[-1]&65535==3
     tools_root=m.mount(3)
-    title=next(n for n in m.nodes.values() if n['parent']==tools_root and n['text']=='工具')
+    title=next(n for n in m.nodes.values() if n['parent']==tools_root and n['text']=='更多')
     assert title['style'][8]==35
     file=next(n for n in m.nodes.values() if n['text']=='文件管理')
     card=m.nodes[file['parent']]
-    assert card['size']==(324,106) and (card['style'][7],card['style'][8])==(6,6)
+    assert card['size']==(324,106) and (card['style'][7],card['style'][8])==(6,56)
     assert not card['events'] and not card['flags']&2
     assert m.nodes[card['parent']]['parent']==tools_root
+    section=next(n for n in m.nodes.values() if n['parent']==card['parent'] and n['text']=='工具')
+    assert (section['style'][7],section['style'][8])==(20,6)
     back=next(p for p,n in m.nodes.items() if n['parent']==tools_root and n['events'] and n.get('size')==(72,72))
     m.click(back);assert m.navigation[-1]=='back'
     checks+=1
