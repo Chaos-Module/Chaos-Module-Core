@@ -60,6 +60,7 @@ def build_installer_package(
     out_path: Path,
     preview_blob: bytes | None = None,
     resource_prefix: str = "_lua/_Lua/",
+    entry_name: str = "loader.lua",
     wf_id: bytes = b"979820260926",
     style_name: str = "Chaos",
 ) -> dict:
@@ -72,8 +73,11 @@ def build_installer_package(
     preview_blob: already-encoded preview image (see toolchain/preview.py).
     A PNG will not work — the slot is decoded as an image, not read as a file.
     """
+    # Entry script name comes from the editor project, which ships loader.lua.
+    # The platform accepts exactly one .lua and the manifest's Layout points at
+    # this path, so the two must agree.
     files: list[tuple[str, bytes]] = [
-        (f"{resource_prefix}main.lua", loader_path.read_bytes())
+        (f"{resource_prefix}{entry_name}", loader_path.read_bytes())
     ]
     files += [(f"{resource_prefix}{name}", data) for name, data in resources]
 
