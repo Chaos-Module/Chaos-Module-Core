@@ -1,0 +1,30 @@
+# Exact Xiaomi Smart Band 9 Pro N67 / 3.1.190; no p67 address fallback.
+schema = 1
+target_id = "n67-3.1.190"
+device_id = "n67"
+firmware_version = "3.1.190"
+firmware_build = "CONBINE_LTALM054_T1190_09161923_release_6006"
+ap_sha256 = "3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f"
+ap_size_bytes = 7775288
+os_family = "nuttx-derived"
+module_abi = 1
+ui_abi = "lvgl8"
+
+[loader]
+type = "n67-staged-owned-buffer"
+elf_class = 32
+elf_machine = "ARM"
+elf_type = "ET_REL"
+endianness = "little"
+constructor_discovery = "explicit-entry"
+symbol_imports = "none"
+alignment = 4
+persistent_autoload = false
+# Exact AP's NSH command table contains mw/exec, and no insmod/rmmod.
+status = "implementation-in-progress"
+
+[boot_identity]
+readable_start = 0x0C080000
+readable_end = 0x0C800000
+version_address = 0x0C080810
+build_address = 0x0C080850
