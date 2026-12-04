@@ -604,7 +604,16 @@ local function deployment_steps()
         return validate_payload("chaos_core.bin")
       end },
     { name = "2 部署独立资源", body = function()
-        if not exec("mkdir -p " .. ASSETS_DIR) then return false, "无法创建资源目录" end
+        if NATIVE_LOADER then
+          -- N67 mkdir -p breaks absolute paths and may return failure for
+          -- EEXIST. Use simple fixed-path commands; actual staged file writes
+          -- below report permissions/full disk/missing directory failures.
+          exec("mkdir " .. CHAOS_DIR)
+          exec("mkdir " .. CHAOS_DIR .. "/assets")
+          exec("mkdir " .. ASSETS_DIR)
+        elseif not exec("mkdir -p " .. ASSETS_DIR) then
+          return false, "无法创建资源目录"
+        end
         for _, name in ipairs(CORE_ASSETS) do
           local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name, true)
           if not ok then return false, err end
@@ -1033,7 +1042,7 @@ local function build_ui()
 end
 
 -- ===== 启动 =====
-exec("mkdir -p " .. CHAOS_DIR)
+exec((NATIVE_LOADER and "mkdir " or "mkdir -p ") .. CHAOS_DIR)
 detect_language()
 local saved = read_all(SETTINGS_ENTRY_CFG)
 if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
