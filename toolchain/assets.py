@@ -92,7 +92,7 @@ HOME_PAGES = {
     },
     "home_content": {
         "source": "主页.png",
-        # User requested removal of the unimplemented tools section/cards.
+        # Statistics bitmap only; native components extend the tools list below.
         "crop": (0, HEADER_H, SCREEN_W, SCREEN_H),
         # Clears are given in the *design frame* coordinate space; the crop
         # offset is applied when the frame is cut down to the page window.
