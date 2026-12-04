@@ -4,6 +4,7 @@
 use chaos_sdk::{
     ApiTable, DirectoryApiTable, DirectoryEntry, Header, IdentityField, ModuleDescriptor,
     ABI_MISMATCH, DIRECTORY_PAGE_SIZE, INVALID, MAX_TEXT, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
+    UiApiTable, PageRegistration, RenderPage, ClosePage, MAX_PAGE_TITLE,
 };
 use core::{ffi::c_void, slice, str};
 
@@ -32,6 +33,7 @@ enum Activity {
 struct ModuleText {
     bytes: [u8; MAX_TEXT],
     length: usize,
+    page: Option<PageRegistration>,
 }
 
 struct Activation<'a> {
@@ -40,13 +42,14 @@ struct Activation<'a> {
     output: &'a mut ModuleText,
 }
 
-static API: DirectoryApiTable = DirectoryApiTable {
-    base: ApiTable {
-        header: Header::for_type::<DirectoryApiTable>(),
+static API: UiApiTable = UiApiTable {
+    directory: DirectoryApiTable { base: ApiTable {
+        header: Header::for_type::<UiApiTable>(),
         read_identity: Some(read_identity),
         publish_text: Some(publish_text),
     },
-    read_data_directory: Some(read_data_directory),
+    read_data_directory: Some(read_data_directory) },
+    register_page: Some(register_page),
 };
 
 impl<const N: usize> Registry<N> {
@@ -125,6 +128,7 @@ impl<const N: usize> Registry<N> {
         let mut output = ModuleText {
             bytes: [0; MAX_TEXT],
             length: 0,
+            page: None,
         };
         let mut context = Activation {
             read_identity,
@@ -158,6 +162,11 @@ impl<const N: usize> Registry<N> {
             return None;
         };
         str::from_utf8(&active.bytes[..active.length]).ok()
+    }
+
+    pub fn active_page(&self, id: &str) -> Option<PageRegistration> {
+        let Activity::Active(active)=&self.find(id)?.activity else { return None; };
+        active.page
     }
 
     fn find(&self, id: &str) -> Option<&Module> {
@@ -232,4 +241,19 @@ unsafe extern "C" fn read_data_directory(
         Err(status) if status < 0 => status,
         _ => INVALID,
     }
+}
+
+unsafe extern "C" fn register_page(context:*mut c_void,title:*const u8,length:u32,
+    render:Option<RenderPage>,close:Option<ClosePage>) -> i32 {
+    if context.is_null() || title.is_null() || length==0 || length as usize>MAX_PAGE_TITLE { return INVALID; }
+    let (Some(render),Some(close))=(render,close) else {return INVALID;};
+    let text=unsafe {slice::from_raw_parts(title,length as usize)};
+    let Ok(text)=str::from_utf8(text) else {return INVALID;};
+    if text.chars().any(char::is_control) {return INVALID;}
+    let context=unsafe {&mut *context.cast::<Activation<'_>>()};
+    if context.output.page.is_some() {return ALREADY_REGISTERED;}
+    let mut page=PageRegistration {title:[0;MAX_PAGE_TITLE+1],render,close};
+    page.title[..text.len()].copy_from_slice(text.as_bytes());
+    context.output.page=Some(page);
+    0
 }
