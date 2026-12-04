@@ -210,6 +210,10 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
         lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
     cells = firmware["boot_identity"]
+    match_build = cells.get("match_build", True)
+    if type(match_build) is not bool:
+        raise ValueError("invalid runtime identity policy")
+    lines.append(f"pub const REQUIRE_BUILD_IDENTITY: bool = {str(match_build).lower()};")
     start, end = cells["readable_start"], cells["readable_end"]
     if any(type(v) is not int for v in (start, end)) or not 0 < start < end <= 0x100000000:
         raise ValueError("invalid boot identity read-only range")
@@ -392,6 +396,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         "device_id": dev_profile["device_id"],
         "firmware_version": fw_profile["firmware_version"],
         "firmware_ap_sha256": fw_profile["ap_sha256"],
+        "runtime_identity": "version-and-build" if fw_profile["boot_identity"].get("match_build", True) else "version-only",
         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True).strip()),
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),

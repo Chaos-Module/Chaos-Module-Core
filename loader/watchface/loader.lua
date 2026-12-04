@@ -521,7 +521,7 @@ local function native_read32(address)
   return digits and tonumber(digits, 16) or nil
 end
 local function native_identity()
-  for _, item in ipairs({{0x0c080810, TARGET_FIRMWARE}, {0x0c080850, TARGET_BUILD}}) do
+  for _, item in ipairs({{0x0c080810, TARGET_FIRMWARE}}) do
     local text, offset = item[2] .. "\0", 0
     while offset < #text do
       local word = native_read32(item[1] + offset)

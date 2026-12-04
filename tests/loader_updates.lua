@@ -255,8 +255,13 @@ if native then
     s.click(324);assert(s.api.status().update_pending)
     s.click(205);assert(not s.files[RC],'N67 wrote an unsupported boot script')
   end)
-  test('N67 rejects version/build/payload mismatches before native execution',function()
-    for _,options in ipairs({{wrong_firmware=true},{wrong_build=true},{corrupt='chaos_core.n67b'},{corrupt='n67-stage1.bin'}}) do
+  test('N67 accepts the requested version without reading its Build string',function()
+    local s=scenario{wrong_build=true};s.click(324)
+    assert(s.api.status().loaded)
+    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^mw 0c08085'),'N67 read the Build identity') end
+  end)
+  test('N67 rejects wrong version or damaged payloads before native execution',function()
+    for _,options in ipairs({{wrong_firmware=true},{corrupt='chaos_core.n67b'},{corrupt='n67-stage1.bin'}}) do
       local s=scenario(options);s.click(324);assert(not s.api.status().loaded)
       for _,cmd in ipairs(s.commands) do assert(not cmd:match('^exec '),'mismatched target executed native code') end
     end

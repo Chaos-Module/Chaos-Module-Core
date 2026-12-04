@@ -152,6 +152,7 @@ class Machine:
                  len(bundle),zlib.adler32(bundle),0x7fffffff,0,0,0xff]
         self.cpu.mem_write(base+8,struct.pack('<9I',*request))
         if self.variant=='wrong_identity':self.cpu.mem_write(0x0c080810,b'9')
+        if self.variant=='changed_build':self.cpu.mem_write(0x0c080850,b'OTHER_BUILD\0')
         if self.variant=='corrupt_file':self.files['/data/chaos/chaos_core.n67b']=bundle[:-1]+bytes([bundle[-1]^1])
         if self.variant=='short_file':self.files['/data/chaos/n67-stage1.bin']=resources['n67-stage1.bin'][:-1]
         self.call(base)
@@ -178,7 +179,8 @@ def main():
         m=Machine(ap,variant);result=m.stage(resources,bundle)
         assert result[0]!=0 and not m.driver and not m.apps;assert not m.allocations;assert m.regions=={7};assert not m.handles
         checks+=1
-    m=Machine(ap);result=m.stage(resources,bundle)
+    # Both native stages and Core must accept the user's version-only policy.
+    m=Machine(ap,'changed_build');result=m.stage(resources,bundle)
     assert result[0]==0 and m.driver and not m.apps and m.gui_calls==0
     assert not m.handles;assert len(m.allocations)==1;assert m.regions=={7,result[3]}
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
