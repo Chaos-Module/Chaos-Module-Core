@@ -56,5 +56,7 @@ Core 保留 create 记实例、resume 挂载一次、UI destroy 取消 timer 的
 同一精确 AP（摘要见本文件开头）核实：
 
 - Lua os 方法表 LMA `0x2CD47EE4/EC`：`remove` → `0x0C6E8795`、`rename` → `0x0C6E8761`。rename 包装读取两个字符串参数，调用 `0x0C1D12E8`，通过 `0x0C6CBFD0` 返回文件操作结果；不是执行 shell `mv`。安装器以 `.new` 暂存、关闭及分块回读后调用该接口；失败不删除原 KO。目标文件系统替换及断电持久性仍需设备验证，不把主机 rename 模型当作断电事务证明。
+- 模块停用清理直接使用 `0x0C1D2445` 的 `unlink`，与 Lua 的文件或目录复合 `remove` 分开。AP 的 `0x0C1D24AC` 调用文件系统 unlink 槽，负值路径取当前任务的 errno。Core 仅将返回 `0` 或 errno `ENOENT` 视为目标已经不存在。
+- 工作任务在空闲时通过 `0x0C1F5D0D` 休眠。AP 将微秒拆为秒与纳秒并调用 `0x0C2089DC`。目录及原厂装载测试继续使用实际 AP 指令，休眠、调度及写入后原子重命名由模拟系统服务建模。
 - XIP 版本字符串含 NUL 位于 `0x0C0C0810`，完整 Build 含 NUL 位于 `0x0C0C0850`；`0x0C20ADBC` 的 Build getter 从 literal `0x0C20ADCC` 直接返回后一个地址。值与本目标 profile 的 version/Build 一致。
 - `profile.toml[boot_identity]` 集中登记只读探针地址和映射边界；Core constructor 在调用任何固件 API、初始化模块和创建 UI 资源之前逐字节 volatile 比较两串（含 NUL），不匹配只返回。它是精确运行时身份门禁，不声称计算了整个运行时 AP 的 SHA-256。

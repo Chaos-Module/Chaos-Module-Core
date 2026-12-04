@@ -9,8 +9,8 @@ P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢�
 | P2 检查 | 当前证据 |
 | --- | --- |
 | 两份独立 ARM 模块和 SDK | Rust 1.99.0 分别构建；描述符、回调重定位和未定义符号检查通过。文件管理通过 ABI 2 可选目录接口读取 `/data` 的首批记录，生成诊断预览 |
-| 原厂加载器 | 精确 `3.101.043` AP 的模拟中，原厂 `insmod` 加载两份模块，返回正确的驻留描述符并拒绝重复加载名。Core 实验产物还通过了工作任务校验、UI owner 激活、目录读取与篡改包拒绝的整链路模拟 |
-| 启停安全 | 主机测试确认各模块可独立停启，停用失败时保留包，启用后回滚失败时需要重启。仍需实现手环部署文件清理、手机重新投递和手环端验收 |
+| 原厂加载器 | 精确 `3.101.043` AP 的模拟中，原厂 `insmod` 加载两份模块，返回正确的驻留描述符并拒绝重复加载名。Core 实验产物通过了运行中接收已投递文件、工作任务校验、UI owner 激活、目录读取与篡改包拒绝的整链路模拟 |
+| P4 启停闭环 | 实验 Core 能停止模块并清除属于模块的部署与暂存文件，保留用户文件和设置。重新启用须重新投递同一构建的文件，已驻留的代码在校验完成后可再次激活。主机与 ARM 模拟已通过，手机连接、资源目录清理、重启状态恢复和手环实测待完成 |
 | Cube 第三方开发 | Cube 本地分支 `codex/chaos-module-authoring` 的 `c13922e` 支持 `--host chaos`。重新构建的 C 示例在原厂加载模拟中与两份官方 ARM 模块共同加载并调用 SDK。发布容器、可信来源和手机导入后加载仍待实现 |
 
 ```sh
@@ -22,9 +22,21 @@ python3 build.py --target p67-3.101.043 --p2-probe
 python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/p2-probe
 ```
 
-`dist/p67-3.101.043/p2-probe/` 中的 `p2-hello_world.ko` 和 `p2-file_management.ko` 应在手动启动匹配的实验 Core 前传到 `/data/chaos/`。两份文件传完以后，把 `1` 写入 `/data/chaos/p2.request`。实验 Core 消费请求后会将结果写入 `/data/chaos/p2.result`。当前尚未在实机执行完整流程。
+### P4 实验投递协议
 
-下一步完成文件管理的导航、分页、文件预览和修改操作，并在手环验收。系统美化随后作为第二个优先分仓功能。P3–P9 范围照旧。P4 的停用流程释放手环部署包并保留用户数据。P8 从手机重新投递并启用，支持由 Cube 开发的第三方模块。
+手动启动 `--p2-probe` 生成的 Core 后，可以连续发起多次请求。`dist/p67-3.101.043/p2-probe/build-report.json` 的 `p2_probe` 列出每个文件的目标、长度、SHA-256、模块 ID 和手环投递路径。`file_management` 的投递路径为 `/data/chaos/p2-file_management.ko.incoming`。
+
+请求每次使用一个新的 16 位小写十六进制 token，文本以换行结束。启用先上传并关闭文件，再将临时请求文件同目录重命名为 `p2.request`。停用和查询只提交请求。等待 `p2.result` 中出现对应 token 后继续发下一条，防止单请求邮箱被覆盖。
+
+```text
+0000000000000001 enable file_management
+0000000000000002 disable file_management
+0000000000000003 status file_management
+```
+
+结果首行是 `token 模块ID 状态`，启用成功时还可附诊断预览。`active` 和 `already_active` 表示启用，`disabled` 表示相关部署文件已清除。`stop_failed` 保留包，`cleanup_pending` 可再次停用以重试，`inactive_with_files` 表示有文件但模块处于停用状态。`delivery_required` 表示缺少新投递文件，`unverified` 表示长度或摘要不符。其他文件读写、装载及激活错误分别返回 `delivery_failed`、`deployment_failed`、`load_failed` 和 `activation_failed`。`restart_required` 表示驻留描述符异常或失败激活后无法安全回收。请求无法解析时丢弃，调用端使用超时恢复。当前协议由主机 ARM 模拟校验，手机端接入和手环实测仍在计划内。
+
+下一步完成文件管理的导航、分页、文件预览和修改操作，并在手环验收。系统美化随后作为第二个优先分仓功能。P3–P9 范围照旧。P4 继续覆盖含资源的模块和恢复。P8 接入手机投递界面和可信包来源，支持由 Cube 开发的第三方模块。
 
 以下保留 2026-12-04 的 P0 基线与各阶段原始验收记录。文档、主机检查、静态产物和真机结果分别记录。
 
