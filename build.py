@@ -331,7 +331,24 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         preview_blob=preview_path.read_bytes(),
     )
 
+    # Full editor project next to the container, so what ships is inspectable
+    # and re-exportable. Written under dist/, never into loader/watchface/ —
+    # that directory holds the editor's own export and must stay untouched.
+    from toolchain.watchface_project import build_project, copy_assets
+    project_root = dist_target / "watchface"
+    bare_assets = [(name.rsplit("/", 1)[-1], data) for name, data in package_resources]
+    copy_assets(project_root, loader_out, "loader.lua", bare_assets)
+    project_stats = build_project(
+        project_root,
+        lua_name="loader.lua",
+        assets=bare_assets,
+        resource_bin=installer_out.read_bytes(),
+        preview_png=ASSET_SRC / "preview.png"
+        if (ASSET_SRC / "preview.png").exists() else None,
+    )
+
     report.update({
+        "project": project_stats,
         "loader": {"path": str(loader_out.relative_to(ROOT)), "sha256": sha256_file(loader_out)},
         "installer": {
             "path": str(installer_out.relative_to(ROOT)),
