@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<watch>
+	<shape>square</shape>
+	<name>Chaos-installer</name>
+	<deviceType>P67</deviceType>
+	<version>2.0.0</version>
+	<size>336x480</size>
+	<author>Chaos</author>
+	<pkgName>979820260926</pkgName>
+	<watchOS>vela</watchOS>
+	<merchantId></merchantId>
+	<introduce></introduce>
+	<_id>979820260926</_id>
+	<imageFormat>indexed8</imageFormat>
+	<imageCompression>true</imageCompression>
+	<editorVersion>1.0.0</editorVersion>
+	<watchfaceType>normal</watchfaceType>
+	<imageArrayRamMethod>whole</imageArrayRamMethod>
+	<_recolorEnable>false</_recolorEnable>
+</watch>

@@ -1,0 +1,747 @@
+-- Chaos Watchface Lua Loader (Apache-2.0)
+-- Target: Xiaomi Smart Band 10 Pro, firmware 3.101.043 (p67-3.101.043)
+--
+-- 页面外观由设计稿导出的整页图片承担（design/Chaos/Lua加载器*.png ->
+-- LVGL v9 bin），本脚本只做三件事：
+--   1. 把静态画面铺出去（lvgl.Image）；
+--   2. 在图片被"挖空"的位置叠动态文字（时钟、固件版本、状态、日志、开关）；
+--   3. 部署并加载 chaos_core.ko。
+--
+-- 为什么整图：手搓 LVGL 对象永远差设计稿一截，而设计稿本来就是按这块
+-- 336x480 屏幕导出的，整图铺屏才能做到像素一致。
+--
+-- 部署原语（分块复制、回读校验、协程分拍、日志上限、语言探测）沿用旧 Chaos
+-- 安装器那套经过真机验证的逻辑 —— 那些坑都是真机坑，不该重踩。
+
+local lvgl = require("lvgl")
+
+local TARGET_DEVICE = "p67"
+local TARGET_FIRMWARE = "3.101.043"
+local CHAOS_VERSION = "2.0.0"
+local CHAOS_DIR = "/data/chaos"
+local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
+local ASSETS_DIR = CHAOS_DIR .. "/assets"
+local MODULE_NAME = "chaos_core"
+local DEVICE_PATH = "/dev/chaos"
+local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
+-- 系统设置页那一行由 Core 的 settings_entry 注入，这个文件是它的开关。
+local SETTINGS_ENTRY_CFG = CHAOS_DIR .. "/settings.cfg"
+local SETTINGS_STATE = CHAOS_DIR .. "/settings.state"
+
+-- Core 写回设置注入的结果：0 成功 / 1 版本不符 / 2 页面重建中 / 3 未注册 / 9 其他
+local SETTINGS_STATE_TEXT = {
+  [0] = "成功", [1] = "结构不符", [2] = "等待重建", [3] = "未注册", [9] = "失败",
+}
+
+local RC_PATH = "/data/rc.d/chaos.sh"
+
+-- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
+local CORE_ASSETS = { "home_header.bin", "home_content.bin", "chaos_icon.bin",
+                       "settings_chaos_icon.bin" }
+
+local V_DEEP = 0x000000
+local V_TXT = 0xFFFFFF
+local V_TXT2 = 0xA8A8A8
+local V_TXT3 = 0x999999
+local V_ACC = 0x2478F5
+-- 关闭态开关。设计稿只画了打开态（蓝底白钮），关闭态原本用 0x3A3A3C，
+-- 在纯黑背景上基本等于看不见。改成白底 + 深色钮：两种状态都清晰。
+local V_SW_OFF = 0xE5E5EA
+local V_SW_OFF_KNOB = 0x3A3A3C
+local V_OK = 0x30D158
+local V_ERR = 0xFF453A
+local F_REGULAR = "MiSans-Regular"
+
+-- 真机教训：默认主题会给 image / label 挂上 shadow 与 outline，
+-- 表现为每个字下面都有一层偏移 2~3px 的灰影，看起来像"字重影"。
+-- 所有自建对象一律显式清零，不要依赖主题默认值。
+local FLAT = {
+  outline_width = 0,
+  border_width = 0,
+  pad_all = 0,
+  shadow_width = 0,
+  shadow_opa = 0,
+  shadow_ofs_x = 0,
+  shadow_ofs_y = 0,
+}
+
+-- ===== 状态 =====
+local state = {
+  loaded = false,
+  compatible = true,
+  detected_fw = TARGET_FIRMWARE,
+  inject_settings = true,
+  inject_launcher = true,
+}
+local log_lines = {}
+-- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
+-- 必须在 refresh_log_label 之前声明：Lua 的 local 不是提升的，
+-- 函数体里引用一个尚未声明的 local 会静默变成读全局 nil。
+local LOG_VISIBLE_LINES = 10
+local ui = {}                 -- UI 句柄表，build_ui 填充
+local runner, active_step, active_index
+
+-- ===== 基础 IO =====
+
+local function read_all(path, mode)
+  if type(io) ~= "table" then return nil end
+  local fh = io.open(path, mode or "rb")
+  if not fh then return nil end
+  local body = fh:read("*a")
+  fh:close()
+  return body
+end
+
+local function settings_state_text()
+  if not state.inject_settings then return "已关闭" end
+  local raw = read_all(SETTINGS_STATE, "rb")
+  if type(raw) ~= "string" or #raw < 1 then return "未执行" end
+  return SETTINGS_STATE_TEXT[raw:byte(1)] or "未知"
+end
+
+local function exec(cmd)
+  print("[chaos-loader] " .. cmd)
+  local rc = os.execute(cmd)
+  return rc == true or rc == 0
+end
+
+local function write_file(path, body)
+  if read_all(path) == body then return true end
+  local f = io.open(path, "wb")
+  if not f then return false, "无法写入 " .. path end
+  local ok, value = pcall(f.write, f, body)
+  local closed, result = pcall(f.close, f)
+  if not ok or value == false or not closed or result == false then
+    return false, "写入失败 " .. path
+  end
+  if read_all(path) ~= body then return false, "回读核对失败 " .. path end
+  return true
+end
+
+local function quote_arg(value)
+  local pieces = { "'" }
+  for ch in tostring(value):gmatch(".") do
+    if ch == "'" then
+      pieces[#pieces + 1] = "'\\''"
+    else
+      pieces[#pieces + 1] = ch
+    end
+  end
+  pieces[#pieces + 1] = "'"
+  return table.concat(pieces)
+end
+
+-- 日志：按显示宽度拆行（中文算 2 个单位），最多保留 96 行。
+local append_log
+function append_log(message)
+  local text = tostring(message):gsub("[\r\n]", " ")
+  local first, i, units, rows = 1, 1, 0, 0
+  while i <= #text and rows < 12 do
+    local byte = text:byte(i)
+    local length = byte >= 0xF0 and 4 or byte >= 0xE0 and 3 or byte >= 0xC0 and 2 or 1
+    local width = length >= 3 and 2 or 1
+    if units + width > 26 then
+      log_lines[#log_lines + 1] = text:sub(first, i - 1)
+      first, units, rows = i, 0, rows + 1
+    end
+    units = units + width
+    i = i + length
+  end
+  if first < i then log_lines[#log_lines + 1] = text:sub(first, i - 1) end
+  while #log_lines > 96 do table.remove(log_lines, 1) end
+end
+
+local function refresh_log_label()
+  if not ui.log_body then return end
+  -- 只显示最后若干行：日志框是固定高度，label 不裁剪的话文字会直接压到
+  -- 下面的 CLEAR 按钮上（真机第一版就是这样）。
+  local n = #log_lines
+  local start = n - LOG_VISIBLE_LINES + 1
+  if start < 1 then start = 1 end
+  local lines = {}
+  for i = start, n do lines[#lines + 1] = log_lines[i] end
+  ui.log_body:set { text = #lines > 0 and table.concat(lines, "\n") or "暂无日志" }
+end
+
+local function set_status(text, color)
+  append_log(text)
+  if ui.action_label then
+    ui.action_label:set { text = text, text_color = color or V_TXT }
+  end
+  refresh_log_label()
+end
+
+-- ===== 部署原语 =====
+
+local function cooperate()
+  local thread, main = coroutine.running()
+  if thread and not main then coroutine.yield() end
+end
+
+local COPY_CHUNK = 65536
+
+-- 整份读进 Lua 字符串再整份读回校验，峰值是文件大小的两三倍；模块本体驻留内存时
+-- 这点增量足以把堆顶爆。分块比对 + 内容相同就跳过写盘。
+local function chunked_compare(a_path, b_path)
+  local a = io.open(a_path, "rb")
+  local b = io.open(b_path, "rb")
+  if not a or not b then
+    if a then a:close() end
+    if b then b:close() end
+    return nil
+  end
+  local ok, same = pcall(function()
+    while true do
+      local x, xe = a:read(COPY_CHUNK)
+      local y, ye = b:read(COPY_CHUNK)
+      if xe or ye then return nil end
+      if x ~= y then return false end
+      if x == nil then return true end
+      cooperate()
+    end
+  end)
+  a:close(); b:close()
+  if not ok then error(same) end
+  return same
+end
+
+local function resource_is_elf(path)
+  local f = io.open(path, "rb")
+  if not f then return false end
+  local head = f:read(52) or ""
+  f:close()
+  return #head >= 52 and head:sub(1, 4) == string.char(127) .. "ELF"
+end
+
+local function stage_resource(res, dest)
+  append_log("检查 " .. dest)
+  exec("mkdir -p " .. CHAOS_DIR)
+  if chunked_compare(res, dest) == true then
+    append_log("内容相同，跳过写入")
+    return true
+  end
+  local src = io.open(res, "rb")
+  if not src then return false, "无法读取 " .. res end
+  local out = io.open(dest, "wb")
+  if not out then src:close(); return false, "无法打开 " .. dest end
+  local copied = 0
+  local ok, wrote, why = pcall(function()
+    while true do
+      local chunk, err = src:read(COPY_CHUNK)
+      if err then return false, "读取失败 " .. res end
+      if chunk == nil then break end
+      if not out:write(chunk) then return false, "写入失败 " .. dest end
+      copied = copied + #chunk
+      cooperate()
+    end
+    return true
+  end)
+  local closed, result = pcall(out.close, out)
+  src:close()
+  if not ok then return false, tostring(wrote) end
+  if not wrote or not closed or not result then return false, why or "写入失败" end
+  append_log("回读校验 " .. dest)
+  cooperate()
+  if chunked_compare(res, dest) ~= true then return false, "写入校验失败 " .. dest end
+  append_log("校验通过 " .. copied .. " 字节")
+  return true
+end
+
+-- p67 exposes resident module names as the first CSV field in /proc/modules.
+-- Core does not create /dev/chaos; retain that probe only for a legacy module.
+-- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
+local function module_loaded()
+  local modules = read_all("/proc/modules", "r")
+  if modules then
+    for line in modules:gmatch("[^\r\n]+") do
+      if line:match("^%s*([^,%s]+)") == MODULE_NAME then return true end
+    end
+  end
+  local fh = io.open(DEVICE_PATH, "rb")
+  if not fh then return false end
+  fh:close()
+  return true
+end
+
+local function build_rc()
+  local L = {}
+  local function w(s) L[#L + 1] = s end
+  w("set +e")
+  w("echo start > " .. CHAOS_DIR .. "/autostart.log")
+  w("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)
+  w("echo insmod >> " .. CHAOS_DIR .. "/autostart.log")
+  w("echo done >> " .. CHAOS_DIR .. "/autostart.log")
+  return table.concat(L, "\n") .. "\n"
+end
+
+local function autostart_registered()
+  return read_all(RC_PATH) == build_rc()
+end
+
+-- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
+local LANG_OUTPUT = "/data/chaos/lang.txt"
+local lang_zh, lang_seen = false, false
+
+local function detect_language()
+  local candidates = {
+    "persist.locale", "ro.system.language", "persist.sys.language",
+    "persist.sys.locale", "ro.product.locale", "sys.language",
+    "ro.product.language", "persist.sys.language_code", "ro.miwear.language",
+  }
+  for _, k in ipairs(candidates) do
+    exec("getprop " .. k .. " > " .. LANG_OUTPUT)
+    local raw = read_all(LANG_OUTPUT, "r")
+    if type(raw) == "string" and #raw > 0 then
+      local v = raw:gsub("%s+$", "")
+      if #v > 0 then
+        lang_seen = true
+        if not lang_zh and (v:match("zh") or v:match("CN") or v:match("Chinese")) then
+          lang_zh = true
+        end
+      end
+    end
+  end
+  exec("rm -f " .. LANG_OUTPUT)
+end
+
+-- 固件身份：只读系统属性文件，找不到就放行。
+-- 读不到就判"不支持"会把正常设备挡在门外，所以缺证据时放行是刻意的选择。
+local FW_PROP_FILES = {
+  "/etc/build.prop", "/system/build.prop", "/system/etc/build.prop",
+  "/vendor/build.prop", "/data/property/persist.sys.build.prop",
+}
+
+local function detect_firmware()
+  for _, path in ipairs(FW_PROP_FILES) do
+    local body = read_all(path, "r")
+    if type(body) == "string" and #body > 0 then
+      if body:find(TARGET_FIRMWARE, 1, true) then
+        return TARGET_FIRMWARE, true
+      end
+      local v = body:match("(%d+%.%d+%.%d+)")
+      if v then return v, false end
+    end
+  end
+  return TARGET_FIRMWARE, true
+end
+
+-- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
+local pipeline = {
+  { name = "0 清理旧版", body = function()
+      -- 旧版 Chaos 的核心叫 chaos_sup.ko。它的记录会占住 app 槽位、它的挂载
+      -- 会占住设置页回调表，导致新版注册上去但点开是空页。文件留着，下次
+      -- 开机又会加载 —— 这里只删文件，不碰当前内存里正在跑的那个。
+      local legacy = CHAOS_DIR .. "/chaos_sup.ko"
+      local f = io.open(legacy, "rb")
+      if f then
+        f:close()
+        exec("rm -f " .. quote_arg(legacy))
+        append_log("[INFO] 已移除旧版核心 chaos_sup.ko")
+      end
+      return true
+    end },
+  { name = "1 部署核心", body = function()
+      local res = SCRIPT_PATH .. "chaos_core.bin"
+      if not resource_is_elf(res) then return false, "安装包内核心无效" end
+      return stage_resource(res, CORE_KO_PATH)
+    end },
+  { name = "2 部署资源", body = function()
+      exec("mkdir -p " .. ASSETS_DIR)
+      for _, name in ipairs(CORE_ASSETS) do
+        local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name)
+        if not ok then return false, tostring(err) end
+      end
+      return true
+    end },
+  { name = "3 保存选项", body = function()
+      local ok, err = write_file(SETTINGS_CFG, string.char(state.inject_settings and 1 or 0))
+      if not ok then return false, err end
+      -- Core 读这个文件决定要不要往系统设置页插一行 Chaos。
+      local ok2, err2 = write_file(SETTINGS_ENTRY_CFG,
+        string.char(state.inject_settings and 1 or 0))
+      if not ok2 then return false, err2 end
+      return true
+    end },
+  { name = "4 检查当前模块", body = function()
+      if module_loaded() then
+        state.loaded = true
+        return false, "核心已在运行，请重启后再试"
+      end
+      return true
+    end },
+  { name = "5 加载核心", body = function()
+      if not exec("insmod " .. quote_arg(CORE_KO_PATH) .. " " .. MODULE_NAME) then
+        return false, "insmod 失败（详见注入日志）"
+      end
+      return true
+    end },
+  { name = "6 确认加载", body = function()
+      -- 核心只在 init_array 里注册原生应用，不建字符设备；这里以 insmod 返回码
+      -- 为准，注册结果的真机确认留到 P2。
+      state.loaded = true
+      return true
+    end },
+}
+
+local function stop_runner(timer, ok, message)
+  timer:delete()
+  if runner == timer then runner = nil end
+  active_step = nil
+  append_log((ok and "[OK] " or "[ERR] ") .. tostring(message))
+  if ok then
+    ui.action_label:set { text = "已注入Chaos", text_color = V_TXT }
+  else
+    ui.action_label:set { text = tostring(message), text_color = V_ERR }
+  end
+  refresh_log_label()
+end
+
+local function run_next_step(timer)
+  local item = pipeline[active_index]
+  if not item then
+    stop_runner(timer, true, "运行完成")
+    return
+  end
+  if not active_step then
+    ui.action_label:set { text = item.name, text_color = V_TXT }
+    active_step = coroutine.create(item.body)
+    return
+  end
+  local ok, result, why = coroutine.resume(active_step)
+  if not ok then stop_runner(timer, false, "失败: " .. tostring(result)); return end
+  if coroutine.status(active_step) ~= "dead" then return end
+  active_step = nil
+  if result == false then stop_runner(timer, false, tostring(why or "失败")); return end
+  active_index = active_index + 1
+end
+
+local function start_runner()
+  if runner then return false, "正在运行" end
+  active_index = 1
+  active_step = nil
+  ui.action_label:set { text = "正在准备，请稍候", text_color = V_TXT }
+  local timer = lvgl.Timer {
+    period = 20, repeat_count = -1, paused = true,
+    cb = function(t)
+      local ok, message = pcall(run_next_step, t)
+      if not ok then stop_runner(t, false, "运行失败: " .. tostring(message)) end
+    end,
+  }
+  if not timer then return false, "无法创建定时器" end
+  runner = timer
+  timer:resume()
+  return true
+end
+
+-- ===== UI =====
+-- 坐标来自设计稿实测，与 toolchain/assets.py 里被挖空的矩形一一对应。
+--
+-- 关于 y 值：LVGL 的 label y 是**行框顶部**，不是字形顶部，而 MiSans 的行高
+-- 比字号大不少（28px 字约占 37px 行框）。时钟和标题如果只按字形位置摆，两个
+-- 行框会叠在一起 —— 真机上就是两行字糊成一团。所以这里按行框排：
+-- 时钟 0..32，标题 38..78，中间留 6px，互不重叠。
+local L = {
+  clock       = { mid = true, y = 0,  size = 24, color = V_TXT3 },
+  card1_sub   = { x = 28, y = 148, size = 28, color = V_TXT3 },
+  card2_sub   = { x = 28, y = 268, size = 28, color = V_TXT3 },
+  action      = { mid = true, y = 336, size = 32, color = V_TXT },
+  auto_status = { x = 28, y = 147, size = 28, color = V_TXT2 },
+  log_body    = { x = 30, y = 96, w = 276, size = 20, color = V_TXT },
+}
+
+
+local CLOCK_LABELS = {}
+
+local function font(size)
+  local ok, f = pcall(lvgl.Font, F_REGULAR, size)
+  if ok then return f end
+  return nil
+end
+
+local function make_label(parent, spec, text)
+  local opts = {
+    text = text or "",
+    text_color = spec.color or V_TXT,
+    text_font = font(spec.size),
+    outline_width = 0, border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0,
+    text_opa = lvgl.OPA(100),
+  }
+  if spec.mid then
+    opts.align = { type = lvgl.ALIGN.TOP_MID, x_ofs = 0, y_ofs = spec.y }
+  else
+    opts.x = spec.x
+    opts.y = spec.y
+  end
+  if spec.w then opts.w = spec.w end
+  return parent:Label(opts)
+end
+
+-- 满屏层默认带 SCROLLABLE，会吞掉手势 —— 表现是长按表盘进不了表盘选择页。
+-- 只清 SCROLLABLE 不够，还要让触摸事件冒泡回固件的表盘容器。
+local function make_page(root, image_name, offset_y)
+  local o = lvgl.Object(root, {
+    w = 336, h = 480,
+    outline_width = 0, border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0,
+    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = offset_y or 3000 },
+  })
+  o:clear_flag(lvgl.FLAG.SCROLLABLE)
+  o:add_flag(lvgl.FLAG.CLICKABLE)
+  o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  local ok, img = pcall(function()
+    return lvgl.Image(o, {
+      x = 0, y = 0,
+      src = SCRIPT_PATH .. image_name,
+      zoom = lvgl.IMG_ZOOM_NONE,
+      outline_width = 0, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0,
+    })
+  end)
+  if not ok or not img then
+    print("[chaos-loader] 图片加载失败 " .. tostring(image_name))
+  else
+    img:clear_flag(lvgl.FLAG.SCROLLABLE)
+    img:add_flag(lvgl.FLAG.CLICKABLE)
+    img:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  end
+  return o
+end
+
+local function make_hit(parent, x, y, w, h, onClicked)
+  local o = lvgl.Object(parent, {
+    w = w, h = h,
+    bg_opa = lvgl.OPA(0), border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0, outline_width = 0,
+    align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = x, y_ofs = y },
+  })
+  o:clear_flag(lvgl.FLAG.SCROLLABLE)
+  o:add_flag(lvgl.FLAG.CLICKABLE)
+  o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  o:onClicked(onClicked)
+  return o
+end
+
+local views = {}
+local OFF_Y = 3000
+
+local function show_page(name)
+  local target = views[name] or views.main
+  for _, v in pairs(views) do
+    v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
+                      y_ofs = (v == target) and 0 or OFF_Y } }
+  end
+  if name == "log" then
+    append_log("[CORE] 设置入口：" .. settings_state_text())
+    refresh_log_label()
+  end
+  if name == "auto" and ui.auto_status then
+    ui.auto_status:set {
+      text = autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）",
+      text_color = V_TXT2,
+    }
+  end
+end
+
+local function build_ui()
+  local root = lvgl.Object(nil, {
+    w = 336, h = 480,
+    outline_width = 0, border_width = 0, pad_all = 0,
+    shadow_width = 0, shadow_opa = 0,
+    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+  })
+  root:clear_flag(lvgl.FLAG.SCROLLABLE)
+  root:add_flag(lvgl.FLAG.CLICKABLE)
+  root:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+
+  -- ---- 主页（不支持时换成设计稿里的红色告警版，布局一致） ----
+  local main = make_page(root, state.compatible and "loader_main.bin"
+                                          or "loader_incompatible.bin")
+  views.main = main
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
+  make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
+  make_label(main, L.card2_sub, state.detected_fw .. " Chaos:" .. CHAOS_VERSION)
+  ui.action_label = make_label(main, L.action,
+    state.compatible and "注入Chaos!" or "设备不支持！")
+
+  make_hit(main, 12, 324, 312, 70, function()
+    if runner then return end
+    if not state.compatible then return end
+    if state.loaded or module_loaded() then
+      append_log("[WARN] 核心已在运行，请重启后再试")
+      refresh_log_label()
+      return
+    end
+    local ok, err = start_runner()
+    if not ok then
+      append_log("[ERR] " .. tostring(err))
+      refresh_log_label()
+    end
+  end)
+  make_hit(main, 12, 402, 312, 70, function() show_page("settings") end)
+
+  -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
+  local settings = lvgl.Object(root, {
+    w = 336, h = 480,
+    outline_width = 0, border_width = 0, pad_all = 0,
+    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = OFF_Y },
+  })
+  settings:add_flag(lvgl.FLAG.CLICKABLE)
+  settings:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+  local ok_img, settings_img = pcall(function()
+    return lvgl.Image(settings, {
+      x = 0, y = 0,
+      src = SCRIPT_PATH .. "loader_settings.bin",
+      zoom = lvgl.IMG_ZOOM_NONE,
+      outline_width = 0, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0,
+    })
+  end)
+  if ok_img and settings_img then
+    settings_img:add_flag(lvgl.FLAG.CLICKABLE)
+  end
+  views.settings = settings
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
+
+  -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
+  -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
+  local function make_switch(track_y, row_y, row_h, initial_on, onChange)
+    local is_on = initial_on
+    local track = lvgl.Object(settings, {
+      w = 78, h = 50, radius = 25, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0, outline_width = 0,
+      align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = track_y },
+    })
+    track:clear_flag(lvgl.FLAG.SCROLLABLE)
+    track:clear_flag(lvgl.FLAG.CLICKABLE)
+    -- 只在构造 opts 里给颜色，真机上偶发不生效（第一版开关就是灰的），
+    -- 所以构造完再 set 一次。
+    track:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_ACC or V_SW_OFF })
+
+    local knob = lvgl.Object(track, {
+      w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
+      shadow_width = 0, shadow_opa = 0, outline_width = 0,
+      align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
+                x_ofs = is_on and -4 or 4, y_ofs = 0 },
+    })
+    knob:clear_flag(lvgl.FLAG.SCROLLABLE)
+    knob:clear_flag(lvgl.FLAG.CLICKABLE)
+    -- 初始颜色也要显式给：只在 apply 里设的话，首帧旋钮是主题默认色，
+    -- 关闭态（白轨道）上就成了白底白钮，等于看不见。
+    knob:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_TXT or V_SW_OFF_KNOB })
+
+    local function apply(state_on)
+      is_on = state_on
+      track:set { bg_color = is_on and V_ACC or V_SW_OFF }
+      knob:set {
+        bg_color = is_on and V_TXT or V_SW_OFF_KNOB,
+        align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
+                  x_ofs = is_on and -4 or 4, y_ofs = 0 },
+      }
+    end
+
+    make_hit(settings, 12, row_y, 312, row_h, function()
+      apply(not is_on)
+      onChange(is_on)
+    end)
+    return apply
+  end
+
+  make_switch(101, 89, 74, state.inject_settings, function(v)
+    state.inject_settings = v
+    append_log("[CFG] 注入到设置=" .. tostring(v))
+    refresh_log_label()
+  end)
+  make_switch(187, 175, 74, state.inject_launcher, function(v)
+    state.inject_launcher = v
+    append_log("[CFG] 注册到启动器=" .. tostring(v))
+    refresh_log_label()
+  end)
+
+  make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
+  make_hit(settings, 12, 347, 312, 70, function()
+    exec("rm -rf " .. CHAOS_DIR)
+    state.loaded = false
+    log_lines = {}
+    refresh_log_label()
+    append_log("[INFO] 已清除 " .. CHAOS_DIR)
+    show_page("main")
+  end)
+  make_hit(settings, 12, 429, 312, 70, function() show_page("log") end)
+
+  -- ---- 注入日志 ----
+  local log_page = make_page(root, "loader_log.bin")
+  views.log = log_page
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, os.date("%H:%M"))
+  ui.log_body = make_label(log_page, L.log_body, "暂无日志")
+  make_hit(log_page, 12, 399, 312, 70, function()
+    log_lines = {}
+    refresh_log_label()
+  end)
+
+  -- ---- 自启动 ----
+  local auto_page = make_page(root, "loader_autostart.bin")
+  views.auto = auto_page
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
+  ui.auto_status = make_label(auto_page, L.auto_status,
+    autostart_registered() and "注册成功 到管理器重建" or "未注册（手动加载）")
+
+  make_hit(auto_page, 12, 205, 312, 106, function()
+    exec("mkdir -p /data/rc.d")
+    local ok, err = write_file(RC_PATH, build_rc())
+    if ok then
+      ui.auto_status:set { text = "注册成功 到管理器重建", text_color = V_TXT2 }
+      append_log("[OK] 已写入 " .. RC_PATH)
+    else
+      ui.auto_status:set { text = "写入失败", text_color = V_ERR }
+      append_log("[ERR] 自启动写入失败 " .. tostring(err))
+    end
+    refresh_log_label()
+  end)
+  make_hit(auto_page, 12, 319, 312, 106, function()
+    exec("rm -f " .. RC_PATH)
+    append_log("[INFO] 已移除自启动脚本")
+    ui.auto_status:set { text = "未注册（手动加载）", text_color = V_TXT2 }
+    refresh_log_label()
+  end)
+
+  -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
+  for _, page in pairs({ settings, log_page, auto_page }) do
+    make_hit(page, 0, 0, 336, 80, function() show_page("main") end)
+  end
+  make_hit(main, 0, 0, 60, 56, function()
+    append_log("[INFO] 已在顶层页面")
+    refresh_log_label()
+  end)
+
+  -- ---- 时钟：15 秒一次，够用且不折腾事件循环 ----
+  lvgl.Timer {
+    period = 15000, repeat_count = -1, paused = false,
+    cb = function()
+      local t = os.date("%H:%M")
+      for _, lbl in ipairs(CLOCK_LABELS) do
+        lbl:set { text = t }
+      end
+    end,
+  }
+
+  show_page("main")
+end
+
+-- ===== 启动 =====
+detect_language()
+state.detected_fw, state.compatible = detect_firmware()
+if not state.compatible then
+  append_log("[WARN] 固件不匹配: " .. state.detected_fw .. "，需要 " .. TARGET_FIRMWARE)
+end
+
+local ok, err = pcall(build_ui)
+if not ok then
+  print("[chaos-loader] UI 构建失败: " .. tostring(err))
+end
+
+return {
+  status = function() return state end,
+}

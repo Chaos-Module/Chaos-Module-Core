@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Watchface name="Chaos-installer" width="336" height="480" id="979820260926" SKU="false" compressMethod="RLEReversed" advanced="false" interactive="false" support_literal="false" editable="false">
+    <Resources>
+        <Image name="Image1" src="_preview/样式1亮屏预览图.png" compressMethod="RLEReversed" format="indexed8"/>
+        <File fileName="_lua/_Lua/main.lua" name="_lua/_Lua/main.lua"/>
+        <File fileName="_lua/_Lua/loader_main.bin" name="_lua/_Lua/loader_main.bin"/>
+        <File fileName="_lua/_Lua/loader_settings.bin" name="_lua/_Lua/loader_settings.bin"/>
+        <File fileName="_lua/_Lua/loader_log.bin" name="_lua/_Lua/loader_log.bin"/>
+        <File fileName="_lua/_Lua/loader_autostart.bin" name="_lua/_Lua/loader_autostart.bin"/>
+        <File fileName="_lua/_Lua/loader_incompatible.bin" name="_lua/_Lua/loader_incompatible.bin"/>
+        <File fileName="_lua/_Lua/home_header.bin" name="_lua/_Lua/home_header.bin"/>
+        <File fileName="_lua/_Lua/home_content.bin" name="_lua/_Lua/home_content.bin"/>
+        <File fileName="_lua/_Lua/chaos_icon.bin" name="_lua/_Lua/chaos_icon.bin"/>
+        <File fileName="_lua/_Lua/settings_chaos_icon.bin" name="_lua/_Lua/settings_chaos_icon.bin"/>
+        <File fileName="_lua/_Lua/chaos_core.bin" name="_lua/_Lua/chaos_core.bin"/>
+    </Resources>
+    <Theme type="normal" name="样式1" bgColor="#000000" isPhotoAlbumWatchface="false" preview="@Image1">
+        <Layout ref="@_lua/_Lua/main.lua" x="0" y="0"/>
+    </Theme>
+</Watchface>
