@@ -16,8 +16,14 @@ pub mod app;
 pub mod about_data;
 pub mod components;
 pub mod core_pages;
+#[cfg(not(chaos_target_generated))]
 pub mod generated_symbols;
+#[cfg(chaos_target_generated)]
+pub mod generated_symbols { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/symbols.rs")); }
+#[cfg(not(chaos_target_generated))]
 pub mod generated_identity;
+#[cfg(chaos_target_generated)]
+pub mod generated_identity { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/identity.rs")); }
 pub mod homepage;
 pub mod io;
 pub mod mem;
