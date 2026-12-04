@@ -1,0 +1,9 @@
+schema = 1
+target_id = "n67-3.1.190"
+evidence = "Exact AP startup copy 2C7D1114->20096648; table AP+75F5E8 maps200A4B1C; list createC2BFE39 installs40bytes at+48 viaC43DBF9; countC2BE79D returns14; recyclerC4F21C2..21E8 accepts independent kindFD"
+original_vtable = [0, 0x0C2BE73D, 0x0C2C3C75, 0x0C2C3D01, 0, 0x0C2BE79D, 0x0C2BE755, 0x0C2BE765, 0, 0]
+live_vtable_offset = 0x48
+ram_start = 0x3CF7E080
+ram_end = 0x3DFEF000
+min_rows = 14
+max_rows = 14
