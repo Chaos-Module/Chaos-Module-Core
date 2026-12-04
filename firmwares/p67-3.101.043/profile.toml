@@ -19,6 +19,7 @@ symbol_imports = "none"
 alignment = 4
 load_command = "insmod <path> <name>"
 unload_command = "rmmod <name>"
+# Device boot validation status; does not disable staging an rc.d registration.
 persistent_autoload = false
 accepted_relocations = [
   "R_ARM_NONE",
