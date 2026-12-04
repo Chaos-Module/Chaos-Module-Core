@@ -802,7 +802,7 @@ local function build_ui()
   ui.auto_status = make_label(auto_page, L.auto_status,
     autostart_text())
 
-  local function run_autostart(toggle)
+  local function run_autostart(register)
     if runner or not state.compatible then return end
     local operation = function()
       -- Firmware identity is checked once when this watchface session starts;
@@ -810,7 +810,7 @@ local function build_ui()
       -- property snapshots, payloads, probes or the already correct slice.
       local body, err = read_registration()
       if err then return false, err end
-      if toggle and body == build_rc() then return unregister_autostart() end
+      if not register then return unregister_autostart() end
       local ok, why = register_autostart()
       if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
       return ok, why
@@ -818,7 +818,7 @@ local function build_ui()
     local ok, err = start_runner({ { name = "处理自启动片段", body = operation } }, "请到管理器重建")
     if not ok then set_status(err, V_ERR) end
   end
-  -- Design: first card toggles registration, second repairs the owned slice.
+  -- Latest design: explicit register and unregister actions.
   make_hit(auto_page, 12, 205, 312, 106, function() run_autostart(true) end)
   make_hit(auto_page, 12, 319, 312, 106, function() run_autostart(false) end)
 
