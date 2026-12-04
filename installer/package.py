@@ -23,7 +23,7 @@ WF_MAGIC = 0x1234A55A
 # reports 0x00010100. 0x00010000 — the value inherited from the old Chaos
 # installer — is below all of them, which is why the result behaved wrongly on
 # device while still being accepted enough to list.
-WF_VERSION = 0x00010100
+WF_VERSION = 0x00010000
 HDR_SIZE = 0xA8
 PAIR_OFF = 0xA8
 PAIR_COUNT = 11
@@ -50,6 +50,22 @@ def _make_def(index: int, res_type: int, offset: int, length: int) -> bytes:
 def _minimal_preview(width: int = 336, height: int = 480) -> bytes:
     """Preview header with no image payload (flags=0, w, h, 0)."""
     return struct.pack("<IHHI", 0, width, height, 0)
+
+
+# Editor-exported reference container. The build copies its header verbatim —
+# including the fields this packer never had right (the +0x68 name, the +0x100
+# style name) — and its preview image. Only the resource table and payloads are
+# ours.
+TEMPLATE_BIN = Path(__file__).resolve().parent.parent / (
+    "Research/Chaos-Module/installer/chaos-install/Chaos-Build-261016-125616.bin")
+TEMPLATE_PREVIEW_OFF = 0x1A8
+
+
+def template_parts() -> tuple[bytes, bytes]:
+    """Return (header 0..0x148, preview bytes) from the reference container."""
+    d = TEMPLATE_BIN.read_bytes()
+    first_res = struct.unpack_from("<I", d, 0x158 + 8)[0]
+    return d[:0x148], d[TEMPLATE_PREVIEW_OFF:first_res]
 
 
 def build_installer_package(
@@ -81,7 +97,9 @@ def build_installer_package(
     ]
     files += [(f"{resource_prefix}{name}", data) for name, data in resources]
 
-    preview = preview_blob if preview_blob is not None else _minimal_preview()
+    # Header and preview image both come from the editor export; the resource
+    # table and payloads below are ours.
+    head, preview = template_parts()
 
     n = len(files)
     props_off = SCRIPT_OFF + n * DEF_SIZE
@@ -100,23 +118,16 @@ def build_installer_package(
         cursor += len(header) + len(data)
 
     buf = bytearray(cursor)
-    struct.pack_into("<II", buf, 0, WF_MAGIC, WF_VERSION)
-    # 0x10 is a format flag, not a size. Ten of the eleven stock watchfaces in
-    # the p67 romfs report 0x0903; only the oldest (ver 0x00010011) still says
-    # 0x0800. The old Chaos installer carried 0x0800 forward, which is one of
-    # the fields the current renderer rejects.
-    struct.pack_into("<I", buf, 0x10, 0x00000903)
-    struct.pack_into("<I", buf, 0x14, 0x00010000)
-    # 0x1C packs two halves: high 16 bits are 0x0006 on every one of the eleven
-    # stock watchfaces, low 16 bits vary (2..8) with content. One Lua page plus
-    # ten assets is the smallest shape, so it takes 2. The old value was 1/0,
-    # which leaves the high half zero.
-    struct.pack_into("<HH", buf, 0x1C, 2, 6)
+    # The header is copied verbatim from the editor-exported container. Every
+    # field this packer used to invent here — version, the +0x10 format flag,
+    # the +0x68 name, the +0x100 style name — was a guess, and the guesses are
+    # exactly what kept the watchface from loading properly on device.
+    buf[0:0x148] = head
+    # Offsets that depend on *our* resource count get patched over the template:
+    # the preview slot moved because the resource table grew.
     struct.pack_into("<I", buf, 0x20, preview_off)
 
-    buf[0x28:0x34] = _pad(wf_id, 12)
-    buf[0x68:0xA4] = _pad(style_name.encode("utf-8"), 60)
-    buf[0x100:0x148] = _pad(style_name.encode("utf-8"), 72)
+    buf[preview_off:preview_off + len(preview)] = preview
 
     pairs = [
         (0x80000000, preview_off),
