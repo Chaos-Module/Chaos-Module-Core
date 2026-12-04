@@ -136,11 +136,53 @@ status = "static"
 
 [[symbol]]
 name = "lv_timer_del"
-address = 0x0C588129
+address = 0x0C588C09
 isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void(void *timer)"
 status = "static"
+evidence = "Exact AP: veneer C588C08 targets 1C0600A9 timer list removal/free. Prior C588128 targets unrelated ROM 00298DE1."
+
+[[symbol]]
+name = "lv_obj_create"
+address = 0x0C5881E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent, const void *options)"
+status = "static_recovered"
+evidence = "Exact AP Lua Object constructor CAAEE68..6C passes parent,NULL to CAC1348; shared veneer C5881E0 targets1C028BB5, uses base class2CCE0308 then init with options. Not xwin page_content class."
+
+[[symbol]]
+name = "lv_obj_remove_style_all"
+address = 0x0C587EB9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object)"
+status = "static_recovered"
+evidence = "Exact AP Lua remove_style_all method CAAA079 dispatch CAAA0DA -> CAC0200 -> ROM002BDDC5; same target veneer C587EB8."
+
+[[symbol]]
+name = "lv_obj_set_style_text_opa"
+address = 0x0C588DA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint8_t opacity, uint32_t selector)"
+status = "static_recovered"
+evidence = "Exact AP style_apply C4BF8DE..E4 passes incoming opacity inR1 selectorR2; veneer C588DA0 targets002BE94D."
+
+[[symbol]]
+name = "style_misans_medium_32"
+address = 0x2010CF10
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP initialization C4C13A4..13B8 uses literal C4C150C and font factory(id1,size32,0). id1 MiSans-Medium at2CD18EA0[1]."
+
+[[symbol]]
+name = "style_misans_medium_40"
+address = 0x2010CF34
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP initialization C4C135C..1370 uses literal C4C1500 and font factory(id1,size40,0). Not inferred from neighboring style addresses."
 
 [[symbol]]
 name = "lv_obj_set_scroll_dir"
