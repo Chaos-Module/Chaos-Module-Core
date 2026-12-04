@@ -348,8 +348,6 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     from toolchain.module_package import unpack_package
 
     built_in = official_module_ids(ROOT, target_id)
-    if not {"hello_world", "file_management"} <= set(built_in):
-        raise ValueError("Initialize the FileManagement and HelloWorld module submodules")
     if len(built_in) + len(approved or []) > 64:
         raise ValueError("The experimental Core supports at most 64 module approvals")
     if len(set(built_in)) != len(built_in) or any(not MODULE_ID.fullmatch(item) for item in built_in):
@@ -385,16 +383,19 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
         }, artifact.read_bytes()))
     for metadata, image in sources:
         module_id = metadata["id"]
-        name = "p2-" + module_id + ".ko"
-        (dist / name).write_bytes(image)
+        name = f"plugin/{module_id}/module.elf"
+        artifact = dist / name
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_bytes(image)
         deployed = f"/data/chaos/{name}"
         inbox = deployed + ".incoming"
         size = len(image)
         digest = list(bytes.fromhex(metadata["sha256"]))
         entries.append(f'    Approved {{ id: "{module_id}", version: b"v{metadata["version"]}\\0", path: b"{deployed}\\0", '
+                       f'package: b"/data/chaos/plugin/{module_id}/module.chaos-module\\0", '
                        f'inbox: b"{inbox}\\0", stage: b"{deployed}.stage\\0", '
                        f'name: b"chaos_p2_{module_id}\\0", length: {size}, digest: {digest} }},')
-        modules.append({**metadata, "artifact": name, "inbox": inbox, "size_bytes": size})
+        modules.append({**metadata, "artifact": name, "path": deployed, "inbox": inbox, "size_bytes": size})
     catalog = f"chaos-core 2 {target_id} {firmware['ap_sha256']}\n"
     catalog += "".join(f"{module['id']} {module['sha256']}\n" for module in modules)
     output.write_text(
@@ -408,6 +409,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
         "request": "/data/chaos/p2.request",
         "result": "/data/chaos/p2.result",
         "catalog": "/data/chaos/p2.catalog",
+        "plugin_directory": "/data/chaos/plugin",
         "modules": modules,
         "loaded_on_device": False,
     }

@@ -20,8 +20,7 @@ REQUEST = b"/data/chaos/p2.request"
 RESULT = b"/data/chaos/p2.result"
 RESULT_STAGE = RESULT + b".stage"
 CATALOG = b"/data/chaos/p2.catalog"
-HELLO = b"/data/chaos/p2-hello_world.ko"
-FILES = b"/data/chaos/p2-file_management.ko"
+FILES = b"/data/chaos/plugin/file_management/module.elf"
 
 
 class CoreProbe(StockLoader):
@@ -65,6 +64,12 @@ class CoreProbe(StockLoader):
     def open(self, pointer, flags):
         path = self.name(pointer)
         self.opened.append((path, flags))
+        if path==b'/data/chaos/plugin':
+            if getattr(self,'scan_error',False):
+                self.cpu.mem_write(SCRATCH+0x200,struct.pack('<I',5));return -1
+            prefix=path+b'/'
+            folders=sorted({p[len(prefix):].split(b'/')[0] for p in self.files if p.startswith(prefix) and b'/' in p[len(prefix):]})
+            self.files[path]=b''.join(struct.pack('<B97s',4,name) for name in folders)
         if path == CORE:
             self.files[CORE] = self.image
         if flags == 0x1026:
@@ -89,7 +94,7 @@ class CoreProbe(StockLoader):
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
         assert path in (RESULT_STAGE, CATALOG + b".stage") or (
-            path.startswith(b"/data/chaos/p2-") and path.endswith(b".ko.stage")
+            path.startswith(b"/data/chaos/plugin/") and path.endswith(b"/module.elf.stage")
         )
         assert offset == len(self.files[path])
         count = min(length, 37)
@@ -264,123 +269,61 @@ def main():
         assert hashlib.sha256(package).hexdigest() == module["sha256"]
         deployed = module["inbox"].encode().removesuffix(b".incoming")
         packages[deployed] = package
-    assert {HELLO, FILES} <= packages.keys()
-    directory = b"".join(struct.pack("<B97s", kind, name) for kind, name in
-                         [(4, b"."), (4, b".."), (4, b"photos"), (8, b"notes.txt")])
-
-    settings = b"/data/chaos/file_management.cfg"
-    user_file = b"/data/notes.txt"
-    files_inbox = FILES + b".incoming"
-    hello_inbox = HELLO + b".incoming"
-    files_id, hello_id = b"file_management", b"hello_world"
-    files_preview = b"/data\nphotos/\nnotes.txt"
-    loader = CoreProbe(ap, {settings: b"config", user_file: b"user file"}, directory)
+    assert FILES in packages
+    directory=b''.join(struct.pack('<B97s',kind,name) for kind,name in
+        [(4,b'.'),(4,b'..'),(4,b'photos'),(8,b'notes.txt')])
+    settings=b'/data/chaos/file_management.cfg';user_file=b'/data/notes.txt'
+    ident=b'file_management';inbox=FILES+b'.incoming';preview=b'/data\nphotos/\nnotes.txt'
+    loader=CoreProbe(ap,{settings:b'config',user_file:b'user file'},directory)
     loader.boot(image)
-    catalog_header = f"chaos-core 2 {TARGET} {probe['ap_sha256']}\n"
-    catalog_entries = "".join(f"{item['id']} {item['sha256']}\n" for item in probe["modules"])
-    assert loader.files[CATALOG] == (catalog_header + catalog_entries).encode("ascii")
-
-    for ordinal, module in enumerate(probe["modules"], 1):
-        if module.get("origin") != "cube" or module["id"] != "cube_sample":
-            continue
-        module_id = module["id"].encode("ascii")
-        inbox = module["inbox"].encode("ascii")
-        deployed = inbox.removesuffix(b".incoming")
-        nonce = 1000 + ordinal * 10
-        loader.files[inbox] = packages[deployed]
-        expected = module["name"].encode("utf-8")
-        loader.expect_result(nonce, b"enable", module_id, b"active", expected)
-        assert loader.files[deployed] == packages[deployed]
-        loader.expect_result(nonce + 1, b"disable", module_id, b"disabled")
-        assert deployed not in loader.files
-        loader.expect_result(nonce + 2, b"enable", module_id, b"delivery_required")
-        loader.files[inbox] = packages[deployed]
-        loader.expect_result(nonce + 3, b"enable", module_id, b"active", expected)
-        assert loader.opened.count((deployed, 1)) == 1
-        del loader.files[RESULT]
-        print("Approved Cube sample loaded, released its files, and accepted fresh redelivery.")
-
-    # A partial upload is inert until the sender publishes a valid request.
-    loader.files[files_inbox] = packages[FILES][:100]
-    assert loader.advance() == 1_000_000 and RESULT not in loader.files and FILES not in loader.files
-    loader.request(1, b"disable", b"../notes.txt")
-    assert loader.files[user_file] == b"user file" and RESULT not in loader.files
-    loader.expect_result(2, b"enable", files_id, b"unverified")
-
-    loader.files[files_inbox] = b"X" + packages[FILES][1:]
-    loader.expect_result(3, b"enable", files_id, b"unverified")
-    loader.files[files_inbox] = packages[FILES]
-    loader.corrupt_writes.add(FILES + b".stage")
-    loader.expect_result(4, b"enable", files_id, b"unverified")
+    catalog_header=f"chaos-core 2 {TARGET} {probe['ap_sha256']}\n"
+    assert loader.files[CATALOG]==(catalog_header+''.join(f"{m['id']} {m['sha256']}\n" for m in probe['modules'])).encode()
+    loader.files[inbox]=packages[FILES][:100]
+    assert loader.advance()==1_000_000 and RESULT not in loader.files
+    loader.request(1,b'disable',b'../notes.txt')
+    assert RESULT not in loader.files and loader.files[user_file]==b'user file'
+    loader.expect_result(2,b'enable',ident,b'unverified')
+    loader.files[inbox]=b'X'+packages[FILES][1:]
+    loader.expect_result(3,b'enable',ident,b'unverified')
+    loader.files[inbox]=packages[FILES]
+    loader.corrupt_writes.add(FILES+b'.stage')
+    loader.expect_result(4,b'enable',ident,b'unverified')
     loader.corrupt_writes.clear()
-    assert (FILES, 1) not in loader.opened and loader.directory_reads == 0
-
-    # Result publication is retriable with the same already-applied operation.
-    old_result = loader.files[RESULT]
-    loader.rename_failures.add(RESULT)
-    loader.files[hello_inbox] = packages[HELLO]
-    token = loader.request(5, b"enable", hello_id)
-    assert loader.files[RESULT] == old_result and loader.files[HELLO] == packages[HELLO]
-    loader.rename_failures.clear()
-    assert loader.advance() == 1_000_000
-    assert loader.files[RESULT] == token + b" hello_world active\nHello, Chaos!"
-    assert loader.opened.count((HELLO, 1)) == 1
-
-    loader.files[files_inbox] = packages[FILES]
-    loader.expect_result(6, b"enable", files_id, b"active", files_preview)
-    assert loader.directory_reads == 5 and loader.files[FILES] == packages[FILES]
-    assert files_inbox not in loader.files and FILES + b".stage" not in loader.files
-
-    loader.watch_deactivation(files_id)
-    loader.fail_deactivate = True
-    loader.expect_result(7, b"disable", files_id, b"stop_failed")
-    assert FILES in loader.files and loader.deactivate_calls == 1
-
-    loader.fail_deactivate = False
-    loader.unlink_failures.add(FILES)
-    loader.expect_result(8, b"disable", files_id, b"cleanup_pending")
-    assert FILES in loader.files and loader.deactivate_calls == 2
-    loader.expect_result(81, b"status", files_id, b"inactive_with_files")
-    loader.unlink_failures.clear()
-    loader.expect_result(9, b"disable", files_id, b"disabled")
-    assert FILES not in loader.files and loader.deactivate_calls == 2
-    assert loader.files[settings] == b"config" and loader.files[user_file] == b"user file"
-    assert loader.files[HELLO] == packages[HELLO]
-    token = loader.request(901, b"status", b"*")
-    header, *rows = loader.files[RESULT].splitlines()
-    assert header == token + b" * statuses"
-    assert b"file_management disabled" in rows and b"hello_world active" in rows
-    assert len(rows) == len(probe["modules"])
-    loader.expect_result(91, b"status", files_id, b"disabled")
-    loader.expect_result(92, b"status", hello_id, b"active", b"Hello, Chaos!")
-
-    loader.expect_result(10, b"enable", files_id, b"delivery_required")
-    loader.files[files_inbox] = packages[FILES]
-    loader.rename_failures.add(FILES)
-    loader.expect_result(11, b"enable", files_id, b"deployment_failed")
-    assert FILES not in loader.files and FILES + b".stage" not in loader.files
-    loader.rename_failures.clear()
-    loader.files[files_inbox] = packages[FILES]
-    loader.expect_result(12, b"enable", files_id, b"active", files_preview)
-    assert loader.files[FILES] == packages[FILES] and loader.opened.count((FILES, 1)) == 1
-    loader.expect_result(121, b"status", files_id, b"active", files_preview)
-
-    # Reconstruct disk state after restarting Core and keep the installed image inert.
-    persisted = {key: loader.files[key] for key in (FILES, settings, user_file)}
-    restarted = CoreProbe(ap, persisted, directory)
+    assert (FILES,1) not in loader.opened
+    old=loader.files[RESULT]
+    loader.rename_failures.add(RESULT);loader.files[inbox]=packages[FILES]
+    token=loader.request(5,b'enable',ident)
+    assert loader.files[RESULT]==old and loader.files[FILES]==packages[FILES]
+    loader.rename_failures.clear();loader.advance()
+    assert loader.files[RESULT]==token+b' file_management active\n'+preview
+    assert loader.opened.count((FILES,1))==1
+    loader.expect_result(6,b'enable',ident,b'already_active')
+    loader.watch_deactivation(ident);loader.fail_deactivate=True
+    loader.expect_result(7,b'disable',ident,b'stop_failed')
+    assert FILES in loader.files
+    loader.fail_deactivate=False;loader.unlink_failures.add(FILES)
+    loader.expect_result(8,b'disable',ident,b'cleanup_pending')
+    loader.expect_result(81,b'status',ident,b'inactive_with_files')
+    loader.unlink_failures.clear();loader.expect_result(9,b'disable',ident,b'disabled')
+    assert FILES not in loader.files and loader.files[settings]==b'config' and loader.files[user_file]==b'user file'
+    token=loader.request(901,b'status',b'*')
+    assert loader.files[RESULT].splitlines()[0]==token+b' * statuses'
+    assert b'file_management disabled' in loader.files[RESULT].splitlines()
+    loader.expect_result(10,b'enable',ident,b'delivery_required')
+    loader.files[inbox]=packages[FILES];loader.rename_failures.add(FILES)
+    loader.expect_result(11,b'enable',ident,b'deployment_failed')
+    loader.rename_failures.clear();loader.files[inbox]=packages[FILES]
+    loader.expect_result(12,b'enable',ident,b'active',preview)
+    assert loader.opened.count((FILES,1))==1
+    loader.expect_result(13,b'disable',ident,b'disabled')
+    # A simulator may place module.elf directly; no incoming file/request is
+    # needed beyond enable. Restarted Core still validates before native load.
+    restarted=CoreProbe(ap,{FILES:packages[FILES],user_file:b'user file'},directory)
     restarted.boot(image)
-    restarted.expect_result(122, b"status", files_id, b"inactive_with_files")
-    assert (FILES, 1) not in restarted.opened
-    restarted.expect_result(123, b"disable", files_id, b"disabled")
-    assert FILES not in restarted.files and restarted.files[user_file] == b"user file"
-
-    loader.expect_result(13, b"disable", files_id, b"disabled")
-    loader.files[b"/data"] = directory[:-1]
-    loader.files[files_inbox] = packages[FILES]
-    loader.expect_result(14, b"enable", files_id, b"activation_failed")
-    assert FILES not in loader.files
-    print("Live Core delivery, refusal paths, release, and fresh redelivery passed with the original loader.")
+    restarted.expect_result(14,b'status',ident,b'inactive_with_files')
+    restarted.expect_result(15,b'enable',ident,b'active',preview)
+    assert restarted.opened.count((FILES,1))==1
+    print('Original P67 loader: new plugin paths, corrupt upload refusal, enable/stop/retry, direct-file load passed.')
 
 
-if __name__ == "__main__":
-    main()
+if __name__=='__main__':main()

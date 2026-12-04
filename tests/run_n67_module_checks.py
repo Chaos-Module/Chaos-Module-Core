@@ -22,6 +22,7 @@ class ModuleMachine(Machine):
         self.interval = 0
         self.errno = 0x20005000
         self.fail_module_alloc = False
+        self.scan_error=False
         self.directory = b''.join(struct.pack('<B97s', kind, name) for kind, name in
             [(4,b'.'),(4,b'..'),(4,b'photos'),(8,b'notes.txt')])
 
@@ -61,9 +62,17 @@ class ModuleMachine(Machine):
                 uc.mem_write(self.errno,struct.pack('<I',2)); return self.ret(-1)
             del self.files[path]; return self.ret(0)
         if name == 'nuttx_opendir':
-            assert self.string(a)=='/data'
+            path=self.string(a)
+            if path=='/data':body=self.directory
+            elif path=='/data/chaos/plugin':
+                if self.scan_error:
+                    uc.mem_write(self.errno,struct.pack('<I',5));return self.ret(0)
+                prefix=path+'/'
+                folders=sorted({p[len(prefix):].split('/')[0] for p in self.files if p.startswith(prefix) and '/' in p[len(prefix):]})
+                body=b''.join(struct.pack('<B97s',4,name.encode()) for name in folders)
+            else:raise AssertionError(path)
             self.next_fd+=1; fd=self.next_fd
-            self.files['@directory']=self.directory;self.handles[fd]=['@directory',0]
+            key='@directory'+str(fd);self.files[key]=body;self.handles[fd]=[key,0]
             uc.mem_write(0x20005100,struct.pack('<I',fd));return self.ret(0x20005100)
         if name == 'nuttx_closedir':
             del self.handles[self.words(a)[0]];return self.ret(0)
@@ -78,6 +87,14 @@ class ModuleMachine(Machine):
             # These entries are already modeled under the stage's canonical names.
             if name == 'cache_publish': self.cache.append(a);return self.ret(0)
         return super().hook(uc,address,size,data)
+
+    def click(self,p):
+        self.phase='ui'
+        return super().click(p)
+
+    def mount(self,ident):
+        self.phase='ui'
+        return super().mount(ident)
 
     def tick(self, period):
         self.phase='ui'
@@ -114,7 +131,14 @@ class ModuleMachine(Machine):
         assert result.splitlines()[0]==f'{token} {module} {expected}', result
         return result
 
+    def settle(self):
+        for _ in range(20):
+            if self.advance()==50_000:self.tick(150)
+            else:return
+        raise AssertionError('worker/UI exchange timed out')
+
     def pause(self,ident):
+        self.phase='ui'
         self.call(self.words(self.pages[ident]+88)[0],self.pages[ident])
 
     def management(self):
@@ -142,6 +166,7 @@ class ModuleMachine(Machine):
         self.pause(1)
         before=set(self.nodes)
         root=self.mount(4)
+        self.settle()
         management=[self.nodes[p] for p in set(self.nodes)-before]
         title=next(n for n in management if n['text']=='插件管理')
         assert title['style'][8]==35
@@ -152,7 +177,7 @@ class ModuleMachine(Machine):
         caption=next(n for n in self.nodes.values() if n['text']=='组件测试')
         card=self.nodes[caption['parent']]
         assert card['size']==(324,112) and card['style'][8]==6
-        assert any(n['parent']==caption['parent'] and n['text']=='v0.1.0' for n in management)
+        assert any(n['parent']==caption['parent'] and n['text'].startswith('v0.1.0 / ') for n in management)
         self.click(caption['parent'])
         required=['文字与基础卡片','基础卡片','点击测试','不可用入口','信息卡片',
             '多行信息卡片','单词换行','交互卡片','按钮与开关','主要按钮','次要按钮',
@@ -181,6 +206,7 @@ class ModuleMachine(Machine):
             return False
         back=next(p for p,n in self.nodes.items() if n['events'] and n.get('size')==(72,72) and in_page(p))
         self.click(back)
+        self.settle()
         assert not any(n['text']=='点击成功' for n in self.nodes.values())
         # Calling the old module callback directly after close is harmless: the
         # module has forgotten all UI pointers even though its code is resident.
@@ -214,7 +240,7 @@ def main():
     assert b'n67-3.1.190' in m.files['/data/chaos/p2.catalog']
     if not any(item['id']=='example_module' for item in report['p2_probe']['modules']):
         _,management=m.management()
-        assert any(n['text']=='暂无启用的插件页面' for n in management)
+        assert any(n['text']=='暂无插件' for n in management)
         m.pause(4)
         print('Default N67 Core: management entry under Core More, no Demo required.')
     nonce=0
@@ -254,19 +280,19 @@ def main():
         assert refused.call(refused.words(refused.driver+12)[0],0,0x20003000,1)==1
         refused.advance()
         baseline=dict(refused.allocations);regions=set(refused.regions)
-        module=next(x for x in report['p2_probe']['modules'] if x['id']=='hello_world')
+        module=next(x for x in report['p2_probe']['modules'] if x['id']=='file_management')
         image=(args.probe/module['artifact']).read_bytes()
         if failure=='allocation':refused.fail_module_alloc=True
         elif failure=='regions':refused.regions=set(range(8))
         else:refused.variant='mpu_failure'
         refused.files[module['inbox']]=image
-        refused.request(1,'enable','hello_world','load_failed')
+        refused.request(1,'enable','file_management','load_failed')
         assert refused.allocations==baseline
         assert refused.regions==(set(range(8)) if failure=='regions' else regions)
         assert refused.cpu.reg_read(UC_ARM_REG_PRIMASK)==0
         refused.fail_module_alloc=False;refused.regions=regions;refused.variant=None
         refused.files[module['inbox']]=image
-        refused.request(2,'enable','hello_world','active')
+        refused.request(2,'enable','file_management','active')
     print('N67 failed allocation, MPU exhaustion/configuration rollback and later retry passed.')
     print('N67 compiled Core + independent modules: delivery, SHA refusal, activation, directory, stop, redelivery passed.')
     print('Scheduler/VFS/MPU/cache/GUI are modeled; physical-device verification remains pending.')

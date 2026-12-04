@@ -98,6 +98,11 @@ def build_repository(root: Path, build: Path, dist: Path, firmware: dict, rust_t
         artifact = output / f"{module_id}.n67b"
         artifact.write_bytes(body)
         verification = validate_module_bundle(body, module_id)
+    # Ready-to-copy device tree; N67 uses its verified backend transport under
+    # the common device filename, while the audit ELF remains above.
+    deployed = dist / target / "plugin" / module_id / "module.elf"
+    deployed.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(artifact, deployed)
     report = {
         "manifest": manifest,
         "target": target,
@@ -110,6 +115,8 @@ def build_repository(root: Path, build: Path, dist: Path, firmware: dict, rust_t
         "rustc": subprocess.check_output(["rustc", "--version"], cwd=root, text=True).strip(),
         "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
         "artifact": artifact.name,
+        "deployment_artifact": str(deployed.relative_to(dist / target)),
+        "device_path": f"/data/chaos/plugin/{module_id}/module.elf",
         "verification": verification,
         "device_load_verified": False,
     }
@@ -130,5 +137,6 @@ def build_external(root: Path, repository: Path, firmware: dict, rust_target: st
     source.write_text(json.dumps({**manifest,'target':firmware['target_id']})+'\n',encoding='utf-8')
     package = output / (manifest['id'] + '.chaos-module')
     create_package(output / report['artifact'],source,package,firmware)
+    shutil.copy2(package,repository/'dist'/firmware['target_id']/'plugin'/manifest['id']/'module.chaos-module')
     print(f"[package] {package}")
     return report

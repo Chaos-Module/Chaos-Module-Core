@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Run actual compiled Core directory refresh and manual file/package imports.
+Firmware VFS/GUI/scheduling are models. P67 runs its original native loader;
+N67 runs compiled stages/materializer. No device pass is implied.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+
+from run_n67_module_checks import ModuleMachine,ROOT,build_bundle,build_runtime
+from run_p67_gallery_checks import Gallery
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ap',type=Path);parser.add_argument('output',type=Path)
+    args=parser.parse_args()
+    report=json.loads((args.output/'build-report.json').read_text())
+    target=report['target_id'];ap=args.ap.read_bytes()
+    assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
+    n67=target.startswith('n67')
+    if n67:
+        m=ModuleMachine(ap)
+        resources,_=build_runtime(ROOT/'build'/target/'loader')
+        bundle,_=build_bundle((args.output/'chaos_core.elf').read_bytes(),'chaos_n67_load')
+        assert m.stage(resources,bundle)[0]==0
+        m.phase='ui';m.cpu.mem_write(0x20003000,b'R')
+        assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
+        m.advance()
+    else:
+        m=Gallery(ap);m.boot((args.output/'chaos_core.ko').read_bytes())
+    def key(path):return path if n67 else path.encode()
+    def put(path,body):m.files[key(path)]=body
+    def delete(path):m.files.pop(key(path),None)
+    def names():return [node['text'] for node in m.nodes.values() if node['text']]
+    mounted=False
+    def enter():
+        nonlocal mounted
+        if mounted:m.pause(4)
+        root=m.mount(4);mounted=True
+        assert '正在读取插件…' in names()
+        m.settle()
+        assert '正在读取插件…' not in names()
+        return root
+    enter();assert '暂无插件' in names()
+    # Unknown files must be discoverable, but never executable without approval.
+    unknown='/data/chaos/plugin/unreviewed/module.elf'
+    put(unknown,b'not approved');enter()
+    assert 'unreviewed' in names() and '未批准' in names()
+    node=next(n for n in m.nodes.values() if n['text']=='unreviewed')
+    assert not m.nodes[node['parent']]['events']
+    delete(unknown);enter();assert 'unreviewed' not in names()
+    module=next(x for x in report['module_delivery']['modules'] if x['id']=='file_management')
+    path=module['path'];package=path.removesuffix('module.elf')+'module.chaos-module'
+    payload=(args.output/module['artifact']).read_bytes()
+    assert path=='/data/chaos/plugin/file_management/module.elf'
+    put(path,payload[:-1]);enter();assert any('校验失败' in text for text in names())
+    delete(path)
+    for damaged in (b'CHM1',b'BAD!'+bytes(4),b'CHM1'+struct.pack('<I',4097)+b'x'):
+        put(package,damaged);enter();assert any('校验失败' in text for text in names())
+    metadata={**module,'target_id':target,'ap_sha256':report['firmware_ap_sha256']}
+    manifest=json.dumps(metadata).encode()
+    packed=b'CHM1'+struct.pack('<I',len(manifest))+manifest+payload
+    put(package,packed);enter()
+    assert 'file_management' in names() and any('点击启用' in text for text in names())
+    card=next(n['parent'] for n in m.nodes.values() if n['text']=='file_management')
+    m.click(card);m.settle()
+    assert any('已启用（无页面）' in text for text in names())
+    assert m.files[key(path)]==payload and m.files[key(package)]==packed
+    # Both formats may coexist. A damaged ELF must not be hidden by falling
+    # back to a valid package; replacing it is picked up on the next entry.
+    put(path,b'broken');enter();assert any('校验失败' in text for text in names())
+    put(path,payload);enter();assert any('已启用（无页面）' in text for text in names())
+    delete(path);delete(package);enter();assert 'file_management' not in names()
+    # Refresh must not run callbacks after leaving the page.
+    put(path,payload);m.pause(4);m.mount(4);m.pause(4)
+    assert '正在读取插件…' not in names()
+    m.settle();assert 'file_management' not in names()
+    enter();assert 'file_management' in names()
+    delete(path)
+    m.scan_error=True;enter();assert '读取插件目录失败' in names()
+    m.scan_error=False;enter();assert '暂无插件' in names()
+    # Ignore invalid/traversing names, unrelated files and incomplete uploads.
+    for folder in ('../escape','bad-name','A','_bad'):
+        put('/data/chaos/plugin/'+folder+'/module.elf',payload)
+    put('/data/chaos/plugin/uploading/module.elf.incoming',payload)
+    enter();assert '暂无插件' in names()
+    for folder in ('../escape','bad-name','A','_bad'):
+        delete('/data/chaos/plugin/'+folder+'/module.elf')
+    for index in range(65):put(f'/data/chaos/plugin/sample_{index:02}/module.elf',b'unknown')
+    enter()
+    assert len([text for text in names() if text.startswith('sample_')])==64
+    assert '仅显示前64个插件' in names()
+    assert not m.handles
+    print(f'{target}: entry-triggered refresh, add/remove/replace, direct CHM1 import, ELF priority, refusal states, stale-page/error/recovery/bounds passed.')
+
+
+if __name__=='__main__':main()

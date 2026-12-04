@@ -21,6 +21,11 @@ pub(crate) fn unlink_if_present(path: &[u8]) -> bool {
     let errno: unsafe extern "C" fn() -> *const i32 = unsafe { mem::transmute(SYMBOLS.nuttx_errno_location) };
     unsafe { unlink(path.as_ptr()) == 0 || errno().read() == 2 }
 }
+pub(crate) fn missing_file(result:i32)->bool {
+    let errno:unsafe extern "C" fn()->*const i32=unsafe {mem::transmute(SYMBOLS.nuttx_errno_location)};
+    result == -2 || (result == -1 && unsafe {errno().read()} == 2)
+}
+
 pub(crate) fn rename_path(from: &[u8], to: &[u8]) -> bool {
     let rename: unsafe extern "C" fn(*const u8, *const u8) -> i32 = unsafe { mem::transmute(SYMBOLS.nuttx_rename) };
     unsafe { rename(from.as_ptr(), to.as_ptr()) == 0 }
