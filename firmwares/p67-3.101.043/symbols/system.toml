@@ -3,6 +3,15 @@
 schema = 1
 target_id = "p67-3.101.043"
 
+[[symbol]]
+name = "property_get"
+address = 0x0C3DADB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *key, char value[256], const char *default_value)"
+status = "static_recovered"
+evidence = "Exact AP C3DADC4..D6 rejects environment len>254 before copy; IPC C3DADE0 cap255 and C3DADEE..F0 terminates at value[n]. Pass256B and empty default. Stock C2E4618..1E ro.product.model, C574E98..EA0 ro.build.version. No verified timeout bound."
+
 # CLOCK_REALTIME source for the header clock. The output struct is 12 bytes:
 # 64-bit tv_sec at +0, 32-bit tv_nsec at +8. An older 8-byte declaration
 # corrupted caller storage on this target, so the width matters.

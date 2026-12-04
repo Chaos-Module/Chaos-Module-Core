@@ -25,6 +25,22 @@ pub unsafe fn text_opacity(object: *mut c_void, opacity: u8) {
     f(object,opacity,0)
 }
 
+pub unsafe fn text_color(object: *mut c_void, color: u32) {
+    let f: unsafe extern "C" fn(*mut c_void,u32,u32) = core::mem::transmute(SYMBOLS.lv_obj_set_style_text_color);
+    f(object,color,0)
+}
+
+/// Firmware property_get has no capacity argument: never pass a smaller buffer.
+pub fn runtime_property(key: &[u8], value: &mut [u8;256]) -> bool {
+    if key.last() != Some(&0) || key.len() > 127 { return false; }
+    value.fill(0);
+    let get: unsafe extern "C" fn(*const u8,*mut u8,*const u8)->i32 =
+        unsafe { core::mem::transmute(SYMBOLS.property_get) };
+    let n=unsafe { get(key.as_ptr(),value.as_mut_ptr(),b"\0".as_ptr()) };
+    n > 0 && n <= 255 && value[n as usize] == 0
+        && core::str::from_utf8(&value[..n as usize]).is_ok()
+}
+
 // ---- app registry -------------------------------------------------------
 
 pub type AppInstallFn = unsafe extern "C" fn(

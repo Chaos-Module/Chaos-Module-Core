@@ -185,6 +185,15 @@ status = "static_recovered"
 evidence = "Exact AP initialization C4C135C..1370 uses literal C4C1500 and font factory(id1,size40,0). Not inferred from neighboring style addresses."
 
 [[symbol]]
+name = "lv_obj_set_style_text_color"
+address = 0x0C588A71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t packed_rgb, uint32_t selector)"
+status = "static_recovered"
+evidence = "Exact AP Lua text_color property58/type2 at2CDC1440; stock C4C83DA..8410 extracts color bytes and calls C588A70 with selector0; C6A72CC..DC whiteFFFFFF and C6A732E..3E gray999999. Veneer target002BE921."
+
+[[symbol]]
 name = "lv_obj_set_scroll_dir"
 address = 0x1C02CBE9
 isa = "thumb"
