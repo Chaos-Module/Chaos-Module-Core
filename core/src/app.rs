@@ -113,7 +113,7 @@ pub struct FirmwarePageDescriptor {
 pub const PACKAGE_NAME: &[u8] = b"chaos\0";
 pub const PAGE_NAME: &[u8] = b"chaos_main\0";
 pub const DISPLAY_NAME: &[u8] = b"Chaos\0";
-pub const LAUNCHER_ICON: &[u8] = b"/data/chaos/assets/chaos_icon.bin\0";
+pub const LAUNCHER_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/chaos_icon.bin\0").as_bytes();
 
 /// The launcher calls this to obtain the app's display name. The descriptor
 /// slot at +28 must hold a *function*, not a string pointer: the firmware does

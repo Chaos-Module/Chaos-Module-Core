@@ -13,6 +13,7 @@ works on a clean checkout with no design source present.
 """
 
 import argparse
+import os
 import hashlib
 import json
 import shutil
@@ -202,11 +203,23 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         output.write_text(content)
 
 
-def render_loader(source: str, core_version: str) -> str:
+def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
+    """Immutable resource namespace, shared verbatim by the KO and installer."""
+    digest = hashlib.sha256(target_id.encode() + b"\0")
+    for name in sorted(CORE_RESOURCES):
+        body = (source / name).read_bytes()
+        digest.update(name.encode() + b"\0" + len(body).to_bytes(8, "little") + body)
+    return "/data/chaos/assets/" + digest.hexdigest()
+
+
+def render_loader(source: str, core_version: str, asset_dir: str) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
-    return source.replace(marker,json.dumps(core_version))
+    asset_marker = 'false -- @CHAOS_ASSET_DIR@'
+    if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
+        raise ValueError("invalid immutable asset directory or loader template")
+    return source.replace(marker,json.dumps(core_version)).replace(asset_marker,json.dumps(asset_dir))
 
 
 def ensure_assets(regen: bool) -> list[dict]:
@@ -242,7 +255,7 @@ def verify_assets() -> list[str]:
     return missing
 
 
-def build_core_object(rust_target: str) -> Path:
+def build_core_object(rust_target: str, asset_dir: str) -> Path:
     subprocess.run(
         [
             "cargo", "rustc", "-p", "chaos_core", "--release",
@@ -251,7 +264,7 @@ def build_core_object(rust_target: str) -> Path:
             "-C", "relocation-model=static",
             "-C", "force-unwind-tables=no",
         ],
-        cwd=ROOT, check=True,
+        cwd=ROOT, check=True, env={**os.environ, "CHAOS_ASSET_DIR": asset_dir},
     )
     deps_dir = ROOT / "target" / rust_target / "release" / "deps"
     objs = sorted(deps_dir.glob("chaos_core-*.o"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -293,7 +306,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
-    raw_obj = build_core_object(rust_target)
+    asset_dir = core_asset_directory(target_id)
+    raw_obj = build_core_object(rust_target, asset_dir)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     link_module(raw_obj, elf_out)
@@ -305,6 +319,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
           f"{ko_report['sections']} sections)")
 
     report = {
+        "core_asset_directory": asset_dir,
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"],
         "target_id": target_id,
         "device_id": dev_profile["device_id"],
@@ -332,7 +347,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
-    loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"]),encoding="utf-8")
+    loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.

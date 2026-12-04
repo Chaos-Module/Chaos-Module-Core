@@ -18,8 +18,8 @@ pub const HEADER_H: i32 = 80;
 /// Scrollable region below the header.
 pub const CONTENT_H: i32 = SCREEN_H - HEADER_H;
 
-pub const ASSET_HEADER: &[u8] = b"/data/chaos/assets/home_header.bin\0";
-pub const ASSET_CONTENT: &[u8] = b"/data/chaos/assets/home_content.bin\0";
+pub const ASSET_HEADER: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/home_header.bin\0").as_bytes();
+pub const ASSET_CONTENT: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/home_content.bin\0").as_bytes();
 
 /// Colours used where a runtime value is drawn on top of a design image.
 pub const COLOR_NONE: u32 = 0x000000;

@@ -12,7 +12,7 @@ mod generated_symbols;
 
 static CALLS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-const SOURCE: &[u8] = b"/data/chaos/assets/home_header.bin\0";
+const SOURCE: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/home_header.bin\0").as_bytes();
 
 mod platform {
     use super::*;

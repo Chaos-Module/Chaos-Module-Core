@@ -4,8 +4,8 @@ use crate::{about_data, app, components, platform, ui};
 
 pub const SETTINGS_ID:u16=1;
 pub const ABOUT_ID:u16=2;
-const BACK_ICON:&[u8]=b"/data/chaos/assets/nav_back.bin\0";
-const LOGO:&[u8]=b"/data/chaos/assets/about_logo.bin\0";
+const BACK_ICON:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
+const LOGO:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes();
 
 struct State {
     root:AtomicPtr<c_void>, clock:AtomicPtr<c_void>, timer:AtomicPtr<c_void>, built:AtomicBool,
