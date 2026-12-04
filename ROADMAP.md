@@ -573,3 +573,8 @@ run_n67_module_checks.py实际执行三个独立模块和组件画廊；run_p67_
 本轮固定源码：Example `b93823d`，共享组件库 `b1e185e`，HelloWorld `84708af`，
 FileManagement `03bb895`；ResourceMonitor仍为 `9916081`。Example在用户指定Projects目录，
 remote为用户提供的真实URL，源码/锁文件/许可证已提交，全部仓库无推送。
+
+
+补充交付检查：两目标普通/实验四份安装包均通过verify_artifacts（实验目录用新增
+--p2-probe选项，按父目标而非目录名计算资源namespace与N67图片策略）。普通N67的
+run_n67_core_checks十二组和实际Lua5.4.0打包安装器六组场景通过，保留无自启动规则。
