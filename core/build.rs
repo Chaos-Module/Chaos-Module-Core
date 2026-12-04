@@ -26,6 +26,19 @@ fn timestamp(epoch: u64) -> String {
 fn main() {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-env-changed=CHAOS_ASSET_DIR");
+    println!("cargo:rerun-if-env-changed=CHAOS_BINDINGS_DIR");
+    println!("cargo:rerun-if-env-changed=CHAOS_UI_ABI");
+    println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
+    if let Ok(directory) = env::var("CHAOS_BINDINGS_DIR") {
+        println!("cargo:rustc-cfg=chaos_target_generated");
+        for name in ["symbols.rs", "identity.rs"] {
+            println!("cargo:rerun-if-changed={directory}/{name}");
+        }
+    }
+    if env::var("CHAOS_UI_ABI").as_deref() == Ok("lvgl8") {
+        println!("cargo:rustc-cfg=chaos_lvgl8");
+    }
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");
     let epoch = match env::var("SOURCE_DATE_EPOCH") {
