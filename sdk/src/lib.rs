@@ -55,6 +55,8 @@ pub struct ApiTable {
 }
 
 pub type Activate = unsafe extern "C" fn(*const ApiTable, *mut c_void) -> i32;
+/// Called once after each activation attempt that ends or is rolled back.
+/// It must release resources acquired by that attempt, even if it failed.
 pub type Deactivate = unsafe extern "C" fn();
 
 /// Returned from the independent image's entry point. Core validates the header

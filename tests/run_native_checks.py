@@ -24,7 +24,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="chaos-native-checks-") as directory:
         out = Path(directory)
         run(["rustc","--edition=2021","core/build.rs","-o",out/"build-info"])
-        version=tomllib.loads((ROOT/"core/Cargo.toml").read_text())["package"]["version"]
+        version=tomllib.loads((ROOT/"core/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
         environment={**os.environ,"OUT_DIR":str(out),"CARGO_PKG_VERSION":version,"SOURCE_DATE_EPOCH":"1735689600","CHAOS_ASSET_DIR":"/data/chaos/assets/host-tests"}
         run([out/"build-info"],env=environment)
         libraries = {}
@@ -36,6 +36,16 @@ def main():
             library = out / f"lib{name}.rlib"
             run(["rustc", "--edition=2021", "--crate-name", name, "--crate-type", "rlib", source, "-o", library])
             libraries[name] = library
+        sdk = out / "libchaos_sdk.rlib"
+        run(["rustc", "--edition=2021", "--crate-name", "chaos_sdk", "--crate-type", "rlib", "sdk/src/lib.rs", "-o", sdk])
+        libraries["chaos_sdk"] = sdk
+        for name, repository in (("hello_world", "Chaos-Module-HelloWorld"),
+                                 ("device_information", "Chaos-Module-DeviceInformation")):
+            library = out / f"lib{name}.rlib"
+            source = f"modules/{repository}/src/lib.rs"
+            run(["rustc", "--edition=2021", "--crate-name", name, "--crate-type", "rlib",
+                 source, "--extern", f"chaos_sdk={sdk}", "-o", library])
+            libraries[name] = library
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("app_registration", "tests/app_registration.rs", []),
@@ -46,10 +56,12 @@ def main():
             ("components", sources["chaos_ui"], []),
             ("resource_monitor", sources["chaos_module_resource_monitor"], []),
             ("homepage_runtime", "tests/homepage_runtime.rs", list(sources)),
+            ("module_lifecycle", "tests/module_lifecycle.rs",
+             ["chaos_sdk", "hello_world", "device_information"]),
         ]
         for name, source, dependencies in tests:
             print(f"[native] {name}", flush=True)
-            command = ["rustc", "--edition=2021", "--test", source, "-o", out / name]
+            command = ["rustc", "--edition=2021", "--test", source, "-L", f"dependency={out}", "-o", out / name]
             for dependency in dependencies:
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
             run(command,env=environment)

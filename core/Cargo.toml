@@ -11,5 +11,6 @@ crate-type = ["staticlib"]
 # phase 2. The module itself is unchanged by that switch — it only talks to the
 # chaos_* symbols this crate exports.
 [dependencies]
+chaos-sdk = { path = "../sdk" }
 chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor" }
 chaos-ui = { path = "../modules/Chaos-UI-Components" }
