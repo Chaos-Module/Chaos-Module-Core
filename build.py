@@ -342,35 +342,57 @@ def link_module(raw_obj: Path, elf_out: Path) -> None:
     )
 
 
-def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path) -> tuple[Path, dict]:
-    from toolchain.business_module import build_module
+def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path,
+                     approved: list[Path] | None = None,
+                     official: list[str] | None = None) -> tuple[Path, dict]:
+    from toolchain.business_module import MODULE_ID, build_module
+    from toolchain.module_package import unpack_package
+
+    built_in = ("hello_world", "file_management", *(official or []))
+    if len(built_in) + len(approved or []) > 16:
+        raise ValueError("The experimental Core supports at most 16 module approvals")
+    if len(set(built_in)) != len(built_in) or any(not MODULE_ID.fullmatch(item) for item in built_in):
+        raise ValueError("Invalid or duplicate official module ID")
+    sources = []
+    ids = set(built_in)
+    for package in approved or []:
+        metadata, image = unpack_package(package, firmware)
+        if metadata["id"] in ids:
+            raise ValueError(f"Duplicate approved module: {metadata['id']}")
+        ids.add(metadata["id"])
+        sources.append(({**metadata, "origin": "cube"}, image))
+
     output = BUILD_DIR / target_id / "p2-probe" / "approved.rs"
     output.parent.mkdir(parents=True, exist_ok=True)
     entries = []
     modules = []
-    for module_id in ("hello_world", "file_management"):
+    for module_id in built_in:
         report = build_module(ROOT, BUILD_DIR, DIST_DIR, firmware, rust_target, module_id)
         if report["source_dirty"]:
             raise ValueError(f"P2 probe requires a committed {module_id} module")
         artifact = DIST_DIR / target_id / "modules" / module_id / report["artifact"]
+        manifest = report["manifest"]
+        sources.append(({
+            "id": module_id,
+            "name": manifest["name"],
+            "version": manifest["version"],
+            "sha256": report["sha256"],
+            "sdk_abi": manifest["sdk_abi"],
+            "source_commit": report["source_commit"],
+            "origin": "example" if module_id == "hello_world" else "official",
+        }, artifact.read_bytes()))
+    for metadata, image in sources:
+        module_id = metadata["id"]
         name = "p2-" + module_id + ".ko"
-        shutil.copyfile(artifact, dist / name)
+        (dist / name).write_bytes(image)
         deployed = f"/data/chaos/{name}"
         inbox = deployed + ".incoming"
-        size = artifact.stat().st_size
-        digest = list(bytes.fromhex(report["sha256"]))
+        size = len(image)
+        digest = list(bytes.fromhex(metadata["sha256"]))
         entries.append(f'    Approved {{ id: "{module_id}", path: b"{deployed}\\0", '
                        f'inbox: b"{inbox}\\0", stage: b"{deployed}.stage\\0", '
                        f'name: b"chaos_p2_{module_id}\\0", length: {size}, digest: {digest} }},')
-        modules.append({
-            "id": module_id,
-            "artifact": name,
-            "inbox": inbox,
-            "size_bytes": size,
-            "sha256": report["sha256"],
-            "sdk_abi": report["manifest"]["sdk_abi"],
-            "source_commit": report["source_commit"],
-        })
+        modules.append({**metadata, "artifact": name, "inbox": inbox, "size_bytes": size})
     catalog = f"chaos-core 1 {target_id} {firmware['ap_sha256']}\n"
     catalog += "".join(f"{module['id']} {module['sha256']}\n" for module in modules)
     output.write_text(
@@ -406,7 +428,9 @@ def prepare_target_assets(target_id: str, ui_abi: str, *, dist: Path | None = No
     return output
 
 
-def build_target(target_id: str, regen_assets: bool, core_only: bool = False, p2_probe: bool = False) -> None:
+def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
+                 p2_probe: bool = False, approved_modules: list[Path] | None = None,
+                 official_modules: list[str] | None = None) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     if p2_probe and target_id != "p67-3.101.043":
         raise ValueError("the module delivery probe requires p67-3.101.043")
@@ -437,7 +461,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False, p2
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
-    probe_specs, probe_report = prepare_p2_probe(target_id, fw_profile, rust_target, dist_target) if p2_probe else (None, None)
+    probe_specs, probe_report = (prepare_p2_probe(target_id, fw_profile, rust_target, dist_target,
+                                                  approved_modules, official_modules)
+                                 if p2_probe else (None, None))
     ui_abi = fw_profile["ui_abi"]
     assets_out = prepare_target_assets(target_id, ui_abi, dist=dist_target)
     asset_dir = core_asset_directory(target_id, assets_out)
@@ -574,6 +600,10 @@ def main() -> None:
                         help="Build only the core module (skips the installer package)")
     parser.add_argument("--module", metavar="ID", help="Build one independent P2 module for ABI testing")
     parser.add_argument("--p2-probe", action="store_true", help="Build an opt-in native-loader probe for manual device testing")
+    parser.add_argument("--approve-module", type=Path, action="append", default=[], metavar="PACKAGE",
+                        help="Pin a reviewed .chaos-module package in this experimental Core build")
+    parser.add_argument("--official-module", action="append", default=[], metavar="ID",
+                        help="Include another checked-in official business module in the Core catalog")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
@@ -595,6 +625,8 @@ def main() -> None:
 
     if args.p2_probe and args.target != "p67-3.101.043":
         parser.error("--p2-probe requires --target p67-3.101.043")
+    if (args.approve_module or args.official_module) and not args.p2_probe:
+        parser.error("Module catalog options require --p2-probe")
     if args.module is not None:
         if args.target is None or args.core or args.clean or args.regen_assets or args.p2_probe:
             parser.error("--module requires a separate invocation with --target")
@@ -616,7 +648,11 @@ def main() -> None:
                 continue
 
         if args.p2_probe:
-            build_target(target, args.regen_assets, core_only=args.core, p2_probe=True)
+            try:
+                build_target(target, args.regen_assets, core_only=args.core, p2_probe=True,
+                             approved_modules=args.approve_module, official_modules=args.official_module)
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
         else:
             build_target(target, args.regen_assets, core_only=args.core)
 

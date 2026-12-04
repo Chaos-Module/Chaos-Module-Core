@@ -88,7 +88,9 @@ class CoreProbe(StockLoader):
 
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
-        assert path in (RESULT_STAGE, CATALOG + b".stage", HELLO + b".stage", FILES + b".stage")
+        assert path in (RESULT_STAGE, CATALOG + b".stage") or (
+            path.startswith(b"/data/chaos/p2-") and path.endswith(b".ko.stage")
+        )
         assert offset == len(self.files[path])
         count = min(length, 37)
         data = bytes(self.cpu.mem_read(source, count))
@@ -262,7 +264,7 @@ def main():
         assert hashlib.sha256(package).hexdigest() == module["sha256"]
         deployed = module["inbox"].encode().removesuffix(b".incoming")
         packages[deployed] = package
-    assert packages.keys() == {HELLO, FILES}
+    assert {HELLO, FILES} <= packages.keys()
     directory = b"".join(struct.pack("<B97s", kind, name) for kind, name in
                          [(4, b"."), (4, b".."), (4, b"photos"), (8, b"notes.txt")])
 
@@ -277,6 +279,26 @@ def main():
     catalog_header = f"chaos-core 1 {TARGET} {probe['ap_sha256']}\n"
     catalog_entries = "".join(f"{item['id']} {item['sha256']}\n" for item in probe["modules"])
     assert loader.files[CATALOG] == (catalog_header + catalog_entries).encode("ascii")
+
+    for ordinal, module in enumerate(probe["modules"], 1):
+        if module.get("origin") != "cube" or module["id"] != "cube_sample":
+            continue
+        module_id = module["id"].encode("ascii")
+        inbox = module["inbox"].encode("ascii")
+        deployed = inbox.removesuffix(b".incoming")
+        nonce = 1000 + ordinal * 10
+        loader.files[inbox] = packages[deployed]
+        expected = module["name"].encode("utf-8")
+        loader.expect_result(nonce, b"enable", module_id, b"active", expected)
+        assert loader.files[deployed] == packages[deployed]
+        loader.expect_result(nonce + 1, b"disable", module_id, b"disabled")
+        assert deployed not in loader.files
+        loader.expect_result(nonce + 2, b"enable", module_id, b"delivery_required")
+        loader.files[inbox] = packages[deployed]
+        loader.expect_result(nonce + 3, b"enable", module_id, b"active", expected)
+        assert loader.opened.count((deployed, 1)) == 1
+        del loader.files[RESULT]
+        print("Approved Cube sample loaded, released its files, and accepted fresh redelivery.")
 
     # A partial upload is inert until the sender publishes a valid request.
     loader.files[files_inbox] = packages[FILES][:100]
