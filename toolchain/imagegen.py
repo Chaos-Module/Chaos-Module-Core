@@ -261,11 +261,41 @@ def encode_i8(rgba: bytes, width: int, height: int, compress: bool = True) -> tu
     return blob, stats
 
 
+def encode_lvgl8(rgba: bytes, width: int, height: int) -> bytes:
+    """N67 native file image: cf5/11-bit dimensions and BGRA8888 pixels."""
+    if not 0 < width < 2048 or not 0 < height < 2048 or len(rgba) != width * height * 4:
+        raise ImageGenError("invalid LVGL8 image dimensions or pixels")
+    bgra = bytearray(rgba)
+    bgra[0::4], bgra[2::4] = rgba[2::4], rgba[0::4]
+    return struct.pack("<I", 5 | width << 10 | height << 21) + bgra
+
+
+def decode_lvgl8(blob: bytes) -> tuple[bytes, int, int]:
+    if len(blob) < 4:
+        raise ImageGenError("LVGL8 image too short")
+    word, = struct.unpack_from("<I", blob)
+    width, height = word >> 10 & 2047, word >> 21 & 2047
+    if word & 1023 != 5 or not width or not height or len(blob) != 4 + width * height * 4:
+        raise ImageGenError("invalid native LVGL8 cf5 image")
+    rgba = bytearray(blob[4:])
+    rgba[0::4], rgba[2::4] = blob[6::4], blob[4::4]
+    return bytes(rgba), width, height
+
+
 def decode_for_verify(blob: bytes) -> tuple[bytes, int, int]:
     """Decode an encoded bin back to RGBA so the builder can prove round-trip equality."""
+    if blob and blob[0] == 5:
+        return decode_lvgl8(blob)
     if len(blob) < 12:
         raise ImageGenError("bin too short")
     magic, cf, flags, w, h, stride, _resv = struct.unpack_from("<BBHHHHH", blob, 0)
+    if magic == LVGL_MAGIC and cf == 0x10 and flags == 0:
+        payload=blob[12:]
+        if not w or not h or stride != w * 4 or len(payload) < stride * h:
+            raise ImageGenError("invalid ARGB8888 source image")
+        rgba=bytearray(payload[:stride*h])
+        rgba[0::4],rgba[2::4]=payload[2:stride*h:4],payload[0:stride*h:4]
+        return bytes(rgba),w,h
     if magic != LVGL_MAGIC or cf != CF_I8:
         raise ImageGenError(f"unexpected header magic=0x{magic:02X} cf=0x{cf:02X}")
     if flags & FLAG_COMPRESSED:
