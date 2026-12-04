@@ -36,6 +36,16 @@ class Gallery(CoreProbe):
         self.ui_phase=False
         return super().advance()
 
+    def create_timer(self,callback,period,context):
+        if period!=1000:return super().create_timer(callback,period,context)
+        assert self.ui_phase and context==0
+        handle=self.alloc(4)
+        self.timers[handle]=(callback,period)
+        return handle
+
+    def pause(self,ident):
+        self.call(self.words(self.pages[ident]+92)[0],self.pages[ident])
+
     node=Machine.node
     def words(self,p,n=1):return struct.unpack('<'+'I'*n,self.cpu.mem_read(p,4*n))
     def string(self,p):return self.name(p,1024).decode() if p else ''

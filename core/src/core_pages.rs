@@ -88,16 +88,15 @@ unsafe fn mount(state:&State,id:u16) {
         chaos_ui::section_heading(&b,content,6,"工具\0".as_bytes());
         // The user requested the entry only; its independent module follows later.
         chaos_ui::action_card(&b,content,56,"文件管理\0".as_bytes(),None);
-        #[cfg(feature="p2-probe")]
-        chaos_ui::action_card(&b,content,170,"插件\0".as_bytes(),Some(crate::plugin_pages::open));
-        #[cfg(not(feature="p2-probe"))]
         chaos_ui::list_spacer(&b,content,162,20);
-        #[cfg(feature="p2-probe")]
-        chaos_ui::list_spacer(&b,content,276,20);
         return;
     }
     if id==SETTINGS_ID {
+        #[cfg(feature="p2-probe")]
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
+            title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
+        let about_y=if cfg!(feature="p2-probe") {126} else {6};
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
         return;
     }

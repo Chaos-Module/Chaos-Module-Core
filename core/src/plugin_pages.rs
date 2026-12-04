@@ -7,6 +7,7 @@ use crate::{app, components, platform, ui};
 pub const PAGE_ID: u16 = 4;
 const LIMIT: usize = 64;
 static mut PAGES: [Option<PageRegistration>; LIMIT] = [None; LIMIT];
+static mut VERSIONS: [&[u8]; LIMIT] = [b"\0"; LIMIT];
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut TREE: *mut c_void = ptr::null_mut();
 static mut SELECTED: Option<usize> = None;
@@ -52,7 +53,7 @@ unsafe fn mount() {
         }
     }
     ui::add_image(TREE,BACK_ICON,6,6);
-    let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),TREE,"插件\0".as_bytes(),back);
+    let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),TREE,"插件管理\0".as_bytes(),back);
     let mut clock=*b"--:--\0";ui::format_clock(&mut clock);
     if !header.clock.is_null() {platform::lvx_label_set_text(header.clock,clock.as_ptr());}
     let content=chaos_ui::page_content(&b,TREE);configure_content(content);
@@ -60,8 +61,9 @@ unsafe fn mount() {
     let mut y=6;
     for index in 0..LIMIT {
         if let Some(page)=PAGES[index] {
-            chaos_ui::action_card(&b,content,y,&page.title,Some(OPEN[index]));
-            y+=114;
+            chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {
+                y,title:&page.title,value:VERSIONS[index]},OPEN[index]);
+            y+=120;
         }
     }
     if y==6 {
@@ -93,10 +95,11 @@ pub unsafe fn close(index:usize) {
         clear();SELECTED=None;
     }
 }
-pub unsafe fn set(index:usize,page:Option<PageRegistration>) {
+pub unsafe fn set(index:usize,page:Option<PageRegistration>,version:&'static [u8]) {
     if index>=LIMIT {return;}
     close(index);
     PAGES[index]=page;
+    VERSIONS[index]=version;
     if VISIBLE {mount();}
 }
 pub extern "C" fn on_create(_: *mut c_void,root:*mut c_void,_:*mut c_void)->i32 {
