@@ -6,12 +6,12 @@
 
 P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建链及安装测试包。当前包含原生应用注册、主页与页面生命周期、资源指标采样，以及设置入口注入代码。注入卡死已定位并修正为 ARM 内存辅助函数递归问题；ARM 指令测试通过，用户已真机确认开启设置注入后正常、设置入口可打开。
 
-两个真实 Git Submodule：
+Core 依赖两个静态子仓库：
 
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-它们目前通过 Cargo path 依赖静态链接进 Core。独立业务 KO、版本化 SDK API Table、动态加载后端、第二目标及完整真机恢复流程尚未通过验收。主机测试、静态产物检查与真机结果分别记录在 [ROADMAP.md](ROADMAP.md)。
+通过 ABI 2 独立构建的子仓库包括 `Chaos-Module-FileManagement` 和 `Chaos-Module-HelloWorld`。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在模拟环境里用原厂加载器验证两个模块，待手环验收。结果见 [ROADMAP.md](ROADMAP.md)。
 
 ## 获取与构建
 
@@ -29,6 +29,8 @@ python3 build.py --target p67-3.101.043 --core
 ```
 
 完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--core` 只生成 Core 及构建报告；`--clean` 只接受已登记目标。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
+
+组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。`--p2-probe` 单独生成实验用 Core 和两份匹配的模块映像，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
 
 ## 主机检查
 
