@@ -34,8 +34,8 @@ SHA-256固定批准内容；Adler-32只检查bundle/安装器损坏。当前尚�
 
 ## 从包提取载荷
 
-先按快速开始构建并批准实验Core。Core实验目录的 `build-report.json` 中
-p2_probe.modules 给出 artifact、inbox、size_bytes、sha256；它们是本次投递依据。
+先按快速开始构建Core，需要额外插件时显式批准。`dist/<target>/build-report.json` 中
+module_delivery.modules（旧p2_probe.modules字段为兼容别名） 给出 artifact、inbox、size_bytes、sha256；它们是本次投递依据。
 同目录已有可直接上传的 `p2-example_module.ko`。上传这个载荷，不上传CHM1外壳。
 
 也可以在 Core 中用实际校验器提取：

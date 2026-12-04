@@ -2,6 +2,8 @@
 
 ## 当前进度
 
+最新构建规则：`python3 build.py --all` 直接生成所有目标完整Core，包含插件管理和独立模块投递支持；不要求Example或--p2-probe。安装原路径dist/<target>/chaos-installer.bin。后端真机/恢复仍待验收。下方早期“仅实验构建启用”描述为历史状态。
+
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
 业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `03bb895`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
@@ -593,3 +595,22 @@ run_n67_core_checks十二组和实际Lua5.4.0打包安装器六组场景通过�
 携带已批准Example构建成功，P67/N67 ARM模型覆盖工具页不含插件、Core更多卡片
 位置与点击路由、插件管理标题/双行卡片、真实版本和Demo回退/重进。设计只读；
 无本轮真机结果，无推送。对应CH-INSTALL-002的Core入口归属与展示。
+
+
+## 2026-12-05：默认全量 Core 构建包含插件支持
+
+用户明确只需要Core全量编译，不要求Demo或另选实验包。修正build.py：默认--all、
+--target及--core均编入现有插件管理、SDK页面扩展与当前目标的独立模块后端；--core
+仅跳过安装打包。默认安装位置仍为dist/<target>/chaos-installer.bin。旧--p2-probe
+只选择隔离输出目录，不再作为Core功能开关。未自动加入外部Example、未加载任何插件；
+官方摘要目录仍来自清洁的精确gitlink，额外包批准仍要显式指定单一目标。
+
+报告增加plugin_management_enabled及module_delivery，p2_probe保留为读取兼容别名。
+默认完整包保持SHA/目标/ABI检查、N67无自启动，以及真机/缓存/恢复待验收状态。
+对应CH-INSTALL-002的Core构建与入口，未宣告动态架构生产定型。
+
+实际执行python3 build.py --all，两目标默认安装包生成成功；报告及静态产物检查
+确认包含管理页与投递服务，批准目录无example_module。主机33 Rust/40 Python通过；
+精确AP的P67原厂loader投递回归、默认Core管理页路由/空列表检查通过，N67 staged/Core
+十二组、内存采样回归通过，N67独立模块与失败回收流程继续按现有模型验证。
+安装器Lua检查和最终产物报告随本次交付核对。未推送、未执行真机安装。

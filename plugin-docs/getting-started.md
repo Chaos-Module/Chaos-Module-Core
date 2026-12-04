@@ -37,18 +37,27 @@ python3 build.py --core ../Chaos-Module2 --target n67-3.1.190
 report 记录模块源码 Commit/dirty、SDK/UI Commit、Rust 工具链、精确 AP、
 目标和载荷摘要。修改源码后先提交，再重建，便于核对源码版本。
 
-## 批准并生成实验 Core
+## 默认全量 Core 与可选的第三方包批准
+
+完整Core（包含插件管理、不要求Demo）只需要：
 
 ```sh
-python3 build.py --target n67-3.1.190 --p2-probe \
+python3 build.py --all
+```
+
+需要批准额外插件时，再按单个目标构建：
+
+```sh
+python3 build.py --target n67-3.1.190 \
   --approve-module ../Chaos-Example-Module/dist/n67-3.1.190/modules/example_module/example_module.chaos-module
 ```
 
 每个额外包重复一次 `--approve-module`；最多 64 个批准模块（含官方模块）。
 未知目标、重复 ID、错 ABI、包不完整或不支持的 ELF/载荷格式会失败。
-HelloWorld/FileManagement 官方子模块必须清洁且精确匹配主仓 gitlink。
+HelloWorld/FileManagement 官方子模块必须清洁且精确匹配主仓 gitlink。默认发现并批准当前目标的官方模块，但不自动加载或启用它们。
 
-输出 `dist/n67-3.1.190/p2-probe/chaos-installer.bin`，与普通安装包分开。
+输出 `dist/n67-3.1.190/chaos-installer.bin`。默认Core已经包含全部当前管理能力。
+旧 `--p2-probe` 仅将同样能力的Core输出到 `p2-probe/` 子目录，方便隔离测试。
 **重启清除旧 Core 驻留后**手动注入该实验包。已有驻留 Core 时，表盘更新只写盘，
 不会热替换正在运行的 Core，必须重启切换。
 

@@ -15,15 +15,16 @@ python3 -m unittest discover -s tests -p test_module_package.py
 
 ## 两目标真实ARM指令模拟
 
-先构建Example两个目标、批准并构建各自的 `--p2-probe` 实验包。
+先执行 `python3 build.py --all` 验证完整Core（不要求Demo）。
+测试组件画廊时，再构建Example两个目标并用 `--approve-module` 生成各自的Core包。
 使用对应**原始精确AP**（不提交或分发固件）：
 
 ```sh
-python3 tests/run_n67_module_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190/p2-probe
-python3 tests/run_p67_core_probe_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043/p2-probe
-python3 tests/run_p67_gallery_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043/p2-probe
-python3 tests/verify_artifacts.py n67-3.1.190 --p2-probe
-python3 tests/verify_artifacts.py p67-3.101.043 --p2-probe
+python3 tests/run_n67_module_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190
+python3 tests/run_p67_core_probe_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
+python3 tests/run_p67_gallery_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
+python3 tests/verify_artifacts.py n67-3.1.190
+python3 tests/verify_artifacts.py p67-3.101.043
 ```
 
 N67运行实际编译的stage/Core/materializer和三个独立模块。P67运行精确AP的原厂
@@ -48,7 +49,7 @@ GUI/VFS/线程调度/MPU/cache由模型提供，像素渲染、触控、蓝牙�
 
 | 现象 | 核对 |
 |---|---|
-| 没有“插件”入口 | 是否运行p2-probe对应Core？普通--all包未启用实验；旧Core驻留须重启 |
+| 没有“插件”入口 | 重新运行--all生成当前完整Core；确认安装dist/<target>/chaos-installer.bin；旧Core驻留须重启 |
 | 插件目录为空 | 是否收到active，模块是否register_page成功？纯诊断模块没有页面 |
 | 新Demo仍显示旧内容 | 同版本驻留代码会复用；新代码需要更新批准Core并重启 |
 | unverified | 上传的是包内目标载荷还是CHM1整包？catalog/report是否与当前Core一致？ |

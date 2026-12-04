@@ -239,3 +239,20 @@ Plugins may be independent Git roots built with --module-path; they need not
 be official submodules. The Example is intentionally external at the user's
 request. New controls must first extend the shared component library. The
 package/deployment and host API contracts are documented in plugin-docs.
+
+
+### Full Core is the default build (2026-12-05)
+
+The user requested all current Core functionality from the ordinary --all
+command. The default build now includes plugin management, the ABI 2 page SDK,
+and the existing per-target delivery backend. This changes build selection,
+not loader validation or release status: target/ABI/digest checks, same-image
+residency, manual installation and pending device/recovery gates remain.
+
+--all builds complete installers into dist/<target>/chaos-installer.bin without
+an Example repository. The official catalog is generated from clean pinned
+submodules; extra external packages require an explicit --approve-module with
+one target. --core skips packaging but retains all Core functionality. Legacy
+--p2-probe selects only a separate output path, not additional capabilities.
+Reports expose plugin_management_enabled=true and module_delivery; p2_probe
+is retained as a compatibility alias for existing test/client report readers.
