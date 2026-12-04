@@ -348,8 +348,8 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     from toolchain.module_package import unpack_package
 
     built_in = official_module_ids(ROOT, target_id)
-    if not {"hello_world", "file_management"} <= set(built_in):
-        raise ValueError("Initialize the FileManagement and HelloWorld module submodules")
+    if not (ROOT / "modules/Chaos-Module-FileManagement/module.toml").is_file():
+        raise ValueError("Initialize the registered FileManagement submodule")
     if len(built_in) + len(approved or []) > 64:
         raise ValueError("The experimental Core supports at most 64 module approvals")
     if len(set(built_in)) != len(built_in) or any(not MODULE_ID.fullmatch(item) for item in built_in):
@@ -381,7 +381,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
             "sha256": report["sha256"],
             "sdk_abi": manifest["sdk_abi"],
             "source_commit": report["source_commit"],
-            "origin": "example" if module_id == "hello_world" else "official",
+            "origin": "official",
         }, artifact.read_bytes()))
     for metadata, image in sources:
         module_id = metadata["id"]
@@ -596,6 +596,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         "loader": {"path": str(loader_out.relative_to(ROOT)), "sha256": sha256_file(loader_out)},
         "installer": {
             "path": str(installer_out.relative_to(ROOT)),
+            "watchface_id": fw_profile["installer"]["watchface_id"],
+            "container_version": fw_profile["installer"]["container_version"],
             "sha256": sha256_file(installer_out),
             "size_bytes": installer_out.stat().st_size,
         },

@@ -54,7 +54,7 @@ python3 build.py --target n67-3.1.190 \
 
 每个额外包重复一次 `--approve-module`；最多 64 个批准模块（含官方模块）。
 未知目标、重复 ID、错 ABI、包不完整或不支持的 ELF/载荷格式会失败。
-HelloWorld/FileManagement 官方子模块必须清洁且精确匹配主仓 gitlink。默认发现并批准当前目标的官方模块，但不自动加载或启用它们。
+FileManagement 等已登记的官方子模块必须清洁且精确匹配主仓 gitlink。默认发现并批准当前目标的官方模块，但不自动加载或启用它们。
 
 输出 `dist/n67-3.1.190/chaos-installer.bin`。默认Core已经包含全部当前管理能力。
 旧 `--p2-probe` 仅将同样能力的Core输出到 `p2-probe/` 子目录，方便隔离测试。
