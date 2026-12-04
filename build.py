@@ -448,6 +448,7 @@ def main() -> None:
     parser.add_argument("--target", type=str, help="Target ID (e.g. p67-3.101.043)")
     parser.add_argument("--core", action="store_true",
                         help="Build only the core module (skips the installer package)")
+    parser.add_argument("--module", metavar="ID", help="Build one independent P2 module for ABI testing")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
@@ -465,6 +466,17 @@ def main() -> None:
     # must never turn a target-specific clean into deletion outside its output.
     if args.target not in discover_targets():
         parser.error(f"unknown target '{args.target}'")
+
+    if args.module is not None:
+        if args.core or args.clean or args.regen_assets:
+            parser.error("--module cannot be combined with --core, --clean or --regen-assets")
+        from toolchain.business_module import build_module
+        device, firmware, _ = load_target_config(args.target)
+        try:
+            build_module(ROOT, BUILD_DIR, DIST_DIR, firmware, device["cpu"]["rust_target"], args.module)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
 
     if args.clean:
         for d in (BUILD_DIR / args.target, DIST_DIR / args.target):

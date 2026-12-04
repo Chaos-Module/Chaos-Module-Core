@@ -48,6 +48,8 @@ SECTIONS
     *(.debug_*)
     *(.rel.debug_*)
     *(.eh_frame)
+    *(.llvmbc)
+    *(.llvmcmd)
     *(.note.GNU-stack)
   }
 }
