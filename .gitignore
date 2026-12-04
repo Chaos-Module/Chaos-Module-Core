@@ -74,3 +74,6 @@ REFERENCES.md
 ROADMAP.md
 
 .workbuddy/
+
+# Finder 会在目录里塞这个，工程目录由构建生成，不该带进来
+.DS_Store

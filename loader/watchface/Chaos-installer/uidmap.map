@@ -1,0 +1,11 @@
+_lua/_Lua/main.lua: 5000000
+_lua/_Lua/loader_main.bin: 5000001
+_lua/_Lua/loader_settings.bin: 5000002
+_lua/_Lua/loader_log.bin: 5000003
+_lua/_Lua/loader_autostart.bin: 5000004
+_lua/_Lua/loader_incompatible.bin: 5000005
+_lua/_Lua/home_header.bin: 5000006
+_lua/_Lua/home_content.bin: 5000007
+_lua/_Lua/chaos_icon.bin: 5000008
+_lua/_Lua/settings_chaos_icon.bin: 5000009
+_lua/_Lua/chaos_core.bin: 5000010

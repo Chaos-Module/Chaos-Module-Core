@@ -330,8 +330,27 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
         preview_blob=preview_path.read_bytes(),
     )
 
+    # Keep the editor project in lockstep with the shipped container. One asset
+    # list drives manifest, uidmap, editor config, hashCode and resource.bin, so
+    # they cannot drift — which is exactly what happened before.
+    from toolchain.watchface_project import build_project, copy_assets
+    project_root = ROOT / "loader" / "watchface" / "Chaos-installer"
+    bare_assets = [(name.rsplit("/", 1)[-1], data) for name, data in package_resources]
+    # The device path is .../_lua/_Lua/main.lua, so the project uses the same
+    # name. One .lua only — anything else must be .bin.
+    copy_assets(project_root, loader_out, "main.lua", bare_assets)
+    project_stats = build_project(
+        project_root,
+        lua_name="main.lua",
+        assets=bare_assets,
+        resource_bin=installer_out.read_bytes(),
+        preview_png=ASSET_SRC / "preview.png"
+        if (ASSET_SRC / "preview.png").exists() else None,
+    )
+
     report.update({
         "loader": {"path": str(loader_out.relative_to(ROOT)), "sha256": sha256_file(loader_out)},
+        "project": project_stats,
         "installer": {
             "path": str(installer_out.relative_to(ROOT)),
             "sha256": sha256_file(installer_out),
