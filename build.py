@@ -111,12 +111,10 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         fields.append(f"    pub {ident}: usize,")
         values.append(f"    {ident}: 0x{sym['address']:08X},")
 
-    # Settings hooks are allowed only for this exact target's original table.
-    # Missing or mismatched evidence must stop the build rather than produce a
-    # runtime hook which accepts arbitrary Thumb pointers.
     abi_path = FIRMWARES_DIR / target_id / "abi" / "settings.toml"
     if not abi_path.exists():
         raise SystemExit(f"Error: missing settings ABI for {target_id}")
+    settings_supported = True
     with abi_path.open("rb") as f:
         abi = tomllib.load(f)
     if abi.get("schema") != 1 or abi.get("target_id") != target_id:
@@ -137,6 +135,7 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         raise SystemExit("Error: settings ABI RAM range/table span is invalid")
     if not 1 <= abi["min_rows"] <= abi["max_rows"] < 0xffffffff:
         raise SystemExit("Error: settings ABI row range is invalid")
+
 
     io_path = FIRMWARES_DIR / target_id / "abi" / "io.toml"
     if not io_path.exists():
@@ -165,9 +164,8 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         *values,
         "};",
         "",
-        "pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
-        *[f"    0x{value:08X}," for value in original],
-        "];",
+        *(["pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
+           *[f"    0x{value:08X}," for value in original], "];"] if settings_supported else []),
         *[f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};"
           for key in scalar_keys],
         *[f"pub const FS_{key.upper()}: i32 = 0x{io_abi[key]:X};" for key in io_keys],
@@ -222,7 +220,7 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043") -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, firmware_build: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
@@ -231,7 +229,10 @@ def render_loader(source: str, core_version: str, asset_dir: str, firmware_build
         raise ValueError("invalid immutable asset directory or loader template")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+",firmware_build):
         raise ValueError("invalid firmware build")
-    if set(payloads) != set(CORE_RESOURCES + ["chaos_core.bin"]):
+    required = set(CORE_RESOURCES + ["chaos_core.bin"])
+    if native_loader:
+        required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
+    if set(payloads) != required:
         raise ValueError("incomplete payload checksums")
     rows=[]
     for name, data in sorted(payloads.items()):
@@ -241,7 +242,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, firmware_build
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
     if not re.fullmatch(r"[a-z][a-z0-9_]*", device_id) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", firmware_version):
         raise ValueError("invalid loader target identity")
-    replacements = {'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
+    replacements = {'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
                     'false -- @CHAOS_FIRMWARE_BUILD@':json.dumps(firmware_build),
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
@@ -394,17 +395,28 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     resource_bytes = [(name, (assets_out / name).read_bytes())
                       for name in LOADER_RESOURCES + CORE_RESOURCES]
 
+    native_loader = fw_profile["loader"]["type"] == "n67-staged-owned-buffer"
+    if native_loader:
+        from toolchain.n67_loader import build_bundle, build_runtime
+        bundle, bundle_report = build_bundle(elf_out.read_bytes(), "chaos_n67_load")
+        runtime, runtime_report = build_runtime(BUILD_DIR / target_id / "loader")
+        runtime["chaos_core.n67b"] = bundle
+        for name, body in runtime.items():
+            (assets_out / name).write_bytes(body)
+            resource_bytes.append((name, body))
+        report["native_loader"] = {"bundle":bundle_report,"runtime":runtime_report}
+
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     loader_out.write_text(render_loader(loader_src.read_text(),report["core_version"],asset_dir,
         fw_profile["firmware_build"],{name:{"size":len(body),"adler32":zlib.adler32(body)}
-        for name,body in [(n,b) for n,b in resource_bytes if n in CORE_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
-        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"]),encoding="utf-8")
+        for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
+        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.
     package_resources = [(n, b) for n, b in resource_bytes if n in LOADER_RESOURCES]
-    package_resources += [(n, b) for n, b in resource_bytes if n in CORE_RESOURCES]
+    package_resources += [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
     package_resources.append(("chaos_core.bin", ko_out.read_bytes()))
 
     from installer.package import build_installer_package
@@ -413,7 +425,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
     # The preview slot is a decoded image, not a file: encode the loader's own
     # first page into it so the watchface list shows what actually runs.
     preview_path = dist_target / "preview.bin"
-    preview_stats = write_preview(assets_out / "loader_main.bin", preview_path)
+    preview_stats = write_preview(ASSET_SRC / "loader_main.bin", preview_path)
 
     installer_out = dist_target / "chaos-installer.bin"
     build_installer_package(
