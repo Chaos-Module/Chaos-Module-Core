@@ -11,6 +11,7 @@ pub const MAX_ID: usize = 31;
 pub const MAX_TEXT: usize = 192;
 pub const DIRECTORY_PAGE_SIZE: usize = 8;
 pub const DIRECTORY_NAME_BYTES: usize = 97;
+pub const MAX_PAGE_TITLE: usize = 63;
 pub const ENTRY_OTHER: u8 = 0;
 pub const ENTRY_DIRECTORY: u8 = 1;
 pub const ENTRY_FILE: u8 = 2;
@@ -90,6 +91,29 @@ pub struct DirectoryApiTable {
     pub read_data_directory: Option<ReadDataDirectory>,
 }
 
+/// UI owner invokes render on each page mount and close before destroying its
+/// objects. `ui` is the separate versioned chaos-ui PluginUi table. A module
+/// must never retain the activation context, or use UI from a worker thread.
+pub type RenderPage = unsafe extern "C" fn(ui: *const c_void, root: *mut c_void) -> i32;
+pub type ClosePage = unsafe extern "C" fn();
+pub type RegisterPage = unsafe extern "C" fn(*mut c_void, *const u8, u32,
+    Option<RenderPage>, Option<ClosePage>) -> i32;
+
+/// Optional ABI 2 suffix after the directory extension; existing ABI 2 modules
+/// continue to use the unchanged prefix.
+#[repr(C)]
+pub struct UiApiTable {
+    pub directory: DirectoryApiTable,
+    pub register_page: Option<RegisterPage>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PageRegistration {
+    pub title: [u8; MAX_PAGE_TITLE + 1],
+    pub render: RenderPage,
+    pub close: ClosePage,
+}
+
 pub type Activate = unsafe extern "C" fn(*const ApiTable, *mut c_void) -> i32;
 /// Called once after each activation attempt that ends or is rolled back.
 /// Returns zero only after the module no longer uses any package resources.
@@ -153,6 +177,7 @@ pub struct Host<'a> {
     api: &'a ApiTable,
     context: *mut c_void,
     read_data_directory: Option<ReadDataDirectory>,
+    register_page: Option<RegisterPage>,
 }
 
 impl<'a> Host<'a> {
@@ -178,6 +203,9 @@ impl<'a> Host<'a> {
             api: unsafe { &*api },
             context,
             read_data_directory,
+            register_page: if header.accepts::<UiApiTable>() {
+                unsafe { (*api.cast::<UiApiTable>()).register_page }
+            } else { None },
         })
     }
 
@@ -221,6 +249,17 @@ impl<'a> Host<'a> {
         }
     }
 
+    /// Registers one page for this activation. Title is copied by Core; code
+    /// stays resident. Page close must clear every cached object/backend handle.
+    pub fn register_page(&self, title: &str, render: RenderPage, close: ClosePage) -> Result<(), i32> {
+        if title.is_empty() || title.len()>MAX_PAGE_TITLE || title.chars().any(char::is_control) {
+            return Err(INVALID);
+        }
+        let register=self.register_page.ok_or(UNAVAILABLE)?;
+        let status=unsafe {register(self.context,title.as_ptr(),title.len() as u32,Some(render),Some(close))};
+        if status==0 {Ok(())} else {Err(status)}
+    }
+
     pub fn read_data_directory(&self, offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
         if rows.is_empty() || rows.len() > DIRECTORY_PAGE_SIZE {
             return Err(INVALID);
@@ -243,6 +282,7 @@ const _: () = {
     assert!(mem::size_of::<Header>() == 8);
     assert!(mem::size_of::<ApiTable>() == 16);
     assert!(mem::size_of::<DirectoryApiTable>() == 20);
+    assert!(mem::size_of::<UiApiTable>() == 24);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
     assert!(mem::size_of::<ModuleDescriptor>() == 48);
 };

@@ -138,6 +138,38 @@ static WRONG_ABI: ModuleDescriptor = ModuleDescriptor {
     deactivate: None,
 };
 
+unsafe extern "C" fn render_page(_: *const c_void, _: *mut c_void) -> i32 { 0 }
+unsafe extern "C" fn close_page() {}
+unsafe extern "C" fn page_module(api:*const ApiTable,context:*mut c_void)->i32 {
+    let host=unsafe {Host::from_raw(api,context)}.unwrap();
+    assert_eq!(host.register_page("组件测试",render_page,close_page),Ok(()));
+    assert_eq!(host.register_page("重复",render_page,close_page),Err(-17));
+    assert_eq!(host.register_page("bad\0title",render_page,close_page),Err(INVALID));
+    0
+}
+unsafe extern "C" fn deactivate_page()->i32 {0}
+static PAGE_MODULE:ModuleDescriptor=ModuleDescriptor::new("page_module",page_module,deactivate_page);
+
+#[test]
+fn page_registration_is_copied_and_visible_only_during_activation() {
+    let mut registry=modules::Registry::<1>::new(identity);
+    unsafe {registry.register("page_module",&PAGE_MODULE)}.unwrap();
+    assert!(registry.active_page("page_module").is_none());
+    registry.set_enabled("page_module",true).unwrap();
+    let page=registry.active_page("page_module").unwrap();
+    assert_eq!(&page.title[.."组件测试".len()],"组件测试".as_bytes());
+    assert_eq!(page.title["组件测试".len()],0);
+    registry.set_enabled("page_module",false).unwrap();
+    assert!(registry.active_page("page_module").is_none());
+}
+
+#[test]
+fn old_host_table_refuses_optional_ui_without_reading_its_suffix() {
+    let api=ApiTable {header:Header::for_type::<ApiTable>(),read_identity:None,publish_text:None};
+    let host=unsafe {Host::from_raw(&api,core::ptr::dangling_mut())}.unwrap();
+    assert_eq!(host.register_page("Test",render_page,close_page),Err(UNAVAILABLE));
+}
+
 #[test]
 fn incompatible_duplicate_or_over_capacity_modules_are_refused() {
     let mut registry = modules::Registry::<1>::new(identity);

@@ -38,6 +38,15 @@ struct chaos_directory_host {
                                    struct chaos_directory_entry *rows, uint32_t capacity);
 };
 
+typedef int32_t (*chaos_render_page)(const void *versioned_ui, void *root);
+typedef void (*chaos_close_page)(void);
+/* Optional ABI 2 suffix. UI points to chaos-ui PluginUi ABI 1. */
+struct chaos_ui_host {
+    struct chaos_directory_host directory;
+    int32_t (*register_page)(void *context, const uint8_t *title, uint32_t length,
+                            chaos_render_page render, chaos_close_page close);
+};
+
 struct chaos_module {
     struct chaos_header header;
     uint8_t id[32];
@@ -56,6 +65,7 @@ struct chaos_module {
 #if defined(__arm__)
 _Static_assert(sizeof(struct chaos_host) == 16, "Chaos host ABI");
 _Static_assert(sizeof(struct chaos_directory_host) == 20, "Chaos directory extension ABI");
+_Static_assert(sizeof(struct chaos_ui_host) == 24, "Chaos page extension ABI");
 _Static_assert(sizeof(struct chaos_directory_entry) == 98, "Chaos directory entry ABI");
 _Static_assert(sizeof(struct chaos_module) == 48, "Chaos descriptor ABI");
 #endif
