@@ -14,7 +14,7 @@ class CoreVersionTests(unittest.TestCase):
         self.assertIn('local CORE_VERSION = "3.2.1-test"',rendered)
         self.assertNotIn('@CHAOS_CORE_VERSION@',rendered)
         self.assertNotIn('CHAOS_VERSION',rendered)
-        self.assertIn('local AUTORUN_SUPPORTED = false',rendered)
+        self.assertNotIn('AUTORUN_SUPPORTED',rendered)
         for invalid in ['2.0', '"; os.execute("rm")', '', '\n']:
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
                 build.render_loader(source,invalid,'/data/chaos/assets/'+'a'*64,'TEST_BUILD',PAYLOADS)

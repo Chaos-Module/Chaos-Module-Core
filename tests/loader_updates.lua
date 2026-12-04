@@ -101,13 +101,7 @@ local function scenario(options)
     end
     renames[#renames+1]={from,to};files[to]=files[from];files[from]=nil;return true
   end
-  -- Explicit host-only capability model for testing the registration protocol.
-  -- The production p67 profile stays disabled until native UI dispatch is proven.
-  local executable=script
-  if options.autorun_protocol then
-    executable=script:gsub('local AUTORUN_SUPPORTED = false','local AUTORUN_SUPPORTED = true',1)
-  end
-  local api=assert(load(executable,'packaged-loader','t',env))()
+  local api=assert(load(script,'packaged-loader','t',env))()
   local function hit(y)
     for _,n in ipairs(mock.__tree.nodes) do
       if n.on_clicked and n.props.align and n.props.align.y_ofs==y then return n end
@@ -169,15 +163,15 @@ for name,opts in pairs({
 end) end
 
 test('missing manager neither creates rc.d nor registers a slice',function()
-  local s=scenario{autorun_protocol=true};s.click(324);s.click(205)
+  local s=scenario{};s.click(324);s.click(205)
   assert(not s.files[RC]);assert(not s.dirs['/data/rc.d'])
   for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p /data/rc.d',1,true)) end
 end)
 test('registration needs complete installed payloads',function()
-  local s=scenario{autorun_protocol=true,manager=true};s.click(205);assert(not s.files[RC])
+  local s=scenario{manager=true};s.click(205);assert(not s.files[RC])
 end)
 test('independent register/unregister buttons and idempotent repeated registration',function()
-  local s=scenario{autorun_protocol=true,manager=true};s.click(324);s.click(205)
+  local s=scenario{manager=true};s.click(324);s.click(205)
   local rc=assert(s.files[RC]);assert(rc:sub(1,7)=='set +e\n')
   assert(rc:find('insmod '..CORE..' chaos_core',1,true))
   for _,bad in ipairs({'sleep','if ','&','/data/rc.d/.autorun','/data/rc '}) do assert(not rc:find(bad,1,true)) end
@@ -192,20 +186,20 @@ test('independent register/unregister buttons and idempotent repeated registrati
 end)
 
 test('foreign and unreadable slices are never replaced or removed',function()
-  for _,options in ipairs({{autorun_protocol=true,manager=true,foreign=true},{autorun_protocol=true,manager=true,foreign=true,unreadable=RC}}) do
+  for _,options in ipairs({{manager=true,foreign=true},{manager=true,foreign=true,unreadable=RC}}) do
     local s=scenario(options);s.click(324);s.click(205);s.click(319);s.click(347)
     assert(s.files[RC]=='foreign-owner\n');assert(s.files[CORE])
   end
 end)
 test('registration rename failure does not claim registration',function()
-  local s=scenario{autorun_protocol=true,manager=true,rename_fail=RC};s.click(324);s.click(205);assert(not s.files[RC])
+  local s=scenario{manager=true,rename_fail=RC};s.click(324);s.click(205);assert(not s.files[RC])
 end)
 test('resident data clear unregisters first but preserves live assets',function()
-  local s=scenario{autorun_protocol=true,manager=true};s.click(324);s.click(205);assert(s.files[RC])
+  local s=scenario{manager=true};s.click(324);s.click(205);assert(s.files[RC])
   s.click(347);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded)
 end)
 test('deletion failure preserves registration and payload',function()
-  local s=scenario{autorun_protocol=true,manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347)
+  local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347)
   assert(s.files[RC]);assert(s.files[CORE])
 end)
 test('unknown residency permits disk update but no insmod or data removal',function()
@@ -214,12 +208,13 @@ test('unknown residency permits disk update but no insmod or data removal',funct
     s.click(347);assert(s.files[CORE]);assert(s.files['/data/chaos/user.cfg'])
   end
 end)
-test('production gate refuses registration; cancellation works even on changed firmware',function()
+test('packaged registration stages only a slice; cancellation works on changed firmware',function()
   local s=scenario{manager=true};s.click(324)
-  local before=#s.writes;s.click(205);assert(not s.files[RC]);assert(#s.writes==before)
-  local protocol=scenario{manager=true,autorun_protocol=true};protocol.click(324);protocol.click(205)
-  local legacy=assert(protocol.files[RC])
-  local recovery=scenario{manager=true,registration=legacy,wrong_firmware=true}
+  local loads=s.loads();local commands=#s.commands;s.click(205)
+  local registered=assert(s.files[RC],'production registration did not create its rc.d slice')
+  assert(s.loads()==loads,'registration unexpectedly loaded Core')
+  assert(#s.commands==commands,'registration unexpectedly invoked a shell command')
+  local recovery=scenario{manager=true,registration=registered,wrong_firmware=true}
   recovery.click(319);assert(not recovery.files[RC]);assert(recovery.loads()==0)
 end)
 print(string.format('ALL %d UPDATE/AUTORUN SCENARIOS PASSED',cases))
