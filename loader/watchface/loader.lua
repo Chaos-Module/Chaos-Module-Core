@@ -330,7 +330,9 @@ end
 local function autostart_text()
   local body, err = read_registration()
   if err then return "启动片段不可读" end
-  if body == build_rc() then return "已注册，去管理器应用" end
+  if body == build_rc() then
+    return AUTORUN_SUPPORTED and "已注册，去管理器应用" or "已注册，请先取消"
+  end
   if body then return "同名片段冲突" end
   return AUTORUN_SUPPORTED and "未注册（手动加载）" or "开机UI接口待验证"
 end
