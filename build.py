@@ -2,6 +2,7 @@
 """Unified build entry point for Chaos.
 
     python3 build.py --list-targets
+    python3 build.py --all
     python3 build.py --target p67-3.101.043
     python3 build.py --target p67-3.101.043 --core
     python3 build.py --target p67-3.101.043 --clean
@@ -498,8 +499,11 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chaos unified build tool")
-    parser.add_argument("--list-targets", action="store_true", help="List available targets")
-    parser.add_argument("--target", type=str, help="Target ID (e.g. p67-3.101.043)")
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--list-targets", action="store_true", help="List available targets")
+    selection.add_argument("--target", type=str, help="Target ID (e.g. p67-3.101.043)")
+    selection.add_argument("--all", action="store_true",
+                           help="Build installer packages for all registered targets")
     parser.add_argument("--core", action="store_true",
                         help="Build only the core module (skips the installer package)")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
@@ -512,23 +516,25 @@ def main() -> None:
             print(t)
         return
 
-    if not args.target:
-        parser.error("--target is required unless --list-targets is specified")
-
+    available = discover_targets()
     # Validate before cleanup: joining an arbitrary --target such as ../keep
     # must never turn a target-specific clean into deletion outside its output.
-    if args.target not in discover_targets():
+    if args.target and args.target not in available:
         parser.error(f"unknown target '{args.target}'")
+    targets = available if args.all else [args.target]
+    if not targets:
+        parser.error("no registered targets found")
 
-    if args.clean:
-        for d in (BUILD_DIR / args.target, DIST_DIR / args.target):
-            if d.exists():
-                shutil.rmtree(d)
-                print(f"[clean] Removed {d}")
-        if not args.core:
-            return
+    for target in targets:
+        if args.clean:
+            for d in (BUILD_DIR / target, DIST_DIR / target):
+                if d.exists():
+                    shutil.rmtree(d)
+                    print(f"[clean] Removed {d}")
+            if not args.core:
+                continue
 
-    build_target(args.target, args.regen_assets, core_only=args.core)
+        build_target(target, args.regen_assets, core_only=args.core)
 
 
 if __name__ == "__main__":
