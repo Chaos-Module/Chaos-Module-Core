@@ -47,6 +47,16 @@ def _selected_module(root: Path, module_id: str) -> tuple[Path, str, dict]:
 
 def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_target: str, module_id: str) -> dict:
     repository, gitlink, manifest = _selected_module(root, module_id)
+    return build_repository(root, build, dist, firmware, rust_target, repository, manifest, gitlink)
+
+
+def build_repository(root: Path, build: Path, dist: Path, firmware: dict, rust_target: str,
+                     repository: Path, manifest: dict, gitlink: str | None = None) -> dict:
+    """Build a standalone Git repository without registering a Core submodule."""
+    repository = repository.resolve()
+    module_id = manifest["id"]
+    if not isinstance(module_id,str) or not MODULE_ID.fullmatch(module_id):
+        raise ValueError("Invalid module ID")
     target = firmware["target_id"]
     if (target not in manifest.get("targets", []) or manifest.get("sdk_abi") != DESCRIPTOR_ABI
             or manifest.get("entry") != ENTRY):
@@ -59,8 +69,13 @@ def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_targe
     cache = build / target / "modules" / module_id
     sdk = root / "sdk"
     sdk_patch = f"patch.crates-io.chaos-sdk.path={json.dumps(sdk.as_posix())}"
+    ui_patch = f"patch.crates-io.chaos-ui.path={json.dumps((root/'modules/Chaos-UI-Components').as_posix())}"
+    patches=["--config",sdk_patch]
+    lock=tomllib.loads((repository/"Cargo.lock").read_text(encoding="utf-8"))
+    if any(item['name']=='chaos-ui' for item in lock.get('package',[])):
+        patches += ["--config",ui_patch]
     subprocess.run([
-        "cargo", "--config", sdk_patch, "build", "--offline", "--locked", "--release",
+        "cargo", *patches, "build", "--offline", "--locked", "--release",
         "--target", rust_target, "--target-dir", str(cache), "--manifest-path", str(cargo_manifest),
     ], cwd=root, check=True)
     archive = cache / rust_target / "release" / f"lib{package['name'].replace('-', '_')}.a"
@@ -91,6 +106,7 @@ def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_targe
         "source_gitlink": gitlink,
         "source_dirty": bool(_git(repository, "status", "--porcelain")),
         "sdk_commit": _git(root, "log", "-1", "--format=%H", "--", "sdk"),
+        "ui_commit": _git(root / "modules/Chaos-UI-Components", "rev-parse", "HEAD"),
         "rustc": subprocess.check_output(["rustc", "--version"], cwd=root, text=True).strip(),
         "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
         "artifact": artifact.name,
@@ -98,5 +114,21 @@ def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_targe
         "device_load_verified": False,
     }
     (output / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"[module] {artifact.relative_to(root)} ({verification['size_bytes']} bytes)")
+    print(f"[module] {artifact} ({verification['size_bytes']} bytes)")
+    return report
+
+
+def build_external(root: Path, repository: Path, firmware: dict, rust_target: str) -> dict:
+    from toolchain.module_package import create_package
+    repository = repository.resolve(strict=True)
+    if Path(_git(repository, "rev-parse", "--show-toplevel")).resolve() != repository:
+        raise ValueError("--module-path must be the root of an independent Git repository")
+    manifest = tomllib.loads((repository / "module.toml").read_text(encoding="utf-8"))
+    report = build_repository(root,repository/'build',repository/'dist',firmware,rust_target,repository,manifest)
+    output = repository / 'dist' / firmware['target_id'] / 'modules' / manifest['id']
+    source = output / 'package-source.json'
+    source.write_text(json.dumps({**manifest,'target':firmware['target_id']})+'\n',encoding='utf-8')
+    package = output / (manifest['id'] + '.chaos-module')
+    create_package(output / report['artifact'],source,package,firmware)
+    print(f"[package] {package}")
     return report

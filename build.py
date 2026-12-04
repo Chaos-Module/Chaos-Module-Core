@@ -618,6 +618,8 @@ def main() -> None:
     parser.add_argument("--core", action="store_true",
                         help="Build only the core module (skips the installer package)")
     parser.add_argument("--module", metavar="ID", help="Build one independent P2 module for ABI testing")
+    parser.add_argument("--module-path", type=Path, metavar="REPOSITORY",
+                        help="Build and package an external plugin Git repository without adding a submodule")
     parser.add_argument("--p2-probe", action="store_true", help="Build an opt-in native-loader probe for manual device testing")
     parser.add_argument("--approve-module", type=Path, action="append", default=[], metavar="PACKAGE",
                         help="Pin a reviewed .chaos-module package in this experimental Core build")
@@ -644,6 +646,16 @@ def main() -> None:
         parser.error("--p2-probe requires one explicit --target")
     if args.approve_module and not args.p2_probe:
         parser.error("Module catalog options require --p2-probe")
+    if args.module_path is not None:
+        if args.target is None or args.module or args.core or args.clean or args.regen_assets or args.p2_probe:
+            parser.error("--module-path requires a separate invocation with one --target")
+        from toolchain.business_module import build_external
+        device, firmware, _ = load_target_config(args.target)
+        try:
+            build_external(ROOT,args.module_path,firmware,device['cpu']['rust_target'])
+        except (OSError,ValueError,KeyError,subprocess.CalledProcessError) as exc:
+            parser.error(str(exc))
+        return
     if args.module is not None:
         if args.target is None or args.core or args.clean or args.regen_assets or args.p2_probe:
             parser.error("--module requires a separate invocation with --target")
