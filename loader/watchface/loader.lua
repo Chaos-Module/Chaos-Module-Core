@@ -43,6 +43,10 @@ local V_TXT = 0xFFFFFF
 local V_TXT2 = 0xA8A8A8
 local V_TXT3 = 0x999999
 local V_ACC = 0x2478F5
+-- 关闭态开关。设计稿只画了打开态（蓝底白钮），关闭态原本用 0x3A3A3C，
+-- 在纯黑背景上基本等于看不见。改成白底 + 深色钮：两种状态都清晰。
+local V_SW_OFF = 0xE5E5EA
+local V_SW_OFF_KNOB = 0x3A3A3C
 local V_OK = 0x30D158
 local V_ERR = 0xFF453A
 local F_REGULAR = "MiSans-Regular"
@@ -613,7 +617,7 @@ local function build_ui()
     track:clear_flag(lvgl.FLAG.CLICKABLE)
     -- 只在构造 opts 里给颜色，真机上偶发不生效（第一版开关就是灰的），
     -- 所以构造完再 set 一次。
-    track:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_ACC or 0x3A3A3C })
+    track:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_ACC or V_SW_OFF })
 
     local knob = lvgl.Object(track, {
       w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
@@ -623,12 +627,18 @@ local function build_ui()
     })
     knob:clear_flag(lvgl.FLAG.SCROLLABLE)
     knob:clear_flag(lvgl.FLAG.CLICKABLE)
+    -- 初始颜色也要显式给：只在 apply 里设的话，首帧旋钮是主题默认色，
+    -- 关闭态（白轨道）上就成了白底白钮，等于看不见。
+    knob:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_TXT or V_SW_OFF_KNOB })
 
     local function apply(state_on)
       is_on = state_on
-      track:set { bg_color = is_on and V_ACC or 0x3A3A3C }
-      knob:set { align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
-                           x_ofs = is_on and -4 or 4, y_ofs = 0 } }
+      track:set { bg_color = is_on and V_ACC or V_SW_OFF }
+      knob:set {
+        bg_color = is_on and V_TXT or V_SW_OFF_KNOB,
+        align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
+                  x_ofs = is_on and -4 or 4, y_ofs = 0 },
+      }
     end
 
     make_hit(settings, 12, row_y, 312, row_h, function()
