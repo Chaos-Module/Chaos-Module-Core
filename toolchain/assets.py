@@ -25,7 +25,7 @@ RED = (245, 36, 39, 255)
 
 # Design canvas geometry measured from the exported frames.
 HEADER_H = 80
-CONTENT_H = 897 - HEADER_H  # 817
+CONTENT_H = 480 - HEADER_H
 SCREEN_W, SCREEN_H = 336, 480
 
 CLOCK = {"x": 118, "y": 2, "w": 100, "h": 36, "mode": "fill"}
@@ -85,7 +85,8 @@ HOME_PAGES = {
     },
     "home_content": {
         "source": "主页.png",
-        "crop": (0, HEADER_H, SCREEN_W, 897),
+        # User requested removal of the unimplemented tools section/cards.
+        "crop": (0, HEADER_H, SCREEN_W, SCREEN_H),
         # Clears are given in the *design frame* coordinate space; the crop
         # offset is applied when the frame is cut down to the page window.
         #
