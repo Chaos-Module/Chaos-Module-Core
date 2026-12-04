@@ -24,6 +24,8 @@ use sha2::{Digest, Sha256};
 struct Approved<'a> {
     id: &'static str,
     version: &'static [u8],
+    title: &'static [u8],
+    author: &'static [u8],
     path: &'a [u8],
     package: &'a [u8],
     inbox: &'a [u8],
@@ -52,6 +54,7 @@ static UI_REQUEST: AtomicPtr<UiRequest> = AtomicPtr::new(ptr::null_mut());
 static UI_DONE: AtomicBool = AtomicBool::new(false);
 static REFRESH:AtomicU32=AtomicU32::new(0);
 static ENABLE:AtomicUsize=AtomicUsize::new(NO_APPROVAL);
+static mut ENABLED:bool=true;
 static mut ENABLE_ENTRY:FileEntry=FileEntry::EMPTY;
 static mut SNAPSHOT:Snapshot=Snapshot::EMPTY;
 static mut REGISTRY: Registry<COUNT> =
@@ -80,6 +83,10 @@ struct Slot {
     folder:[u8;plugin_files::MAX_FOLDER+1],
 }
 
+// Worker-owned bounded residency state stays out of the 8KiB task stack.
+static mut SLOTS:[Slot;COUNT]=[Slot {residency:Residency::Unloaded,active:false,
+    failed:false,folder:[0;plugin_files::MAX_FOLDER+1]};COUNT];
+
 struct Preview {
     bytes: [u8; MAX_TEXT],
     len: usize,
@@ -105,9 +112,9 @@ struct UiRequest {
 pub(crate) fn request_refresh()->u32 {REFRESH.fetch_add(1,Ordering::AcqRel).wrapping_add(1)}
 // Single UI producer. The worker releases the mailbox only after copying the
 // complete entry, so a refresh cannot change the selected source directory.
-pub(crate) fn request_enable(entry:&FileEntry)->bool {
+pub(crate) fn request_enabled(entry:&FileEntry,enabled:bool)->bool {
     if entry.approved>=COUNT || ENABLE.load(Ordering::Acquire)!=NO_APPROVAL {return false;}
-    unsafe {ENABLE_ENTRY=*entry;}
+    unsafe {ENABLE_ENTRY=*entry;ENABLED=enabled;}
     ENABLE.store(entry.approved,Ordering::Release);
     true
 }
@@ -140,12 +147,7 @@ pub(crate) unsafe fn start() {
 }
 
 extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
-    let mut slots = [Slot {
-        residency: Residency::Unloaded,
-        active: false,
-        failed:false,
-        folder:[0;plugin_files::MAX_FOLDER+1],
-    }; COUNT];
+    let slots=unsafe {&mut *ptr::addr_of_mut!(SLOTS)};
     let mut advertised = false;
     let mut scanned=0;
     loop {
@@ -154,20 +156,20 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
         }
         let selected=ENABLE.load(Ordering::Acquire);
         if selected<COUNT {
-            let entry=unsafe {ENABLE_ENTRY};
+            let (entry,enabled)=unsafe {(ENABLE_ENTRY,ENABLED)};
             ENABLE.store(NO_APPROVAL,Ordering::Release);
             let folder=&entry.id[..entry.id.iter().position(|b|*b==0).unwrap_or(entry.id.len())];
             let paths=InstalledPaths::new(folder).unwrap();
             let module=paths.bind(&APPROVED[selected]);
             let mut preview=Preview::EMPTY;
-            let status=enable_module(&module,&mut slots[selected],&mut preview);
+            let status=if enabled {enable_module(&module,&mut slots[selected],&mut preview)}else{stop_module(&module,&mut slots[selected])};
             if matches!(status,"active"|"already_active"|"active_cleanup_pending") {slots[selected].folder=entry.id;}
-            slots[selected].failed=!matches!(status,"active"|"already_active"|"active_cleanup_pending");
+            slots[selected].failed=!matches!(status,"active"|"already_active"|"active_cleanup_pending"|"disabled");
             request_refresh();
         }
         let generation=REFRESH.load(Ordering::Acquire);
         if generation!=scanned {
-            scan_plugins(&slots,generation);
+            scan_plugins(slots,generation);
             scanned=generation;
         }
         let mut input = [0; TOKEN_LEN + 1 + 7 + 1 + MAX_ID + 2];
@@ -176,7 +178,7 @@ extern "C" fn worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
         if count > 0 && native_modules::unlink_if_present(REQUEST) {
             if let Some((token, action, index)) = parse_request(&input[..count as usize]) {
                 let Some(index) = index else {
-                    write_statuses(token, &slots);
+                    write_statuses(token, slots);
                     native_modules::delay(POLL_US);
                     continue;
                 };
@@ -275,7 +277,7 @@ fn enable_module(module: &Approved, slot: &mut Slot, preview: &mut Preview) -> &
     "active"
 }
 
-fn disable_module(module: &Approved, slot: &mut Slot) -> &'static str {
+fn stop_module(module: &Approved, slot: &mut Slot) -> &'static str {
     if matches!(slot.residency, Residency::RestartRequired) {
         return "restart_required";
     }
@@ -286,6 +288,12 @@ fn disable_module(module: &Approved, slot: &mut Slot) -> &'static str {
         }
         slot.active = false;
     }
+    "disabled"
+}
+
+fn disable_module(module:&Approved,slot:&mut Slot)->&'static str {
+    let status=stop_module(module,slot);
+    if status!="disabled" {return status;}
     let removed = native_modules::unlink_if_present(module.path)
         & native_modules::unlink_if_present(module.stage)
         & native_modules::unlink_if_present(module.inbox);
@@ -392,6 +400,11 @@ fn verify_stage(module: &Approved) -> Result<(), &'static str> {
 }
 
 fn verify_path(module:&Approved,path:&[u8],package:bool)->Result<(), &'static str> {
+    let (length,digest)=fingerprint(path,package,module.length)?;
+    if length==module.length && digest==module.digest {Ok(())}else{Err("unverified")}
+}
+
+fn fingerprint(path:&[u8],package:bool,limit:usize)->Result<(usize,[u8;32]), &'static str> {
     let fd=unsafe {platform::fs_open(path.as_ptr(),platform::O_RDONLY|FS_O_NOFOLLOW,0)};
     if fd < 0 {
         return Err("delivery_failed");
@@ -404,17 +417,13 @@ fn verify_path(module:&Approved,path:&[u8],package:bool)->Result<(), &'static st
         let count =
             unsafe { platform::fs_read(fd, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
         if count == 0 {
-            break if total == module.length && hash.finalize()[..] == module.digest {
-                Ok(())
-            } else {
-                Err("unverified")
-            };
+            break Ok((total,hash.finalize().into()));
         }
         if count < 0 || count as usize > buffer.len() {
             break Err("delivery_failed");
         }
         let count = count as usize;
-        if count > module.length - total {
+        if count > limit - total {
             break Err("unverified");
         }
         total += count;
@@ -493,13 +502,19 @@ fn scan_plugins(slots:&[Slot],generation:u32) {
         // exact approved payload, never by normalizing punctuation or metadata.
         let approved=APPROVED.iter().position(|module|module.id.as_bytes()==id)
             .or_else(||slots.iter().position(|slot|slot.folder[..id.len()]==*id && slot.folder[id.len()]==0))
-            .or_else(||if closed {APPROVED.iter().position(|module|verify_path(module,selected,selected_package).is_ok())}else{None});
+            .or_else(|| {
+                if !closed {return None;}
+                let limit=APPROVED.iter().map(|module|module.length).max().unwrap_or(0);
+                let (length,digest)=fingerprint(selected,selected_package,limit).ok()?;
+                APPROVED.iter().position(|module|module.length==length && module.digest==digest)
+            });
         let mut view=FileEntry::EMPTY;
         view.id[..id.len()].copy_from_slice(id);
         view.state=if !closed {FileState::Invalid}else{FileState::Unapproved};
         if let Some(index)=approved {
             view.approved=index;
             view.version=APPROVED[index].version;
+            view.title=APPROVED[index].title;view.author=APPROVED[index].author;
             view.state=if matches!(slots[index].residency,Residency::RestartRequired) {FileState::RestartRequired}
             else if !closed || verify_path(&APPROVED[index],
                 if selected_package {package.as_bytes()}else{path.as_bytes()},selected_package).is_err() {FileState::Invalid}

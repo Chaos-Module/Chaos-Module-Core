@@ -345,7 +345,7 @@ def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = ()) ->
 def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path,
                      approved: list[Path] | None = None) -> tuple[Path, dict]:
     from toolchain.business_module import MODULE_ID, build_module, official_module_ids
-    from toolchain.module_package import unpack_package
+    from toolchain.module_package import unpack_package, validate_manifest
 
     built_in = official_module_ids(ROOT, target_id)
     if len(built_in) + len(approved or []) > 64:
@@ -376,12 +376,15 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
             "id": module_id,
             "name": manifest["name"],
             "version": manifest["version"],
+            "author": manifest.get("author", ""),
             "sha256": report["sha256"],
             "sdk_abi": manifest["sdk_abi"],
             "source_commit": report["source_commit"],
             "origin": "example" if module_id == "hello_world" else "official",
         }, artifact.read_bytes()))
     for metadata, image in sources:
+        validate_manifest({**metadata,"target_id":target_id,"ap_sha256":firmware["ap_sha256"],
+            "sdk_abi":2,"size_bytes":len(image)},firmware,image)
         module_id = metadata["id"]
         name = f"plugin/{module_id}/module.elf"
         artifact = dist / name
@@ -391,7 +394,9 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
         inbox = deployed + ".incoming"
         size = len(image)
         digest = list(bytes.fromhex(metadata["sha256"]))
-        entries.append(f'    Approved {{ id: "{module_id}", version: b"v{metadata["version"]}\\0", path: b"{deployed}\\0", '
+        def rust_text(value):
+            return 'b"' + ''.join(chr(92)+'x'+format(byte,'02x') for byte in value.encode('utf-8')+bytes(1)) + '"'
+        entries.append(f'    Approved {{ id: "{module_id}", version: b"v{metadata["version"]}\\0", title: {rust_text(metadata["name"])}, author: {rust_text(metadata.get("author") or "未提供")}, path: b"{deployed}\\0", '
                        f'package: b"/data/chaos/plugin/{module_id}/module.chaos-module\\0", '
                        f'inbox: b"{inbox}\\0", stage: b"{deployed}.stage\\0", '
                        f'name: b"chaos_p2_{module_id}\\0", length: {size}, digest: {digest} }},')

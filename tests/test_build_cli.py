@@ -23,7 +23,7 @@ class BuildCliTests(unittest.TestCase):
             with patch.object(build,'BUILD_DIR',root/'build'),patch.object(build,'DIST_DIR',root/'dist'), \
                     patch('toolchain.business_module.official_module_ids',return_value=['file_management']), \
                     patch('toolchain.business_module.build_module',return_value=report):
-                specs,catalog=build.prepare_p2_probe(target,{'ap_sha256':'a'*64},'arm-target',output)
+                specs,catalog=build.prepare_p2_probe(target,{'target_id':target,'ap_sha256':'a'*64},'arm-target',output)
             self.assertEqual(catalog['plugin_directory'],'/data/chaos/plugin')
             module=catalog['modules'][0]
             self.assertEqual(module['path'],'/data/chaos/plugin/file_management/module.elf')
