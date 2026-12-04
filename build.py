@@ -343,14 +343,15 @@ def link_module(raw_obj: Path, elf_out: Path) -> None:
 
 
 def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path,
-                     approved: list[Path] | None = None,
-                     official: list[str] | None = None) -> tuple[Path, dict]:
-    from toolchain.business_module import MODULE_ID, build_module
+                     approved: list[Path] | None = None) -> tuple[Path, dict]:
+    from toolchain.business_module import MODULE_ID, build_module, official_module_ids
     from toolchain.module_package import unpack_package
 
-    built_in = ("hello_world", "file_management", *(official or []))
-    if len(built_in) + len(approved or []) > 16:
-        raise ValueError("The experimental Core supports at most 16 module approvals")
+    built_in = official_module_ids(ROOT, target_id)
+    if not {"hello_world", "file_management"} <= set(built_in):
+        raise ValueError("Initialize the FileManagement and HelloWorld module submodules")
+    if len(built_in) + len(approved or []) > 64:
+        raise ValueError("The experimental Core supports at most 64 module approvals")
     if len(set(built_in)) != len(built_in) or any(not MODULE_ID.fullmatch(item) for item in built_in):
         raise ValueError("Invalid or duplicate official module ID")
     sources = []
@@ -368,8 +369,8 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     modules = []
     for module_id in built_in:
         report = build_module(ROOT, BUILD_DIR, DIST_DIR, firmware, rust_target, module_id)
-        if report["source_dirty"]:
-            raise ValueError(f"P2 probe requires a committed {module_id} module")
+        if report["source_dirty"] or report["source_commit"] != report["source_gitlink"]:
+            raise ValueError(f"P2 probe requires the clean, pinned {module_id} module commit")
         artifact = DIST_DIR / target_id / "modules" / module_id / report["artifact"]
         manifest = report["manifest"]
         sources.append(({
@@ -393,7 +394,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
                        f'inbox: b"{inbox}\\0", stage: b"{deployed}.stage\\0", '
                        f'name: b"chaos_p2_{module_id}\\0", length: {size}, digest: {digest} }},')
         modules.append({**metadata, "artifact": name, "inbox": inbox, "size_bytes": size})
-    catalog = f"chaos-core 1 {target_id} {firmware['ap_sha256']}\n"
+    catalog = f"chaos-core 2 {target_id} {firmware['ap_sha256']}\n"
     catalog += "".join(f"{module['id']} {module['sha256']}\n" for module in modules)
     output.write_text(
         f"const APPROVED: [Approved; {len(entries)}] = [\n" + "\n".join(entries) + "\n];\n"
@@ -401,7 +402,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
         encoding="utf-8",
     )
     report = {
-        "protocol": 1,
+        "protocol": 2,
         "ap_sha256": firmware["ap_sha256"],
         "request": "/data/chaos/p2.request",
         "result": "/data/chaos/p2.result",
@@ -429,8 +430,7 @@ def prepare_target_assets(target_id: str, ui_abi: str, *, dist: Path | None = No
 
 
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
-                 p2_probe: bool = False, approved_modules: list[Path] | None = None,
-                 official_modules: list[str] | None = None) -> None:
+                 p2_probe: bool = False, approved_modules: list[Path] | None = None) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     if p2_probe and target_id != "p67-3.101.043":
         raise ValueError("the module delivery probe requires p67-3.101.043")
@@ -462,7 +462,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
     probe_specs, probe_report = (prepare_p2_probe(target_id, fw_profile, rust_target, dist_target,
-                                                  approved_modules, official_modules)
+                                                  approved_modules)
                                  if p2_probe else (None, None))
     ui_abi = fw_profile["ui_abi"]
     assets_out = prepare_target_assets(target_id, ui_abi, dist=dist_target)
@@ -602,8 +602,6 @@ def main() -> None:
     parser.add_argument("--p2-probe", action="store_true", help="Build an opt-in native-loader probe for manual device testing")
     parser.add_argument("--approve-module", type=Path, action="append", default=[], metavar="PACKAGE",
                         help="Pin a reviewed .chaos-module package in this experimental Core build")
-    parser.add_argument("--official-module", action="append", default=[], metavar="ID",
-                        help="Include another checked-in official business module in the Core catalog")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
@@ -625,7 +623,7 @@ def main() -> None:
 
     if args.p2_probe and args.target != "p67-3.101.043":
         parser.error("--p2-probe requires --target p67-3.101.043")
-    if (args.approve_module or args.official_module) and not args.p2_probe:
+    if args.approve_module and not args.p2_probe:
         parser.error("Module catalog options require --p2-probe")
     if args.module is not None:
         if args.target is None or args.core or args.clean or args.regen_assets or args.p2_probe:
@@ -650,7 +648,7 @@ def main() -> None:
         if args.p2_probe:
             try:
                 build_target(target, args.regen_assets, core_only=args.core, p2_probe=True,
-                             approved_modules=args.approve_module, official_modules=args.official_module)
+                             approved_modules=args.approve_module)
             except (OSError, ValueError) as exc:
                 parser.error(str(exc))
         else:

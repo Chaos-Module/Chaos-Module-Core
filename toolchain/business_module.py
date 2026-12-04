@@ -18,27 +18,35 @@ def _git(repository: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
 
 
-def _selected_module(root: Path, module_id: str) -> tuple[Path, dict]:
-    if not MODULE_ID.fullmatch(module_id):
-        raise ValueError(f"Invalid module ID {module_id!r}")
+def _module_manifests(root: Path):
     entries = _git(root, "ls-files", "--stage", "--", "modules/")
-    modules = []
     for entry in entries.splitlines():
         fields, relative = entry.split("\t", 1)
-        if fields.split()[0] != "160000":
+        mode, revision, stage = fields.split()
+        if mode != "160000" or stage != "0":
             continue
         manifest = root / relative / "module.toml"
         if manifest.is_file():
-            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-            if data.get("id") == module_id:
-                modules.append((manifest.parent, data))
+            yield manifest.parent, revision, tomllib.loads(manifest.read_text(encoding="utf-8"))
+
+
+def official_module_ids(root: Path, target: str) -> list[str]:
+    return sorted(manifest["id"] for _, _, manifest in _module_manifests(root)
+                  if manifest.get("entry") == ENTRY and manifest.get("sdk_abi") == DESCRIPTOR_ABI
+                  and target in manifest.get("targets", []))
+
+
+def _selected_module(root: Path, module_id: str) -> tuple[Path, str, dict]:
+    if not MODULE_ID.fullmatch(module_id):
+        raise ValueError(f"Invalid module ID {module_id!r}")
+    modules = [entry for entry in _module_manifests(root) if entry[2].get("id") == module_id]
     if len(modules) != 1:
         raise ValueError(f"Expected one initialized submodule for {module_id!r}, found {len(modules)}")
     return modules[0]
 
 
 def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_target: str, module_id: str) -> dict:
-    repository, manifest = _selected_module(root, module_id)
+    repository, gitlink, manifest = _selected_module(root, module_id)
     target = firmware["target_id"]
     if (target not in manifest.get("targets", []) or manifest.get("sdk_abi") != DESCRIPTOR_ABI
             or manifest.get("entry") != ENTRY):
@@ -74,6 +82,7 @@ def build_module(root: Path, build: Path, dist: Path, firmware: dict, rust_targe
         "target": target,
         "ap_sha256": firmware["ap_sha256"],
         "source_commit": _git(repository, "rev-parse", "HEAD"),
+        "source_gitlink": gitlink,
         "source_dirty": bool(_git(repository, "status", "--porcelain")),
         "sdk_commit": _git(root, "log", "-1", "--format=%H", "--", "sdk"),
         "rustc": subprocess.check_output(["rustc", "--version"], cwd=root, text=True).strip(),

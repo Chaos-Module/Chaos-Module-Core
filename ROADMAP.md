@@ -27,7 +27,7 @@ python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.0
 
 手动启动 `--p2-probe` 生成的 Core 后，可以连续发起多次请求。后台发布 `/data/chaos/p2.catalog`，供同步器只读核对协议、目标固件和各模块摘要。`dist/p67-3.101.043/p2-probe/build-report.json` 的 `p2_probe` 列出目标 AP、长度、SHA-256、模块 ID 和手环投递路径。`file_management` 的投递路径为 `/data/chaos/p2-file_management.ko.incoming`。
 
-新版 Android 同步器将官方模块和 Cube 包收口到同一抽屉。`--official-module ID` 可加入同一工作树已登记且使用 ABI 2 的官方子模块。`--approve-module FILE` 可加入经审查的第三方包，构建前校验目标、ABI、ELF 结构、长度与摘要。手环仅接受该次构建批准的摘要。同步器内置资产更新时跳过 Hello World 与第三方包，后者由用户导入并保存在手机私有目录。开发与验收见 Android 仓库的 `docs/CORE-MODULES.md`。
+新版 Android 同步器将官方模块和 Cube 包收口到同一抽屉。Core 构建自动选取已登记、匹配目标且使用 ABI 2 的官方子模块，要求清洁工作树和精确 gitlink。`--approve-module FILE` 可加入经审查的第三方包，构建前校验目标、ABI、ELF 结构、长度与摘要。手环仅接受该次构建批准的摘要。同步器内置资产更新时跳过 Hello World 与第三方包，后者由用户导入并保存在手机私有目录。开发与验收见 Android 仓库的 `docs/CORE-MODULES.md`。
 
 请求每次使用一个新的 16 位小写十六进制 token，文本以换行结束。启用先上传并关闭文件，再将临时请求文件同目录重命名为 `p2.request`。停用和查询只提交请求。等待 `p2.result` 中出现对应 token 后继续发下一条，防止单请求邮箱被覆盖。
 
@@ -35,9 +35,10 @@ python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.0
 0000000000000001 enable file_management
 0000000000000002 disable file_management
 0000000000000003 status file_management
+0000000000000004 status *
 ```
 
-结果首行是 `token 模块ID 状态`，启用成功与状态查询可附诊断预览。`active` 和 `already_active` 表示启用，`disabled` 表示相关部署文件已清除。`stop_failed` 保留包，`cleanup_pending` 可再次停用以重试，`inactive_with_files` 表示有文件但模块处于停用状态。`delivery_required` 表示缺少新投递文件，`unverified` 表示长度或摘要不符。其他文件读写、装载及激活错误分别返回 `delivery_failed`、`deployment_failed`、`load_failed` 和 `activation_failed`。`restart_required` 表示驻留描述符异常或失败激活后无法安全回收。请求无法解析时丢弃，调用端使用超时恢复。手环侧由 ARM 模拟验证，同步器客户端由 CCN1 回环验证。
+结果首行是 `token 模块ID 状态`，启用成功与单项状态查询可附诊断预览。目录协议 2 支持 `status *`，返回 `token * statuses` 及多行 `模块ID 状态`，用于一次刷新全部模块。`active` 和 `already_active` 表示启用，`disabled` 表示相关部署文件已清除。`stop_failed` 保留包，`cleanup_pending` 可再次停用以重试，`inactive_with_files` 表示有文件但模块处于停用状态。`delivery_required` 表示缺少新投递文件，`unverified` 表示长度或摘要不符。其他文件读写、装载及激活错误分别返回 `delivery_failed`、`deployment_failed`、`load_failed` 和 `activation_failed`。`restart_required` 表示驻留描述符异常或失败激活后无法安全回收。请求无法解析时丢弃，调用端使用超时恢复。手环侧由 ARM 模拟验证，同步器客户端由 CCN1 回环验证。
 
 P4 最小管理闭环已交付 P67 实验实现。蓝牙传输、设备端长期运行与恢复仍待手环联调。文件管理首版部署件只有 `.ko`，携带独立资源目录的模块还需覆盖资源清理。文件管理的导航、分页、文件预览和修改操作属于 P5，系统美化仍按实际功能独立拆仓。P8 继续完成可信包来源、独立发行和 Cube 第三方模块投递。
 
