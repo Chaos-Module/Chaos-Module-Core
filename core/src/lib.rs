@@ -16,6 +16,8 @@ pub mod app;
 pub mod about_data;
 pub mod components;
 pub mod core_pages;
+#[cfg(feature = "cube-intake")]
+mod cube_abi;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
 mod cube_intake;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
