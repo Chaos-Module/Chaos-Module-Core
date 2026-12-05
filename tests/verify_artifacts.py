@@ -89,10 +89,11 @@ def verify_container(target_dir: Path) -> None:
     check(report.get("plugin_management_enabled") is probe, "unexpected legacy plug-in manager")
     check(report.get("business_module_runtime") == ("legacy-probe" if probe else "cube"),
           "unexpected business module runtime in build report")
-    check(("cube_intake" in report) == cube_intake, "unexpected Cube intake report")
+    check(("cube_intake" in report) == (not probe), "unexpected Cube intake report")
     packages = report.get("cube_intake", {}).get("packages", [])
-    if cube_intake:
-        check(bool(packages), "Cube intake has no approved packages")
+    check(bool(packages) == cube_intake, "unexpected Cube package approvals")
+    if not probe:
+        check(report.get("cube_intake", {}).get("protocol") == 1, "missing native Cube delivery protocol")
     for package in packages:
         artifact = target_dir / package["artifact"]
         check(artifact.is_file(), "approved Cube artifact missing: " + package["id"])
@@ -173,6 +174,8 @@ def verify_container(target_dir: Path) -> None:
               "unexpected legacy plug-in page in packaged Core")
         check((b"/data/chaos/p2.catalog\0" in core["payload"]) == probe,
               "unexpected legacy delivery service in packaged Core")
+        check((b"/data/chaos/cube.catalog\0" in core["payload"]) == (not probe),
+              "unexpected Cube delivery service in packaged Core")
     if target == "n67-3.1.190":
         check("_lua/_Lua/loader_autostart.bin" not in names, "N67 still ships the autostart page")
         from toolchain.n67_loader import build_bundle
