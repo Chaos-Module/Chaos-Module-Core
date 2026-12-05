@@ -130,6 +130,30 @@ class CubePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CRC"):
             inspect_package(path, self.firmware)
 
+    def test_resource_deployment_plan_includes_implicit_parents_and_exact_spans(self):
+        path = self.package(resources=(
+            ("resources/a/b/note.txt", b"note"),
+            ("resources/empty/", b""),
+            ("resources/zero.txt", b""),
+        ))
+        report = inspect_package(path, self.firmware)
+        contents = path.read_bytes()
+        self.assertEqual(report["resource_entries"], 3)
+        self.assertEqual([entry["path"] for entry in report["resources"]], [
+            "resources", "resources/a", "resources/a/b", "resources/a/b/note.txt",
+            "resources/empty", "resources/zero.txt",
+        ])
+        expected_files = {"resources/a/b/note.txt": b"note", "resources/zero.txt": b""}
+        for entry in report["resources"]:
+            if entry["path"] not in expected_files:
+                self.assertEqual(set(entry), {"path"})
+                continue
+            expected = expected_files[entry["path"]]
+            offset, size = entry["offset"], entry["size_bytes"]
+            self.assertEqual(contents[offset:offset + size], expected)
+            self.assertEqual(size, len(expected))
+            self.assertEqual(entry["sha256"], hashlib.sha256(expected).hexdigest())
+
     def test_rejects_invalid_arm_layout_even_with_matching_manifest_hash(self):
         module = bytearray(self.elf_path.read_bytes())
         flags, = struct.unpack_from("<I", module, 36)

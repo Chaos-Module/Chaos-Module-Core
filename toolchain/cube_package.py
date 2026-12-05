@@ -99,7 +99,7 @@ def _local_end(data: bytes, info: zipfile.ZipInfo, offset: int, directory_offset
     return end
 
 
-def _read_zip(data: bytes) -> tuple[dict, bytes, int, int]:
+def _read_zip(data: bytes) -> tuple[dict, bytes, list[dict], int]:
     _expect(ZIP_END.size <= len(data) <= MAX_PACKAGE, "Invalid Cube package length")
     footer = len(data) - ZIP_END.size
     magic, disk, central_disk, entries_disk, entries, size, central, comment = ZIP_END.unpack_from(data, footer)
@@ -108,7 +108,7 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, int, int]:
             "Unsupported Cube ZIP end record")
     root = {}
     resources = sha256()
-    resource_count = 0
+    entries_for_deployment = []
     module_offset = 0
     offset = 0
     central_size = 0
@@ -135,15 +135,31 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, int, int]:
                 _expect(previous is None or previous < key, "Cube resources are out of order")
                 _expect(not info.is_dir() or not body, "Cube directory entry contains data")
                 previous = key
-                resource_count += 1
                 resources.update(struct.pack("<H", len(name)))
                 resources.update(name)
                 resources.update(struct.pack("<I", len(body)))
                 resources.update(body)
+                resource = {"path": info.filename.removesuffix("/")}
+                if not info.is_dir():
+                    resource.update(offset=offset - len(body), size_bytes=len(body),
+                                    sha256=sha256(body).hexdigest())
+                entries_for_deployment.append(resource)
     _expect(offset == central and central_size == size, "Unaccounted data in Cube ZIP")
     _expect(MANDATORY_FILES <= root.keys(), "A required Cube ZIP entry is missing")
     _expect(len(root.get("manifest.json", b"")) <= 4096, "Cube readable manifest is too large")
-    return root, resources.digest(), resource_count, module_offset
+    return root, resources.digest(), entries_for_deployment, module_offset
+
+
+def _deployment_resources(entries: list[dict]) -> list[dict]:
+    """Emit directories before their children, including omitted ZIP parents."""
+    resources = {}
+    for entry in entries:
+        parts = entry["path"].split("/")
+        for depth in range(1, len(parts)):
+            directory = "/".join(parts[:depth])
+            resources.setdefault(directory, {"path": directory})
+        resources[entry["path"]] = entry
+    return list(resources.values())
 
 
 def _validate_icon(icon: bytes) -> None:
@@ -222,7 +238,7 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
     with path.open("rb") as file:
         data = file.read(MAX_PACKAGE + 1)
     try:
-        root, resources, resource_count, module_offset = _read_zip(data)
+        root, resource_digest, resources, module_offset = _read_zip(data)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, UnicodeError) as exc:
         raise ValueError(f"Invalid Cube ZIP: {exc}") from exc
     body = root["manifest.cbm"]
@@ -230,8 +246,8 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
     icon, module = root["icon.bin"], root["module.ko"]
     _expect(body[192:224] == sha256(module).digest() and body[224:256] == sha256(icon).digest(),
             "Cube module or icon SHA-256 mismatch")
-    _expect((bool(resource_count) and body[256:] == resources)
-            or (not resource_count and len(body) == 256), "Cube resource SHA-256 mismatch")
+    _expect((resources and body[256:] == resource_digest)
+            or (not resources and len(body) == 256), "Cube resource SHA-256 mismatch")
     _validate_icon(icon)
     sections = _validate_elf(module)
     return {
@@ -243,5 +259,6 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
         "module_offset": module_offset,
         "module_bytes": len(module),
         "elf_sections": sections,
-        "resource_entries": resource_count,
+        "resource_entries": len(resources),
+        "resources": _deployment_resources(resources),
     }, data
