@@ -207,3 +207,5 @@ N67 第二目标用完整固件 `miwear.watch.n67cn_v3.1.190_full_77174e6a.bin`�
 2026-12-05 官方Cube编译器输入：C兼容声明核对本仓core/src/cube_abi.rs、cube_runtime.rs、
 cube_pages.rs及sdk/src/lib.rs已验证布局，C实际业务源为固定FileManagement子仓；
 Rust实际业务源为固定ResourceMonitor子仓。没有新增外部资料或研究目录构建依赖。
+
+ChaosConnect 界面核对了软件设置 `2:80`、连接页 `2:201`、紧凑开关 `2:208` / `4:10` 和 App 权限 `7:357`。Figma 在线访问要求登录，本次读取官方组织已发布的 `.fig` 导出。核对设置卡 `324×112`、连接开关卡 `324×74`、圆角 `36`、开关 `76×46` 和权限按钮 `324×70`。本次将权限操作应用到单次 Cube 连接，并按现有能力组织状态卡和选项。[固定版 Chaos 设计导出](https://github.com/Chaos-Module/Chaos-Design-Figma/tree/6e98758733cebce19ee4fc4acde79ae6c53226bb)
