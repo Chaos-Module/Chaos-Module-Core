@@ -101,12 +101,16 @@ unsafe fn mount(state:&State,id:u16) {
     if id==SETTINGS_ID {
         const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
         #[cfg(feature="p2-probe")]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6 + 120 * i32::from(HAS_CONNECT),
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="cube-intake"))),
             title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
         #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
             title:b"ChaosConnect\0",value:"连接安卓同步器\0".as_bytes()},crate::connect_ui::open);
-        let about_y = 6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="p2-probe")));
+        #[cfg(feature = "cube-intake")]
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6 + 120 * i32::from(HAS_CONNECT),
+            title:"模块管理\0".as_bytes(),value:"管理 Cube 功能包\0".as_bytes()},crate::cube_management::open);
+        let about_y = 6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="p2-probe"))
+            + i32::from(cfg!(feature="cube-intake")));
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
         return;

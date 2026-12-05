@@ -280,6 +280,17 @@ static mut TOOLS_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
     on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
 };
+#[cfg(feature = "cube-intake")]
+static mut CUBE_MANAGEMENT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name: b"chaos_cube_management\0".as_ptr(),
+    page_id: crate::cube_management::PAGE_ID,
+    on_create: Some(crate::cube_management::on_create),
+    on_resume: Some(crate::cube_management::on_resume),
+    on_pause: Some(crate::cube_management::on_pause),
+    on_stop: Some(crate::cube_management::on_pause),
+    on_ui_destroy: Some(crate::cube_management::on_destroy),
+    ..PAGE_TEMPLATE
+};
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 const CONNECT_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_create: Some(crate::connect_ui::on_create),
@@ -342,6 +353,8 @@ pub fn register() -> i32 {
         (*core::ptr::addr_of_mut!(SETTINGS_DESC)).app_id=chosen;
         (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id=chosen;
         (*core::ptr::addr_of_mut!(TOOLS_DESC)).app_id=chosen;
+        #[cfg(feature = "cube-intake")]
+        { (*core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC)).app_id = chosen; }
         #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
         {
             (*core::ptr::addr_of_mut!(CONNECT_DESC)).app_id = chosen;
@@ -353,6 +366,8 @@ pub fn register() -> i32 {
         let pages = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
             core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>(),
             core::ptr::addr_of!(TOOLS_DESC).cast::<c_void>(),
+            #[cfg(feature = "cube-intake")]
+            core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>(),
             #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
             core::ptr::addr_of!(CONNECT_DESC).cast::<c_void>(),
             #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]

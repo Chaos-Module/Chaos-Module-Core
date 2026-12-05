@@ -154,7 +154,7 @@ class CubeProbe(CoreProbe):
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     def install_app(self, descriptor, pages, count):
-        assert self.ui_phase and pages and count == 6
+        assert self.ui_phase and pages and count == 7
         app_id, = struct.unpack("<H", self.cpu.mem_read(descriptor + 16, 2))
         self.app = (app_id, descriptor)
         return 0

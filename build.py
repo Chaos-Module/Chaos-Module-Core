@@ -475,13 +475,14 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
         archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
         module_digest = list(bytes.fromhex(deployment["sha256"]))
         load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
+        display_name = "".join(f"\\x{byte:02x}" for byte in metadata["name"].encode("utf-8"))
         entries.append(
             f"    ApprovedPackage {{ {rust_paths}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '
             f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
-            f'{load_name}id: b"{identifier}\\0" }},\n'
+            f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0" }},\n'
         )
         packages.append({**metadata, **paths, "artifact": artifact})
     catalog = f"chaos-cube 1 {firmware['target_id']} {firmware['ap_sha256']}\n"

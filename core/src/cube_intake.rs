@@ -14,6 +14,7 @@ use crate::{
 use platform::cube_registration::{load_verified, register_device};
 use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
+use core::sync::atomic::{AtomicU8, Ordering};
 use resources::ResourcePlan;
 use sha2::{Digest, Sha256};
 
@@ -44,6 +45,7 @@ struct ApprovedPackage {
     data_directory: &'static [u8],
     settings_directory: &'static [u8],
     id: &'static [u8],
+    name: &'static [u8],
     #[cfg(not(chaos_lvgl8))]
     load_name: &'static [u8],
     archive: Artifact,
@@ -98,6 +100,8 @@ struct WorkerSlot {
     deployed: bool,
     restart_required: bool,
     request: Request,
+    watch_stop_finished: bool,
+    watch_stop_failed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -120,17 +124,57 @@ enum IntakeError {
 #[derive(Clone, Copy)]
 enum Request {
     Local,
+    Watch,
     Phone([u8; 16]),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ModuleState {
+#[repr(u8)]
+pub(crate) enum ModuleState {
+    Starting,
+    Unavailable,
     Disabled,
     Installed,
     Working,
     Active,
     CleanupPending,
     RestartRequired,
+    StopFailed,
+}
+
+const WATCH_STOP: u8 = 0x80;
+static WATCH_STATES: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
+
+pub(crate) fn watch_module(index: usize) -> Option<(&'static [u8], ModuleState)> {
+    let package = APPROVED_PACKAGES.get(index)?;
+    let state = WATCH_STATES[index].load(Ordering::Acquire);
+    let view = match state & !WATCH_STOP {
+        x if x == ModuleState::CleanupPending as u8 => ModuleState::CleanupPending,
+        _ if state & WATCH_STOP != 0 => ModuleState::Working,
+        x if x == ModuleState::Disabled as u8 => ModuleState::Disabled,
+        x if x == ModuleState::Installed as u8 => ModuleState::Installed,
+        x if x == ModuleState::Working as u8 => ModuleState::Working,
+        x if x == ModuleState::Active as u8 => ModuleState::Active,
+        x if x == ModuleState::RestartRequired as u8 => ModuleState::RestartRequired,
+        x if x == ModuleState::StopFailed as u8 => ModuleState::StopFailed,
+        x if x == ModuleState::Unavailable as u8 => ModuleState::Unavailable,
+        _ => ModuleState::Starting,
+    };
+    Some((package.name, view))
+}
+
+pub(crate) fn request_watch_stop(index: usize) -> bool {
+    let Some(state) = WATCH_STATES.get(index) else { return false; };
+    state.try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        [ModuleState::Active as u8, ModuleState::Installed as u8, ModuleState::StopFailed as u8]
+            .contains(&value).then_some(value | WATCH_STOP)
+    }).is_ok()
+}
+
+impl ModuleState {
+    pub(crate) fn can_stop(self) -> bool {
+        matches!(self, Self::Active | Self::Installed | Self::StopFailed)
+    }
 }
 
 impl WorkerSlot {
@@ -150,8 +194,14 @@ pub fn start() {
     // This callback runs once on the UI owner. File IO stays on the worker.
     unsafe {
         let timer = cube_runtime::start();
-        if !timer.is_null() && spawn(b"chaos.cube\0", worker) <= 0 {
+        if !timer.is_null() && spawn(b"chaos.cube\0", worker) > 0 {
+            return;
+        }
+        if !timer.is_null() {
             platform::lv_timer_del(timer);
+        }
+        for state in &WATCH_STATES {
+            state.store(ModuleState::Unavailable as u8, Ordering::Release);
         }
     }
 }
@@ -169,6 +219,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         deployed: false,
         restart_required: false,
         request: Request::Local,
+        watch_stop_finished: false,
+        watch_stop_failed: false,
     }; COUNT];
     unlink_if_present(CATALOG_PATH);
     unlink_if_present(STATUS_PATH);
@@ -183,6 +235,19 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     loop {
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
             process_package(index, package, slot, driver_ready);
+            let state = slot.state();
+            if state == ModuleState::Disabled {
+                slot.watch_stop_failed = false;
+            }
+            let view = if slot.watch_stop_failed && matches!(state, ModuleState::Active | ModuleState::Installed) {
+                ModuleState::StopFailed
+            } else {
+                state
+            };
+            let finished = core::mem::take(&mut slot.watch_stop_finished);
+            let _ = WATCH_STATES[index].try_update(Ordering::Release, Ordering::Relaxed, |old| {
+                Some(view as u8 | if finished { 0 } else { old & WATCH_STOP })
+            });
         }
         let states = core::array::from_fn(|index| slots[index].state());
         if published != Some(states) && publish_snapshot(STATUS_STAGE, STATUS_PATH, &states, None) {
@@ -209,10 +274,10 @@ fn publish_snapshot(stage: &[u8], path: &[u8], states: &[ModuleState; COUNT], to
         && token.is_none_or(|value| write(b" ") && write(&value)) && write(b"\n")
         && APPROVED_PACKAGES.iter().zip(states).all(|(package, state)| {
             let state = match state {
-                ModuleState::Disabled => b" disabled\n".as_slice(),
+                ModuleState::Disabled | ModuleState::Starting | ModuleState::Unavailable => b" disabled\n".as_slice(),
                 ModuleState::Installed => b" inactive_with_files\n",
                 ModuleState::Working => b" working\n",
-                ModuleState::Active => b" active\n",
+                ModuleState::Active | ModuleState::StopFailed => b" active\n",
                 ModuleState::CleanupPending => b" cleanup_pending\n",
                 ModuleState::RestartRequired => b" restart_required\n",
             };
@@ -228,7 +293,14 @@ fn process_package(
     driver_ready: bool,
 ) {
     let stop = read_request(package.disable_request);
-    let stop_requested = stop.as_ref().ok().copied().flatten();
+    let mut stop_requested = stop.as_ref().ok().copied().flatten();
+    if stop_requested.is_none() && WATCH_STATES[index].load(Ordering::Acquire) & WATCH_STOP != 0 {
+        if slot.state() == ModuleState::Disabled {
+            slot.watch_stop_finished = true;
+        } else {
+            stop_requested = Some(Request::Watch);
+        }
+    }
     let disabling = stop_requested.is_some();
     let path = match slot.pending {
         Pending::Idle => None,
@@ -271,7 +343,7 @@ fn process_package(
         }
         let cancel = match slot.pending {
             Pending::Enable => disabling || request_state(path) == Some(false),
-            Pending::Disable => matches!(stop, Ok(None)),
+            Pending::Disable => !matches!(slot.request, Request::Watch) && matches!(stop, Ok(None)),
             _ => false,
         };
         if !cancel || !cube_runtime::cancel(index) {
@@ -463,7 +535,7 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     slot.pending = Pending::Cleanup;
     if !remove_deployment(package) {
         publish_result(package, slot.request, b"disabled_cleanup_pending\n");
-    } else if publish_result(package, slot.request, b"disabled\n") && unlink_if_present(package.disable_request) {
+    } else if publish_result(package, slot.request, b"disabled\n") && acknowledge_stop(package, slot) {
         slot.deployed = false;
         slot.pending = Pending::Idle;
     }
@@ -471,8 +543,18 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
 
 fn finish_stop(package: &ApprovedPackage, slot: &mut WorkerSlot, status: &'static [u8]) {
     slot.pending = Pending::FinishStop(status);
-    if publish_result(package, slot.request, status) && unlink_if_present(package.disable_request) {
+    if publish_result(package, slot.request, status) && acknowledge_stop(package, slot) {
+        slot.watch_stop_failed = matches!(slot.request, Request::Watch) && status == b"deactivation_failed\n";
         slot.pending = Pending::Idle;
+    }
+}
+
+fn acknowledge_stop(package: &ApprovedPackage, slot: &mut WorkerSlot) -> bool {
+    if matches!(slot.request, Request::Watch) {
+        slot.watch_stop_finished = true;
+        true
+    } else {
+        unlink_if_present(package.disable_request)
     }
 }
 
@@ -534,6 +616,7 @@ fn read_request(path: &[u8]) -> Result<Option<Request>, IntakeError> {
 fn publish_result(package: &ApprovedPackage, request: Request, status: &[u8]) -> bool {
     match request {
         Request::Local => publish_status(package.load_result_stage, package.load_result, status),
+        Request::Watch => true,
         Request::Phone(token) => {
             let mut reply = [0u8; 64];
             let end = 17 + status.len();

@@ -107,8 +107,92 @@ def main():
     put(resources['inbox'],archives[resources['id']]);assert m.advance()==1_000_000
     request(resources,'load_request',b'active\n');m.tick(1000)
     assert '67.5%' in names() and m.files[key(saved)]==b'preserve'
+
+    def under_root(node, root):
+        while node in m.nodes:
+            if node == root:
+                return True
+            node = m.nodes[node]['parent']
+        return False
+
+    def tap_label(root, title):
+        target, = (node['parent'] for handle, node in m.nodes.items()
+                   if node['text'].replace('\n', '') == title and under_root(handle, root)
+                   and m.nodes[node['parent']]['events'])
+        m.click(target)
+        m.tick(250)
+
+    pause(0)
+    settings = m.mount(1)
+    tap_label(settings, '模块管理')
+    assert m.navigation[-1] & 0xffff == 7
+    pause(1)
+    management = m.mount(7)
+    assert {'模块管理', '已启用'} <= names()
+    resource_label = resources['name']
+    tap_label(management, resource_label)
+    tap_label(management, '停用并释放空间')
+    assert '确认停用' in names()
+    tap_label(management, '取消')
+    assert '确认停用' not in names()
+    assert m.advance() == 1_000_000 and key(resources['published']) in m.files
+
+    tap_label(management, '停用并释放空间')
+    pause(7)
+    assert not any(timer[1] == 250 for timer in m.timers.values())
+    resume(7)
+    assert '确认停用' not in names()
+
+    if not n67:
+        m.fail_deactivate = True
+        tap_label(management, '停用并释放空间')
+        tap_label(management, '确认停用')
+        assert m.advance() == 1_000_000
+        m.tick(150)
+        assert m.advance() == 1_000_000
+        m.tick(250)
+        assert '停用失败，可重试' in names()
+        assert key(resources['published']) in m.files
+        assert m.files[key(saved)] == b'preserve'
+        m.fail_deactivate = False
+
+    tap_label(management, '停用并释放空间')
+    tap_label(management, '确认停用')
+    assert '正在处理' in names()
+    assert m.advance() == 1_000_000
+    assert key(resources['disable_request']) not in m.files
+    assert m.files[key(resources['load_result'])] == b'active\n'
+
+    token = b'0123456789abcdef'
+    put(resources['disable_request'], token + b'\n')
+    if not n67:
+        m.unlink_failures.add(key(resources['published']))
+    m.tick(150)
+    assert m.advance() == 1_000_000
+    m.tick(250)
+    if not n67:
+        assert '正在回收部署空间' in names()
+        assert key(resources['published']) in m.files and m.files[key(saved)] == b'preserve'
+        m.unlink_failures.remove(key(resources['published']))
+        assert m.advance() == 1_000_000
+        m.tick(250)
+    assert '未部署，可由手机投递' in {name.replace('\n', '') for name in names()}
+    assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
+    assert m.files[key(saved)] == b'preserve'
+    assert m.files[key(resources['disable_request'])] == token + b'\n'
+    assert m.files[key(resources['load_result'])] == b'active\n'
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert m.advance() == 1_000_000
+    assert m.files[key(resources['load_result'])] == token + b' disabled\n'
+    assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
+    put(resources['inbox'], archives[resources['id']])
+    assert m.advance() == 1_000_000
+    request(resources, 'load_request', b'active\n')
+    m.tick(250)
+    assert '已启用' in names() and m.files[key(saved)] == b'preserve'
     assert not m.handles
-    print(report['target_id']+': all-module catalog, independent native loads, home registration, file page, stop isolation and retransmission passed; device validation pending.')
+    print(report['target_id']+': official modules and watch management passed, including confirmation, cleanup, concurrent phone receipt and redelivery.')
 
 
 if __name__=='__main__':main()
