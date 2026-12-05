@@ -47,7 +47,6 @@ LOADER_RESOURCES = [
 # Resources Chaos Core reads at runtime from /data/chaos/assets/.
 CORE_RESOURCES = [
     "home_header.bin",
-    "home_content.bin",
     "nav_back.bin",
     "about_logo.bin",
     "chaos_icon.bin",
@@ -236,23 +235,27 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         output.write_text(content)
 
 
-def core_asset_directory(target_id: str, source: Path = ASSET_SRC) -> str:
+def core_resources(legacy_home: bool = False) -> list[str]:
+    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else [])
+
+
+def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False) -> str:
     """Immutable resource namespace, shared verbatim by the KO and installer."""
     digest = hashlib.sha256(target_id.encode() + b"\0")
-    for name in sorted(CORE_RESOURCES):
+    for name in sorted(core_resources(legacy_home)):
         body = (source / name).read_bytes()
         digest.update(name.encode() + b"\0" + len(body).to_bytes(8, "little") + body)
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
-    required = set(CORE_RESOURCES + ["chaos_core.bin"])
+    required = set(core_resources(legacy_home) + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
     if set(payloads) != required:
@@ -267,6 +270,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         raise ValueError("invalid loader target identity")
     replacements = {'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
+                    'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home))+'}',
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
@@ -523,7 +527,7 @@ def loader_resources(device_id: str) -> list[str]:
 
 
 def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
-                          *, dist: Path | None = None) -> Path:
+                          *, dist: Path | None = None, legacy_home: bool = False) -> Path:
     if ui_abi not in ("lvgl8", "lvgl9"):
         raise ValueError("unsupported UI ABI")
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
@@ -533,7 +537,9 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     resources = loader_resources(device_id)
     if device_id != "p67":
         (output / "loader_autostart.bin").unlink(missing_ok=True)
-    for name in resources + CORE_RESOURCES:
+    if not legacy_home:
+        (output / "home_content.bin").unlink(missing_ok=True)
+    for name in resources + core_resources(legacy_home):
         raw = (ASSET_SRC / name).read_bytes()
         trim_settings = device_id != "p67" and name == "loader_settings.bin"
         if ui_abi == "lvgl8" or trim_settings:
@@ -590,8 +596,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     else:
         cube_approvals, cube_report = prepare_cube_intake(fw_profile, dist_target, approved_cubes or [])
     ui_abi = fw_profile["ui_abi"]
-    assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target)
-    asset_dir = core_asset_directory(target_id, assets_out)
+    assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target, legacy_home=p2_probe)
+    asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe)
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
@@ -646,7 +652,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     # Copy the resources the loader ships and the core reads.
     resource_bytes = [(name, (assets_out / name).read_bytes())
-                      for name in loader_resources(dev_profile["device_id"]) + CORE_RESOURCES]
+                      for name in loader_resources(dev_profile["device_id"]) + core_resources(p2_probe)]
 
     native_loader = fw_profile["loader"]["type"] == "n67-staged-owned-buffer"
     if native_loader:
@@ -664,7 +670,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
         {name:{"size":len(body),"adler32":zlib.adler32(body)}
         for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
-        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader),encoding="utf-8")
+        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.

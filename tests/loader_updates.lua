@@ -7,7 +7,10 @@ end
 local script=disk(root.."/loader.lua")
 local native=script:find('local NATIVE_LOADER = true',1,true)~=nil
 local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
-local names={"home_header.bin","home_content.bin","chaos_icon.bin","settings_chaos_icon.bin","nav_back.bin","about_logo.bin"}
+local names={}
+local asset_list=assert(script:match('local CORE_ASSETS = ({[^}]+})'))
+for name in asset_list:gmatch('"([^"]+)"') do names[#names+1]=name end
+assert(#names>=5,"missing runtime asset list")
 local payloads={['/package/chaos_core.bin']=disk(root..'/chaos_core.ko')}
 for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) end
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end

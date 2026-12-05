@@ -151,6 +151,8 @@ def verify_container(target_dir: Path) -> None:
     records = parse_container(blob)
     names = [r["name"] for r in records]
     print(f"  container resources ({len(names)}): {', '.join(names)}")
+    check(("_lua/_Lua/home_content.bin" in names)==probe,
+          "reserved home business image must only ship in the legacy probe")
     # Stock watchfaces put the entry point and its images under _lua/_Lua/, and
     # the runtime looks there. A bare name is a container the device will load
     # but never run.
@@ -217,7 +219,8 @@ def verify_container(target_dir: Path) -> None:
         if core:
             check(core["payload"] == (target_dir / "chaos_core.ko").read_bytes(),
                   "packaged KO differs from validated KO")
-            from build import CORE_RESOURCES
+            from build import core_resources
+            CORE_RESOURCES = core_resources(probe)
             resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
             digest=hashlib.sha256(target.encode()+b"\0")
             for name in sorted(CORE_RESOURCES):
@@ -335,9 +338,13 @@ def verify_images(target_dir: Path) -> None:
         delta=max(abs(a-b) for a,b in zip(rgba,source.tobytes()))
         check(delta <= (8 if name=="about_logo" else 0), f"{name}: unexpected palette/pixel difference {delta}")
         print(f"  {name}.bin          export checked; max channel difference={delta}")
-    _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
-    check((width,height)==(336,400), "homepage still contains the unimplemented tools region")
+    legacy_home = (assets / "home_content.bin").exists()
+    if legacy_home:
+        _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
+        check((width,height)==(336,400), "legacy homepage image has invalid dimensions")
     for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
+        if name=="home_content" and not legacy_home:
+            continue
         if target == "n67-3.1.190" and name == "loader_autostart":
             check(not (assets / "loader_autostart.bin").exists(), "N67 retained an unused autostart image")
             continue
