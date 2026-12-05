@@ -173,3 +173,9 @@ N67 pthread/VFS候选接口仅取已有MC target symbol JSON，随后独立反�
 ## 2026-12-05：文件管理分页
 
 Computer Use 打开 Chaos Figma 文件时，页面要求登录，未能核对文件管理页面。参考本地旧版文件管理规划中当前路径和列表的交互结构，以及本仓已核验的 Core 页头和共享组件规格。使用已发布 Chaos-UI-Components 的标题、按钮、标签和滚动容器，未从设计稿或旧版代码复制素材。
+
+## 2026-12-05：Cube 迁移设计复核
+
+用户开通 Figma 后只读复核 [文件管理](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=25-107) 和 [文件菜单](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=25-165)。两个设计帧宽 336 px，黑色背景、深灰色卡片、左上返回与顶部标题。列表依次显示当前路径、上一页、目录和文件、下一页。文件菜单单列文件信息、路径及可用操作。当前阶段实现导航与只读列表，文件操作按实际能力接入。
+
+同次核对 [ChaosConnect](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=2-201) 的 336 px 布局。Connect 页首为启用开关，其后依次为连接状态、开发者模式和权限控制。未修改设计稿。
