@@ -56,6 +56,7 @@ pub extern "C" fn chaos_n67_load()->i32 {
         unsafe{core::mem::transmute(SYMBOLS.register_driver)};
     let result=unsafe{register(PATH.as_ptr(),&OPERATIONS,ptr::null_mut())};
     if result!=0 {return result;}
+    #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
     LOADED.store(true,Ordering::Release);0
 }

@@ -77,9 +77,11 @@ def validate_cube_bundle(data: bytes, module_id: str) -> dict:
     size, magic, abi, name, pages, *callbacks = struct.unpack_from("<I4s8I", image, entry)
     identifier = module_id.encode("ascii") + b"\0"
     if ((size, magic, abi) != (EntryKind.CUBE_MODULE.descriptor_size, b"CBA1", 1)
-            or not 1 <= pages & 0x7FFFFFFF <= 256
             or fixups.get(entry + 12) != (name, 2) or image[name:name + len(identifier)] != identifier):
         raise ValueError("N67 Cube descriptor ID/ABI mismatch")
+    callbacks = _cube_callbacks(pages, callbacks)
+    if len(callbacks) == 2 and any(entry + site in fixups for site in (28, 32, 36)):
+        raise ValueError("N67 Cube module without pages relocates page callbacks")
     for index, value in enumerate(callbacks):
         code = value & ~1
         if (not value & 1 or code + 2 > len(image) or entry <= code < entry + size
@@ -87,6 +89,17 @@ def validate_cube_bundle(data: bytes, module_id: str) -> dict:
             raise ValueError("invalid N67 Cube callback")
     return {"format": "experimental-n67-cube-load-plan", "entry_offset": entry,
             "image_bytes": len(image), "runtime_fixups": len(fixups), "size_bytes": len(data)}
+
+
+def _cube_callbacks(pages: int, callbacks: tuple | list) -> tuple | list:
+    count = pages & 0x3FFFFFFF
+    if count == 0:
+        if pages != 1 << 30 or any(callbacks[2:]):
+            raise ValueError("Invalid N67 Cube descriptor without pages")
+        return callbacks[:2]
+    if count > 256:
+        raise ValueError("Invalid N67 Cube page count")
+    return callbacks
 
 
 def _slice(data, start, size):
@@ -256,7 +269,8 @@ def build_bundle(data: bytes, entry_symbol: str, *,
     if entry_kind == EntryKind.CUBE_MODULE:
         executable = [(base, base + sections[index]["size"]) for index, base in bases.items()
                       if sections[index]["flags"] & 4]
-        callbacks = struct.unpack_from("<5I", image, entry + 20)
+        page_count, *callbacks = struct.unpack_from("<6I", image, entry + 16)
+        callbacks = _cube_callbacks(page_count, callbacks)
         if not all(address & 1 and any(start <= address & ~1 and (address & ~1) + 2 <= end
                                        for start, end in executable) for address in callbacks):
             raise ValueError("N67 Cube callbacks must point to allocated Thumb code")

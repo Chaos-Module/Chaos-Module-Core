@@ -8,14 +8,11 @@ license = "Apache-2.0"
 crate-type = ["staticlib"]
 
 [features]
-p2-probe = ["dep:sha2"]
+p2-probe = ["dep:sha2", "dep:chaos-module-resource-monitor"]
 cube-intake = ["dep:sha2"]
 
-# Phase 1 links the business module statically: the dynamic loader arrives in
-# phase 2. The module itself is unchanged by that switch — it only talks to the
-# chaos_* symbols this crate exports.
 [dependencies]
 chaos-sdk = { path = "../sdk" }
-chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor" }
+chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor", optional = true }
 chaos-ui = { path = "../modules/Chaos-UI-Components" }
 sha2 = { version = "0.10.9", default-features = false, optional = true }

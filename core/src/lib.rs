@@ -23,6 +23,8 @@ mod cube_intake;
 #[cfg(feature = "cube-intake")]
 mod cube_pages;
 #[cfg(feature = "cube-intake")]
+mod cube_readouts;
+#[cfg(feature = "cube-intake")]
 mod cube_runtime;
 #[cfg(chaos_lvgl8)]
 pub mod control_n67;
@@ -157,6 +159,7 @@ unsafe fn schedule_settings_entry() {
 #[cfg(not(chaos_lvgl8))]
 pub extern "C" fn chaos_core_init() {
     if !platform::identity::boot_target_matches() { return; }
+    #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
     unsafe {
         let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());

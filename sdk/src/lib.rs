@@ -6,6 +6,8 @@
 
 use core::{ffi::c_void, marker::PhantomData, mem, str};
 
+pub mod cube;
+
 pub const ABI_VERSION: u32 = 2;
 pub const MAX_ID: usize = 31;
 pub const MAX_TEXT: usize = 192;

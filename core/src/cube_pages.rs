@@ -119,7 +119,7 @@ pub(crate) unsafe fn repaint() {
     if SURFACE.is_null() {
         return;
     }
-    let page = SELECTED.and_then(|index| cube_runtime::active(index));
+    let page = SELECTED.and_then(active_pages);
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
@@ -173,7 +173,7 @@ pub(crate) unsafe fn repaint() {
         chaos_ui::section_heading(&b, content, 6, "工具\0".as_bytes());
         let mut y = 56;
         for (index, callback) in CLICK.iter().copied().take(COUNT).enumerate() {
-            if let Some((module, _)) = cube_runtime::active(index) {
+            if let Some((module, _)) = active_pages(index) {
                 let title = text((module.title)(0), 128).unwrap_or("功能\0".as_bytes());
                 chaos_ui::action_card(&b, content, y, title, Some(callback));
                 y += 114;
@@ -220,13 +220,18 @@ unsafe extern "C" fn click<const INDEX: usize>(event: *mut c_void) {
     dispatch_click(INDEX, event);
 }
 
+fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {
+    let (module, owner) = unsafe { cube_runtime::active(index) }?;
+    Some((module.pages?, owner))
+}
+
 #[inline(never)]
 unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if !clicked(event) || DIRTY {
         return;
     }
     let Some(index) = SELECTED else {
-        if cube_runtime::active(action_index).is_some() {
+        if active_pages(action_index).is_some() {
             SELECTED = Some(action_index);
             STACK[0] = 0;
             DEPTH = 0;
@@ -238,9 +243,9 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         return;
     }
     if let (Some((module, owner)), Some(action)) =
-        (cube_runtime::active(index), ACTIONS[action_index])
+        (active_pages(index), ACTIONS[action_index])
     {
-        EVENT = Some((owner, module.pages));
+        EVENT = Some((owner, module.count));
         NEXT_PAGE = None;
         REDRAW = false;
         let result = (module.event)(STACK[DEPTH], u32::from(action));
