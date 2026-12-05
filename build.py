@@ -428,6 +428,8 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tuple[Path, dict]:
     from toolchain.cube_package import read_verified_package
 
+    if firmware["loader"]["type"] != "nuttx-modlib-elf32-rel":
+        raise ValueError("This target supports Cube preflight only; on-device intake is not implemented")
     if len(approved) > 64:
         raise ValueError("Cube intake supports up to 64 approved packages")
     sources = {}

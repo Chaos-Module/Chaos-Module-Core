@@ -1,15 +1,19 @@
 """Exercise actual compiler-generated ET_REL and the native relocator."""
 import ctypes
+import hashlib
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
+from zipfile import ZipFile
 import zlib
 from pathlib import Path
 
 from toolchain.n67_loader import EntryKind, HEADER, FIXUP, build_bundle, build_runtime, stage_bytes, validate_cube_bundle
+from toolchain.cube_package import inspect_package
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,7 +69,8 @@ const struct {
         cube_elf = cls.directory / "cube.elf"
         subprocess.run([linker, "-r", "-T", str(ROOT / "toolchain/module.ld"),
                         str(cube_object), "-o", str(cube_elf)], check=True)
-        cls.cube_bundle, _ = build_bundle(cube_elf.read_bytes(), "cube_plugin", entry_kind=EntryKind.CUBE_MODULE)
+        cls.cube_elf = cube_elf.read_bytes()
+        cls.cube_bundle, _ = build_bundle(cls.cube_elf, "cube_plugin", entry_kind=EntryKind.CUBE_MODULE)
         if sys.platform == "win32":
             lib = cls.directory / "bundle.dll"
             flags = ["-fuse-ld=lld", "-Xlinker", "/export:chaos_n67_materialize",
@@ -192,6 +197,38 @@ const struct {
             self.assertEqual(call(event, 0, 42), 0)
             self.assertEqual(call(deactivate), 0)
             self.assertEqual(call(render, 0, 1), 0xFFFFFFFF)
+
+    def test_n67_cube_preflight_is_exact_target_and_requires_cba1(self):
+        def profile(target):
+            return tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text(encoding="utf-8"))
+
+        n67, p67 = profile("n67-3.1.190"), profile("p67-3.101.043")
+        icon = struct.pack("<IHHI", 0x1019, 90, 90, 360) + bytes(90 * 90 * 4)
+        package = self.directory / "sample.cube"
+
+        def write_package(firmware, module):
+            metadata = struct.pack("<4sHHII", b"CBM1", 1, 1, 1, 1) + bytes.fromhex(firmware["ap_sha256"])
+            for value, length in ((b"sample", 32), (b"Sample", 64), (b"1.0.0", 16),
+                                  (firmware["cube_target"].encode("ascii"), 32)):
+                metadata += value.ljust(length, b"\0")
+            metadata += hashlib.sha256(module).digest() + hashlib.sha256(icon).digest()
+            with ZipFile(package, "w") as archive:
+                archive.writestr("manifest.cbm", metadata)
+                archive.writestr("icon.bin", icon)
+                archive.writestr("module.ko", module)
+
+        write_package(n67, self.cube_elf)
+        report = inspect_package(package, n67)
+        self.assertEqual(report["native_load_plan"], validate_cube_bundle(self.cube_bundle, "sample"))
+        with self.assertRaisesRegex(ValueError, "firmware or AP fingerprint"):
+            inspect_package(package, p67)
+
+        write_package(n67, self.elf)
+        with self.assertRaisesRegex(ValueError, "missing entry symbol"):
+            inspect_package(package, n67)
+        write_package(p67, self.cube_elf)
+        with self.assertRaisesRegex(ValueError, "Incomplete Cube ELF"):
+            inspect_package(package, p67)
 
     def test_rejects_bad_identity_size_checksum_before_any_write(self):
         for offset in (0, 9, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80):

@@ -20,6 +20,7 @@ ZIP_LOCAL = struct.Struct("<4s5H3I2H")
 ARM_ELF_HEADER = struct.Struct("<16sHHIIIIIHHHHHH")
 ELF_SECTION = struct.Struct("<10I")
 ALLOWED_RELOCS = {0, 2, 10, 30, 38, 42, 47, 48}
+N67_RELOCS = {2, 3, 10, 30, 47, 48}
 
 
 def _expect(condition: bool, message: str) -> None:
@@ -172,7 +173,7 @@ def _validate_icon(icon: bytes) -> None:
                 _expect(icon[15 + (y * 90 + x) * 4] == 0, "Cube icon has opaque pixels outside its circle")
 
 
-def _validate_elf(image: bytes) -> int:
+def _validate_elf(image: bytes, *, staged: bool = False) -> int:
     _expect(len(image) >= ARM_ELF_HEADER.size, "Cube module ELF is truncated")
     ident, kind, machine, version, _, program, table, flags, header_size, _, programs, section_size, count, names = (
         ARM_ELF_HEADER.unpack_from(image)
@@ -184,6 +185,7 @@ def _validate_elf(image: bytes) -> int:
             and table + count * section_size <= len(image), "Invalid Cube ARM ELF header")
     sections = [ELF_SECTION.unpack_from(image, table + n * section_size) for n in range(count)]
     _expect(sections[0] == (0,) * 10 and sections[names][1] == 3, "Invalid Cube ELF section table")
+    supported_relocations = N67_RELOCS if staged else ALLOWED_RELOCS
     has_code = has_constructor = has_symbols = False
     for section in sections[1:]:
         _, section_type, section_flags, _, start, size, link, info, alignment, entry_size = section
@@ -192,9 +194,12 @@ def _validate_elf(image: bytes) -> int:
         _expect(alignment == 0 or alignment & (alignment - 1) == 0, "Invalid Cube ELF alignment")
         has_code |= section_type != 8 and section_flags & 6 == 6 and size > 0
         if section_type == 14:
-            _expect(section_flags & 3 == 3 and size >= 4 and size % 4 == 0,
-                    "Invalid Cube constructor array")
-            has_constructor = True
+            if staged:
+                _expect(size == 0, "N67 Cube modules must not contain constructors")
+            else:
+                _expect(section_flags & 3 == 3 and size >= 4 and size % 4 == 0,
+                        "Invalid Cube constructor array")
+                has_constructor = True
         if section_type == 2:
             _expect(entry_size == 16 and size >= 16 and size % 16 == 0 and 0 < link < count
                     and sections[link][1] == 3, "Invalid Cube ELF symbol table")
@@ -208,10 +213,10 @@ def _validate_elf(image: bytes) -> int:
             symbols = sections[link][5] // 16
             for offset, relocation in struct.iter_unpack("<II", image[start:start + size]):
                 kind = relocation & 255
-                _expect(kind in ALLOWED_RELOCS and relocation >> 8 < symbols
+                _expect(kind in supported_relocations and relocation >> 8 < symbols
                         and (kind == 0 or offset + 4 <= sections[info][5]),
                         "Unsupported or out-of-range Cube ELF relocation")
-    _expect(has_code and has_constructor and has_symbols, "Incomplete Cube ELF native module")
+    _expect(has_code and has_symbols and (staged or has_constructor), "Incomplete Cube ELF native module")
     return count
 
 
@@ -249,7 +254,15 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
     _expect((resources and body[256:] == resource_digest)
             or (not resources and len(body) == 256), "Cube resource SHA-256 mismatch")
     _validate_icon(icon)
-    sections = _validate_elf(module)
+    staged = firmware.get("loader", {}).get("type") == "n67-staged-owned-buffer"
+    sections = _validate_elf(module, staged=staged)
+    load_report = {}
+    if staged:
+        from toolchain.n67_loader import AP_SHA256, EntryKind, build_bundle, validate_cube_bundle
+
+        _expect(body[16:48] == AP_SHA256, "N67 Cube load plan requires the verified AP identity")
+        bundle, _ = build_bundle(module, "cube_plugin", entry_kind=EntryKind.CUBE_MODULE)
+        load_report["native_load_plan"] = validate_cube_bundle(bundle, manifest["id"])
     return {
         **manifest,
         "core_target": firmware["target_id"],
@@ -261,4 +274,5 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
         "elf_sections": sections,
         "resource_entries": len(resources),
         "resources": _deployment_resources(resources),
+        **load_report,
     }, data
