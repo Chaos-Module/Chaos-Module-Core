@@ -35,6 +35,7 @@ P67 的 SPP 适配器在独立任务创建客户端，为 ChaosConnect UUID 启�
 Chaos-UI-Components 是Core非可选依赖，所有目标和构建模式必须编译并链接实际使用的组件。
 组件库不是需要启用的业务模块。标准Cube主页不再绘制资源监测底图、固定读数句柄或业务占位卡片。
 Core只组合页头、模块注册项和工具导航；没有注册项时工具区从内容y6开始。
+标准安装器不携带home_content.bin，资源清单/指纹/Lua回读校验随实际模式生成；旧探针独立保留。
 
 模块声明CBA1 `HOME_CARDS_FLAG`（沿用第30位扩展位），激活时检查主机表长度后调用
 `register_home_cards(owner, cards, count)`。ARM32表前20字节保持Cube基本宿主，偏移20保留
