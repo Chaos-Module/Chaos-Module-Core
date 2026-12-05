@@ -3,6 +3,8 @@
  */
 #include "bundle.h"
 
+enum entry_kind { BOOTSTRAP, LEGACY_MODULE, CUBE_MODULE };
+
 static uint32_t word(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
            (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -20,7 +22,7 @@ static uint32_t adler(const uint8_t *p, uint32_t size) {
 
 static int materialize(const uint8_t *bundle, uint32_t bundle_size,
                           uint8_t *output, uint32_t capacity, uint32_t base,
-                          uint32_t *entry, uint32_t descriptor) {
+                          uint32_t *entry, enum entry_kind kind) {
     const uint8_t identity[40] = {
         'C','H','N','6','7','B','0','1',
         0x3e,0x26,0x4b,0xc2,0x67,0x43,0x1e,0xc7,0x18,0x43,0xcc,0x7c,0x2e,0x4a,0xcd,0x92,
@@ -33,12 +35,13 @@ static int materialize(const uint8_t *bundle, uint32_t bundle_size,
         (out < in + bundle_size && in < out + capacity)) return -1;
     for (uint32_t i = 0; i < 40; ++i) if (bundle[i] != identity[i]) return -2;
     if (word(bundle + 40) != 1 || word(bundle + 44) != 80 ||
-        word(bundle + 68) != bundle_size || word(bundle + 72) != descriptor || word(bundle + 76)) return -2;
+        word(bundle + 68) != bundle_size || word(bundle + 72) != (uint32_t)kind || word(bundle + 76)) return -2;
     uint32_t image_size = word(bundle + 48), count = word(bundle + 52), start = word(bundle + 56);
+    uint32_t descriptor_size = kind == CUBE_MODULE ? 40u : 48u;
     if (!image_size || image_size > 2 * 1024 * 1024 || image_size > capacity ||
         image_size > UINT32_MAX - base ||
-        (descriptor ? (image_size < 48 || (start & 3) || start > image_size - 48)
-                    : (!(start & 1) || (start & ~1u) >= image_size)) ||
+        (kind != BOOTSTRAP ? (image_size < descriptor_size || (start & 3) || start > image_size - descriptor_size)
+                           : (!(start & 1) || (start & ~1u) >= image_size)) ||
         count > (bundle_size - 80) / 12 ||
         (uint64_t)80 + image_size + (uint64_t)count * 12 != bundle_size) return -3;
     const uint8_t *image = bundle + 80, *plan = image + image_size;
@@ -78,10 +81,16 @@ static int materialize(const uint8_t *bundle, uint32_t bundle_size,
 
 int chaos_n67_materialize(const uint8_t *bundle, uint32_t bundle_size,
                           uint8_t *output, uint32_t capacity, uint32_t base, uint32_t *entry) {
-    return materialize(bundle, bundle_size, output, capacity, base, entry, 0);
+    return materialize(bundle, bundle_size, output, capacity, base, entry, BOOTSTRAP);
 }
 
 int chaos_n67_materialize_module(const uint8_t *bundle, uint32_t bundle_size,
                           uint8_t *output, uint32_t capacity, uint32_t base, uint32_t *entry) {
-    return materialize(bundle, bundle_size, output, capacity, base, entry, 1);
+    return materialize(bundle, bundle_size, output, capacity, base, entry, LEGACY_MODULE);
+}
+
+int chaos_n67_materialize_cube(const uint8_t *bundle, uint32_t bundle_size,
+                               uint8_t *output, uint32_t capacity, uint32_t base,
+                               uint32_t *descriptor) {
+    return materialize(bundle, bundle_size, output, capacity, base, descriptor, CUBE_MODULE);
 }

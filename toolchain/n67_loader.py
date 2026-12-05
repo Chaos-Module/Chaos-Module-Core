@@ -11,6 +11,7 @@ import struct
 import subprocess
 import shutil
 import zlib
+from enum import IntEnum
 from pathlib import Path
 
 MAGIC = b"CHN67B01"
@@ -20,37 +21,72 @@ FIXUP = struct.Struct("<III")
 MAX_IMAGE = 2 * 1024 * 1024
 
 
-def validate_module_bundle(data: bytes, module_id: str) -> dict:
-    """Check the descriptor transport before approving its exact digest."""
+class EntryKind(IntEnum):
+    BOOTSTRAP = 0
+    LEGACY_MODULE = 1
+    CUBE_MODULE = 2
+
+    @property
+    def descriptor_size(self) -> int:
+        return {EntryKind.BOOTSTRAP: 0, EntryKind.LEGACY_MODULE: 48, EntryKind.CUBE_MODULE: 40}[self]
+
+
+def _validate_module_image(data: bytes, kind: EntryKind) -> tuple:
     if len(data) < HEADER.size:
         raise ValueError("truncated N67 module bundle")
     magic, identity, version, header_size, size, count, entry, image_sum, plan_sum, total, mode, reserved = HEADER.unpack_from(data)
     if (magic != MAGIC or identity != AP_SHA256 or version != 1 or header_size != 80
-            or mode != 1 or reserved or total != len(data) or total > 1024 * 1024
-            or not 48 <= size <= MAX_IMAGE or entry != 0 or 80 + size + count * 12 != total):
+            or mode != kind or reserved or total != len(data) or total > 1024 * 1024
+            or size > MAX_IMAGE or entry % 4 or entry + kind.descriptor_size > size
+            or 80 + size + count * 12 != total):
         raise ValueError("invalid N67 module header/target/descriptor")
     image, plan = data[80:80 + size], data[80 + size:]
     if zlib.adler32(image) != image_sum or zlib.adler32(plan) != plan_sum:
         raise ValueError("N67 module checksum mismatch")
-    if struct.unpack_from("<II", image) != (48, 2) or image[8:40] != module_id.encode().ljust(32, b"\0"):
-        raise ValueError("N67 module descriptor ID/ABI mismatch")
     previous = 0
     fixups = {}
-    for site, value, kind in struct.iter_unpack("<III", plan):
-        if site & 1 or site < previous or site > size - 4 or kind not in (2, 47, 48) or value > 0xFFFFFFFF - 0x3DFF0000:
+    for site, value, relocation in struct.iter_unpack("<III", plan):
+        if site & 1 or site < previous or site > size - 4 or relocation not in (2, 47, 48) or value > 0xFFFFFFFF - 0x3DFF0000:
             raise ValueError("invalid N67 module fixup")
-        if kind != 2:
+        if relocation != 2:
             instruction, = struct.unpack_from("<I", image, site)
-            if instruction & 0xFBF0 != (0xF240 if kind == 47 else 0xF2C0) or instruction & 0x80000000:
+            if instruction & 0xFBF0 != (0xF240 if relocation == 47 else 0xF2C0) or instruction & 0x80000000:
                 raise ValueError("invalid N67 module MOV fixup")
         previous = site + 4
-        fixups[site] = (value, kind)
+        fixups[site] = (value, relocation)
+    return image, entry, fixups
+
+
+def validate_module_bundle(data: bytes, module_id: str) -> dict:
+    """Check the legacy descriptor transport before approving its exact digest."""
+    image, entry, fixups = _validate_module_image(data, EntryKind.LEGACY_MODULE)
+    if (entry != 0 or struct.unpack_from("<II", image) != (48, 2)
+            or image[8:40] != module_id.encode().ljust(32, b"\0")):
+        raise ValueError("N67 module descriptor ID/ABI mismatch")
     for site in (40, 44):
         value, = struct.unpack_from("<I", image, site)
-        if not value & 1 or not 48 <= value & ~1 < size or fixups.get(site) != (value, 2):
+        if not value & 1 or not 48 <= value & ~1 < len(image) or fixups.get(site) != (value, 2):
             raise ValueError("invalid N67 module callback")
-    return {"format": "experimental-flatbundle-module-v1", "image_bytes": size,
-            "runtime_fixups": count, "size_bytes": total}
+    return {"format": "experimental-flatbundle-module-v1", "image_bytes": len(image),
+            "runtime_fixups": len(fixups), "size_bytes": len(data)}
+
+
+def validate_cube_bundle(data: bytes, module_id: str) -> dict:
+    """Validate the CBA1 descriptor within the bounded N67 load image."""
+    image, entry, fixups = _validate_module_image(data, EntryKind.CUBE_MODULE)
+    size, magic, abi, name, pages, *callbacks = struct.unpack_from("<I4s8I", image, entry)
+    identifier = module_id.encode("ascii") + b"\0"
+    if ((size, magic, abi) != (EntryKind.CUBE_MODULE.descriptor_size, b"CBA1", 1)
+            or not 1 <= pages & 0x7FFFFFFF <= 256
+            or fixups.get(entry + 12) != (name, 2) or image[name:name + len(identifier)] != identifier):
+        raise ValueError("N67 Cube descriptor ID/ABI mismatch")
+    for index, value in enumerate(callbacks):
+        code = value & ~1
+        if (not value & 1 or code + 2 > len(image) or entry <= code < entry + size
+                or fixups.get(entry + 20 + 4 * index) != (value, 2)):
+            raise ValueError("invalid N67 Cube callback")
+    return {"format": "experimental-n67-cube-load-plan", "entry_offset": entry,
+            "image_bytes": len(image), "runtime_fixups": len(fixups), "size_bytes": len(data)}
 
 
 def _slice(data, start, size):
@@ -78,7 +114,8 @@ def _encode_mov(h1, h2, value):
             (h2 & ~0x70FF) | (((value >> 8) & 7) << 12) | (value & 255))
 
 
-def build_bundle(data: bytes, entry_symbol: str, *, descriptor: bool = False) -> tuple[bytes, dict]:
+def build_bundle(data: bytes, entry_symbol: str, *,
+                 entry_kind: EntryKind = EntryKind.BOOTSTRAP) -> tuple[bytes, dict]:
     """Reject unsupported ELF features instead of guessing their semantics."""
     if len(data) < 52 or data[:7] != b"\x7fELF\x01\x01\x01":
         raise ValueError("expected ELF32 little-endian v1")
@@ -100,6 +137,8 @@ def build_bundle(data: bytes, entry_symbol: str, *, descriptor: bool = False) ->
         sec["label"] = _string(names, sec["name"])
         if not sec["flags"] & 2:
             continue
+        if entry_kind == EntryKind.CUBE_MODULE and sec["type"] == 14 and sec["size"]:
+            raise ValueError("N67 Cube modules must not contain constructors")
         # MERGE/STRINGS and GNU_RETAIN affect the link, not the mapped bytes.
         if sec["type"] not in (1, 8, 14) or sec["flags"] & ~(7 | 0x10 | 0x20 | 0x200000):
             raise ValueError("unsupported allocated section: " + sec["label"])
@@ -138,9 +177,13 @@ def build_bundle(data: bytes, entry_symbol: str, *, descriptor: bool = False) ->
                 raise ValueError("undefined/unallocated symbol: " + label)
             table.append((value, relative, info & 15, section))
             if label == entry_symbol:
-                valid_entry = (info & 15 == 1 and value % 4 == 0 and size == 48
-                               if descriptor else info & 15 == 2 and value & 1)
-                if entry is not None or not relative or not valid_entry or not sections[section]["flags"] & 4:
+                if entry_kind == EntryKind.BOOTSTRAP:
+                    valid_entry = info & 15 == 2 and value & 1 and sections[section]["flags"] & 4
+                else:
+                    flags = sections[section]["flags"]
+                    expected_section = flags & 4 if entry_kind == EntryKind.LEGACY_MODULE else not flags & 1
+                    valid_entry = info & 15 == 1 and value % 4 == 0 and size == entry_kind.descriptor_size and expected_section
+                if entry is not None or not relative or not valid_entry:
                     raise ValueError("entry must be a unique allocated descriptor or Thumb function")
                 entry = value
         symbols[i] = table
@@ -210,10 +253,17 @@ def build_bundle(data: bytes, entry_symbol: str, *, descriptor: bool = False) ->
                 raise ValueError(f"unsupported relocation {relocation}")
     # Runtime validates strictly increasing nonoverlapping fixups before writing.
     plans.sort()
+    if entry_kind == EntryKind.CUBE_MODULE:
+        executable = [(base, base + sections[index]["size"]) for index, base in bases.items()
+                      if sections[index]["flags"] & 4]
+        callbacks = struct.unpack_from("<5I", image, entry + 20)
+        if not all(address & 1 and any(start <= address & ~1 and (address & ~1) + 2 <= end
+                                       for start, end in executable) for address in callbacks):
+            raise ValueError("N67 Cube callbacks must point to allocated Thumb code")
     plan = b"".join(FIXUP.pack(*item) for item in plans)
     size = HEADER.size + len(image) + len(plan)
     header = HEADER.pack(MAGIC, AP_SHA256, 1, HEADER.size, len(image), len(plans), entry,
-                         zlib.adler32(image), zlib.adler32(plan), size, int(descriptor), 0)
+                         zlib.adler32(image), zlib.adler32(plan), size, entry_kind, 0)
     return header + image + plan, {"format": "experimental-flatbundle-v1", "entry_symbol": entry_symbol,
         "entry_offset": entry, "image_bytes": len(image), "runtime_fixups": len(plans),
         "relocations": counts, "input_sha256": hashlib.sha256(data).hexdigest(),
