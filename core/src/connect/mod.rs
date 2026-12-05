@@ -1,0 +1,544 @@
+//! ChaosConnect session and bounded routing for the Cube intake worker.
+//!
+//! A carrier owns one instance, feeds authenticated serial bytes, and closes
+//! the instance when its peer disconnects. Approval is a local UI decision.
+
+#[cfg(feature = "cube-intake")]
+pub(crate) mod device;
+mod wire;
+
+use wire::{crc_update, Request, Stream, CHUNK, CRC_START, MAX_PAYLOAD, MAX_RECORD};
+
+const READ: u32 = 1;
+const WRITE: u32 = 2;
+const RENAME: u32 = 4;
+const ASK: u8 = 2;
+const APPROVAL_MS: u64 = 60_000;
+const IDLE_MS: u64 = 15_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum Error {
+    Bad = 1,
+    NotFound = 2,
+    Access = 3,
+    Exists = 4,
+    Busy = 8,
+    Io = 9,
+    Crc = 10,
+    Sequence = 11,
+    Unsupported = 12,
+    TooLarge = 13,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Mailbox {
+    Catalog,
+    StatusRequest,
+    StatusReply,
+    Incoming(usize),
+    Load(usize),
+    Stop(usize),
+    Result(usize),
+}
+
+pub(crate) struct Module {
+    pub id: &'static [u8],
+    pub length: u32,
+}
+
+/// The backend maps only these logical mailboxes to existing Core paths.
+/// A staged upload uses a backend-owned private location. Each operation
+/// keeps the stage available for discard on error. Publish consumes it on
+/// success and refuses to replace a live request.
+pub(crate) trait Mailboxes {
+    type Reader;
+    type Stage;
+
+    fn size(&mut self, path: Mailbox) -> Result<u32, Error>;
+    fn open(&mut self, path: Mailbox) -> Result<(Self::Reader, u32), Error>;
+    fn read(
+        &mut self,
+        reader: &mut Self::Reader,
+        offset: u32,
+        out: &mut [u8],
+    ) -> Result<usize, Error>;
+    fn close(&mut self, reader: Self::Reader);
+    fn stage(&mut self) -> Result<Self::Stage, Error>;
+    fn append(&mut self, stage: &mut Self::Stage, bytes: &[u8]) -> Result<(), Error>;
+    fn publish(&mut self, stage: &mut Self::Stage, destination: Mailbox) -> Result<(), Error>;
+    fn discard(&mut self, stage: Self::Stage);
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct UploadName {
+    destination: Mailbox,
+    suffix: [u8; 16],
+}
+
+struct Upload<S> {
+    stage: S,
+    name: UploadName,
+    expected: u32,
+    written: u32,
+    crc: u32,
+    committed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum Authorization {
+    NoRequest,
+    Pending,
+    Allowed,
+    Denied,
+    Expired,
+}
+
+struct State<'a, F: Mailboxes> {
+    files: F,
+    modules: &'a dyn Fn(usize) -> Option<Module>,
+    reader: Option<F::Reader>,
+    upload: Option<Upload<F::Stage>>,
+    epoch: u32,
+    prefix: Option<u16>,
+    auth: Authorization,
+    mask: u32,
+    approval_deadline: u64,
+    idle_deadline: u64,
+    closed: bool,
+}
+
+pub(crate) struct Session<'a, F: Mailboxes> {
+    state: State<'a, F>,
+    stream: Stream,
+    response: [u8; MAX_RECORD],
+    payload: [u8; MAX_PAYLOAD],
+}
+
+impl<'a, F: Mailboxes> Session<'a, F> {
+    /// The carrier supplies a nonzero epoch unique across its connections.
+    pub(crate) fn new(files: F, modules: &'a dyn Fn(usize) -> Option<Module>, epoch: u32) -> Self {
+        assert_ne!(epoch, 0);
+        Self {
+            state: State {
+                files,
+                modules,
+                epoch,
+                reader: None,
+                upload: None,
+                prefix: None,
+                auth: Authorization::NoRequest,
+                mask: 0,
+                approval_deadline: 0,
+                idle_deadline: 0,
+                closed: false,
+            },
+            stream: Stream::new(),
+            response: [0; MAX_RECORD],
+            payload: [0; MAX_PAYLOAD],
+        }
+    }
+
+    pub(crate) fn pending_approval(&mut self, now_ms: u64) -> Option<u32> {
+        self.state.expire(now_ms);
+        (self.state.auth == Authorization::Pending).then_some(self.state.epoch)
+    }
+
+    /// Resolve a live prompt from the watch UI. The peer cannot issue this call.
+    pub(crate) fn decide(&mut self, epoch: u32, permit_upload: Option<bool>, now_ms: u64) -> bool {
+        if self.pending_approval(now_ms) != Some(epoch) {
+            return false;
+        }
+        self.state.auth = if permit_upload.is_some() {
+            Authorization::Allowed
+        } else {
+            Authorization::Denied
+        };
+        self.state.mask = match permit_upload {
+            Some(true) => READ | WRITE | RENAME,
+            Some(false) => READ,
+            None => 0,
+        };
+        self.state.idle_deadline = now_ms.saturating_add(IDLE_MS);
+        true
+    }
+
+    pub(crate) fn receive(
+        &mut self,
+        now_ms: u64,
+        bytes: &[u8],
+        mut send: impl FnMut(&[u8]),
+    ) -> bool {
+        self.state.expire(now_ms);
+        if self.state.closed {
+            return false;
+        }
+        let Self {
+            state,
+            stream,
+            response,
+            payload,
+        } = self;
+        let framed = stream.feed(bytes, |packet| {
+            if state.closed {
+                return;
+            }
+            if let Some(request) = Request::decode(packet) {
+                let result = state.dispatch(&request, now_ms, payload);
+                let (status, answer) = match result {
+                    Ok(size) => (0, &payload[..size]),
+                    Err(error) => (error as u8, &payload[..0]),
+                };
+                if let Some(size) = request.encode_reply(status, answer, response) {
+                    send(&response[..size]);
+                }
+            }
+        });
+        if !framed || state.closed {
+            self.disconnect();
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn disconnect(&mut self) {
+        self.state.close();
+        self.stream.reset();
+    }
+}
+
+impl<F: Mailboxes> Drop for Session<'_, F> {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
+}
+
+impl<F: Mailboxes> State<'_, F> {
+    fn close(&mut self) {
+        self.close_reader();
+        self.abort();
+        self.closed = true;
+        self.auth = Authorization::NoRequest;
+        self.mask = 0;
+    }
+
+    fn expire(&mut self, now_ms: u64) {
+        if self.auth == Authorization::Pending && now_ms >= self.approval_deadline {
+            self.auth = Authorization::Expired;
+        } else if self.auth == Authorization::Allowed && now_ms >= self.idle_deadline {
+            self.close();
+        }
+    }
+
+    fn close_reader(&mut self) {
+        if let Some(reader) = self.reader.take() {
+            self.files.close(reader);
+        }
+    }
+
+    fn abort(&mut self) {
+        if let Some(upload) = self.upload.take() {
+            self.files.discard(upload.stage);
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        request: &Request<'_>,
+        now_ms: u64,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        let data = request.payload;
+        let prefix = (request.id >> 16) as u16;
+        if request.op == 1 {
+            if data != b"CCA1" {
+                return Err(Error::Unsupported);
+            }
+            match self.prefix {
+                Some(current) if current != prefix => return Err(Error::Sequence),
+                Some(_) => (),
+                None => {
+                    self.prefix = Some(prefix);
+                    self.auth = Authorization::Pending;
+                    self.approval_deadline = now_ms.saturating_add(APPROVAL_MS);
+                }
+            }
+            // A single in-flight file operation per ordered serial connection.
+            out[..11].copy_from_slice(&[1, 0, 8, 0, 0, 254, 0, 1, 0, 0, 0]);
+            return Ok(11);
+        }
+        if self.prefix != Some(prefix) {
+            return Err(Error::Access);
+        }
+        self.idle_deadline = now_ms.saturating_add(IDLE_MS);
+        match request.op {
+            0x30 => {
+                require_empty(data)?;
+                out[..4].copy_from_slice(&[1, 0, ASK, self.auth as u8]);
+                out[4..8].copy_from_slice(&self.epoch.to_le_bytes());
+                return Ok(8);
+            }
+            0x42 => {
+                require_empty(data)?;
+                out[..4].copy_from_slice(&[1, 1, ASK, self.auth as u8]);
+                out[4..8].copy_from_slice(&self.mask.to_le_bytes());
+                out[8..12].copy_from_slice(&self.epoch.to_le_bytes());
+                out[12] = u8::from(self.auth == Authorization::Allowed);
+                return Ok(13);
+            }
+            0x43 => {
+                require_empty(data)?;
+                self.close();
+                return Ok(0);
+            }
+            _ => (),
+        }
+        if self.auth != Authorization::Allowed {
+            return Err(Error::Access);
+        }
+        match request.op {
+            0x03 if self.mask & READ != 0 => {
+                let path = self.exact_mailbox(data)?;
+                let size = self.files.size(path)?;
+                out[..9].fill(0);
+                out[1..5].copy_from_slice(&size.to_le_bytes());
+                Ok(9)
+            }
+            0x05 if self.mask & RENAME != 0 => {
+                let (path, tail) = read_path(data)?;
+                require_empty(tail)?;
+                let name = self.upload_name(path)?;
+                if self
+                    .upload
+                    .as_ref()
+                    .is_none_or(|upload| upload.name != name)
+                {
+                    return Err(Error::NotFound);
+                }
+                self.abort();
+                Ok(0)
+            }
+            0x07 if self.mask & RENAME != 0 => {
+                let (from, rest) = read_path(data)?;
+                let name = self.upload_name(from)?;
+                let destination = self.exact_mailbox(rest)?;
+                if name.destination != destination {
+                    return Err(Error::Access);
+                }
+                let upload = self.upload.as_mut().ok_or(Error::NotFound)?;
+                if upload.name != name || !upload.committed {
+                    return Err(Error::Sequence);
+                }
+                self.files.publish(&mut upload.stage, destination)?;
+                self.upload = None;
+                Ok(0)
+            }
+            0x10 if self.mask & READ != 0 => {
+                if self.reader.is_some() {
+                    return Err(Error::Busy);
+                }
+                let mailbox = self.exact_mailbox(data)?;
+                if !matches!(
+                    mailbox,
+                    Mailbox::Catalog | Mailbox::StatusReply | Mailbox::Result(_)
+                ) {
+                    return Err(Error::Access);
+                }
+                let (reader, length) = self.files.open(mailbox)?;
+                self.reader = Some(reader);
+                out[..4].copy_from_slice(&length.to_le_bytes());
+                Ok(4)
+            }
+            0x11 if self.mask & READ != 0 => {
+                let [a, b, c, d, low, high] = data else {
+                    return Err(Error::Bad);
+                };
+                let count = u16::from_le_bytes([*low, *high]) as usize;
+                if !(1..=CHUNK).contains(&count) {
+                    return Err(Error::Bad);
+                }
+                let reader = self.reader.as_mut().ok_or(Error::Sequence)?;
+                let size = self.files.read(
+                    reader,
+                    u32::from_le_bytes([*a, *b, *c, *d]),
+                    &mut out[..count],
+                )?;
+                if size > count {
+                    return Err(Error::Io);
+                }
+                Ok(size)
+            }
+            0x12 if self.mask & READ != 0 => {
+                require_empty(data)?;
+                self.close_reader();
+                Ok(0)
+            }
+            0x20 if self.mask & WRITE != 0 => self.start_upload(data),
+            0x21 if self.mask & WRITE != 0 => self.write(data),
+            0x22 if self.mask & WRITE != 0 => self.commit(data),
+            0x23 if self.mask & WRITE != 0 => {
+                require_empty(data)?;
+                self.abort();
+                Ok(0)
+            }
+            0x31 => {
+                out[..data.len()].copy_from_slice(data);
+                Ok(data.len())
+            }
+            0x41 => {
+                require_empty(data)?;
+                out[0] = 0;
+                Ok(1)
+            }
+            0x03 | 0x05 | 0x07 | 0x10..=0x12 | 0x20..=0x23 => Err(Error::Access),
+            _ => Err(Error::Unsupported),
+        }
+    }
+
+    fn start_upload(&mut self, data: &[u8]) -> Result<usize, Error> {
+        if self.upload.is_some() {
+            return Err(Error::Busy);
+        }
+        let (path, trailer) = read_path(data)?;
+        let [a, b, c, d, overwrite] = trailer else {
+            return Err(Error::Bad);
+        };
+        if *overwrite != 0 {
+            return Err(Error::Access);
+        }
+        let name = self.upload_name(path)?;
+        let expected = u32::from_le_bytes([*a, *b, *c, *d]);
+        let length = match name.destination {
+            Mailbox::Incoming(slot) => (self.modules)(slot).ok_or(Error::Access)?.length,
+            _ => 17,
+        };
+        if expected != length {
+            return Err(Error::TooLarge);
+        }
+        let stage = self.files.stage()?;
+        self.upload = Some(Upload {
+            stage,
+            name,
+            expected,
+            written: 0,
+            crc: CRC_START,
+            committed: false,
+        });
+        Ok(0)
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<usize, Error> {
+        let (offset, bytes) = data.split_at_checked(4).ok_or(Error::Bad)?;
+        let offset = u32::from_le_bytes(offset.try_into().map_err(|_| Error::Bad)?);
+        let upload = self.upload.as_mut().ok_or(Error::Sequence)?;
+        if upload.committed
+            || offset != upload.written
+            || bytes.is_empty()
+            || bytes.len() > CHUNK
+            || bytes.len() as u32 > upload.expected - upload.written
+        {
+            return Err(Error::Sequence);
+        }
+        if !matches!(upload.name.destination, Mailbox::Incoming(_)) {
+            for (position, &byte) in (offset..).zip(bytes) {
+                if (position < 16 && !lower_hex(byte)) || (position == 16 && byte != b'\n') {
+                    return Err(Error::Bad);
+                }
+            }
+        }
+        if let Err(error) = self.files.append(&mut upload.stage, bytes) {
+            self.abort();
+            return Err(error);
+        }
+        upload.written += bytes.len() as u32;
+        upload.crc = crc_update(upload.crc, bytes);
+        Ok(0)
+    }
+
+    fn commit(&mut self, data: &[u8]) -> Result<usize, Error> {
+        let checksum = u32::from_le_bytes(data.try_into().map_err(|_| Error::Bad)?);
+        let upload = self.upload.as_mut().ok_or(Error::Sequence)?;
+        if upload.written != upload.expected {
+            return Err(Error::Sequence);
+        }
+        if !upload.crc != checksum {
+            self.abort();
+            return Err(Error::Crc);
+        }
+        upload.committed = true;
+        Ok(0)
+    }
+
+    fn exact_mailbox(&self, data: &[u8]) -> Result<Mailbox, Error> {
+        let (path, rest) = read_path(data)?;
+        require_empty(rest)?;
+        self.mailbox(path)
+    }
+
+    fn mailbox(&self, path: &[u8]) -> Result<Mailbox, Error> {
+        let path = path.strip_prefix(b"/data/chaos/").ok_or(Error::Access)?;
+        match path {
+            b"cube.catalog" => Ok(Mailbox::Catalog),
+            b"cube.status.request" => Ok(Mailbox::StatusRequest),
+            b"cube.status.reply" => Ok(Mailbox::StatusReply),
+            _ => {
+                let name = path.strip_prefix(b"cube-").ok_or(Error::Access)?;
+                let separator = name
+                    .iter()
+                    .position(|&byte| byte == b'.')
+                    .ok_or(Error::Access)?;
+                let slot = (0..64)
+                    .map_while(|slot| (self.modules)(slot).map(|module| (slot, module)))
+                    .find_map(|(slot, module)| (module.id == &name[..separator]).then_some(slot))
+                    .ok_or(Error::Access)?;
+                match &name[separator..] {
+                    b".incoming" => Ok(Mailbox::Incoming(slot)),
+                    b".load" => Ok(Mailbox::Load(slot)),
+                    b".stop" => Ok(Mailbox::Stop(slot)),
+                    b".load.state" => Ok(Mailbox::Result(slot)),
+                    _ => Err(Error::Access),
+                }
+            }
+        }
+    }
+
+    fn upload_name(&self, path: &[u8]) -> Result<UploadName, Error> {
+        let dot = path.len().checked_sub(17).ok_or(Error::Access)?;
+        let suffix: [u8; 16] = path[dot + 1..].try_into().map_err(|_| Error::Access)?;
+        if path[dot] != b'.' || !suffix.into_iter().all(lower_hex) {
+            return Err(Error::Access);
+        }
+        let destination = self.mailbox(&path[..dot])?;
+        match destination {
+            Mailbox::Incoming(_) | Mailbox::Load(_) | Mailbox::Stop(_) | Mailbox::StatusRequest => {
+                Ok(UploadName {
+                    destination,
+                    suffix,
+                })
+            }
+            _ => Err(Error::Access),
+        }
+    }
+}
+
+fn lower_hex(byte: u8) -> bool {
+    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+}
+
+fn read_path(data: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+    let (header, rest) = data.split_at_checked(2).ok_or(Error::Bad)?;
+    let count = u16::from_le_bytes([header[0], header[1]]) as usize;
+    if !(1..=254).contains(&count) {
+        return Err(Error::Bad);
+    }
+    rest.split_at_checked(count).ok_or(Error::Bad)
+}
+
+fn require_empty(data: &[u8]) -> Result<(), Error> {
+    if data.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Bad)
+    }
+}

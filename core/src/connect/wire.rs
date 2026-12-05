@@ -37,14 +37,14 @@ impl<'a> Request<'a> {
         if outer.unique(1)? != Field::Number(0) {
             return None;
         }
-        let Field::Number(number) = outer.unique(2)? else { return None; };
+        let Field::Number(number) = outer.unique(2)? else {
+            return None;
+        };
         let id = u32::try_from(number).ok()?;
         let app = Fields::new(outer.bytes(22)?);
         let message = Fields::new(app.bytes(9)?);
         let basic = Fields::new(message.bytes(1)?);
-        if basic.bytes(1)? != NAME
-            || !matches!(basic.find(2)?, None | Some(Field::Bytes([])))
-        {
+        if basic.bytes(1)? != NAME || !matches!(basic.find(2)?, None | Some(Field::Bytes([]))) {
             return None;
         }
         let frame = message.bytes(2)?;
@@ -54,17 +54,27 @@ impl<'a> Request<'a> {
         let size = u16::from_le_bytes(head[10..12].try_into().ok()?) as usize;
         let checksum = u32::from_le_bytes(head[12..16].try_into().ok()?);
         if &head[..6] != b"CCN1\x01\x00"
-            || head[7] != 0 || request_id == 0 || id as u16 != request_id
-            || size > MAX_PAYLOAD || size != payload.len()
+            || head[7] != 0
+            || request_id == 0
+            || id as u16 != request_id
+            || size > MAX_PAYLOAD
+            || size != payload.len()
             || checksum != frame_crc(&head[..12], payload)
         {
             return None;
         }
-        Some(Self { id, op: head[6], payload })
+        Some(Self {
+            id,
+            op: head[6],
+            payload,
+        })
     }
 
     pub fn encode_reply(
-        &self, status: u8, payload: &[u8], output: &mut [u8; MAX_RECORD],
+        &self,
+        status: u8,
+        payload: &[u8],
+        output: &mut [u8; MAX_RECORD],
     ) -> Option<usize> {
         if payload.len() > MAX_PAYLOAD {
             return None;
@@ -80,7 +90,10 @@ impl<'a> Request<'a> {
         let frame = HEADER + payload.len();
         let message = 2 + basic.len() + 1 + number_size(frame) + frame;
         let app = 1 + number_size(message) + message;
-        let mut out = Writer { rest: &mut output[4..], used: 0 };
+        let mut out = Writer {
+            rest: &mut output[4..],
+            used: 0,
+        };
         out.put(&[8, 0, 16])?;
         out.number(self.id as usize)?;
         out.put(&[0xb2, 1])?;
@@ -110,7 +123,9 @@ enum Field<'a> {
 struct Fields<'a>(&'a [u8]);
 
 impl<'a> Fields<'a> {
-    fn new(bytes: &'a [u8]) -> Self { Self(bytes) }
+    fn new(bytes: &'a [u8]) -> Self {
+        Self(bytes)
+    }
 
     fn unique(self, id: u64) -> Option<Field<'a>> {
         self.find(id)?.filter(|field| *field != Field::Fixed)
@@ -128,15 +143,23 @@ impl<'a> Fields<'a> {
         while !self.0.is_empty() {
             let tag = self.number()?;
             let field_id = tag >> 3;
-            if field_id == 0 || field_id > 0x1fff_ffff { return None; }
+            if field_id == 0 || field_id > 0x1fff_ffff {
+                return None;
+            }
             let value = match tag & 7 {
                 0 => Field::Number(self.number()?),
-                1 => { self.take(8)?; Field::Fixed }
+                1 => {
+                    self.take(8)?;
+                    Field::Fixed
+                }
                 2 => {
                     let count = usize::try_from(self.number()?).ok()?;
                     Field::Bytes(self.take(count)?)
                 }
-                5 => { self.take(4)?; Field::Fixed }
+                5 => {
+                    self.take(4)?;
+                    Field::Fixed
+                }
                 _ => return None,
             };
             if field_id == id && found.replace(value).is_some() {
@@ -156,9 +179,13 @@ impl<'a> Fields<'a> {
         let mut value = 0;
         for shift in (0..64).step_by(7) {
             let byte = self.take(1)?[0];
-            if shift == 63 && byte > 1 { return None; }
+            if shift == 63 && byte > 1 {
+                return None;
+            }
             value |= u64::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 { return Some(value); }
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
         }
         None
     }
@@ -196,9 +223,16 @@ pub(super) struct Stream {
 }
 
 impl Stream {
-    pub const fn new() -> Self { Self { record: [0; MAX_RECORD], used: 0 } }
+    pub const fn new() -> Self {
+        Self {
+            record: [0; MAX_RECORD],
+            used: 0,
+        }
+    }
 
-    pub fn reset(&mut self) { self.used = 0; }
+    pub fn reset(&mut self) {
+        self.used = 0;
+    }
 
     /// The adapter closes the stream if a record cannot be framed.
     pub fn feed(&mut self, mut bytes: &[u8], mut record: impl FnMut(&[u8])) -> bool {

@@ -11,8 +11,13 @@ fn decodes_the_android_reference_frame_and_preserves_reply_identity() {
     assert!(request.payload.is_empty());
     let mut out = [0; wire::MAX_RECORD];
     let size = request.encode_reply(0, &[1; 2048], &mut out).unwrap();
-    assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()) as usize, size - 4);
-    assert!(out[4..size].windows(12).any(|head| head == b"CCN1\x01\x01\x01\0\x34\x12\0\x08"));
+    assert_eq!(
+        u32::from_le_bytes(out[..4].try_into().unwrap()) as usize,
+        size - 4
+    );
+    assert!(out[4..size]
+        .windows(12)
+        .any(|head| head == b"CCN1\x01\x01\x01\0\x34\x12\0\x08"));
     assert_eq!(&out[size - 2048..size], &[1; 2048]);
 }
 
@@ -46,9 +51,11 @@ fn assembles_fragmented_records_and_clears_invalid_lengths() {
     }
     assert_eq!(decoded, 1);
     assert!(!stream.feed(&u32::MAX.to_le_bytes(), |_| panic!("invalid length")));
-    assert!(stream.feed(&[framed.as_slice(), &framed].concat(), |record| {
-        assert_eq!(record, HELLO);
-        decoded += 1;
-    }));
+    assert!(
+        stream.feed(&[framed.as_slice(), &framed].concat(), |record| {
+            assert_eq!(record, HELLO);
+            decoded += 1;
+        })
+    );
     assert_eq!(decoded, 3);
 }
