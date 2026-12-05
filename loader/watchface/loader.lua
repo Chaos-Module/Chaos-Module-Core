@@ -51,8 +51,7 @@ local LEGACY_RC_DIGESTS = {
 local RC_CONFIRM_SECONDS = 15
 
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
-local CORE_ASSETS = { "home_header.bin", "home_content.bin", "chaos_icon.bin",
-                       "settings_chaos_icon.bin", "nav_back.bin", "about_logo.bin" }
+local CORE_ASSETS = false -- @CHAOS_CORE_ASSETS@
 
 local V_DEEP = 0x000000
 local V_TXT = 0xFFFFFF
