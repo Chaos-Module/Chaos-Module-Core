@@ -1,7 +1,11 @@
 //! Stage reviewed Cube packages and their native images in the Core worker.
 //! The allowlist binds the complete archive to the target profile.
 
-use crate::{generated_symbols::FS_O_NOFOLLOW, io, platform};
+use crate::{
+    cube_runtime::{self, Action, Outcome},
+    generated_symbols::FS_O_NOFOLLOW,
+    io, platform,
+};
 use platform::cube_registration::{load_verified, register_device, Registration};
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
 use sha2::{Digest, Sha256};
@@ -20,6 +24,7 @@ struct ApprovedPackage {
     status: &'static [u8],
     status_stage: &'static [u8],
     load_request: &'static [u8],
+    disable_request: &'static [u8],
     load_result: &'static [u8],
     load_result_stage: &'static [u8],
     id: &'static [u8],
@@ -42,6 +47,7 @@ struct CopySpan {
 }
 
 include!(env!("CHAOS_CUBE_APPROVALS"));
+pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
 #[derive(Clone, Copy)]
 enum IntakeError {
@@ -50,21 +56,30 @@ enum IntakeError {
 }
 
 pub fn start() {
-    // The application registration callback runs once on the UI owner. All
-    // package IO and hashing are moved to the request worker.
-    unsafe { spawn(b"chaos.cube\0", worker) };
+    // This callback runs once on the UI owner. File IO stays on the worker.
+    unsafe {
+        let timer = cube_runtime::start();
+        if !timer.is_null() && spawn(b"chaos.cube\0", worker) <= 0 {
+            platform::lv_timer_del(timer);
+        }
+    }
 }
 
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let driver_ready = register_device();
-    let mut registrations = [Registration::NotLoaded; APPROVED_PACKAGES.len()];
+    let mut registrations = [Registration::NotLoaded; COUNT];
     for package in &APPROVED_PACKAGES {
         unlink_if_present(package.load_result);
     }
     loop {
-        for (package, registration) in APPROVED_PACKAGES.iter().zip(&mut registrations) {
+        for (index, (package, registration)) in
+            APPROVED_PACKAGES.iter().zip(&mut registrations).enumerate()
+        {
+            if process_disable(package, index) {
+                continue;
+            }
             process_inbox(package);
-            process_load(package, registration, driver_ready);
+            process_load(package, index, registration, driver_ready);
         }
         delay(POLL_US);
     }
@@ -124,18 +139,13 @@ fn process_inbox(package: &ApprovedPackage) {
     }
 }
 
-fn process_load(package: &ApprovedPackage, registration: &mut Registration, driver_ready: bool) {
-    let request = open(package.load_request, READ);
-    if request < 0 {
-        return;
-    }
-    if close(request).is_err()
-        || !publish_status(
-            package.load_result_stage,
-            package.load_result,
-            b"checking\n",
-        )
-    {
+fn process_load(
+    package: &ApprovedPackage,
+    index: usize,
+    registration: &mut Registration,
+    driver_ready: bool,
+) {
+    if !request_present(package.load_request) || !publish_result(package, b"checking\n") {
         return;
     }
     let status: &[u8] = if !driver_ready {
@@ -147,25 +157,56 @@ fn process_load(package: &ApprovedPackage, registration: &mut Registration, driv
             if verify_stage(package.published, &package.archive, None).is_err()
                 || verify_stage(package.module_path, &package.module, None).is_err()
             {
-                if publish_status(
-                    package.load_result_stage,
-                    package.load_result,
-                    b"unverified\n",
-                ) {
+                if publish_result(package, b"unverified\n") {
                     unlink_if_present(package.load_request);
                 }
                 return;
             }
             *registration = load_verified(package.module_path, package.load_name, package.id);
         }
-        match registration {
-            Registration::Accepted => b"registered\n",
+        match *registration {
+            Registration::Accepted(resident) => {
+                outcome_status(cube_runtime::run_on_ui(index, Action::Enable(resident)))
+            }
             Registration::Rejected => b"registration_failed\n",
             Registration::NotLoaded => b"load_failed\n",
         }
     };
-    if publish_status(package.load_result_stage, package.load_result, status) {
+    if publish_result(package, status) {
         unlink_if_present(package.load_request);
+    }
+}
+
+fn process_disable(package: &ApprovedPackage, index: usize) -> bool {
+    if !request_present(package.disable_request) {
+        return false;
+    }
+    if publish_result(package, b"stopping\n") {
+        let outcome = cube_runtime::run_on_ui(index, Action::Disable);
+        if publish_result(package, outcome_status(outcome)) {
+            unlink_if_present(package.disable_request);
+        }
+    }
+    true
+}
+
+fn request_present(path: &[u8]) -> bool {
+    let fd = open(path, READ);
+    fd >= 0 && close(fd).is_ok()
+}
+
+fn publish_result(package: &ApprovedPackage, status: &[u8]) -> bool {
+    publish_status(package.load_result_stage, package.load_result, status)
+}
+
+fn outcome_status(outcome: Outcome) -> &'static [u8] {
+    match outcome {
+        Outcome::Active => b"active\n",
+        Outcome::Disabled => b"disabled\n",
+        Outcome::ActivationFailed => b"activation_failed\n",
+        Outcome::DeactivationFailed => b"deactivation_failed\n",
+        Outcome::RestartRequired => b"restart_required\n",
+        Outcome::UiUnavailable => b"ui_unavailable\n",
     }
 }
 

@@ -452,6 +452,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             "status": base + ".state",
             "status_stage": base + ".state.stage",
             "load_request": base + ".load",
+            "disable_request": base + ".stop",
             "load_result": base + ".load.state",
             "load_result_stage": base + ".load.state.stage",
         }
@@ -471,7 +472,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
         packages.append({**metadata, **paths, "artifact": artifact})
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n", encoding="utf-8")
-    return specs, {"operation": "verify-and-stage", "packages": packages}
+    return specs, {"operation": "stage-and-manage", "packages": packages}
 
 
 def loader_resources(device_id: str) -> list[str]:
