@@ -3,14 +3,16 @@
 
 import argparse
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import struct
+from zipfile import ZipFile
 
 from unicorn.arm_const import UC_ARM_REG_SP
 
 from run_p67_core_probe_checks import CoreProbe
-from run_p67_stock_module_checks import ROOT
+from run_p67_stock_module_checks import SCRATCH
 
 
 class CubeProbe(CoreProbe):
@@ -18,8 +20,10 @@ class CubeProbe(CoreProbe):
         super().__init__(ap, {}, b"")
         self.package = package
         self.paths = {key: package[key].encode("ascii") for key in
-                      ("inbox", "claimed", "stage", "published", "status", "status_stage")}
+                      ("inbox", "claimed", "stage", "published", "status", "status_stage",
+                       "module_stage", "module_path")}
         self.worker_instruction_budget = 30_000_000
+        self.registrations = []
 
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
@@ -44,7 +48,7 @@ class CubeProbe(CoreProbe):
 
     def read(self, fd, target, length):
         path, _ = self.handles[fd]
-        if path in (self.paths["claimed"], self.paths["stage"]):
+        if path in (self.paths["claimed"], self.paths["stage"], self.paths["module_stage"]):
             length = min(91, length)
         return super().read(fd, target, length)
 
@@ -55,7 +59,15 @@ class CubeProbe(CoreProbe):
 
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
-        assert path in (self.paths["stage"], self.paths["status_stage"])
+        if path == b"/dev/cube":
+            # The firmware runs the package constructor. This modeled node only
+            # captures the public registration frame for inspection below.
+            assert length == 16
+            magic, descriptor, first, second = struct.unpack("<4sIII", self.cpu.mem_read(source, length))
+            assert magic == b"CBR1" and first == second == 0
+            self.registrations.append(descriptor)
+            return length
+        assert path in (self.paths["stage"], self.paths["status_stage"], self.paths["module_stage"])
         assert offset == len(self.files[path])
         count = min(length, 79)
         data = bytes(self.cpu.mem_read(source, count))
@@ -69,6 +81,23 @@ class CubeProbe(CoreProbe):
         assert self.files[self.paths["status"]] == expected, self.files[self.paths["status"]]
         assert self.paths["status_stage"] not in self.files
         assert self.paths["stage"] not in self.files
+        assert self.paths["module_stage"] not in self.files
+
+    def check_stock_registration(self):
+        assert not self.registrations
+        identifier = self.package["id"].encode("ascii")
+        self.files[b"/dev/cube"] = b""
+        self.cpu.mem_write(SCRATCH + 0x1000, self.paths["module_path"] + b"\0")
+        self.cpu.mem_write(SCRATCH + 0x1100, identifier + b"\0")
+        handle = self.call(0x0C203A50, SCRATCH + 0x1000, SCRATCH + 0x1100)
+        assert handle in self.allocations and not self.handles, hex(handle)
+        descriptor, = self.registrations
+        code, _, _, code_size, _ = struct.unpack("<5I", self.cpu.mem_read(handle + 0x74, 20))
+        size, magic, abi, module_id, pages, *callbacks = struct.unpack(
+            "<I4s8I", self.cpu.mem_read(descriptor, 40))
+        assert size == 40 and magic == b"CBA1" and abi == 1 and pages & 0xFFFF == 3
+        assert self.name(module_id, 32) == identifier
+        assert all(address & 1 and code <= (address & ~1) < code + code_size for address in callbacks)
 
 
 def main():
@@ -83,6 +112,8 @@ def main():
     package, = report["cube_intake"]["packages"]
     contents = (args.build / package["artifact"]).read_bytes()
     assert hashlib.sha256(contents).hexdigest() == package["package_sha256"]
+    with ZipFile(BytesIO(contents)) as archive:
+        image = archive.read("module.ko")
     probe = CubeProbe(ap, package)
     probe.boot((args.build / "chaos_core.ko").read_bytes())
     paths = probe.paths
@@ -92,11 +123,19 @@ def main():
     assert probe.advance() == 1_000_000
     probe.assert_status(b"unverified\n")
     assert paths["published"] not in probe.files and paths["claimed"] not in probe.files
+    assert paths["module_path"] not in probe.files
 
     probe.files[paths["inbox"]] = contents
+    probe.rename_failures.add(paths["module_path"])
+    assert probe.advance() == 1_000_000
+    probe.assert_status(b"io_error\n")
+    assert probe.files[paths["claimed"]] == contents
+    assert paths["published"] not in probe.files and paths["module_path"] not in probe.files
+    probe.rename_failures.clear()
     assert probe.advance() == 1_000_000
     probe.assert_status(b"verified\n")
     assert probe.files[paths["published"]] == contents
+    assert probe.files[paths["module_path"]] == image
     assert paths["inbox"] not in probe.files and paths["claimed"] not in probe.files
 
     probe.files[paths["inbox"]] = bytes([contents[0] ^ 1]) + contents[1:]
@@ -109,16 +148,18 @@ def main():
     probe.assert_status(b"unverified\n")
     assert probe.files[paths["published"]] == contents
 
-    probe.files[paths["claimed"]] = contents
-    probe.corrupt_writes.add(paths["stage"])
-    assert probe.advance() == 1_000_000
-    probe.assert_status(b"io_error\n")
-    assert probe.files[paths["claimed"]] == contents
-    assert probe.files[paths["published"]] == contents
-    probe.corrupt_writes.clear()
-    assert probe.advance() == 1_000_000
-    probe.assert_status(b"verified\n")
-    assert paths["claimed"] not in probe.files and probe.files[paths["published"]] == contents
+    for stage in ("stage", "module_stage"):
+        probe.files[paths["claimed"]] = contents
+        probe.corrupt_writes.add(paths[stage])
+        assert probe.advance() == 1_000_000
+        probe.assert_status(b"io_error\n")
+        assert probe.files[paths["claimed"]] == contents
+        assert probe.files[paths["published"]] == contents
+        assert probe.files[paths["module_path"]] == image
+        probe.corrupt_writes.clear()
+        assert probe.advance() == 1_000_000
+        probe.assert_status(b"verified\n")
+        assert paths["claimed"] not in probe.files and probe.files[paths["published"]] == contents
 
     probe.files[paths["inbox"]] = contents
     probe.rename_failures.add(paths["published"])
@@ -135,7 +176,9 @@ def main():
     probe.assert_status(b"unverified\n")
     assert probe.files[paths["published"]] == contents
     assert paths["claimed"] not in probe.files and paths["inbox"] not in probe.files
-    print("P67 Cube intake passed: native Core, short IO, SHA-256, truncation, trailing bytes, readback, retry")
+    assert probe.files[paths["module_path"]] == image
+    probe.check_stock_registration()
+    print("P67 Cube intake passed: short IO, SHA-256, readback, retry, stock module load and CBR1 registration")
 
 
 if __name__ == "__main__":

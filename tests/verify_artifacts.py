@@ -101,6 +101,10 @@ def verify_container(target_dir: Path) -> None:
             check(len(body) == package["size_bytes"]
                   and hashlib.sha256(body).hexdigest() == package["package_sha256"],
                   "approved Cube package digest mismatch: " + package["id"])
+            start, size = package["module_offset"], package["module_bytes"]
+            check(0 < start < start + size <= len(body)
+                  and hashlib.sha256(body[start:start + size]).hexdigest() == package["module_sha256"],
+                  "approved Cube image range or digest mismatch: " + package["id"])
     core_version = tomllib.loads(
         (ROOT / "core/Cargo.toml").read_text(encoding="utf-8")
     )["package"]["version"]

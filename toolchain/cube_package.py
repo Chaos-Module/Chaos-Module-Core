@@ -99,7 +99,7 @@ def _local_end(data: bytes, info: zipfile.ZipInfo, offset: int, directory_offset
     return end
 
 
-def _read_zip(data: bytes) -> tuple[dict, bytes, int]:
+def _read_zip(data: bytes) -> tuple[dict, bytes, int, int]:
     _expect(ZIP_END.size <= len(data) <= MAX_PACKAGE, "Invalid Cube package length")
     footer = len(data) - ZIP_END.size
     magic, disk, central_disk, entries_disk, entries, size, central, comment = ZIP_END.unpack_from(data, footer)
@@ -109,6 +109,7 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, int]:
     root = {}
     resources = sha256()
     resource_count = 0
+    module_offset = 0
     offset = 0
     central_size = 0
     previous = None
@@ -128,6 +129,8 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, int]:
             if key[0] != "resources":
                 _expect(previous is None, "Cube root files must precede resources")
                 root[info.filename] = body
+                if info.filename == "module.ko":
+                    module_offset = offset - len(body)
             else:
                 _expect(previous is None or previous < key, "Cube resources are out of order")
                 _expect(not info.is_dir() or not body, "Cube directory entry contains data")
@@ -140,7 +143,7 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, int]:
     _expect(offset == central and central_size == size, "Unaccounted data in Cube ZIP")
     _expect(MANDATORY_FILES <= root.keys(), "A required Cube ZIP entry is missing")
     _expect(len(root.get("manifest.json", b"")) <= 4096, "Cube readable manifest is too large")
-    return root, resources.digest(), resource_count
+    return root, resources.digest(), resource_count, module_offset
 
 
 def _validate_icon(icon: bytes) -> None:
@@ -219,7 +222,7 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
     with path.open("rb") as file:
         data = file.read(MAX_PACKAGE + 1)
     try:
-        root, resources, resource_count = _read_zip(data)
+        root, resources, resource_count, module_offset = _read_zip(data)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, UnicodeError) as exc:
         raise ValueError(f"Invalid Cube ZIP: {exc}") from exc
     body = root["manifest.cbm"]
@@ -237,6 +240,7 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
         "package_sha256": sha256(data).hexdigest(),
         "module_sha256": body[192:224].hex(),
         "size_bytes": len(data),
+        "module_offset": module_offset,
         "module_bytes": len(module),
         "elf_sections": sections,
         "resource_entries": resource_count,

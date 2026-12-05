@@ -447,15 +447,22 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             "claimed": base + ".claimed",
             "stage": base + ".stage",
             "published": base + ".cube",
+            "module_stage": base + ".ko.stage",
+            "module_path": base + "-" + metadata["module_sha256"] + ".ko",
             "status": base + ".state",
             "status_stage": base + ".state.stage",
         }
         rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
         artifact = f"{identifier}.cube"
         (dist / artifact).write_bytes(contents)
-        size = metadata["size_bytes"]
-        digest = list(bytes.fromhex(metadata["package_sha256"]))
-        entries.append(f"    ApprovedPackage {{ {rust_paths}, size: {size}, digest: {digest} }},\n")
+        archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
+        module_digest = list(bytes.fromhex(metadata["module_sha256"]))
+        entries.append(
+            f"    ApprovedPackage {{ {rust_paths}, "
+            f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
+            f'module: Artifact {{ size: {metadata["module_bytes"]}, digest: {module_digest} }}, '
+            f'module_offset: {metadata["module_offset"]} }},\n'
+        )
         packages.append({**metadata, **paths, "artifact": artifact})
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n", encoding="utf-8")

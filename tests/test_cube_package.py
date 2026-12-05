@@ -90,7 +90,11 @@ class CubePackageTests(unittest.TestCase):
                 self.assertEqual(report["version_code"], 4)
                 self.assertEqual(report["name"], "示例模块")
                 self.assertEqual(report["resource_entries"], len(resources))
-                self.assertEqual(report["package_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+                contents = path.read_bytes()
+                self.assertEqual(report["package_sha256"], hashlib.sha256(contents).hexdigest())
+                start = report["module_offset"]
+                end = start + report["module_bytes"]
+                self.assertEqual(contents[start:end], self.elf_path.read_bytes())
 
     def test_rejects_wrong_ap_and_inconsistent_sha_even_when_zip_crc_is_valid(self):
         with self.assertRaisesRegex(ValueError, "fingerprint"):
