@@ -309,7 +309,7 @@ def verify_assets() -> list[str]:
 
 def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_abi: str,
                       probe_specs: Path | None = None, cube_approvals: Path | None = None) -> Path:
-    kind = "cube-cargo" if cube_approvals else "probe-cargo" if probe_specs else "cargo"
+    kind = f"{cube_approvals.parent.name}-cargo" if cube_approvals else "probe-cargo"
     cargo_dir = bindings_dir.parent / kind
     environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir,
                    "CHAOS_BINDINGS_DIR": str(bindings_dir), "CHAOS_UI_ABI": ui_abi,
@@ -437,7 +437,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
         if identifier in sources:
             raise ValueError(f"Duplicate approved Cube package ID: {identifier}")
         sources[identifier] = (metadata, contents)
-    specs = BUILD_DIR / firmware["target_id"] / "cube-intake" / "approved.rs"
+    variant = "cube-intake" if approved else "cube-base"
+    specs = BUILD_DIR / firmware["target_id"] / variant / "approved.rs"
     specs.parent.mkdir(parents=True, exist_ok=True)
     entries, packages = [], []
     for identifier, (metadata, contents) in sources.items():
@@ -586,8 +587,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         probe_specs, probe_report = prepare_p2_probe(
             target_id, fw_profile, rust_target, dist_target, approved_modules
         )
-    elif approved_cubes:
-        cube_approvals, cube_report = prepare_cube_intake(fw_profile, dist_target, approved_cubes)
+    else:
+        cube_approvals, cube_report = prepare_cube_intake(fw_profile, dist_target, approved_cubes or [])
     ui_abi = fw_profile["ui_abi"]
     assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target)
     asset_dir = core_asset_directory(target_id, assets_out)

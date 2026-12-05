@@ -27,6 +27,7 @@ class Machine:
         self.allocations={};self.freed=[];self.regions={7};self.cache=[];self.mpu=[]
         self.handles={};self.files={'/data/chaos/settings.cfg':b'\1'};self.next_fd=3
         self.driver=None;self.apps={};self.pages={};self.nodes={};self.timers={};self.nextnode=0x3c400000
+        self.next_timer = 0x3c700000
         self.navigation=[];self.phase='load';self.variant=variant;self.gui_calls=0;self.resident=0
         self.bindings=[]
         for path in (ROOT/'firmwares/n67-3.1.190/symbols').glob('*.toml'):
@@ -141,7 +142,10 @@ class Machine:
             assert self.string(a)=='MiSans-Medium';assert b in (24,28,32,40) and c==0
             result=0x3c600000+b*64
         elif name=='lv_timer_create':
-            assert self.phase=='ui';result=0x3c700000+len(self.timers)*32;self.timers[result]=(a,b,c)
+            assert self.phase == 'ui'
+            result = self.next_timer
+            self.next_timer += 32
+            self.timers[result] = (a, b, c)
         elif name=='lv_timer_del':self.timers.pop(a,None)
         elif name=='lv_obj_delete':self.nodes.pop(a,None)
         elif name=='property_get':
@@ -243,6 +247,8 @@ def main():
     kind_callback=m.words(0x200a4b1c+4)[0]
     assert m.call(count_callback,0,0)==15
     assert m.call(kind_callback,0,14,0)==253
+    app_timers = set(m.timers)
+    assert m.worker and [m.timers[timer][1] for timer in app_timers] == [150]
     checks+=1
     root=m.mount(0)
     assert any(n.get('source','').endswith('home_header.bin') for n in m.nodes.values())
@@ -261,15 +267,17 @@ def main():
         if active:
             m.click(surface);assert m.navigation[-1]&65535==3
     tools_root=m.mount(3)
-    title=next(n for n in m.nodes.values() if n['parent']==tools_root and n['text']=='更多')
+    surface, = (p for p, n in m.nodes.items()
+                if n['parent'] == tools_root and not n['events'])
+    title=next(n for n in m.nodes.values() if n['parent']==surface and n['text']=='更多')
     assert title['style'][8]==35
     empty=next(n for n in m.nodes.values() if n['text']=='暂无已启用功能')
     assert not any(n['text']=='文件管理' for n in m.nodes.values())
-    assert m.nodes[empty['parent']]['parent']==tools_root
+    assert m.nodes[empty['parent']]['parent']==surface
     assert m.nodes[empty['parent']]['scroll_dir']==0xc
     section=next(n for n in m.nodes.values() if n['parent']==empty['parent'] and n['text']=='工具')
     assert (section['style'][7],section['style'][8])==(20,6)
-    back=next(p for p,n in m.nodes.items() if n['parent']==tools_root and n['events'] and n.get('size')==(72,72))
+    back=next(p for p,n in m.nodes.items() if n['parent']==surface and n['events'] and n.get('size')==(72,72))
     m.click(back);assert m.navigation[-1]=='back'
     checks+=1
     more=next(p for p,n in m.nodes.items() if n['events'] and n.get('size')==(72,72) and n['style'].get(7)==258)
@@ -293,7 +301,7 @@ def main():
         m.call(m.words(page+88)[0],page) # pause
         assert len(m.timers)<=before
         m.call(m.words(page+96)[0],page) # ui_destroy
-    assert not m.timers,'page-owned timers survived destruction'
+    assert set(m.timers) == app_timers, 'page-owned timers survived destruction'
     checks+=1
     print(f'N67 actual ARM stage/Core checks passed: {checks}; alloc/MPU/cache/VFS/GUI are modeled boundaries; NOT device validation')
 if __name__=='__main__':main()
