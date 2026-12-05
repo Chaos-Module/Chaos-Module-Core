@@ -7,6 +7,7 @@
 ## 注册与页面
 
 - `app_install @0x0CA6A30C` 的成功路径在 `0x0CA6A44A` 调日志后直接返回，未定义 R0 状态值；`0x0CA6A454` 的拒绝路径直接返回。接口视为 `void(app_desc, pages, count)`，成功由 `app_lookup` 确认。把残留 R0 当错误码会在实际安装后跳过 launcher 和设置入口。
+- 原厂 `app_lookup` 在 `0x0CA69936` 从字面量 `0x0CA69968` 取全局槽 `0x200EB640`，槽保存主注册表头。记录的前向指针在 +4，ID 在 +16；命中返回记录，未命中返回空。P67 Mirage 通过 NSH `xd` 核对链表闭合、尾指针、49 个互异 ID 和 +8 的包名字段。实际快照 ID 为 1 至 83，49 个包名均在安装数据库中，数据库另有 1 项。加载 Core 后，注册表头指向新增的 `chaos` 记录，ID 为 `0xCD`，原第一项的反向指针同步更新。运行 `python tests/run_native_app_registry_checks.py p67-3.101.043 <AP>` 可用模拟记录验证 16 位 ID、空表与变更后的查询。
 - `0x0CA6A3F4..0x0CA6A406` 从输入数组读取页面描述符指针并存进分配的注册数组；不保留输入数组。页面描述符必须静态存活，局部指针数组可在调用结束后释放。
 - `0x0CA6AF60..0x0CA6AF68` 调用 create，参数为 `(page, page.root_object, start_data)`；root 在 `page+48`，create 在 `+76`。
 - `0x0CA6A962..0x0CA6A96A` 调用 resume `+80`。

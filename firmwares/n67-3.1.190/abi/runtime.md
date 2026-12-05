@@ -188,6 +188,13 @@ Independently disassembled the exact AP before binding:
 - NSH rename calls 0x0C37F490 at 0x0C0FDA3C, r0/r1 are full old/new paths.
   Its public error exit 0x0C37F632 stores positive errno and returns -1.
   unlink 0x0C37FE00 has the same errno translation.
+- Native `app_lookup` loads registry slot `0x200A1DD0` through the literal at
+  `0x0C4467D4`. It follows the forward link at offset 4 and compares the
+  16-bit ID at offset 16. `python tests/run_native_app_registry_checks.py
+  n67-3.1.190 <AP>` verifies empty, populated and updated registry cases by
+  executing the exact AP lookup with modeled records. The offline Mirage
+  install database contains 44 package records. Live enumeration on this
+  target still needs the device-side registry snapshot.
 - file_open 0x0C37C9E8 extracts flags bit12 into lookup options; type8 is
   refused at 0x0C37CA1C when set. O_NOFOLLOW=0x1000 is target evidence.
 - Allocation, MPU and cache functions are those already verified for stages.
