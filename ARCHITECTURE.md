@@ -20,6 +20,12 @@ Core 后台在宿主可用时发布 `/data/chaos/cube.catalog`。首行为 `chao
 
 停用确认以部署清理完成为准，保留模块设置和用户文件。回传前断连时，重连后主动刷新状态。批量启停按模块顺序处理，每项分别显示传送进度和设备结果。
 
+### ChaosConnect 会话与 Cube 路由
+
+安卓客户端使用经典蓝牙 SPP，设备会话使用现有 WearPacket 和 CCN1。设备载波为每条已认证连接分配会话，设备端界面确认本次连接的读取或投递权限。授权过期、断连或闲置超时会清理会话句柄和未发布的暂存文件。CCN1 的握手字段用于协议协商，授权决定独立由设备端提供。[Android RFCOMM 接口](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices) · [openvela SPP 接口](https://github.com/open-vela/frameworks_bluetooth/blob/dev/framework/include/bt_spp.h)
+
+Cube 路由以当前构建的批准目录映射文件名。手机上传至会话自己的暂存区，校验连续偏移、完整长度和 CRC 后才允许发布到标记或归档路径。发布时保留已有请求，Core 的 Cube worker 对归档执行整包 SHA-256 校验并负责实际加载。本阶段设备端 SPP 注册和确认界面仍待接入，现有 Rust 会话通过安卓文件引擎的进程回环验证。
+
 ### Cube 资源采样扩展
 
 声明 CBA1 `page_count` 第 30 位的模块可在激活回调中调用主机表偏移 20 的 `register_resource_sampler(owner, callback)`。激活表 ABI 仍为 1。未声明扩展的模块读取 20 字节表，声明扩展的模块读取 24 字节表。第 31 位继续表示目录界面权限，低 30 位表示页面数。仅提供采样的模块将页面数置零，三个页面回调置空。
