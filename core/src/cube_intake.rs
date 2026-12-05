@@ -16,6 +16,7 @@ use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
 use resources::ResourcePlan;
 use sha2::{Digest, Sha256};
+use core::{ptr, sync::atomic::{AtomicU8, Ordering}};
 
 const POLL_US: u32 = 1_000_000;
 const READ: i32 = platform::O_RDONLY | FS_O_NOFOLLOW;
@@ -43,6 +44,11 @@ struct ApprovedPackage {
     load_result_stage: &'static [u8],
     data_directory: &'static [u8],
     settings_directory: &'static [u8],
+    enabled_path: &'static [u8],
+    enabled_stage: &'static [u8],
+    name: &'static [u8],
+    version: &'static [u8],
+    bundled: Option<&'static [u8]>,
     id: &'static [u8],
     #[cfg(not(chaos_lvgl8))]
     load_name: &'static [u8],
@@ -65,6 +71,45 @@ struct CopySpan {
 
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
+
+// UI only exchanges bounded commands/snapshots. All file IO and loading stay
+// on the worker; one outstanding UI command per module prevents lost clicks.
+static COMMANDS: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
+static STATES: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
+static RESULTS: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
+
+pub(crate) fn metadata(index: usize) -> Option<(&'static [u8], &'static [u8])> {
+    APPROVED_PACKAGES.get(index).map(|p| (p.name, p.version))
+}
+
+pub(crate) fn snapshot(index: usize) -> (u8, u8, u8) {
+    (STATES[index].load(Ordering::Acquire), RESULTS[index].load(Ordering::Acquire),
+     COMMANDS[index].load(Ordering::Acquire))
+}
+
+pub(crate) fn set_enabled(index: usize, enabled: bool) -> bool {
+    index < COUNT && COMMANDS[index].compare_exchange(0, if enabled {1} else {2},
+        Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
+
+pub(crate) fn status_text(index: usize) -> &'static [u8] {
+    let (state, result, command) = snapshot(index);
+    if command != 0 || state == ModuleState::Working as u8 { return "处理中\0".as_bytes(); }
+    match result {
+        1 => "文件读写失败，请重试\0".as_bytes(),
+        2 => "缺少安装包，请重新安装\0".as_bytes(),
+        3 => "安装包校验失败\0".as_bytes(),
+        4 => "启用失败，请重试\0".as_bytes(),
+        5 => "停用失败，仍在运行\0".as_bytes(),
+        6 => "需要重启 Core\0".as_bytes(),
+        _ => match state {
+            x if x == ModuleState::Active as u8 => "已启用\0".as_bytes(),
+            x if x == ModuleState::CleanupPending as u8 => "正在清理\0".as_bytes(),
+            x if x == ModuleState::RestartRequired as u8 => "需要重启 Core\0".as_bytes(),
+            _ => "未启用\0".as_bytes(),
+        },
+    }
+}
 
 pub(crate) fn connect_module(index: usize) -> Option<crate::connect::Module> {
     let package = APPROVED_PACKAGES.get(index)?;
@@ -122,6 +167,7 @@ enum Request {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 enum ModuleState {
     Disabled,
     Installed,
@@ -171,16 +217,31 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     unlink_if_present(CATALOG_PATH);
     unlink_if_present(STATUS_PATH);
     unlink_if_present(STATUS_REPLY);
-    for (package, slot) in APPROVED_PACKAGES.iter().zip(&mut slots) {
+    for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
         unlink_if_present(package.load_result);
         slot.deployed = request_state(package.published) == Some(true)
             && request_state(package.module_path) == Some(true);
+        // Unknown/corrupt preferences fail closed. Missing preferences default
+        // to enabled only for packages actually shipped by this installer.
+        match desired_enabled(package) {
+            Ok(true) if matches!(read_request(package.disable_request), Ok(None))
+                && matches!(read_request(package.load_request), Ok(None)) => {
+                if let Err(status) = prepare_enable(package, slot) {
+                    publish_result(package, Request::Local, status);
+                }
+            }
+            Err(_) => { publish_result(package, Request::Local, b"io_error\n"); }
+            _ => {}
+        }
+        STATES[index].store(slot.state() as u8, Ordering::Release);
     }
     let mut catalog_published = false;
     let mut published = None;
     loop {
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
+            process_command(index, package, slot);
             process_package(index, package, slot, driver_ready);
+            STATES[index].store(slot.state() as u8, Ordering::Release);
         }
         let states = core::array::from_fn(|index| slots[index].state());
         if published != Some(states) && publish_snapshot(STATUS_STAGE, STATUS_PATH, &states, None) {
@@ -198,6 +259,57 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         }
         delay(POLL_US);
     }
+}
+
+fn desired_enabled(package: &ApprovedPackage) -> Result<bool, IntakeError> {
+    let fd = open(package.enabled_path, READ);
+    if fd < 0 {
+        return if missing_file(fd) { Ok(package.bundled.is_some()) } else { Err(IntakeError::Io) };
+    }
+    let mut byte = 0u8;
+    let count = unsafe { platform::fs_read(fd, ptr::addr_of_mut!(byte).cast(), 1) };
+    let enabled = byte == b'1';
+    let result = if count == 1 && matches!(byte, b'0' | b'1')
+        && unsafe { platform::fs_read(fd, ptr::addr_of_mut!(byte).cast(), 1) } == 0 {
+        Ok(enabled)
+    } else { Err(IntakeError::Io) };
+    close(fd).and(result)
+}
+
+fn save_enabled(package: &ApprovedPackage, enabled: bool) -> bool {
+    if request_state(package.enabled_path) == Some(true) && desired_enabled(package).ok() == Some(enabled) { return true; }
+    publish_status(package.enabled_stage, package.enabled_path, if enabled { b"1" } else { b"0" })
+}
+
+fn prepare_enable(package: &ApprovedPackage, slot: &mut WorkerSlot) -> Result<(), &'static [u8]> {
+    // Never replace a present/corrupt deployment with a bundle silently. It
+    // must pass the same archive, image, ABI and registration checks as intake.
+    if request_state(package.published) == Some(false) && request_state(package.module_path) == Some(false) {
+        if let Some(path) = package.bundled {
+            let fd = open(path, READ);
+            if fd < 0 { return Err(b"io_error\n"); }
+            stage_package(package, fd).map_err(|error| match error {
+                IntakeError::Rejected => b"unverified\n".as_slice(),
+                _ => b"io_error\n".as_slice(),
+            })?;
+            slot.deployed = true;
+        }
+    }
+    if publish_status(package.enabled_stage, package.load_request, b"1") { Ok(()) }
+    else { Err(b"io_error\n") }
+}
+
+fn process_command(index: usize, package: &ApprovedPackage, slot: &mut WorkerSlot) {
+    let command = COMMANDS[index].load(Ordering::Acquire);
+    if command == 0 || !matches!(slot.pending, Pending::Idle)
+        || !matches!(read_request(package.load_request), Ok(None))
+        || !matches!(read_request(package.disable_request), Ok(None)) { return; }
+    let enabled = command == 1;
+    let result = if enabled { prepare_enable(package, slot) }
+        else if publish_status(package.enabled_stage, package.disable_request, b"1") { Ok(()) }
+        else { Err(b"io_error\n".as_slice()) };
+    if let Err(status) = result { publish_result(package, Request::Local, status); }
+    COMMANDS[index].store(0, Ordering::Release);
 }
 
 fn publish_snapshot(stage: &[u8], path: &[u8], states: &[ModuleState; COUNT], token: Option<[u8; 16]>) -> bool {
@@ -227,6 +339,13 @@ fn process_package(
 ) {
     let stop = read_request(package.disable_request);
     let stop_requested = stop.as_ref().ok().copied().flatten();
+    if let Some(request) = stop_requested {
+        if !save_enabled(package, false) {
+            publish_result(package, request, b"io_error\n");
+            unlink_if_present(package.disable_request);
+            return;
+        }
+    }
     let disabling = stop_requested.is_some();
     let path = match slot.pending {
         Pending::Idle => None,
@@ -352,6 +471,11 @@ fn process_load(
     driver_ready: bool,
 ) {
     let Ok(Some(request)) = read_request(package.load_request) else { return; };
+    if !save_enabled(package, true) {
+        publish_result(package, request, b"io_error\n");
+        unlink_if_present(package.load_request);
+        return;
+    }
     if !publish_result(package, request, b"checking\n") {
         return;
     }
@@ -530,6 +654,18 @@ fn read_request(path: &[u8]) -> Result<Option<Request>, IntakeError> {
 }
 
 fn publish_result(package: &ApprovedPackage, request: Request, status: &[u8]) -> bool {
+    if let Some(index) = APPROVED_PACKAGES.iter().position(|p| core::ptr::eq(p, package)) {
+        let code = match status {
+            b"io_error\n" => 1,
+            b"delivery_required\n" => 2,
+            b"unverified\n" => 3,
+            b"driver_unavailable\n" | b"load_failed\n" | b"registration_failed\n" | b"activation_failed\n" => 4,
+            b"deactivation_failed\n" => 5,
+            b"restart_required\n" => 6,
+            _ => 0,
+        };
+        RESULTS[index].store(code, Ordering::Release);
+    }
     match request {
         Request::Local => publish_status(package.load_result_stage, package.load_result, status),
         Request::Phone(token) => {

@@ -85,7 +85,7 @@ class BuildCliTests(unittest.TestCase):
                     patch.object(build,'build_target') as core, patch.object(sys,'argv',['build.py',*args]):
                 build.main()
                 self.assertEqual(packages.call_count,2)
-                self.assertEqual(core.call_args_list,[call(target,False,core_only=False,approved_cubes=[Path(name)])
+                self.assertEqual(core.call_args_list,[call(target,False,core_only=False,approved_cubes=[Path(name)],bundle_cubes=True)
                     for target,name in zip(targets,['p67.cube','n67.cube'])])
 
     def test_single_target_all_cube_selector_can_add_an_explicit_package(self):
@@ -96,7 +96,7 @@ class BuildCliTests(unittest.TestCase):
                 patch.object(build,'build_target') as core, \
                 patch.object(sys,'argv',['build.py','--target',target,'--approve-cube','all','--approve-cube','third.cube']):
             build.main()
-            core.assert_called_once_with(target,False,core_only=False,approved_cubes=[Path('official.cube'),Path('third.cube')])
+            core.assert_called_once_with(target,False,core_only=False,approved_cubes=[Path('official.cube'),Path('third.cube')],bundle_cubes=True)
 
     def test_cube_all_rejects_mixed_firmware_files_or_other_build_modes(self):
         for args in (['--all','--approve-cube','p67.cube'],

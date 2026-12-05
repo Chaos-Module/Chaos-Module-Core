@@ -44,6 +44,12 @@ class CoreVersionTests(unittest.TestCase):
                 shutil.copy2(build.ASSET_SRC/name,root/name)
             before=build.core_asset_directory('p67-3.101.043',root)
             self.assertEqual(before,build.core_asset_directory('p67-3.101.043',root))
+            bundle=('cube-fixture.cube',)
+            (root/bundle[0]).write_bytes(b'version-one')
+            bundled=build.core_asset_directory('p67-3.101.043',root,bundled=bundle)
+            self.assertNotEqual(before,bundled)
+            (root/bundle[0]).write_bytes(b'version-two')
+            self.assertNotEqual(bundled,build.core_asset_directory('p67-3.101.043',root,bundled=bundle))
             self.assertNotEqual(before,build.core_asset_directory('another-target',root))
             with (root/build.CORE_RESOURCES[0]).open('ab') as file:
                 file.write(b'x')
@@ -51,3 +57,16 @@ class CoreVersionTests(unittest.TestCase):
         for invalid in ['/data/chaos/assets','/data/chaos/assets/../../rc','"']:
             with self.assertRaises(ValueError):
                 build.render_loader(source,'1.0.0',invalid,PAYLOADS)
+
+    def test_bundled_packages_are_required_checksummed_installer_assets(self):
+        source=(build.ROOT/'loader/watchface/loader.lua').read_text()
+        name='cube-fixture-module.cube'
+        payloads={**PAYLOADS,name:{'size':77,'adler32':123}}
+        script=build.render_loader(source,'2.0.0','/data/chaos/assets/'+'a'*64,payloads,bundled=(name,))
+        self.assertIn('"'+name+'"',script.split('local CORE_ASSETS = ')[1].splitlines()[0])
+        self.assertIn('["cube-fixture-module.cube"] = {size = 77, adler32 = 123}',script)
+        with self.assertRaises(ValueError):
+            build.render_loader(source,'2.0.0','/data/chaos/assets/'+'a'*64,PAYLOADS,bundled=(name,))
+        for invalid in ('../evil.cube','home_header.bin','cube-x.cube/evil','cube-x".cube'):
+            with self.subTest(name=invalid),self.assertRaises(ValueError):
+                build.render_loader(source,'2.0.0','/data/chaos/assets/'+'a'*64,payloads,bundled=(invalid,))
