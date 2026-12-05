@@ -10,6 +10,8 @@ use core::ffi::c_void;
 
 use crate::generated_symbols::*;
 pub mod identity;
+#[cfg(feature = "cube-intake")]
+pub(crate) mod cube_registration;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod native_modules;
 #[cfg(feature = "p2-probe")]

@@ -66,6 +66,10 @@ P67 的设备接收测试可用 `--approve-cube file_management.cube` 构建。�
 `cube_intake.packages[].inbox` 指定的路径。后台核对整包长度及 SHA-256，写入并回读暂存文件，
 然后发布已验证包。状态文件路径见同一报告，`verified` 表示接收成功。
 
+接收成功后，可在 `cube_intake.packages[].load_request` 指定的路径创建空文件，显式请求
+P67 Core 重新校验并调用原厂 `insmod`。`load_result` 中的 `registered` 表示模块完成原生
+ABI 注册。页面、启停和资源部署继续按 [路线图](ROADMAP.md) 验收。
+
 迁移验证可用 `--p2-probe` 复现旧 Core 插件行为，相关命令留在 [旧版插件实验文档](plugin-docs/README.md)。
 
 ## 主机检查

@@ -2,6 +2,7 @@
 //! The allowlist binds the complete archive to the target profile.
 
 use crate::{generated_symbols::FS_O_NOFOLLOW, io, platform};
+use platform::cube_registration::{load_verified, register_device, Registration};
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
 use sha2::{Digest, Sha256};
 
@@ -18,9 +19,15 @@ struct ApprovedPackage {
     module_path: &'static [u8],
     status: &'static [u8],
     status_stage: &'static [u8],
+    load_request: &'static [u8],
+    load_result: &'static [u8],
+    load_result_stage: &'static [u8],
+    id: &'static [u8],
+    load_name: &'static [u8],
     archive: Artifact,
     module: Artifact,
     module_offset: usize,
+    has_resources: bool,
 }
 
 struct Artifact {
@@ -49,9 +56,15 @@ pub fn start() {
 }
 
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
+    let driver_ready = register_device();
+    let mut registrations = [Registration::NotLoaded; APPROVED_PACKAGES.len()];
+    for package in &APPROVED_PACKAGES {
+        unlink_if_present(package.load_result);
+    }
     loop {
-        for package in &APPROVED_PACKAGES {
+        for (package, registration) in APPROVED_PACKAGES.iter().zip(&mut registrations) {
             process_inbox(package);
+            process_load(package, registration, driver_ready);
         }
         delay(POLL_US);
     }
@@ -90,11 +103,11 @@ fn process_inbox(package: &ApprovedPackage) {
     let fd = match claim {
         Ok(fd) => fd,
         Err(_) => {
-            publish_status(package, b"io_error\n");
+            publish_status(package.status_stage, package.status, b"io_error\n");
             return;
         }
     };
-    if !publish_status(package, b"checking\n") {
+    if !publish_status(package.status_stage, package.status, b"checking\n") {
         unsafe { platform::fs_close(fd) };
         return;
     }
@@ -104,8 +117,55 @@ fn process_inbox(package: &ApprovedPackage) {
         Err(IntakeError::Io) => b"io_error\n",
         Err(IntakeError::Rejected) => b"unverified\n",
     };
-    if publish_status(package, status) && !matches!(result, Err(IntakeError::Io)) {
+    if publish_status(package.status_stage, package.status, status)
+        && !matches!(result, Err(IntakeError::Io))
+    {
         unlink_if_present(package.claimed);
+    }
+}
+
+fn process_load(package: &ApprovedPackage, registration: &mut Registration, driver_ready: bool) {
+    let request = open(package.load_request, READ);
+    if request < 0 {
+        return;
+    }
+    if close(request).is_err()
+        || !publish_status(
+            package.load_result_stage,
+            package.load_result,
+            b"checking\n",
+        )
+    {
+        return;
+    }
+    let status: &[u8] = if !driver_ready {
+        b"driver_unavailable\n"
+    } else if package.has_resources {
+        b"pending_resources\n"
+    } else {
+        if matches!(registration, Registration::NotLoaded) {
+            if verify_stage(package.published, &package.archive, None).is_err()
+                || verify_stage(package.module_path, &package.module, None).is_err()
+            {
+                if publish_status(
+                    package.load_result_stage,
+                    package.load_result,
+                    b"unverified\n",
+                ) {
+                    unlink_if_present(package.load_request);
+                }
+                return;
+            }
+            *registration = load_verified(package.module_path, package.load_name, package.id);
+        }
+        match registration {
+            Registration::Accepted => b"registered\n",
+            Registration::Rejected => b"registration_failed\n",
+            Registration::NotLoaded => b"load_failed\n",
+        }
+    };
+    if publish_status(package.load_result_stage, package.load_result, status) {
+        unlink_if_present(package.load_request);
     }
 }
 
@@ -212,16 +272,12 @@ fn verify_bytes(
     Ok(())
 }
 
-fn publish_status(package: &ApprovedPackage, message: &[u8]) -> bool {
-    if !unlink_if_present(package.status_stage) {
+fn publish_status(stage: &[u8], path: &[u8], message: &[u8]) -> bool {
+    let Ok(fd) = create_stage(stage) else {
         return false;
-    }
-    let fd = open(package.status_stage, WRITE);
-    if fd < 0 {
-        return false;
-    }
+    };
     let wrote = unsafe { io::fs_write_all(fd, message) };
-    close(fd).is_ok() && wrote && rename_path(package.status_stage, package.status)
+    close(fd).is_ok() && wrote && rename_path(stage, path)
 }
 
 fn open(path: &[u8], flags: i32) -> i32 {
