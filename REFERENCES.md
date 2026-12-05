@@ -191,3 +191,5 @@ Computer Use 打开 Chaos Figma 文件时，页面要求登录，未能核对文
 按 [Cube 公开开发规范](https://github.com/Chaos-Module/Cube/blob/5c12516/docs/DEVELOPMENT.md#package-format) 核对 ZIP_STORED、CBM1 和 ARM ELF 的交付格式。Core 预检用 Python 标准库独立实现，对照文件管理 0.4.0 原生包及独立编译的测试模块。未引入 Cube 宿主代码。无源流沙界面由 Chaos 共享组件承载，最新对应设计节点待复核。
 
 Core 的 CBR1 接收和 CBA1 边界检查依据 Cube 公开规范独立实现。`register_driver` 地址参考 Cube `b8dfe52` 的目标绑定，在 P67 精确 AP 反汇编中核对实参和 inode 写入。运行中任务指针槽依据同一 AP 的调度查询核对。模拟验收用原厂 `insmod` 运行文件管理映像，驱动登记、任务和文件系统为模拟边界。
+
+P67 双模块联调只读复核了 Figma 的应用列表设置和系统版本单选组。单选卡片 `44:1209` 宽 324、高 106、圆角 36、卡片间距 10。选中指示在 `44:1213` 和 `44:1214`，蓝色外圆 36、白色内圆 24、距右侧 20。未选中行只呈现标题。Cube SDK 的 `ROW_RADIO` 与 `ROW_CHECKED` 由 Chaos 共享组件呈现，保留模块自身的选项事件。[应用列表设置](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=85-320) · [系统版本单选组](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=44-1208)
