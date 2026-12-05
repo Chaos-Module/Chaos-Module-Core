@@ -76,6 +76,39 @@ class BuildCliTests(unittest.TestCase):
                 self.assertEqual(compile_target.call_args_list,
                                  [call(target, regen, core_only=core) for target in targets])
 
+    def test_all_cube_selector_builds_packages_for_each_target(self):
+        targets=['p67-3.101.043','n67-3.1.190']
+        for args in (['--all','--approve-cube','all'],['--approve-cube','--all']):
+            with self.subTest(args=args), patch.object(build,'discover_targets',return_value=targets), \
+                    patch.object(build,'load_target_config',side_effect=[({}, {'target_id':target}, []) for target in targets]), \
+                    patch('toolchain.cube_modules.build_all',side_effect=[[Path('p67.cube')],[Path('n67.cube')]]) as packages, \
+                    patch.object(build,'build_target') as core, patch.object(sys,'argv',['build.py',*args]):
+                build.main()
+                self.assertEqual(packages.call_count,2)
+                self.assertEqual(core.call_args_list,[call(target,False,core_only=False,approved_cubes=[Path(name)])
+                    for target,name in zip(targets,['p67.cube','n67.cube'])])
+
+    def test_single_target_all_cube_selector_can_add_an_explicit_package(self):
+        target='p67-3.101.043'
+        with patch.object(build,'discover_targets',return_value=[target]), \
+                patch.object(build,'load_target_config',return_value=({}, {'target_id':target}, [])), \
+                patch('toolchain.cube_modules.build_all',return_value=[Path('official.cube')]), \
+                patch.object(build,'build_target') as core, \
+                patch.object(sys,'argv',['build.py','--target',target,'--approve-cube','all','--approve-cube','third.cube']):
+            build.main()
+            core.assert_called_once_with(target,False,core_only=False,approved_cubes=[Path('official.cube'),Path('third.cube')])
+
+    def test_cube_all_rejects_mixed_firmware_files_or_other_build_modes(self):
+        for args in (['--all','--approve-cube','p67.cube'],
+                     ['--all','--approve-cube','all','--approve-cube','p67.cube'],
+                     ['--target','p67','--approve-cube','all','--p2-probe'],
+                     ['--target','p67','--approve-cube','all','--module','sample'],
+                     ['--target','p67','--approve-cube','all','--clean']):
+            with self.subTest(args=args), patch.object(build,'build_target') as core, \
+                    patch.object(sys,'argv',['build.py',*args]):
+                with self.assertRaises(SystemExit):build.main()
+                core.assert_not_called()
+
     def test_all_rejects_conflicting_selection_and_empty_registry(self):
         for options, targets in ((["--target", "p67-3.101.043"], ["p67-3.101.043"]),
                                  (["--list-targets"], ["p67-3.101.043"]), ([], [])):

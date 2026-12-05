@@ -1,0 +1,100 @@
+"""Official Cube discovery uses pinned Git submodules and target-local recipes."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from toolchain import cube_modules
+
+
+class OfficialCubeModules(unittest.TestCase):
+    def setUp(self):
+        self.temporary=tempfile.TemporaryDirectory(prefix='chaos-official-cubes-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root=Path(self.temporary.name)
+        self.command(self.root,'init','--quiet')
+
+    def command(self,root,*args):
+        return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
+
+    def module(self,name,identifier=None,targets=('p67',),source='main.c'):
+        repository=self.root/'modules'/name;repository.mkdir(parents=True)
+        self.command(repository,'init','--quiet')
+        (repository/'LICENSE').write_text('Test fixture\n')
+        if identifier:
+            cube=repository/'cube';cube.mkdir()
+            (cube/'manifest.json').write_text(json.dumps(dict(id=identifier,name=name,version='1.0.0',version_code=1)))
+            (repository/'main.c').write_text('/* fixture */\n')
+            (repository/'icon.bin').write_bytes(b'icon')
+            (cube/'build.toml').write_text('schema=1\nsource='+json.dumps(source)+'\ntargets='+json.dumps(list(targets))+'\n[icon]\nfile="icon.bin"\n')
+        self.command(repository,'add','.')
+        self.command(repository,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','--quiet','-m','fixture')
+        revision=self.command(repository,'rev-parse','HEAD')
+        self.command(self.root,'update-index','--add','--cacheinfo',f'160000,{revision},modules/{name}')
+        return repository,revision
+
+    def test_sorted_target_filter_and_shared_library_report(self):
+        self.module('Zed','zed');self.module('Alpha','alpha',('p67','n67'));self.module('Unsupported','other',('n67',))
+        self.module('Components')
+        chosen,skipped=cube_modules.discover(self.root,'p67')
+        self.assertEqual([item['metadata']['id'] for item in chosen],['alpha','zed'])
+        self.assertEqual(len(skipped),2)
+        self.assertTrue(any(item.get('id')=='other' and 'unsupported' in item['reason'] for item in skipped))
+        self.assertTrue(any('Components' in item['repository'] for item in skipped))
+
+    def test_dirty_unpinned_and_uninitialized_submodules_fail(self):
+        module,revision=self.module('Sample','sample')
+        (module/'main.c').write_text('modified')
+        with self.assertRaisesRegex(ValueError,'clean, pinned'):cube_modules.discover(self.root,'p67')
+        (module/'main.c').write_text('/* fixture */\n')
+        self.command(self.root,'update-index','--cacheinfo',f'160000,{"a"*40},modules/Sample')
+        with self.assertRaisesRegex(ValueError,'clean, pinned'):cube_modules.discover(self.root,'p67')
+        self.command(self.root,'update-index','--cacheinfo',f'160000,{revision},modules/Sample')
+        # A normal folder must not masquerade as the initialized submodule.
+        (module/'.git').rename(module/'.git-disabled')
+        with self.assertRaisesRegex(ValueError,'Initialize submodule'):cube_modules.discover(self.root,'p67')
+
+    def test_duplicate_ids_and_source_escape_are_rejected(self):
+        self.module('One','same');self.module('Two','same')
+        with self.assertRaisesRegex(ValueError,'duplicate'):cube_modules.discover(self.root,'p67')
+        with self.assertRaises(ValueError):cube_modules.source_file(self.root,'../outside.c')
+        with self.assertRaises(ValueError):cube_modules.source_file(self.root,str(self.root/'absolute.c'))
+
+    def test_manifest_without_recipe_is_not_silently_skipped(self):
+        module,_=self.module('Sample','sample')
+        self.command(module,'rm','cube/build.toml')
+        self.command(module,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','--quiet','-m','missing recipe')
+        revision=self.command(module,'rev-parse','HEAD')
+        self.command(self.root,'update-index','--cacheinfo',f'160000,{revision},modules/Sample')
+        with self.assertRaises(FileNotFoundError):cube_modules.discover(self.root,'p67')
+
+    def test_mid_build_source_change_cannot_publish_a_package(self):
+        module,_=self.module('Sample','sample')
+        def compile_source(*args):
+            (module/'main.c').write_text('changed during compilation')
+            return b'ARM'
+        def pack(destination,*args):destination.write_bytes(b'package')
+        with patch.object(cube_modules,'native_archive',side_effect=compile_source), \
+                patch.object(cube_modules,'package',side_effect=pack), \
+                patch.object(cube_modules,'inspect_package',return_value={'id':'sample'}):
+            with self.assertRaisesRegex(ValueError,'clean, pinned'):
+                cube_modules.build_all(self.root,self.root/'build',self.root/'dist',{'target_id':'p67'},[])
+        self.assertFalse((self.root/'dist/p67/cube-modules/sample/sample.cube').exists())
+
+    def test_build_report_pins_source_and_outputs_are_outside_modules(self):
+        module,revision=self.module('Sample','sample')
+        def pack(destination,*args):destination.write_bytes(b'checked package')
+        with patch.object(cube_modules,'native_archive',return_value=b'ARM'), \
+                patch.object(cube_modules,'package',side_effect=pack), \
+                patch.object(cube_modules,'inspect_package',return_value={'id':'sample','size_bytes':15}):
+            outputs=cube_modules.build_all(self.root,self.root/'build',self.root/'dist',{'target_id':'p67'},[])
+        self.assertEqual(len(outputs),1)
+        self.assertEqual(outputs[0],self.root/'dist/p67/cube-modules/sample/sample.cube')
+        report=json.loads((outputs[0].parent/'build-report.json').read_text())
+        self.assertEqual(report['source_commit'],revision);self.assertFalse(report['source_dirty'])
+        self.assertEqual(self.command(module,'status','--porcelain'),'')
+
+
+if __name__=='__main__':unittest.main()
