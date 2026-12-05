@@ -207,3 +207,13 @@ stop/file cleanup, user-data preservation and same-image redelivery pass.
 Firmware VFS, scheduler, MPU/cache and GUI are modeled. Physical-device loading,
 Bluetooth delivery, power-loss recovery and coherency remain unverified.
 Code remains resident after disable; replacing a version requires reboot.
+## 2026-12-06: owned file image cache cleanup
+
+Exact AP SHA-256 remains `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`.
+`C241C88..92` forwards source R0 through the installed image cache table +8.
+Init `C4BE61E..630` installs `C267C61` in that slot. `C267C60..92` walks the LRU,
+saves the next link before removal, compares source via `C241D04`, and removes
+matches via `C267A30`. Chaos passes only its owned descriptor after deleting
+the widget, then frees its cf5 BGRA pixels/descriptor through existing user heap bindings.
+Actual Core/decoder ARM checks cover formats, pixel bytes and release order;
+cache/GUI/GPU services remain modeled, not device proof.

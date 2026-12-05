@@ -60,3 +60,13 @@ Core 保留 create 记实例、resume 挂载一次、UI destroy 取消 timer 的
 - 工作任务在空闲时通过 `0x0C1F5D0D` 休眠。AP 将微秒拆为秒与纳秒并调用 `0x0C2089DC`。目录及原厂装载测试继续使用实际 AP 指令，休眠、调度及写入后原子重命名由模拟系统服务建模。
 - XIP 版本字符串含 NUL 位于 `0x0C0C0810`，完整 Build 含 NUL 位于 `0x0C0C0850`；`0x0C20ADBC` 的 Build getter 从 literal `0x0C20ADCC` 直接返回后一个地址。值与本目标 profile 的 version/Build 一致。
 - `profile.toml[boot_identity]` 集中登记只读探针地址和映射边界；按2026-12-04用户后续要求，`match_build=false`，Core constructor 在调用任何固件 API、初始化模块和创建 UI 资源之前仅逐字节 volatile 比较版本（含 NUL），不读取Build字符串，不匹配只返回。历史的版本+Build策略已被覆盖，不声称计算了整个运行时 AP 的 SHA-256。
+## 2026-12-06：文件图片内存与缓存
+
+以AP SHA-256 `519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec` 独立核对。
+`C1F9064`将alignment/size从R0/R1转到R1/R2，加载user heap调用`C1F8500`，失败置errno12；
+`C1F8FF8`将pointer移到R1并对同一heap调用free。与原厂ELF加载器的内存model一致。
+启动`C0C0AC8..B08`与字面量B20/B24/B28确认AP[4D440:CD940]映射到执行别名1C000000。
+`1C0596D4`调用header失效`1C0597FC`，创建source/type key，交给global+128的cache drop；
+只传本页持有的descriptor，不传null清系统缓存。AP中ARGB8888文件头与本仓已有imagegen一致，
+运行时descriptor另有data_size和像素指针。先删控件，再失效，再释放。
+三格式解码、两个descriptor/pixels分配的释放次序通过实际Core ARM检查；GUI/GPU缓存内部为model，真机待验。

@@ -89,7 +89,7 @@ Core 重新校验并激活模块。P67 使用原厂 `insmod`，N67 使用本目�
 `load_result` 中的 `active` 表示激活完成。`disabled` 表示停用完成且部署文件已清除，设置和
 用户数据会保留。全量构建的随包模块可从插件管理直接重新启用，后台从本次安装器的校验包恢复；
 仅用 `--approve-cube FILE` 登记的外部包仍需重投 `.cube`，缺少部署时返回 `delivery_required`。启用后可从
-手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本或 HEX。P67 已在 Mirage 验证，
+手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本、HEX、PNG/JPEG/BMP图片，或确认删除普通文件。0.5.0两目标ARM验证和功能边界见 [文件查看与删除](plugin-docs/file-tools.md)。此前P67目录与预览已在Mirage验证，
 N67 已通过 ARM 模拟。整机 N67、手机投递和实机继续按 [路线图](ROADMAP.md) 验收。
 
 支持原生 Cube 的 Android 同步器通过「设备 → 管理模块」连接该目录，可批量查询、导入 `.cube`、启用与停用。同步器只在收到本次请求的设备确认后更新结果。带编号的文件通道约定见 [架构文档](ARCHITECTURE.md#p4-原生-cube-投递约定)，P67 模拟器验证和蓝牙进度见 [路线图](ROADMAP.md)。
