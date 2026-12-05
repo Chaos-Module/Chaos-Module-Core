@@ -263,12 +263,11 @@ def main():
     tools_root=m.mount(3)
     title=next(n for n in m.nodes.values() if n['parent']==tools_root and n['text']=='更多')
     assert title['style'][8]==35
-    file=next(n for n in m.nodes.values() if n['text']=='文件管理')
-    card=m.nodes[file['parent']]
-    assert card['size']==(324,106) and (card['style'][7],card['style'][8])==(6,56)
-    assert not card['events'] and not card['flags']&2
-    assert m.nodes[card['parent']]['parent']==tools_root
-    section=next(n for n in m.nodes.values() if n['parent']==card['parent'] and n['text']=='工具')
+    empty=next(n for n in m.nodes.values() if n['text']=='暂无已启用功能')
+    assert not any(n['text']=='文件管理' for n in m.nodes.values())
+    assert m.nodes[empty['parent']]['parent']==tools_root
+    assert m.nodes[empty['parent']]['scroll_dir']==0xc
+    section=next(n for n in m.nodes.values() if n['parent']==empty['parent'] and n['text']=='工具')
     assert (section['style'][7],section['style'][8])==(20,6)
     back=next(p for p,n in m.nodes.items() if n['parent']==tools_root and n['events'] and n.get('size')==(72,72))
     m.click(back);assert m.navigation[-1]=='back'

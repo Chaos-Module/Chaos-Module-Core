@@ -146,7 +146,8 @@ class ModuleMachine(Machine):
         before=set(self.nodes)
         self.mount(3)
         tools=[self.nodes[p] for p in set(self.nodes)-before]
-        assert any(n['text']=='文件管理' for n in tools)
+        assert any(n['text']=='暂无已启用功能' for n in tools)
+        assert not any(n['text']=='文件管理' for n in tools)
         assert not any(n['text'] in ('插件','插件管理','管理第三方chaos插件') for n in tools)
         self.pause(3)
         before=set(self.nodes)

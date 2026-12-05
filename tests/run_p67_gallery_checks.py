@@ -15,6 +15,9 @@ from run_n67_module_checks import ModuleMachine
 class Gallery(CoreProbe):
     def __init__(self,ap):
         super().__init__(ap,{},b'')
+        self.install_gui_model()
+
+    def install_gui_model(self):
         self.target_label="P67"
         self.nodes={};self.pages={};self.nextnode=0x30800000;self.navigation=[]
         self.cpu.mem_map(0x1c000000,0x100000)

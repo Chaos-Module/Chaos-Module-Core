@@ -15,6 +15,7 @@ from unicorn.arm_const import (
 )
 
 from run_p67_core_probe_checks import CoreProbe
+from run_p67_gallery_checks import Gallery
 from run_p67_stock_module_checks import SCRATCH
 
 
@@ -157,6 +158,113 @@ class CubeProbe(CoreProbe):
         assert self.files[self.paths["load_result"]] == result
         assert (self.paths[request] in self.files) is pending
         assert self.paths["load_result_stage"] not in self.files
+
+
+class CubeUiProbe(CubeProbe):
+    gui = Gallery.gui
+    node = Gallery.node
+    words = Gallery.words
+    string = Gallery.string
+    mount = Gallery.mount
+    click = Gallery.click
+
+    def __init__(self, ap, package):
+        super().__init__(ap, package)
+        Gallery.install_gui_model(self)
+        self.services[0x0C201FE0] = self.clock_gettime
+        self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=0x0C201FE0, end=0x0C201FE0)
+
+    def clock_gettime(self, clock_id, out):
+        assert self.ui_phase
+        self.cpu.mem_write(out, struct.pack("<qi", 91680, 0))
+        return 0
+
+    def create_timer(self, callback, period, context):
+        if period != 1000:
+            return super().create_timer(callback, period, context)
+        assert self.ui_phase and context == 0
+        handle = self.alloc(4)
+        self.timers[handle] = (callback, period)
+        return handle
+
+    def install_app(self, descriptor, pages, count):
+        result = super().install_app(descriptor, pages, count)
+        for page in self.words(pages, count):
+            ident, = struct.unpack("<H", self.cpu.mem_read(page + 20, 2))
+            self.pages[ident] = page
+        return result
+
+    def advance(self):
+        self.ui_phase = False
+        self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0xA00))
+        return super().advance()
+
+    def tick(self, period):
+        self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
+        super().tick(period)
+
+    def read(self, fd, target, length):
+        if self.handles[fd][0] == b"/data/photos/clip.txt":
+            assert self.ui_phase
+            length = min(length, 3)
+        return super().read(fd, target, length)
+
+    def visible(self, *labels):
+        rendered = {node["text"].replace("\n", "") for node in self.nodes.values()}
+        return all(label in rendered for label in labels)
+
+    def select(self, label):
+        node, = [node for node in self.nodes.values() if node["text"] == label]
+        self.click(node["parent"])
+        self.tick(150)
+
+
+def verify_tools(ap, package, core, contents):
+    probe = CubeUiProbe(ap, package)
+    probe.boot(core)
+    probe.files[b"/data"] = struct.pack("<B97s", 4, b"photos") + b"".join(
+        struct.pack("<B97s", 8, f"root{index}".encode()) for index in range(9)
+    )
+    probe.files[b"/data/photos"] = struct.pack("<B97s", 8, b"clip.txt")
+    probe.files[b"/data/photos/clip.txt"] = b"Chaos preview"
+    probe.mount(3)
+    assert probe.visible("工具", "暂无已启用功能") and not probe.visible("文件管理")
+    probe.transfer(contents)
+    probe.request_lifecycle(b"active\n")
+    assert probe.visible("文件管理") and not probe.visible("暂无已启用功能")
+    probe.select("文件管理")
+    assert probe.visible("文件管理", "当前路径", "/data", "photos", "目录")
+    probe.select("下一页")
+    assert probe.visible("上一页", "root8") and not probe.visible("photos")
+    probe.select("上一页")
+    probe.select("photos")
+    assert probe.visible("/data/photos", "clip.txt", "文件") and not probe.visible("photos")
+    probe.select("clip.txt")
+    assert probe.visible("文件信息", "查看内容", "查看 HEX", "/data/photos/clip.txt")
+    probe.select("查看内容")
+    assert probe.visible("文件预览", "Chaos preview")
+    back, = [node for node, model in probe.nodes.items()
+             if model["events"] and model["style"].get(7) == 6 and model["style"].get(8) == 6]
+    probe.click(back)
+    probe.tick(150)
+    assert probe.visible("文件信息", "查看 HEX")
+    probe.select("查看 HEX")
+    assert probe.visible("文件预览", "HEX")
+    assert any(node["text"].startswith("43 68 61 6F 73") for node in probe.nodes.values())
+    back, = [node for node, model in probe.nodes.items()
+             if model["events"] and model["style"].get(7) == 6 and model["style"].get(8) == 6]
+    probe.click(back)
+    probe.tick(150)
+    # The selected entry was replaced after the information page opened.
+    probe.files[b"/data/photos"] = struct.pack("<B97s", 10, b"clip.txt")
+    opens = len(probe.opened)
+    probe.select("查看内容")
+    assert probe.visible("读取文件失败")
+    assert all(path != b"/data/photos/clip.txt" for path, _ in probe.opened[opens:])
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    assert probe.visible("工具", "暂无已启用功能")
+    assert not probe.visible("文件管理") and not probe.visible("文件预览")
+    assert not probe.handles
 
 
 def main():
@@ -314,7 +422,8 @@ def main():
     collision.boot(core)
     collision.request_lifecycle(b"driver_unavailable\n")
     assert not collision.registrations
-    print("P67 Cube intake passed: native lifecycle, cleanup retry, preserved settings, required retransmission")
+    verify_tools(ap, package, core, contents)
+    print("P67 Cube intake passed: native lifecycle, cleanup, retransmission, Tools, directory, text and HEX preview")
 
 
 if __name__ == "__main__":

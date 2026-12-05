@@ -19,6 +19,8 @@ pub mod core_pages;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
 mod cube_intake;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
+mod cube_pages;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
 mod cube_runtime;
 #[cfg(chaos_lvgl8)]
 pub mod control_n67;

@@ -58,7 +58,12 @@ unsafe extern "C" fn about_tick(timer:*mut c_void) {
     if ABOUT.timer.load(Ordering::Acquire)==timer && !timer.is_null() { clock(&ABOUT); }
 }
 unsafe extern "C" fn tools_tick(timer:*mut c_void) {
-    if TOOLS.timer.load(Ordering::Acquire)==timer && !timer.is_null() { clock(&TOOLS); }
+    if TOOLS.timer.load(Ordering::Acquire)==timer && !timer.is_null() {
+        #[cfg(feature="cube-intake")]
+        crate::cube_pages::clock();
+        #[cfg(not(feature="cube-intake"))]
+        clock(&TOOLS);
+    }
 }
 unsafe fn pause(state:&State) {
     let timer=state.timer.load(Ordering::Acquire);
@@ -76,6 +81,8 @@ unsafe fn body(root:*mut c_void)->*mut c_void {
 }
 
 unsafe fn mount(state:&State,id:u16) {
+    #[cfg(feature="cube-intake")]
+    if id==TOOLS_ID { return; }
     let root=state.root.load(Ordering::Acquire);
     let b=components::backend();
     let title=match id { SETTINGS_ID|TOOLS_ID=>"更多\0",_=>"关于\0" };
@@ -86,9 +93,9 @@ unsafe fn mount(state:&State,id:u16) {
     if content.is_null() { return; }
     if id==TOOLS_ID {
         chaos_ui::section_heading(&b,content,6,"工具\0".as_bytes());
-        // The user requested the entry only; its independent module follows later.
-        chaos_ui::action_card(&b,content,56,"文件管理\0".as_bytes(),None);
-        chaos_ui::list_spacer(&b,content,162,20);
+        chaos_ui::label(&b,content,chaos_ui::LabelSpec {
+            text:"暂无已启用功能\0".as_bytes(),x:20,y:56,..Default::default()
+        });
         return;
     }
     if id==SETTINGS_ID {
@@ -127,8 +134,10 @@ unsafe fn mount(state:&State,id:u16) {
 }
 
 pub extern "C" fn on_create(page:*mut c_void,root:*mut c_void,_data:*mut c_void)->i32 {
-    if let Some((state,_))=unsafe {state(page)} {
+    if let Some((state,_id))=unsafe {state(page)} {
         unsafe { pause(state); }
+        #[cfg(feature="cube-intake")]
+        if _id==TOOLS_ID { unsafe {crate::cube_pages::create(root);} }
         state.root.store(root,Ordering::Release);
         state.clock.store(ptr::null_mut(),Ordering::Release);
         state.built.store(false,Ordering::Release);
@@ -142,7 +151,10 @@ pub extern "C" fn on_resume(page:*mut c_void)->i32 {
             state.built.store(true,Ordering::Release);
             unsafe { mount(state,id); }
         }
-        if !state.clock.load(Ordering::Acquire).is_null() && state.timer.load(Ordering::Acquire).is_null() {
+        let cube_tools=cfg!(feature="cube-intake") && id==TOOLS_ID;
+        #[cfg(feature="cube-intake")]
+        if cube_tools { unsafe {crate::cube_pages::resume();} }
+        if (cube_tools || !state.clock.load(Ordering::Acquire).is_null()) && state.timer.load(Ordering::Acquire).is_null() {
             let cb:platform::LvTimerCb=match id {
                 SETTINGS_ID=>settings_tick,TOOLS_ID=>tools_tick,_=>about_tick,
             };
@@ -153,12 +165,18 @@ pub extern "C" fn on_resume(page:*mut c_void)->i32 {
     0
 }
 pub extern "C" fn on_pause(page:*mut c_void)->i32 {
-    if let Some((state,_))=unsafe {state(page)} { unsafe {pause(state);} }
+    if let Some((state,_id))=unsafe {state(page)} {
+        unsafe {pause(state);}
+        #[cfg(feature="cube-intake")]
+        if _id==TOOLS_ID { unsafe {crate::cube_pages::pause();} }
+    }
     0
 }
 pub extern "C" fn on_destroy(page:*mut c_void)->i32 {
-    if let Some((state,_))=unsafe {state(page)} {
+    if let Some((state,_id))=unsafe {state(page)} {
         unsafe {pause(state);}
+        #[cfg(feature="cube-intake")]
+        if _id==TOOLS_ID { unsafe {crate::cube_pages::destroy();} }
         state.root.store(ptr::null_mut(),Ordering::Release);
         state.clock.store(ptr::null_mut(),Ordering::Release);
         state.built.store(false,Ordering::Release);
