@@ -5,11 +5,12 @@
 mod resources;
 
 use crate::{
+    cube_abi::{Registration, Resident},
     cube_runtime::{self, Action, Outcome},
     generated_symbols::FS_O_NOFOLLOW,
     io, platform,
 };
-use platform::cube_registration::{load_verified, register_device, Registration};
+use platform::cube_registration::{load_verified, register_device};
 use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
 use resources::ResourcePlan;
@@ -257,7 +258,7 @@ fn process_load(
 fn verify_deployment(
     package: &ApprovedPackage,
     slot: &mut WorkerSlot,
-) -> Result<platform::cube_registration::Resident, &'static [u8]> {
+) -> Result<Resident, &'static [u8]> {
     let verification = verify_file(package.published, &package.archive, None)
         .and_then(|()| verify_file(package.module_path, &package.module, None));
     if let Err(error) = verification {
