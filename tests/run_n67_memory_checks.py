@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Run the exact N67 meminfo reader, then its compiled Chaos sampling/UI path.
 
-Usage: python tests/run_n67_memory_checks.py <exact vela_ap.bin>
+Usage: python tests/run_n67_memory_checks.py <exact vela_ap.bin> [Cube Core build]
 Heap statistics, snprintf and ROM memcpy are modeled; the firmware procfs instructions,
 compiled module parser and Core UI execute unchanged. No device pass is implied.
 """
 import hashlib
+import json
 import struct
 import sys
 from pathlib import Path
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_XPSR
-from run_n67_core_checks import Machine, ROOT, build_bundle, build_runtime
 
 AP_SHA256 = "3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f"
 
@@ -112,33 +112,61 @@ def main():
         assert output == sample
     print('PASS exact firmware meminfo column order, byte units, EOF and partial reads')
 
-    elf = ROOT / 'dist/n67-3.1.190/chaos_core.elf'
-    bundle, _ = build_bundle(elf.read_bytes(), 'chaos_n67_load')
-    runtime, _ = build_runtime(ROOT / 'build/n67-3.1.190/loader')
-    machine = Machine(ap)
+    if len(sys.argv) < 3:
+        return
+
+    from run_n67_cube_checks import IntakeMachine
+
+    build = Path(sys.argv[2])
+    report = json.loads((build / 'build-report.json').read_text(encoding='utf-8'))
+    package = next(item for item in report['cube_intake']['packages'] if item['id'] == 'resource_monitor')
+    archive = (build / package['artifact']).read_bytes()
+    bundle = (build / 'assets/chaos_core.n67b').read_bytes()
+    runtime = {'n67-stage1.bin': (build / 'assets/n67-stage1.bin').read_bytes()}
+    machine = IntakeMachine(ap, package['module_path'])
     machine.files['/proc/meminfo'] = sample
+    machine.files['/proc/cpuload'] = b'12.3%\n'
     assert machine.stage(runtime, bundle)[0] == 0
     machine.phase = 'ui'
-    # Use the same synchronous control request as the production Lua loader.
+    machine.owner(True)
     machine.cpu.mem_write(0x20002000, b'R')
-    machine.call(machine.words(machine.driver + 12)[0], 0, 0x20002000, 1)
+    assert machine.call(machine.words(machine.driver + 12)[0], 0, 0x20002000, 1) == 1
     machine.mount(0)
+    assert '6.0M/16.0M' not in machine.titles() and '--' in machine.titles()
+
+    def request(operation, expected):
+        machine.files[package[operation]] = b'1'
+        assert machine.advance() == 1_000_000
+        machine.tick(150)
+        assert machine.advance() == 1_000_000
+        assert machine.files[package['load_result']] == expected
+        machine.tick(1000)
+
+    machine.files[package['inbox']] = archive
+    request('load_request', b'active\n')
     labels = [node for node in machine.nodes.values() if node['text'] == '6.0M/16.0M']
-    assert len(labels) == 1
+    assert len(labels) == 1 and '12.3%' in machine.titles()
     for broken in (b'Umem: 16777216 bad 10485760 4194304 10 4\n', sample + bytes(1024), None):
         if broken is None:
             del machine.files['/proc/meminfo']
         else:
             machine.files['/proc/meminfo'] = broken
-        for timer, (callback, _, _) in list(machine.timers.items()):
-            machine.call(callback, timer)
+        machine.tick(1000)
         assert labels[0]['text'] == '--', labels[0]
     machine.files['/proc/meminfo'] = sample
-    for timer, (callback, _, _) in list(machine.timers.items()):
-        machine.call(callback, timer)
+    machine.tick(1000)
     assert labels[0]['text'] == '6.0M/16.0M'
     assert not machine.handles
-    print('PASS compiled N67 sampler/UI: user heap, bad/truncated/missing input invalidation and recovery')
+    saved = package['settings_directory'] + '/check'
+    machine.files[saved] = b'keep'
+    request('disable_request', b'disabled\n')
+    assert labels[0]['text'] == '--' and '12.3%' not in machine.titles()
+    assert machine.files[saved] == b'keep'
+    assert package['published'] not in machine.files and package['module_path'] not in machine.files
+    machine.files[package['inbox']] = archive
+    request('load_request', b'active\n')
+    assert labels[0]['text'] == '6.0M/16.0M'
+    print('PASS N67 native Cube sampler: enable, bad/truncated/missing data, stop, cleanup and retransmission')
 
 
 if __name__ == '__main__':

@@ -4,8 +4,10 @@ use crate::{
     cube_abi::{calling_task, Resident},
     cube_intake::COUNT,
     cube_pages,
+    cube_readouts,
     platform,
 };
+use chaos_sdk::cube::RegisterResourceSampler;
 use core::{
     cell::UnsafeCell,
     ffi::c_void,
@@ -26,19 +28,28 @@ struct HostV1 {
     owner: u32,
     open_page: extern "C" fn(u32, u32) -> i32,
     redraw: extern "C" fn(u32),
+    register_resource_sampler: Option<RegisterResourceSampler>,
 }
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(mem::size_of::<HostV1>() == 20);
+const _: () = {
+    assert!(mem::offset_of!(HostV1, register_resource_sampler) == 20);
+    assert!(mem::size_of::<HostV1>() == 24);
+};
 
 impl HostV1 {
-    const fn new(owner: u32) -> Self {
+    const fn new(owner: u32, resource_sampler: bool) -> Self {
         Self {
-            size: mem::size_of::<Self>() as u32,
+            size: if resource_sampler {
+                mem::size_of::<Self>() as u32
+            } else {
+                mem::offset_of!(Self, register_resource_sampler) as u32
+            },
             abi: 1,
             owner,
             open_page,
             redraw,
+            register_resource_sampler: if resource_sampler { Some(cube_readouts::register) } else { None },
         }
     }
 }
@@ -64,7 +75,7 @@ static MAILBOXES: [Mailbox; COUNT] = [const { Mailbox::new() }; COUNT];
 
 // Only dispatch_ui accesses these tables. Each host table has a stable address
 // from activation until its module successfully releases callbacks.
-static mut HOSTS: [HostV1; COUNT] = [const { HostV1::new(0) }; COUNT];
+static mut HOSTS: [HostV1; COUNT] = [const { HostV1::new(0, false) }; COUNT];
 static mut SLOTS: [Slot; COUNT] = [Slot::Disabled; COUNT];
 
 #[derive(Clone, Copy)]
@@ -185,6 +196,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             if (resident.deactivate)() != 0 {
                 return Outcome::DeactivationFailed;
             }
+            cube_readouts::remove(index);
             slot.write(Slot::Disabled);
             cube_pages::mark_changed(index);
             Outcome::Disabled
@@ -196,8 +208,8 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
                 return Outcome::RestartRequired;
             };
             let host = ptr::addr_of_mut!(HOSTS).cast::<HostV1>().add(index);
-            host.write(HostV1::new(owner));
-            if (resident.activate)(host.cast()) == 0 {
+            host.write(HostV1::new(owner, resident.resource_sampler));
+            if cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast())) == 0 {
                 slot.write(Slot::Active(resident));
                 cube_pages::mark_changed(index);
                 return Outcome::Active;

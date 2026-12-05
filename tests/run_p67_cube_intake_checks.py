@@ -138,7 +138,8 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase
         host = cpu.reg_read(UC_ARM_REG_R0)
         size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
-        assert (size, abi) == (20, 1) and owner > 0 and open_page & redraw & 1
+        expected_size = getattr(self, "expected_host_size", 20)
+        assert (size, abi) == (expected_size, 1) and owner > 0 and open_page & redraw & 1
         self.lifecycle.append(("activate", host, owner))
         if self.fail_activate:
             cpu.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
@@ -287,7 +288,11 @@ class CubeUiProbe(CubeProbe):
 
     def tick(self, period):
         self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
-        super().tick(period)
+        self.ui_phase = True
+        for handle, (callback, rate) in list(self.timers.items()):
+            if rate == period and handle in self.timers:
+                self.call(callback, handle)
+        self.ui_phase = False
 
     def read(self, fd, target, length):
         if self.handles[fd][0] == BROWSED_FILE:
@@ -486,10 +491,49 @@ def verify_phone_control(ap, package, core, contents):
     print("P67 Cube phone control passed: short reads, token replies, fresh batch status and cleanup retry")
 
 
+def verify_resource_monitor(ap, package, core, contents):
+    probe = CubeUiProbe(ap, package)
+    probe.expected_host_size = 24
+    probe.files.update({
+        b"/proc/cpuload": b"67.5%\n",
+        b"/proc/meminfo": b"16384 2048 14336 0 0 1 1 Umem\n",
+        b"/proc/fs/usage": b"littlefs 128M 48M 80M /data\n",
+    })
+    probe.boot(core)
+    probe.mount(0)
+    assert probe.visible("--") and not probe.visible("67.5%")
+    probe.transfer(contents)
+    probe.request_lifecycle(b"active\n")
+    probe.tick(1000)
+    assert probe.visible("67.5%", "2K/16K", "48.0M/128.0M"), [
+        node["text"] for node in probe.nodes.values() if node["text"]
+    ]
+    saved = probe.paths["settings_directory"] + b"/preferences"
+    probe.files[saved] = b"keep"
+    probe.files[b"/proc/meminfo"] = b"invalid"
+    probe.tick(1000)
+    assert probe.visible("--", "67.5%", "48.0M/128.0M")
+    assert not probe.visible("2K/16K")
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    probe.tick(1000)
+    assert probe.visible("--") and not probe.visible("67.5%")
+    assert probe.paths["published"] not in probe.files
+    assert probe.paths["module_path"] not in probe.files
+    assert probe.files[saved] == b"keep"
+    probe.transfer(contents)
+    probe.request_lifecycle(b"active\n")
+    probe.tick(1000)
+    assert probe.visible("67.5%") and len(probe.registrations) == 1
+    probe.mount(3)
+    assert probe.visible("暂无已启用功能")
+    print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
     parser.add_argument("build", type=Path)
+    parser.add_argument("--resource-monitor", action="store_true")
     args = parser.parse_args()
     ap = args.ap.read_bytes()
     report = json.loads((args.build / "build-report.json").read_text(encoding="utf-8"))
@@ -501,6 +545,9 @@ def main():
     with ZipFile(BytesIO(contents)) as archive:
         image = archive.read("module.ko")
     core = (args.build / "chaos_core.ko").read_bytes()
+    if args.resource_monitor:
+        verify_resource_monitor(ap, package, core, contents)
+        return
     probe = CubeProbe(ap, package)
     paths = probe.paths
     probe.files[paths["load_result"]] = b"active\n"

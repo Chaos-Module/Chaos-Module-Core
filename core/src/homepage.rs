@@ -35,8 +35,15 @@ unsafe extern "C" fn clock_tick(_timer: *mut c_void) {
 
 unsafe extern "C" fn metrics_tick(_timer: *mut c_void) {
     if !has_metrics_widgets() { return; }
-    chaos_module_resource_monitor::chaos_module_tick();
-    let snap = metrics::snapshot();
+    #[cfg(feature = "cube-intake")]
+    let snap = crate::cube_readouts::snapshot();
+    #[cfg(all(not(feature = "cube-intake"), any(feature = "p2-probe", test)))]
+    let snap = {
+        chaos_module_resource_monitor::chaos_module_tick();
+        metrics::snapshot()
+    };
+    #[cfg(not(any(feature = "cube-intake", feature = "p2-probe", test)))]
+    let snap = metrics::Snapshot { cpu_tenths: None, memory_kib: None, storage_kib: None };
     let backend = ui::overlay_backend();
     let mut cpu_text = [0;8];
     let text = snap.cpu_tenths.and_then(|n| metrics::format_percent(&mut cpu_text,n)).unwrap_or(NO_DATA);
