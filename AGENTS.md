@@ -1,5 +1,11 @@
 # AGENTS.md — Chaos 全量重写开发规范
 
+## 现行分工（2026-12-05）
+
+ChaosConnect 是 Core 唯一内置业务。Core 维护原生入口、连接、安装和恢复所需的公共设施。文件管理、资源监测及其余业务按实际功能分仓，交付由 Cube 运行的原生 `.cube` 功能包，沿用原有的独立开发、许可与精确目标要求。
+
+本分工更新下文涉及 Core 承载业务子模块、Core 插件 SDK 和 `.chaos-module` 交付的旧计划。现行验收按 [ROADMAP.md](ROADMAP.md) 和 [ARCHITECTURE.md](ARCHITECTURE.md) 执行。
+
 ## 0. 项目定位与不可变约束
 
 本项目是 Chaos 的全量重写，面向 Xiaomi Vela / NuttX 穿戴设备，建立统一的原生开发框架、模块管理器及设备适配体系。它不是旧 Chaos 的增量重构，也不是 Canopus 的分支。

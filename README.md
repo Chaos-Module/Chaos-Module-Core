@@ -2,6 +2,8 @@
 
 Chaos-Module-Core 是 Chaos 2.0.0 的重构版，为 Xiaomi Vela / NuttX 穿戴设备重建原生框架和模块体系。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
 
+Core 内置业务为 ChaosConnect。文件管理、资源监测等业务迁往 [Cube](https://github.com/Chaos-Module/Cube)，以原生 `.cube` 包独立发行。迁移顺序与验收状态见 [现行计划](ROADMAP.md#现行计划2026-12-05)。
+
 | 机型 | Target | 验证状态 |
 |---|---|---|
 | Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
@@ -51,7 +53,7 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 
 两目标共用组件、主页、更多、关于和业务源码；N67 适配 LVGL8 结构、样式、字体及事件，现有图片逐像素无损转换为 v8 格式。固件地址不进入业务子仓，绑定与 Cargo 缓存按目标隔离。未知后端、错误 UI ABI 或 AP 身份拒绝构建。
 
-组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。默认 `--all` / `--target` 构建完整 Core，包含插件管理、SDK 页面和独立模块投递能力；不需要外部 Example 仓库。`--p2-probe` 仅保留为输出到独立测试目录的兼容选项，功能不比默认包更多。第三方包通过 `--approve-module` 固定摘要，操作与验收见 [路线记录](ROADMAP.md#当前进度)。
+组织成员可递归获取开发中的私有模块。用 `python3 build.py --target p67-3.101.043 --module file_management` 构建文件管理映像。默认 `--all` / `--target` 构建完整 Core，包含插件管理、SDK 页面和独立模块投递能力；不需要外部 Example 仓库。`--p2-probe` 仅保留为输出到独立测试目录的兼容选项，功能不比默认包更多。第三方包通过 `--approve-module` 固定摘要，操作与验收见 [路线记录](ROADMAP.md#迁移前的进度)。
 
 ## 第三方插件开发
 
