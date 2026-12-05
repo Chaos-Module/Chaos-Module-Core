@@ -1,101 +1,110 @@
-//! A Cube module can provide the resource values displayed by the home page.
+// Owner-scoped home contributions copied from module activation. Core knows
+// neither business titles nor metric formatting; all widgets use chaos-ui.
+use crate::{cube_abi::Resident,cube_runtime,io};
+use chaos_sdk::cube::{HomeCard,HomeCardValue,SampleResources,MAX_HOME_CARDS};
+use core::{ffi::c_void,mem,ptr};
 
-use crate::{cube_abi::Resident, cube_runtime, io, metrics::Snapshot};
-use chaos_sdk::cube::{ResourceSample, SampleResources, CPU_USAGE, DATA_STORAGE, USER_MEMORY};
-use core::ptr;
+const LIMIT:usize=32;
+#[derive(Clone,Copy)]
+struct Card {owner:usize,spec:HomeCard,view:Option<chaos_ui::CardReadout>}
+struct Activation {owner:u32,resident:Resident,sampler:Option<SampleResources>,
+    cards:[Option<HomeCard>;MAX_HOME_CARDS],count:usize}
+// UI owner only. No borrowed registry storage survives a module callback.
+static mut ACTIVATING:Option<Activation>=None;
+static mut CARDS:[Option<Card>;LIMIT]=[None;LIMIT];
+static mut READING:bool=false;
 
-struct Activation {
-    owner: u32,
-    resident: Resident,
-    sampler: Option<SampleResources>,
-}
-
-// These slots are accessed only on the UI owner. Copies are taken before
-// entering module code so no borrowed slot survives a callback.
-static mut ACTIVATING: Option<Activation> = None;
-static mut PROVIDER: Option<(usize, SampleResources)> = None;
-static mut READING: bool = false;
-
-pub(crate) unsafe fn activate(
-    index: usize,
-    owner: u32,
-    resident: Resident,
-    invoke: impl FnOnce() -> i32,
-) -> i32 {
-    if !resident.resource_sampler {
-        return invoke();
+pub(crate) unsafe fn activate(index:usize,owner:u32,resident:Resident,invoke:impl FnOnce()->i32)->i32 {
+    if !resident.resource_sampler {return invoke();}
+    ptr::addr_of_mut!(ACTIVATING).write(Some(Activation {owner,resident,sampler:None,cards:[None;MAX_HOME_CARDS],count:0}));
+    let status=invoke();
+    let Some(candidate)=ptr::addr_of_mut!(ACTIVATING).replace(None) else{return -22;};
+    if status!=0 {return status;}
+    if candidate.count==0 && candidate.sampler.is_none() {return -22;}
+    let slots=&mut *ptr::addr_of_mut!(CARDS);
+    if slots.iter().filter(|slot|slot.is_none()).count()<candidate.count {return -28;}
+    for spec in candidate.cards.into_iter().flatten() {
+        let slot=slots.iter_mut().find(|slot|slot.is_none()).unwrap();
+        *slot=Some(Card {owner:index,spec,view:None});
     }
-    ptr::addr_of_mut!(ACTIVATING).write(Some(Activation { owner, resident, sampler: None }));
-    let status = invoke();
-    let candidate = ptr::addr_of_mut!(ACTIVATING).replace(None);
-    if status != 0 {
-        return status;
-    }
-    let Some(sampler) = candidate.and_then(|candidate| candidate.sampler) else {
-        return -22;
-    };
-    ptr::addr_of_mut!(PROVIDER).write(Some((index, sampler)));
+    crate::homepage::changed();
     0
 }
 
-pub(crate) extern "C" fn register(owner: u32, sampler: Option<SampleResources>) -> i32 {
-    if !cube_runtime::is_ui_owner() {
-        return -13;
+// Legacy sampling registration remains ABI-compatible but does not create
+// reserved business cards. New modules explicitly register home contributions.
+pub(crate) extern "C" fn register(owner:u32,sampler:Option<SampleResources>)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    let Some(sampler)=sampler else{return -22;};
+    let Some(active)=(unsafe {(&mut *ptr::addr_of_mut!(ACTIVATING)).as_mut()}) else{return -13;};
+    if active.owner!=owner || !active.resident.contains_callback(sampler as usize) {return -22;}
+    if active.sampler.is_some() {return -17;}
+    active.sampler=Some(sampler);0
+}
+
+pub(crate) unsafe extern "C" fn register_cards(owner:u32,cards:*const HomeCard,count:u32)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    let Some(active)=(&mut *ptr::addr_of_mut!(ACTIVATING)).as_mut() else{return -13;};
+    if owner!=active.owner || cards.is_null() || !cards.is_aligned() || count==0
+        || count as usize>MAX_HOME_CARDS || !active.resident.contains_data(cards as usize,count as usize*mem::size_of::<HomeCard>()) {return -22;}
+    if active.count!=0 {return -17;}
+    let source=core::slice::from_raw_parts(cards,count as usize);
+    for (index,card) in source.iter().enumerate() {
+        if card.size!=mem::size_of::<HomeCard>() as u32 || card.progress>1
+            || !card.refresh.is_some_and(|callback|active.resident.contains_callback(callback as usize))
+            || !valid_text(&card.title) || card.title[0]==0
+            || source[..index].iter().any(|other|other.key==card.key) {return -22;}
     }
-    let Some(sampler) = sampler else { return -22; };
-    let Some(activation) = (unsafe { (&mut *ptr::addr_of_mut!(ACTIVATING)).as_mut() }) else {
-        return -13;
+    for (slot,spec) in active.cards.iter_mut().zip(source) {*slot=Some(*spec);}
+    active.count=count as usize;0
+}
+fn valid_text(text:&[u8])->bool {
+    let Some(end)=text.iter().position(|byte|*byte==0) else{return false;};
+    core::str::from_utf8(&text[..end]).is_ok() && !text[..end].iter().any(u8::is_ascii_control)
+}
+
+pub(crate) unsafe fn remove(index:usize) {
+    for slot in &mut *ptr::addr_of_mut!(CARDS) {
+        if slot.is_some_and(|card|card.owner==index) {*slot=None;}
+    }
+    crate::homepage::changed();
+}
+pub(crate) unsafe fn unmount() {
+    for card in (&mut *ptr::addr_of_mut!(CARDS)).iter_mut().flatten() {card.view=None;}
+}
+pub(crate) unsafe fn mount(parent:*mut c_void)->i32 {
+    let b=crate::components::backend();let overlay=crate::ui::overlay_backend();
+    let mut y=12;
+    for slot in &mut *ptr::addr_of_mut!(CARDS) {
+        let Some(card)=slot else{continue;};
+        let progress=card.spec.progress==1;
+        card.view=Some(chaos_ui::home_readout_card(&b,&overlay,parent,y,&card.spec.title,progress));
+        y+=chaos_ui::home_readout_height(progress)+12;
+    }
+    if y==12 {6}else{y+3}
+}
+pub(crate) unsafe fn refresh() {
+    let b=crate::ui::overlay_backend();
+    for index in 0..LIMIT {
+        let Some(card)=(*ptr::addr_of!(CARDS))[index] else{continue;};
+        let (Some(view),Some(callback))=(card.view,card.spec.refresh) else{continue;};
+        let mut value=HomeCardValue::EMPTY;
+        READING=true;
+        let status=callback(card.spec.key,read_source,&mut value);
+        READING=false;
+        let valid=status==0 && valid_text(&value.text) && (-1..=100).contains(&value.percent);
+        chaos_ui::update_readout(&b,view,if valid {&value.text}else{b"--\0"},
+            if valid && value.percent>=0 {Some(value.percent as u32)}else{None});
+    }
+}
+unsafe extern "C" fn read_source(field:u32,output:*mut u8,capacity:u32)->i32 {
+    if !cube_runtime::is_ui_owner() || !*ptr::addr_of!(READING) {return -13;}
+    if output.is_null() || !(1..=1024).contains(&capacity) {return -22;}
+    let path:&[u8]=match field {
+        chaos_sdk::cube::CPU_USAGE=>b"/proc/cpuload\0",
+        chaos_sdk::cube::USER_MEMORY=>b"/proc/meminfo\0",
+        chaos_sdk::cube::DATA_STORAGE=>b"/proc/fs/usage\0",
+        _=>return -22,
     };
-    if activation.owner != owner || !activation.resident.contains_callback(sampler as usize) {
-        return -22;
-    }
-    if activation.sampler.is_some() || unsafe { (*ptr::addr_of!(PROVIDER)).is_some() } {
-        return -17;
-    }
-    activation.sampler = Some(sampler);
-    0
-}
-
-pub(crate) unsafe fn remove(index: usize) {
-    if (*ptr::addr_of!(PROVIDER)).is_some_and(|(slot, _)| slot == index) {
-        ptr::addr_of_mut!(PROVIDER).write(None);
-    }
-}
-
-pub(crate) fn snapshot() -> Snapshot {
-    let mut sample = ResourceSample::UNAVAILABLE;
-    if cube_runtime::is_ui_owner() {
-        unsafe {
-            if let Some((_, sampler)) = *ptr::addr_of!(PROVIDER) {
-                ptr::addr_of_mut!(READING).write(true);
-                let status = sampler(read_source, &mut sample);
-                ptr::addr_of_mut!(READING).write(false);
-                if status != 0 {
-                    sample = ResourceSample::UNAVAILABLE;
-                }
-            }
-        }
-    }
-    let capacity = |used, total| (total > 0 && used <= total).then_some((used, total));
-    Snapshot {
-        cpu_tenths: (0..=1000).contains(&sample.cpu_tenths).then_some(sample.cpu_tenths),
-        memory_kib: capacity(sample.memory_used_kib, sample.memory_total_kib),
-        storage_kib: capacity(sample.storage_used_kib, sample.storage_total_kib),
-    }
-}
-
-unsafe extern "C" fn read_source(field: u32, output: *mut u8, capacity: u32) -> i32 {
-    if !cube_runtime::is_ui_owner() || !*ptr::addr_of!(READING) {
-        return -13;
-    }
-    if output.is_null() || !(1..=1024).contains(&capacity) {
-        return -22;
-    }
-    let path: &[u8] = match field {
-        CPU_USAGE => b"/proc/cpuload\0",
-        USER_MEMORY => b"/proc/meminfo\0",
-        DATA_STORAGE => b"/proc/fs/usage\0",
-        _ => return -22,
-    };
-    io::chaos_fs_read(path.as_ptr(), output, capacity)
+    io::chaos_fs_read(path.as_ptr(),output,capacity)
 }

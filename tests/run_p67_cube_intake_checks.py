@@ -493,7 +493,7 @@ def verify_phone_control(ap, package, core, contents):
 
 def verify_resource_monitor(ap, package, core, contents):
     probe = CubeUiProbe(ap, package)
-    probe.expected_host_size = 24
+    probe.expected_host_size = 28
     probe.files.update({
         b"/proc/cpuload": b"67.5%\n",
         b"/proc/meminfo": b"16384 2048 14336 0 0 1 1 Umem\n",
@@ -501,22 +501,49 @@ def verify_resource_monitor(ap, package, core, contents):
     })
     probe.boot(core)
     probe.mount(0)
-    assert probe.visible("--") and not probe.visible("67.5%")
+    assert not probe.visible("--") and not probe.visible("67.5%")
+    assert not probe.visible("CPU占用") and not probe.visible("内存占用")
+    assert not any(node.get("source","").endswith("home_content.bin") for node in probe.nodes.values())
+    assert probe.nodes[probe.label("工具")["parent"]]["size"]==(336,400)
+    assert probe.label("工具")["style"][8]==6
     probe.transfer(contents)
     probe.request_lifecycle(b"active\n")
     probe.tick(1000)
     assert probe.visible("67.5%", "2K/16K", "48.0M/128.0M"), [
         node["text"] for node in probe.nodes.values() if node["text"]
     ]
+    assert probe.visible("CPU占用","内存占用","存储占用")
+    for title,y,h in (("CPU占用",12,112),("内存占用",136,125),("存储占用",273,125)):
+        card=probe.nodes[probe.label(title)["parent"]]
+        assert card["size"]==(324,h) and (card["style"][7],card["style"][8])==(7,y)
+    assert probe.label("工具")["style"][8]==413
+    # Offscreen home must not keep sampling. Resume reuses registrations.
+    Gallery.pause(probe,0)
+    probe.files[b"/proc/cpuload"]=b"21.0%\n"
+    probe.tick(1000)
+    assert not probe.visible("21.0%")
+    probe.ui_phase=True
+    probe.call(probe.words(probe.pages[0]+80)[0],probe.pages[0]);probe.tick(1000)
+    assert probe.visible("21.0%")
+    probe.files[b"/proc/cpuload"]=b"67.5%\n";probe.tick(1000)
     saved = probe.paths["settings_directory"] + b"/preferences"
     probe.files[saved] = b"keep"
     probe.files[b"/proc/meminfo"] = b"invalid"
     probe.tick(1000)
     assert probe.visible("--", "67.5%", "48.0M/128.0M")
     assert not probe.visible("2K/16K")
+    probe.fail_deactivate=True
+    probe.request_lifecycle(b"deactivation_failed\n",request="disable_request")
+    probe.tick(1000)
+    assert probe.visible("CPU占用","内存占用","存储占用","67.5%")
+    probe.fail_deactivate=False
     probe.request_lifecycle(b"disabled\n", request="disable_request")
     probe.tick(1000)
-    assert probe.visible("--") and not probe.visible("67.5%")
+    assert not probe.visible("--") and not probe.visible("67.5%")
+    assert not probe.visible("CPU占用") and not probe.visible("内存占用")
+    assert not any(node.get("source","").endswith("home_content.bin") for node in probe.nodes.values())
+    assert probe.nodes[probe.label("工具")["parent"]]["size"]==(336,400)
+    assert probe.label("工具")["style"][8]==6
     assert probe.paths["published"] not in probe.files
     assert probe.paths["module_path"] not in probe.files
     assert probe.files[saved] == b"keep"

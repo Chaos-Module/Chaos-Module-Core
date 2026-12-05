@@ -41,6 +41,10 @@ pub mod generated_symbols { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/symbo
 pub mod generated_identity;
 #[cfg(chaos_target_generated)]
 pub mod generated_identity { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/identity.rs")); }
+#[cfg(feature="cube-intake")]
+pub mod homepage;
+#[cfg(not(feature="cube-intake"))]
+#[path="homepage_legacy.rs"]
 pub mod homepage;
 pub mod io;
 pub mod mem;

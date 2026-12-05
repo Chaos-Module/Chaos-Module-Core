@@ -1,140 +1,64 @@
-//! Host page composition and owner-scoped refresh. Sampling belongs to the
-//! resource submodule; active header/readout components belong to chaos-ui.
-use core::ffi::c_void;
-use core::ptr;
-use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use crate::{components, metrics, platform, ui};
-use chaos_ui::{CardReadout, ReadoutSpec};
+//! Home shell: module-owned registrations precede Core navigation. No business
+//! widgets, titles, values or reserved image slots are built into this page.
+use core::{ffi::c_void,ptr};
+use crate::{components,cube_readouts,platform,ui};
+static mut ROOT:*mut c_void=ptr::null_mut();
+static mut CONTENT:*mut c_void=ptr::null_mut();
+static mut CLOCK:*mut c_void=ptr::null_mut();
+static mut TIMER:*mut c_void=ptr::null_mut();
+static mut VISIBLE:bool=false;
+static mut DIRTY:bool=true;
 
-static CLOCK_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static CLOCK_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static CLOCK_VALUE: AtomicU32 = AtomicU32::new(u32::MAX);
-static CPU_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static MEM_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static STORAGE_LABEL: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static MEM_BAR: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static STORAGE_BAR: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static METRICS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-const NO_DATA: &[u8] = b"--\0";
-
-fn has_metrics_widgets() -> bool {
-    [&CPU_LABEL, &MEM_LABEL, &STORAGE_LABEL, &MEM_BAR, &STORAGE_BAR]
-        .iter().any(|slot| !slot.load(Ordering::Acquire).is_null())
+pub(crate) unsafe fn changed() {DIRTY=true;}
+unsafe fn rebuild() {
+    if !VISIBLE || ROOT.is_null() {return;}
+    cube_readouts::unmount();
+    if !CONTENT.is_null() {platform::lvx_object_delete(CONTENT);}
+    let b=components::backend();
+    CONTENT=chaos_ui::page_content(&b,ROOT);
+    if CONTENT.is_null() {return;}
+    platform::lv_obj_set_scroll_dir(CONTENT,platform::LV_DIR_VER);
+    platform::lv_obj_set_scrollbar_mode(CONTENT,platform::LV_SCROLLBAR_MODE_OFF);
+    let y=cube_readouts::mount(CONTENT);
+    chaos_ui::section_heading(&b,CONTENT,y,"工具\0".as_bytes());
+    chaos_ui::action_card(&b,CONTENT,y+50,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
+    chaos_ui::list_spacer(&b,CONTENT,y+156,20);
+    DIRTY=false;
 }
-
-unsafe extern "C" fn clock_tick(_timer: *mut c_void) {
-    let label = CLOCK_LABEL.load(Ordering::Acquire);
-    if label.is_null() { return; }
-    let mut text = *b"--:--\0";
-    ui::format_clock(&mut text);
-    let value = u32::from_le_bytes([text[0], text[1], text[3], text[4]]);
-    if CLOCK_VALUE.swap(value, Ordering::AcqRel) != value {
-        platform::lvx_label_set_text(label, text.as_ptr());
-    }
+pub(crate) unsafe fn repaint() {
+    if !VISIBLE {return;}
+    if DIRTY {rebuild();cube_readouts::refresh();}
 }
-
-unsafe extern "C" fn metrics_tick(_timer: *mut c_void) {
-    if !has_metrics_widgets() { return; }
-    #[cfg(feature = "cube-intake")]
-    let snap = crate::cube_readouts::snapshot();
-    #[cfg(all(not(feature = "cube-intake"), any(feature = "p2-probe", test)))]
-    let snap = {
-        chaos_module_resource_monitor::chaos_module_tick();
-        metrics::snapshot()
-    };
-    #[cfg(not(any(feature = "cube-intake", feature = "p2-probe", test)))]
-    let snap = metrics::Snapshot { cpu_tenths: None, memory_kib: None, storage_kib: None };
-    let backend = ui::overlay_backend();
-    let mut cpu_text = [0;8];
-    let text = snap.cpu_tenths.and_then(|n| metrics::format_percent(&mut cpu_text,n)).unwrap_or(NO_DATA);
-    chaos_ui::update_readout(&backend, CardReadout {
-        value: CPU_LABEL.load(Ordering::Acquire), progress: ptr::null_mut(),
-    }, text, None);
-    for (value, bar, usage) in [
-        (&MEM_LABEL, &MEM_BAR, snap.memory_kib),
-        (&STORAGE_LABEL, &STORAGE_BAR, snap.storage_kib),
-    ] {
-        let mut buffer = [0;24];
-        let (text, percent) = match usage {
-            Some((used,total)) => (metrics::format_usage(&mut buffer,used,total), chaos_ui::usage_percent(used,total)),
-            None => (NO_DATA,None),
-        };
-        chaos_ui::update_readout(&backend, CardReadout {
-            value: value.load(Ordering::Acquire), progress: bar.load(Ordering::Acquire),
-        }, text, percent);
+unsafe extern "C" fn tick(_timer:*mut c_void) {
+    if !VISIBLE {return;}
+    repaint();
+    if !CLOCK.is_null() {
+        let mut text=*b"--:--\0";ui::format_clock(&mut text);
+        platform::lvx_label_set_text(CLOCK,text.as_ptr());
     }
+    cube_readouts::refresh();
 }
-
-/// UI owner thread; root and its children are owned by the page runtime.
-pub unsafe fn mount(root: *mut c_void) {
-    if root.is_null() { return; }
-    ui::add_image(root, ui::ASSET_HEADER, 0, 0);
-    let backend = ui::overlay_backend();
-    let header = chaos_ui::page_header(&backend, root, ui::back_clicked);
-    (backend.hit_create)(root,258,6,72,72,crate::core_pages::open_settings);
-    CLOCK_LABEL.store(header.clock, Ordering::Release);
-    CLOCK_VALUE.store(u32::MAX, Ordering::Release);
-    let list = platform::lvx_page_content_create(root);
-    if !list.is_null() {
-        platform::lvx_object_set_size(list, ui::SCREEN_W, ui::CONTENT_H);
-        platform::lvx_object_align(list, platform::LV_ALIGN_TOP_LEFT, 0, ui::HEADER_H);
-        platform::lv_obj_set_scroll_dir(list, platform::LV_DIR_VER);
-        platform::lv_obj_set_scrollbar_mode(list, platform::LV_SCROLLBAR_MODE_OFF);
-        ui::add_image(list, ui::ASSET_CONTENT, 0, 0);
-        // Figma+EX: value is 20px from the card's left, 61px from its top;
-        // frame x=7, card tops=92/216/353, content starts at y=80.
-        let cpu = chaos_ui::card_readout(&backend, list, ReadoutSpec { x:27, y:73, progress:None });
-        CPU_LABEL.store(cpu.value, Ordering::Release);
-        let memory = chaos_ui::card_readout(&backend, list, ReadoutSpec { x:27, y:197,
-            progress:Some((27,239,284,13)) });
-        MEM_LABEL.store(memory.value, Ordering::Release);
-        MEM_BAR.store(memory.progress, Ordering::Release);
-        let storage = chaos_ui::card_readout(&backend, list, ReadoutSpec { x:27, y:334,
-            progress:Some((27,376,284,13)) });
-        STORAGE_LABEL.store(storage.value, Ordering::Release);
-        STORAGE_BAR.store(storage.progress, Ordering::Release);
-        // Figma 2:230 / 2:168: y493 title, y543 first card in frame space.
-        // These objects extend the existing scroller below the statistics.
-        let cards = components::backend();
-        chaos_ui::section_heading(&cards, list, 413, "工具\0".as_bytes());
-        chaos_ui::action_card(&cards, list, 463, "更多\0".as_bytes(),
-            Some(crate::core_pages::open_tools));
-        // Preserve the design's 20px trailing space when the list reaches its end.
-        chaos_ui::list_spacer(&cards, list, 569,20);
-    }
+pub unsafe fn mount(root:*mut c_void) {
+    if root.is_null() {return;}
+    ROOT=root;CONTENT=ptr::null_mut();DIRTY=true;
+    ui::add_image(root,ui::ASSET_HEADER,0,0);
+    let overlay=ui::overlay_backend();
+    CLOCK=chaos_ui::page_header(&overlay,root,ui::back_clicked).clock;
+    (overlay.hit_create)(root,258,6,72,72,crate::core_pages::open_settings);
     resume();
 }
-
-/// Re-entering/waking reuses a surviving tree and starts at most one timer per
-/// source. Immediate refresh prevents the old value surviving until a tick.
 pub unsafe fn resume() {
-    if !CLOCK_LABEL.load(Ordering::Acquire).is_null() {
-        if CLOCK_TIMER.load(Ordering::Acquire).is_null() {
-            CLOCK_TIMER.store(platform::lv_timer_create(clock_tick, 1_000, ptr::null_mut()), Ordering::Release);
-        }
-        clock_tick(ptr::null_mut());
-    }
-    if has_metrics_widgets() {
-        if METRICS_TIMER.load(Ordering::Acquire).is_null() {
-            METRICS_TIMER.store(platform::lv_timer_create(metrics_tick, 1_000, ptr::null_mut()), Ordering::Release);
-        }
-        metrics_tick(ptr::null_mut());
-    }
+    if ROOT.is_null() {return;}
+    VISIBLE=true;
+    if TIMER.is_null() {TIMER=platform::lv_timer_create(tick,1000,ptr::null_mut());}
+    tick(ptr::null_mut());
 }
-
-/// Background/screen-off stops sampling but retains the still-owned objects.
 pub unsafe fn pause() {
-    for slot in [&CLOCK_TIMER, &METRICS_TIMER] {
-        let timer = slot.swap(ptr::null_mut(), Ordering::AcqRel);
-        if !timer.is_null() { platform::lv_timer_del(timer); }
-    }
+    VISIBLE=false;
+    let timer=TIMER;TIMER=ptr::null_mut();
+    if !timer.is_null() {platform::lv_timer_del(timer);}
 }
-
-/// Must run before the firmware recursively deletes the root tree.
 pub unsafe fn unmount() {
-    pause();
-    for slot in [&CLOCK_LABEL, &CPU_LABEL, &MEM_LABEL, &STORAGE_LABEL, &MEM_BAR, &STORAGE_BAR] {
-        slot.store(ptr::null_mut(), Ordering::Release);
-    }
-    CLOCK_VALUE.store(u32::MAX, Ordering::Release);
+    pause();cube_readouts::unmount();
+    ROOT=ptr::null_mut();CONTENT=ptr::null_mut();CLOCK=ptr::null_mut();DIRTY=true;
 }

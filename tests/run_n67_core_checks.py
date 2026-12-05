@@ -252,10 +252,12 @@ def main():
     checks+=1
     root=m.mount(0)
     assert any(n.get('source','').endswith('home_header.bin') for n in m.nodes.values())
+    assert not any(n.get('source','').endswith('home_content.bin') for n in m.nodes.values())
+    assert not any(n['text'] in ('CPU占用','内存占用','存储占用') for n in m.nodes.values())
     tools=next(n for n in m.nodes.values() if n['text']=='工具')
-    assert (tools['style'][7],tools['style'][8])==(20,413)
+    assert (tools['style'][7],tools['style'][8])==(20,6)
     assert not any(n['text']=='文件管理' for n in m.nodes.values())
-    for title,y,active in [('更多',463,True)]:
+    for title,y,active in [('更多',56,True)]:
         caption=next(n for n in m.nodes.values() if n['text']==title)
         surface=caption['parent'];card=m.nodes[surface]
         assert card['parent']==tools['parent'] and card['size']==(324,106)
