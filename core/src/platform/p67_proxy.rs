@@ -35,6 +35,30 @@ impl Address {
 
 const _: () = assert!(mem::size_of::<Address>() == 110);
 
+pub(crate) fn monotonic_ms() -> Option<u64> {
+    #[repr(C)]
+    struct Timespec {
+        seconds: i64,
+        nanoseconds: i32,
+    }
+    let read: unsafe extern "C" fn(u32, *mut Timespec) -> i32 =
+        unsafe { mem::transmute(SYMBOLS.nuttx_clock_gettime) };
+    let mut time = Timespec {
+        seconds: 0,
+        nanoseconds: 0,
+    };
+    const CLOCK_MONOTONIC: u32 = 1;
+    if unsafe { read(CLOCK_MONOTONIC, &mut time) } != 0
+        || !(0..1_000_000_000).contains(&time.nanoseconds)
+    {
+        return None;
+    }
+    u64::try_from(time.seconds)
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(time.nanoseconds as u64 / 1_000_000)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Error {
     InvalidName,

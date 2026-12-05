@@ -109,6 +109,8 @@ class Radio(StockLoader):
             self.cpu.mem_write(message + 12, bytes([self.link_state.get(opcode, 0)]))
             self.events.append(opcode)
             return status
+        elif opcode == 0xF7:
+            assert bytes(self.cpu.mem_read(payload, 8)) == bytes([1, 2, 3, 4, 5, 6, 4, 0])
         else:
             assert opcode == 0xF3
         self.cpu.mem_write(message + 12, struct.pack("<I", status))
@@ -166,7 +168,8 @@ def build_probe(device, profile, symbols, mirage_module):
             mirage_library = work / "mirage.a"
             mirage_obj = work / "mirage.o"
             mirage_elf = work / "mirage.elf"
-            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "-o", mirage_library], cwd=ROOT,
+            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "--cfg=chaos_target_generated",
+                            '--cfg=feature="cube-intake"', "-o", mirage_library], cwd=ROOT,
                            env={**rust, "CHAOS_SPP_IDENTITY": str(identity)}, check=True)
             subprocess.run([linker, "-r", "--undefined=spp_probe", "-o", mirage_obj, mirage_library], check=True)
             link_module(mirage_obj, mirage_elf)
@@ -211,6 +214,7 @@ def main():
     radio.responses[0x5A] = 6
     assert radio.call(entry, 3) == 0
     radio.responses.clear()
+    assert radio.call(entry, 4) == 0 and radio.events[-1] == 0xF7
 
     radio.notify_proxy(0, b"btspp-srv-4", app=APP + 4)
     radio.notify_proxy(0, b"btspp-srv-4", channel=PORT + 1)
@@ -227,6 +231,8 @@ def main():
     for _ in range(5):
         radio.notify_proxy(1)
     assert radio.call(entry, 2) == 4 and radio.call(entry, 2) == 0
+    radio.notify_proxy(1)
+    assert radio.call(entry, 5) == 0 and radio.call(entry, 2) == 0
 
     radio.responses[0xF5] = 6
     assert radio.call(entry, 1) == 0x206 and radio.events[-1] == 0xF5
