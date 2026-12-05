@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import struct
 
-from run_p67_cube_intake_checks import CubeUiProbe,CATALOG,SNAPSHOT,STATUS_REPLY
+from run_p67_cube_intake_checks import CubeUiProbe,CATALOG,SNAPSHOT,STATUS_REPLY,verify_connect_pages
 from run_n67_cube_checks import IntakeMachine
 
 
@@ -60,6 +60,7 @@ def main():
         assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
         assert m.advance()==1_000_000
     else:
+        verify_connect_pages(ap,packages[0],args.build)
         m=MultiCubeProbe(ap,packages);m.boot((args.build/'chaos_core.ko').read_bytes())
         m.files[b'/data']=struct.pack('<B97s',4,b'photos')
     m.worker_instruction_budget=60_000_000

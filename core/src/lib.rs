@@ -18,11 +18,12 @@ pub mod components;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
 mod cube_abi;
-// The serial carrier owns the session. Both target adapters must validate
-// their Bluetooth bindings before wiring it into the boot path.
+// The carrier owns the session. P67 enables it from the watch settings page.
 #[cfg(feature = "cube-intake")]
 #[allow(dead_code)]
 mod connect;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+mod connect_ui;
 #[cfg(feature = "cube-intake")]
 mod cube_intake;
 #[cfg(feature = "cube-intake")]
