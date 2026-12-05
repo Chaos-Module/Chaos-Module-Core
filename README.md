@@ -68,6 +68,7 @@ P67 的设备接收测试可用 `--approve-cube file_management.cube` 构建。�
 
 接收成功后，可在 `cube_intake.packages[].load_request` 指定的路径创建空文件，显式请求
 P67 Core 重新校验、调用原厂 `insmod` 并激活模块。在 `disable_request` 创建空文件可停用。
+`waiting_ui` 表示请求已排队，界面线程恢复后会接着处理。发送端可保留请求并继续读取状态。
 `load_result` 中的 `active` 表示激活完成。`disabled` 表示停用完成且部署文件已清除，设置和
 用户数据会保留。再次启用需要重投 `.cube`，缺少部署时返回 `delivery_required`。启用后可从
 手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本或 HEX。资源包和手机投递

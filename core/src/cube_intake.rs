@@ -50,6 +50,20 @@ include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
 #[derive(Clone, Copy)]
+struct WorkerSlot {
+    registration: Registration,
+    pending: Pending,
+}
+
+#[derive(Clone, Copy)]
+enum Pending {
+    Idle,
+    Enable,
+    Disable,
+    Cleanup,
+}
+
+#[derive(Clone, Copy)]
 enum IntakeError {
     Io,
     Missing,
@@ -68,22 +82,67 @@ pub fn start() {
 
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let driver_ready = register_device();
-    let mut registrations = [Registration::NotLoaded; COUNT];
+    let mut slots = [WorkerSlot {
+        registration: Registration::NotLoaded,
+        pending: Pending::Idle,
+    }; COUNT];
     for package in &APPROVED_PACKAGES {
         unlink_if_present(package.load_result);
     }
     loop {
-        for (index, (package, registration)) in
-            APPROVED_PACKAGES.iter().zip(&mut registrations).enumerate()
-        {
-            if process_disable(package, index) {
-                continue;
-            }
-            process_inbox(package);
-            process_load(package, index, registration, driver_ready);
+        for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
+            process_package(index, package, slot, driver_ready);
         }
         delay(POLL_US);
     }
+}
+
+fn process_package(
+    index: usize,
+    package: &ApprovedPackage,
+    slot: &mut WorkerSlot,
+    driver_ready: bool,
+) {
+    let stop_requested = request_state(package.disable_request);
+    let disabling = stop_requested == Some(true);
+    let path = match slot.pending {
+        Pending::Idle => None,
+        Pending::Enable => Some(package.load_request),
+        Pending::Disable => Some(package.disable_request),
+        Pending::Cleanup => {
+            finish_cleanup(package, slot);
+            return;
+        }
+    };
+    if let Some(path) = path {
+        if let Some(outcome) = cube_runtime::take_result(index) {
+            slot.pending = Pending::Idle;
+            if matches!(outcome, Outcome::Disabled) {
+                finish_cleanup(package, slot);
+            } else if publish_result(package, outcome_status(outcome)) {
+                unlink_if_present(path);
+            }
+            return;
+        }
+        let cancel = match slot.pending {
+            Pending::Enable => disabling || request_state(path) == Some(false),
+            Pending::Disable => stop_requested == Some(false),
+            _ => false,
+        };
+        if !cancel || !cube_runtime::cancel(index) {
+            return;
+        }
+        slot.pending = Pending::Idle;
+        if !disabling {
+            publish_result(package, b"cancelled\n");
+        }
+    }
+    if disabling {
+        queue_ui(index, package, slot, Pending::Disable, Action::Disable);
+        return;
+    }
+    process_inbox(package);
+    process_load(package, index, slot, driver_ready);
 }
 
 fn claim(package: &ApprovedPackage) -> Option<Result<i32, IntakeError>> {
@@ -143,65 +202,78 @@ fn process_inbox(package: &ApprovedPackage) {
 fn process_load(
     package: &ApprovedPackage,
     index: usize,
-    registration: &mut Registration,
+    slot: &mut WorkerSlot,
     driver_ready: bool,
 ) {
-    if !request_present(package.load_request) || !publish_result(package, b"checking\n") {
+    if request_state(package.load_request) != Some(true) || !publish_result(package, b"checking\n")
+    {
         return;
     }
-    let status: &[u8] = if !driver_ready {
-        b"driver_unavailable\n"
+    let ready = if !driver_ready {
+        Err(b"driver_unavailable\n".as_slice())
     } else if package.has_resources {
-        b"pending_resources\n"
+        Err(b"pending_resources\n".as_slice())
     } else {
-        enable_deployment(package, index, registration)
+        verify_deployment(package, &mut slot.registration)
     };
-    if publish_result(package, status) {
-        unlink_if_present(package.load_request);
+    match ready {
+        Ok(resident) => queue_ui(
+            index,
+            package,
+            slot,
+            Pending::Enable,
+            Action::Enable(resident),
+        ),
+        Err(status) => {
+            if publish_result(package, status) {
+                unlink_if_present(package.load_request);
+            }
+        }
     }
 }
 
-fn enable_deployment(
+fn verify_deployment(
     package: &ApprovedPackage,
-    index: usize,
     registration: &mut Registration,
-) -> &'static [u8] {
+) -> Result<platform::cube_registration::Resident, &'static [u8]> {
     let verification = verify_file(package.published, &package.archive, None)
         .and_then(|()| verify_file(package.module_path, &package.module, None));
     if let Err(error) = verification {
-        return match error {
+        return Err(match error {
             IntakeError::Missing => b"delivery_required\n",
             IntakeError::Io => b"io_error\n",
             IntakeError::Rejected => b"unverified\n",
-        };
+        });
     }
     if matches!(registration, Registration::NotLoaded) {
         *registration = load_verified(package.module_path, package.load_name, package.id);
     }
     match *registration {
-        Registration::Accepted(resident) => {
-            outcome_status(cube_runtime::run_on_ui(index, Action::Enable(resident)))
-        }
-        Registration::Rejected => b"registration_failed\n",
-        Registration::NotLoaded => b"load_failed\n",
+        Registration::Accepted(resident) => Ok(resident),
+        Registration::Rejected => Err(b"registration_failed\n"),
+        Registration::NotLoaded => Err(b"load_failed\n"),
     }
 }
 
-fn process_disable(package: &ApprovedPackage, index: usize) -> bool {
-    if !request_present(package.disable_request) {
-        return false;
+fn queue_ui(
+    index: usize,
+    package: &ApprovedPackage,
+    slot: &mut WorkerSlot,
+    pending: Pending,
+    action: Action,
+) {
+    if publish_result(package, b"waiting_ui\n") && cube_runtime::submit(index, action) {
+        slot.pending = pending;
     }
-    if publish_result(package, b"stopping\n") {
-        let outcome = cube_runtime::run_on_ui(index, Action::Disable);
-        if matches!(outcome, Outcome::Disabled) && !remove_deployment(package) {
-            publish_result(package, b"disabled_cleanup_pending\n");
-            return true;
-        }
-        if publish_result(package, outcome_status(outcome)) {
-            unlink_if_present(package.disable_request);
-        }
+}
+
+fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
+    slot.pending = Pending::Cleanup;
+    if !remove_deployment(package) {
+        publish_result(package, b"disabled_cleanup_pending\n");
+    } else if publish_result(package, b"disabled\n") && unlink_if_present(package.disable_request) {
+        slot.pending = Pending::Idle;
     }
-    true
 }
 
 fn remove_deployment(package: &ApprovedPackage) -> bool {
@@ -224,9 +296,13 @@ fn remove_deployment(package: &ApprovedPackage) -> bool {
     removed
 }
 
-fn request_present(path: &[u8]) -> bool {
+fn request_state(path: &[u8]) -> Option<bool> {
     let fd = open(path, READ);
-    fd >= 0 && close(fd).is_ok()
+    if fd >= 0 {
+        close(fd).ok().map(|()| true)
+    } else {
+        missing_file(fd).then_some(false)
+    }
 }
 
 fn publish_result(package: &ApprovedPackage, status: &[u8]) -> bool {
@@ -240,7 +316,6 @@ fn outcome_status(outcome: Outcome) -> &'static [u8] {
         Outcome::ActivationFailed => b"activation_failed\n",
         Outcome::DeactivationFailed => b"deactivation_failed\n",
         Outcome::RestartRequired => b"restart_required\n",
-        Outcome::UiUnavailable => b"ui_unavailable\n",
     }
 }
 

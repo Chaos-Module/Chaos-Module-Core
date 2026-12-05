@@ -143,14 +143,10 @@ class CubeProbe(CoreProbe):
         self.assert_status(b"verified\n")
 
     def advance_ui(self, service_ui=True):
-        for _ in range(22):
-            delay = self.advance()
-            if delay == 1_000_000:
-                return
-            assert delay == 50_000
-            if service_ui:
-                self.tick(150)
-        raise AssertionError("worker did not finish the lifecycle request")
+        assert self.advance() == 1_000_000
+        if service_ui:
+            self.tick(150)
+            assert self.advance() == 1_000_000
 
     def request_lifecycle(self, result, *, request="load_request", service_ui=True, pending=False):
         self.files[self.paths[request]] = b""
@@ -352,13 +348,21 @@ def main():
     probe.request_lifecycle(b"unverified\n")
     assert not probe.registrations
     probe.files[paths["module_path"]] = image
-    probe.request_lifecycle(b"ui_unavailable\n", service_ui=False)
+    probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
     assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 3
+    probe.files.pop(paths["load_request"])
+    probe.advance_ui(service_ui=False)
+    assert probe.files[paths["load_result"]] == b"cancelled\n"
     probe.tick(150)
     assert not probe.lifecycle
-    probe.request_lifecycle(b"active\n")
+    probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
+    probe.advance_ui(service_ui=False)
+    assert probe.files[paths["load_result"]] == b"waiting_ui\n" and not probe.lifecycle
+    probe.tick(150)
+    probe.advance_ui(service_ui=False)
+    assert probe.files[paths["load_result"]] == b"active\n"
     probe.request_lifecycle(b"active\n")
     assert probe.registrations == [descriptor]
     assert len(probe.lifecycle) == 1
@@ -377,7 +381,7 @@ def main():
     assert paths["load_request"] not in probe.files and paths["published"] not in probe.files
     assert probe.files[paths["module_path"]] == image
     probe.unlink_failures.clear()
-    probe.advance_ui()
+    probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == b"disabled\n"
     assert paths["disable_request"] not in probe.files and paths["module_path"] not in probe.files
     assert paths["status"] not in probe.files and probe.files[saved] == b"example setting"
