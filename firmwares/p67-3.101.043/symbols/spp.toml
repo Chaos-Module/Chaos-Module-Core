@@ -54,3 +54,21 @@ calling_convention = "arm-aapcs"
 prototype = "int(void *client, void *app, uint16_t channel)"
 status = "static_recovered"
 evidence = "C3B158A preserves the third argument and C3B1598 serializes it as a 16-bit server channel before the stop request."
+
+[[symbol]]
+name = "nuttx_socket"
+address = 0x0C1CAD35
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int domain, int type, int protocol)"
+status = "static_recovered"
+evidence = "Exact AP C2DBD40..5A supplies socket type flags 0x80000 and 0x800. C1CAD34 decodes both flags, creates the socket, and installs a file descriptor at C1CAD90."
+
+[[symbol]]
+name = "nuttx_connect"
+address = 0x0C1FD229
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, const struct sockaddr *address, uint32_t length)"
+status = "static_recovered"
+evidence = "Exact AP C2E1922..194E prepares 110 bytes, family 1 and a name beginning at offset 2. C1FD26E dispatches through the socket's connect operation and preserves task errno on failure."
