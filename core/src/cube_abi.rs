@@ -39,6 +39,10 @@ pub(crate) struct Pages {
 }
 
 impl Resident {
+    pub fn contains_data(self,address:usize,length:usize)->bool {
+        address>=self.start && address<=self.end && length<=self.end-address
+    }
+
     pub fn contains_callback(self, address: usize) -> bool {
         let code = address & !1;
         address & 1 != 0 && code >= self.start && code < self.end && self.end - code >= 2

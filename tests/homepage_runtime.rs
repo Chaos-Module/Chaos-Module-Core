@@ -1,11 +1,11 @@
-//! Run production homepage + UI adapter + components + IO + resource module
+//! Run legacy/probe homepage + UI adapter + components + IO + resource module
 //! together. Only firmware calls are replaced; no sampler/presentation logic is.
 #![allow(dead_code, unused_imports)]
 use core::ffi::c_void;
 use std::sync::{Mutex, atomic::{AtomicBool, AtomicI64, Ordering}};
 
 #[path = "../core/src/generated_symbols.rs"] mod generated_symbols;
-#[path = "../core/src/homepage.rs"] mod homepage;
+#[path = "../core/src/homepage_legacy.rs"] mod homepage;
 #[path = "../core/src/ui.rs"] mod ui;
 #[path = "../core/src/io.rs"] mod io;
 #[path = "../core/src/metrics.rs"] mod metrics;

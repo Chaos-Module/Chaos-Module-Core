@@ -132,7 +132,7 @@ def main():
     machine.cpu.mem_write(0x20002000, b'R')
     assert machine.call(machine.words(machine.driver + 12)[0], 0, 0x20002000, 1) == 1
     machine.mount(0)
-    assert '6.0M/16.0M' not in machine.titles() and '--' in machine.titles()
+    assert '6.0M/16.0M' not in machine.titles() and '内存占用' not in machine.titles()
 
     def request(operation, expected):
         machine.files[package[operation]] = b'1'
@@ -160,12 +160,13 @@ def main():
     saved = package['settings_directory'] + '/check'
     machine.files[saved] = b'keep'
     request('disable_request', b'disabled\n')
-    assert labels[0]['text'] == '--' and '12.3%' not in machine.titles()
+    assert '内存占用' not in machine.titles() and 'CPU占用' not in machine.titles()
+    assert '12.3%' not in machine.titles()
     assert machine.files[saved] == b'keep'
     assert package['published'] not in machine.files and package['module_path'] not in machine.files
     machine.files[package['inbox']] = archive
     request('load_request', b'active\n')
-    assert labels[0]['text'] == '6.0M/16.0M'
+    assert '6.0M/16.0M' in machine.titles()
     print('PASS N67 native Cube sampler: enable, bad/truncated/missing data, stop, cleanup and retransmission')
 
 

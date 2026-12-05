@@ -7,7 +7,7 @@ use crate::{
     cube_readouts,
     platform,
 };
-use chaos_sdk::cube::RegisterResourceSampler;
+use chaos_sdk::cube::{RegisterResourceSampler,RegisterHomeCards};
 use core::{
     cell::UnsafeCell,
     ffi::c_void,
@@ -29,12 +29,14 @@ struct HostV1 {
     open_page: extern "C" fn(u32, u32) -> i32,
     redraw: extern "C" fn(u32),
     register_resource_sampler: Option<RegisterResourceSampler>,
+    register_home_cards:Option<RegisterHomeCards>,
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::offset_of!(HostV1, register_resource_sampler) == 20);
-    assert!(mem::size_of::<HostV1>() == 24);
+    assert!(mem::offset_of!(HostV1,register_home_cards)==24);
+    assert!(mem::size_of::<HostV1>() == 28);
 };
 
 impl HostV1 {
@@ -50,6 +52,7 @@ impl HostV1 {
             open_page,
             redraw,
             register_resource_sampler: if resource_sampler { Some(cube_readouts::register) } else { None },
+            register_home_cards:if resource_sampler {Some(cube_readouts::register_cards)}else{None},
         }
     }
 }
@@ -184,6 +187,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         }
     }
     cube_pages::repaint();
+    crate::homepage::repaint();
 }
 
 unsafe fn transition(index: usize, action: Action) -> Outcome {

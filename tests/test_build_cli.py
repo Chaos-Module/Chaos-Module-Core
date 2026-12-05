@@ -1,6 +1,7 @@
 """Build CLI boundaries, using disposable directories for cleanup checks."""
 import sys
 import hashlib
+import tomllib
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,12 @@ import build
 
 
 class BuildCliTests(unittest.TestCase):
+    def test_ui_components_are_a_required_core_dependency(self):
+        manifest=tomllib.loads((build.ROOT/'core/Cargo.toml').read_text(encoding='utf-8'))
+        dependency=manifest['dependencies']['chaos-ui']
+        self.assertEqual(dependency['path'],'../modules/Chaos-UI-Components')
+        self.assertFalse(dependency.get('optional',False))
+
     def test_catalog_without_helloworld_writes_ready_to_copy_plugin_tree(self):
         target="n67-3.1.190"
         with tempfile.TemporaryDirectory() as directory:

@@ -45,6 +45,10 @@ def main():
              "--crate-type", "rlib", module_source, "--extern", f"chaos_sdk={sdk}",
              "--extern", f"chaos_ui={libraries['chaos_ui']}", "-o", file_management])
         libraries["file_management"] = file_management
+        resource_cube=out/"resource_cube"
+        run(["rustc","--edition=2021","--test","--cfg",'feature="cube"',
+             sources["chaos_module_resource_monitor"],"--extern",f"chaos_sdk={sdk}","-o",resource_cube])
+        run([resource_cube])
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
@@ -57,6 +61,7 @@ def main():
             ("settings_entry", "tests/settings_entry.rs", []),
             ("components", sources["chaos_ui"], []),
             ("resource_monitor", sources["chaos_module_resource_monitor"], []),
+            ("home_cards","tests/home_cards.rs",["chaos_sdk","chaos_ui"]),
             ("homepage_runtime", "tests/homepage_runtime.rs", list(sources)),
             ("module_lifecycle", "tests/module_lifecycle.rs",
              ["chaos_sdk", "file_management"]),

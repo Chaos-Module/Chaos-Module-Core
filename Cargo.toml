@@ -12,3 +12,6 @@ panic = "abort"
 codegen-units = 1
 debug = false
 strip = false
+
+[patch.crates-io]
+chaos-sdk = { path = "sdk" }
