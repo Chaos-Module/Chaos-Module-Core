@@ -79,6 +79,7 @@ pub(crate) fn connect_mailbox(mailbox: crate::connect::Mailbox) -> Option<&'stat
     use crate::connect::Mailbox::*;
     match mailbox {
         Catalog => Some(CATALOG_PATH),
+        StatusSnapshot => Some(STATUS_PATH),
         StatusRequest => Some(STATUS_REQUEST),
         StatusReply => Some(STATUS_REPLY),
         Incoming(index) => Some(APPROVED_PACKAGES.get(index)?.inbox),

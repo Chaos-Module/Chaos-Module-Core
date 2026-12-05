@@ -39,6 +39,7 @@ fn main() {
     let mut carrier = Carrier::new(store.clone(), &module);
     let clock = std::time::Instant::now();
     let now = || clock.elapsed().as_millis() as u64;
+    let read_only = std::env::args().any(|arg| arg == "--read-only");
     let mut pipe = Pipe {
         input: std::io::stdin().lock(),
         output: std::io::stdout().lock(),
@@ -47,17 +48,21 @@ fn main() {
     while carrier.poll(&mut pipe, now()) {
         // Emulate a local watch confirmation. The Flutter peer cannot call it.
         if let Some(epoch) = carrier.pending_approval(now()) {
-            assert!(carrier.decide(epoch, Some(true), now()));
+            assert!(carrier.decide(epoch, Some(!read_only), now()));
         }
     }
     assert_eq!(
         store.0.borrow().published,
-        Some((Mailbox::Incoming(0), b"123456789".to_vec()))
+        (!read_only).then(|| (Mailbox::Incoming(0), b"123456789".to_vec()))
     );
 }
 
 #[cfg(test)]
 const CATALOG: &[u8] = b"/data/chaos/cube.catalog";
+const CATALOG_CONTENT: &[u8] = b"chaos-cube 1 p67-3.101.043 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsample bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n";
+const SNAPSHOT: &[u8] = b"chaos-cube-status 1\nsample active\n";
+#[cfg(test)]
+const STATUS: &[u8] = b"/data/chaos/cube.status";
 #[cfg(test)]
 const TEMP: &[u8] = b"/data/chaos/cube-sample.incoming.0123456789abcdef";
 #[cfg(test)]
@@ -78,16 +83,15 @@ impl Mailboxes for Store {
 
     fn size(&mut self, path: Mailbox) -> Result<u32, Error> {
         self.0.borrow_mut().calls.push("stat");
-        if path == Mailbox::Catalog {
-            Ok(7)
-        } else {
-            Err(Error::NotFound)
-        }
+        self.open(path).map(|(_, size)| size)
     }
     fn open(&mut self, path: Mailbox) -> Result<(Vec<u8>, u32), Error> {
-        (path == Mailbox::Catalog)
-            .then(|| (b"catalog".to_vec(), 7))
-            .ok_or(Error::NotFound)
+        let bytes = match path {
+            Mailbox::Catalog => CATALOG_CONTENT,
+            Mailbox::StatusSnapshot => SNAPSHOT,
+            _ => return Err(Error::NotFound),
+        };
+        Ok((bytes.to_vec(), bytes.len() as u32))
     }
     fn read(&mut self, reader: &mut Vec<u8>, offset: u32, out: &mut [u8]) -> Result<usize, Error> {
         let bytes = reader.get(offset as usize..).ok_or(Error::Bad)?;
@@ -214,10 +218,17 @@ fn the_phone_cannot_approve_or_extend_its_own_permissions() {
     assert_eq!(session.pending_approval(3), Some(77));
     assert_eq!(request(&mut session, 3, 0x42, &[]).1[3], 1);
     assert_eq!(request(&mut session, 4, 0x03, &path(CATALOG)).0, 3);
+    assert_eq!(request(&mut session, 4, 0x10, &path(STATUS)).0, 3);
     assert!(!session.decide(76, Some(true), 5));
     assert!(store.0.borrow().calls.is_empty());
     assert!(session.decide(77, Some(false), 6));
     assert_eq!(request(&mut session, 7, 0x03, &path(CATALOG)).0, 0);
+    assert_eq!(request(&mut session, 8, 0x10, &path(STATUS)).0, 0);
+    assert_eq!(
+        request(&mut session, 9, 0x11, &[0, 0, 0, 0, 64, 0]).1,
+        SNAPSHOT
+    );
+    assert_eq!(request(&mut session, 10, 0x12, &[]).0, 0);
     assert_eq!(open_write(&mut session, 20, TEMP, 9), 3);
     assert!(!session.decide(77, Some(true), 21));
     assert_eq!(request(&mut session, 22, 1, b"CCA1").0, 0);
@@ -230,6 +241,15 @@ fn committed_uploads_publish_only_to_their_approved_mailbox() {
     let mut session = Session::new(store.clone(), &module, 81);
     request(&mut session, 1, 1, b"CCA1");
     assert!(session.decide(81, Some(true), 2));
+    assert_eq!(
+        open_write(
+            &mut session,
+            17,
+            b"/data/chaos/cube.status.0123456789abcdef",
+            17
+        ),
+        3
+    );
     assert_eq!(
         open_write(
             &mut session,
@@ -290,7 +310,7 @@ fn expiry_and_disconnect_release_transfer_and_read_state() {
     assert_eq!(request(&mut session, 4, 0x10, &path(CATALOG)).0, 0);
     assert_eq!(
         request(&mut session, 5, 0x11, &[1, 0, 0, 0, 3, 0]).1,
-        b"ata"
+        b"hao"
     );
     assert_eq!(open_write(&mut session, 20, TEMP, 9), 0);
     assert!(!session.receive(15_020, &record(0x42, &[]), |_| panic!("expired")));
