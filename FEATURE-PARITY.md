@@ -15,7 +15,7 @@
 
 | 旧功能 ID | 旧版入口 | 行为与边界 | 配置 / 数据 | 设备依赖 | 新仓库（规划） / 必要 SDK | 状态 | 证据 | 已知差异 / 待验证 |
 |---|---|---|---|---|---|---|---|---|
-| CH-INFO-001 | 主页 0 | CPU、存储、内存统计，缺数据/息屏/返回时刷新处理 | procfs 与运行态统计 | P67/N67 系统计数和文件系统 | ResourceMonitor Cube / 只读资源采样、共享 UI | 主机与 ARM 模拟通过，P67 Mirage 启停通过 | `tests/run_p67_cube_intake_checks.py --resource-monitor` · `tests/run_n67_memory_checks.py` | 数值准确性和长期采样开销待真机 |
+| CH-INFO-001 | 主页 0 | CPU、存储、内存统计，缺数据/息屏/返回时刷新处理 | procfs 与运行态统计 | P67/N67 系统计数和文件系统 | ResourceMonitor Cube / 模块注册主页卡片、只读资源接口、共享 UI | 主机与 ARM 模拟通过，P67 Mirage 启停通过 | `tests/run_p67_cube_intake_checks.py --resource-monitor` · `tests/run_n67_memory_checks.py` | 数值准确性和长期采样开销待真机 |
 | CH-INFO-002 | 主页 0 统计下方 | 显示系统上次充电日期及完整天数；无记录/未来时间分别提示 | `persist.charge_timestamp`，只读 | 043 属性、localtime/时钟 | DeviceInformation / 属性读取、日历时间 | S/N0/V0 | `supervisor/src/page/home.rs:14`；`docs/LAST-CHARGE.md` | 不是模块自行记录插线时间；无真机读数 |
 | CH-INFO-003 | 关于 18、许可 20/21 | 版本、构建时间、运行固件、作者与第三方许可分页 | 编译元数据、许可文本 | 原生 UI | About / 构建信息、许可展示、UI | S/N0/V0 | `supervisor/src/page/about.rs:111` | 新版必须显示自己的 Apache 及实际第三方声明，不复制旧许可资源 |
 | CH-APP-001 | 应用 1 → 详情 29 | 原生/快应用列表、名称/包名/占用详情、启动；条目变化时更新 | 固件注册表、安装目录，详情分拍扫描 | 043 launcher/quickapp/VFS | ApplicationManagement / 枚举、详情、启动、UI | S/N0/V0 | `supervisor/src/page/appmgr.rs:255`、`:428`；`supervisor/src/appmgr/detail.rs` | 源注释仍写“P0 占位”，实际已有处理，不据注释误判未实现 |

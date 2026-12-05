@@ -195,3 +195,10 @@ Core 的 CBR1 接收和 CBA1 边界检查依据 Cube 公开规范独立实现。
 P67 双模块联调只读复核了 Figma 的应用列表设置和系统版本单选组。单选卡片 `44:1209` 宽 324、高 106、圆角 36、卡片间距 10。选中指示在 `44:1213` 和 `44:1214`，蓝色外圆 36、白色内圆 24、距右侧 20。未选中行只呈现标题。Cube SDK 的 `ROW_RADIO` 与 `ROW_CHECKED` 由 Chaos 共享组件呈现，保留模块自身的选项事件。[应用列表设置](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=85-320) · [系统版本单选组](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=44-1208)
 
 N67 第二目标用完整固件 `miwear.watch.n67cn_v3.1.190_full_77174e6a.bin`。本地提取的 AP 大小为 7,775,288 字节，SHA-256 为 `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`，与目标配置和 Mirage 导入副本一致。固件仅作本地测试输入。[MiWearFirmwareArchives 的精确固件条目](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/tag/firmware-miwear.watch.n67cn-v3.1.190-5a75fc0d)
+
+
+## 2026-12-05：模块注册主页卡片
+
+只读Figma `7:689`，核对CPU卡112高、内存/存储125高、12px间距、标题20/14、读数20/61、
+进度20/103/284/13、圆角36。沿用Apache共享组件和已有宿主只读资源协议独立实现注册接口，
+没有导入Figma参考React、修改原设计或新增固件绑定。

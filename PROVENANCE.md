@@ -211,3 +211,9 @@ were copied. Device execution remains unverified; see target runtime.md.
 ## 2026-12-05：补充旧插件测试包的自启动片段识别
 
 读取用户工作区中 75 个 P67 安装包，按同一表盘 ID 与容器头筛选。主机从包中独立运行生成脚本文本的函数，采得六种实际输出，包括多个表盘版本同为 1.2.7 Alpha 的插件阶段包。产品仅记录去除文本传输格式差异后的长度与 SHA-256，未引入旧版脚本文本、旧代码或原始固件。公开回归使用合成输入，本地主机可附加原始样本。
+
+
+2026-12-05 模块主页注册：基于本项目Apache-2.0 SDK/宿主独立追加有界C ABI卡片注册，
+ResourceMonitor使用同仓业务解析器并自行提供标题/顺序/格式化。只读Figma7:689几何，
+由Apache UI子仓实现通用HomeReadoutCard，无原图/图标导入。未读取、复制或改写Cube/
+Canopus/旧Chaos实现，没有声称净室开发或改变许可证。原固件与Research保持原样。

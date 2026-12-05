@@ -31,7 +31,7 @@ P67 已在 Mirage 跑通 Cube 包部署、共享页面、带编号的批量状�
 
 ### P5 资源监测
 
-- `CH-INFO-001` 的采样业务由 [ResourceMonitor 346a0a0](https://github.com/Chaos-Module/Chaos-Module-ResourceMonitor/commit/346a0a0) 提供原生 `.cube`。两款目标的普通 Core 产物已移除静态采样符号。Core 在首页可见时调用模块，用「无源流沙」共享组件显示读数。停用后读数清空，归档和部署映像回收，模块设置保留。
+- `CH-INFO-001` 的采样业务由 [ResourceMonitor 346a0a0](https://github.com/Chaos-Module/Chaos-Module-ResourceMonitor/commit/346a0a0) 提供原生 `.cube`。两款目标的普通 Core 产物已移除静态采样符号。资源监测0.3.0由子模块激活时注册三张主页卡片，Core通用主页通过强制依赖的共享组件渲染；停用成功后卡片移除，归档和部署映像回收，模块设置保留。
 - P67 和 N67 用实际 ARM 模块构建验证了启用后的首页读数、错误样本失效、停用、清理和重传恢复。默认 N67 Core 回归通过 12 组。P67 原文件管理包继续通过生命周期和页面回归。
 - P67 Mirage 在同一宿主启用文件管理和资源监测。停用资源监测后，文件管理仍为 `active`，资源监测设置样本可读。实机读数准确性、长期运行和 ChaosConnect 蓝牙投递待验。
 
@@ -769,3 +769,25 @@ SDK支持/data子目录的路径校验与可选ABI表尾；FileManagement页面�
 
 再次同步远端`bae6923`，保留现行Cube业务运行时迁移计划、ADR-015及AGENTS分工更新。
 本轮完成文档与既有实现的Git合并；迁移实施与验收仍按现行计划推进，历史插件验证记录保留。
+
+
+### 2026-12-05：模块注册主页卡片
+
+对应CH-INFO-001。主页不再预留CPU/内存/存储卡片，ResourceMonitor `4661271` 在激活时
+注册标题、顺序、进度样式和刷新回调，数字格式化回到业务仓。Core只管理有界注册、共享组件、
+布局与页面生命周期；UI库`0ec77f5`增加HomeReadoutCard，几何来自只读Figma7:689。
+组件库保持Core强制依赖，新增回归防止变为optional。
+
+SDK保留Cube基本表和旧采样尾，新增28字节主页扩展。注册数组、回调、owner、UTF-8、
+数量和重复键验证后复制；失败激活及容量不足不发布，停用按owner回收。旧实验主页单独保留。
+P67与N67已执行实际模块/Core ARM指令，核对未启用无卡片、启用出现、坏值失效、
+停用移除并保留设置及同次启动重传；P67另覆盖卡片几何、工具区重排、暂停和恢复。
+真机、Mirage新版外观、长期功耗仍待验收，不继承此前旧版显示结果。
+
+
+本轮实现Core `9b518be` / SDK `ec298c4`，ResourceMonitor `4661271`，UI库 `0ec77f5`。
+`python3 build.py --all` 完成两目标标准Core；各目标资源包通过cube_authoring独立构建并
+用`--approve-cube build/<target>/resource-cube/resource_monitor.cube`生成验证变体。
+49项Rust/51项Python主机检查通过，包括模块自主注册和格式化、owner/映像边界、错误定义、
+复制语义、失败激活、重复键、数量上限及按owner移除；P67原厂loader与N67 materializer
+执行新版模块，P67还验证停用失败保留卡片。所有新增提交仅本地保存，本轮没有推送授权。
