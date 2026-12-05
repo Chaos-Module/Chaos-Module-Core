@@ -84,14 +84,21 @@ def verify_container(target_dir: Path) -> None:
     target = artifact_target(target_dir)
     report = json.loads((target_dir / "build-report.json").read_text(encoding="utf-8"))
     check(report["target_id"] == target, "build report target differs from output target")
-    check(report.get("plugin_management_enabled") is True, "Core build omitted plugin management")
+    probe = target_dir.name == "p2-probe"
+    check(report.get("plugin_management_enabled") is probe, "unexpected legacy plug-in manager")
+    check(report.get("business_module_runtime") == ("legacy-probe" if probe else "cube"),
+          "unexpected business module runtime in build report")
     core_version = tomllib.loads(
         (ROOT / "core/Cargo.toml").read_text(encoding="utf-8")
     )["package"]["version"]
     check(report.get("core_version") == core_version, "build report has a different Core version")
     delivery = report.get("module_delivery", {})
-    check(delivery.get("protocol") == 2, "Core build omitted its module delivery catalog")
-    check(delivery == report.get("p2_probe"), "legacy delivery report differs from the Core catalog")
+    if probe:
+        check(delivery.get("protocol") == 2, "legacy probe omitted its module delivery catalog")
+        check(delivery == report.get("p2_probe"), "legacy delivery report differs from the probe catalog")
+    else:
+        check("module_delivery" not in report and "p2_probe" not in report,
+              "default Core advertises the legacy module delivery catalog")
     for module in delivery.get("modules", []):
         artifact = target_dir / module["artifact"]
         check(artifact.is_file(), "approved module artifact missing: " + module["id"])
@@ -138,8 +145,10 @@ def verify_container(target_dir: Path) -> None:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
         check(("V" + core_version + "\0").encode() in core["payload"],
               "packaged Core About page has a different version")
-        check("插件管理\0".encode() in core["payload"], "packaged Core has no plugin management page")
-        check(b"/data/chaos/p2.catalog\0" in core["payload"], "packaged Core has no module delivery service")
+        check(("插件管理\0".encode() in core["payload"]) == probe,
+              "unexpected legacy plug-in page in packaged Core")
+        check((b"/data/chaos/p2.catalog\0" in core["payload"]) == probe,
+              "unexpected legacy delivery service in packaged Core")
     if target == "n67-3.1.190":
         check("_lua/_Lua/loader_autostart.bin" not in names, "N67 still ships the autostart page")
         from toolchain.n67_loader import build_bundle

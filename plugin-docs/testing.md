@@ -15,16 +15,16 @@ python3 -m unittest discover -s tests -p test_module_package.py
 
 ## 两目标真实ARM指令模拟
 
-先执行 `python3 build.py --all` 验证完整Core（不要求Demo）。
-测试组件画廊时，再构建Example两个目标并用 `--approve-module` 生成各自的Core包。
+先用 `python3 build.py --target <target> --p2-probe` 构建每个目标的旧版探针。
+测试组件画廊时，再为相应目标构建 Example，并在探针构建命令中追加 `--approve-module`。
 使用对应**原始精确AP**（不提交或分发固件）：
 
 ```sh
-python3 tests/run_n67_module_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190
-python3 tests/run_p67_core_probe_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
-python3 tests/run_p67_gallery_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043
-python3 tests/verify_artifacts.py n67-3.1.190
-python3 tests/verify_artifacts.py p67-3.101.043
+python3 tests/run_n67_module_checks.py /path/to/n67/vela_ap.bin dist/n67-3.1.190/p2-probe
+python3 tests/run_p67_core_probe_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043/p2-probe
+python3 tests/run_p67_gallery_checks.py /path/to/p67/vela_ap.bin dist/p67-3.101.043/p2-probe
+python3 tests/verify_artifacts.py n67-3.1.190 --p2-probe
+python3 tests/verify_artifacts.py p67-3.101.043 --p2-probe
 ```
 
 N67运行实际编译的stage/Core/materializer和三个独立模块。P67运行精确AP的原厂

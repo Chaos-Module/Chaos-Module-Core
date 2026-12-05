@@ -1,8 +1,6 @@
-# Chaos 插件开发文档
+# 旧版 Core 插件实验文档
 
-这套文档对应本仓库当前代码，而不是未来接口提案。独立插件是一个独立 Git
-仓库，可以在不加入 Core Submodule 的情况下编译、打包和经批准后运行。
-SDK ABI 为 **2**，组件绘制表 PluginUi ABI 为 **1**。
+这里记录 `--p2-probe` 隔离构建，用于复现迁移前的 Core 插件行为。现行业务开发使用 [Cube SDK](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 并交付 `.cube` 包。
 
 ## 阅读顺序
 
@@ -17,16 +15,14 @@ SDK ABI 为 **2**，组件绘制表 PluginUi ABI 为 **1**。
 | 能力 | P67 / 3.101.043 | N67 / 3.1.190 |
 |---|---|---|
 | 独立 ARM 编译、`.chaos-module` 包 | 支持 | 支持，载荷为 N67 descriptor bundle |
-| Core 运行中接收、校验、首次加载 | 默认 Core，原厂 insmod | 默认 Core，现有 N67 materializer / MPU 后端 |
+| Core 运行中接收、校验、首次加载 | 旧版探针，原厂 insmod | 旧版探针，N67 materializer / MPU 后端 |
 | SDK 设备信息、目录预览、文本、组件页面 | 支持 | 支持 |
 | 停用 / 同版本重新投递启用 | 支持，保留驻留代码 | 支持，保留驻留代码和 MPU region |
 | 不同版本机器码热替换 / 热卸载 | 尚未实现 | 尚未实现 |
 | 运行时新增批准摘要 | 尚未实现，须重建 Core | 尚未实现，须重建 Core |
 | 独立模块真机、蓝牙、断电恢复 | 待验收 | 待验收 |
 
-`python3 build.py --all` 直接生成所有机型的完整 Core 安装包，自带插件管理和投递线程，
-路径是 `dist/<target>/chaos-installer.bin`。不要求构建/加入 Example，不需要 `--p2-probe`。
-旧 `--p2-probe` 只额外选择测试输出目录；后端仍处于主机验证、真机待验收阶段。
+指定 `--target <target> --p2-probe` 复现实验，安装包位于 `dist/<target>/p2-probe/chaos-installer.bin`。后端仍处于主机验证、真机待验收阶段。
 这不是隔离沙箱：插件是同地址空间的原生代码，构建者只应批准审查过的包。
 SHA-256 固定批准内容，不是发行签名。
 
