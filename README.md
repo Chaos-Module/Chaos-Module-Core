@@ -2,7 +2,7 @@
 
 Chaos-Module-Core 是 Chaos 2.0.0 的重构版，为 Xiaomi Vela / NuttX 穿戴设备重建原生框架和模块体系。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
 
-Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [Cube](https://github.com/Chaos-Module/Cube) 工具，以原生 `.cube` 包独立发行。Cube 宿主将融合进 Chaos 应用，界面采用「无源流沙」设计。[现行计划](ROADMAP.md#现行计划2026-12-05)
+Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [Cube](https://github.com/Chaos-Module/Cube) 工具，以原生 `.cube` 包独立发行。Cube 宿主已接入 Chaos 联调版，模块界面使用「无源流沙」共享组件。[现行计划](ROADMAP.md#现行计划2026-12-05)
 
 | 机型 | Target | 验证状态 |
 |---|---|---|
@@ -53,7 +53,7 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 
 ## Cube 功能开发
 
-在独立仓库中开发原生功能包，使用 [Cube 开发指南](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 打包与验证 `.cube`。当前 Cube 目标为 P67 `3.101.043`。
+在独立仓库中开发原生功能包，使用 [Cube 开发指南](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 了解 `.cube` 格式和模块 ABI。当前 Core 联调目标为 P67 `3.101.043` 和 N67 `3.1.190`，包须针对对应固件构建。
 
 可在电脑上检查现有模块包的目标、ABI、内容摘要及 ARM ELF 结构。检查输出用于确认后续投递的文件身份，设备导入和运行按路线图单独验收。
 
@@ -61,18 +61,19 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 python3 build.py --target p67-3.101.043 --check-cube file_management.cube
 ```
 
-P67 的设备接收测试可用 `--approve-cube file_management.cube` 构建。产物位于
-`dist/p67-3.101.043/cube-intake/`。包先上传到临时文件，传完后重命名到构建报告
+设备接收测试可用 `--approve-cube file_management.cube` 构建。产物位于
+`dist/<target>/cube-intake/`。请使用产物目录里的 `.cube`。N67 的联调构建会在归档中加入
+由目标 ELF 生成的 `module.n67b`，因此发布包的摘要会更新。包先上传到临时文件，传完后重命名到构建报告
 `cube_intake.packages[].inbox` 指定的路径。后台核对整包长度及 SHA-256，写入并回读暂存文件，
 然后发布已验证包。状态文件路径见同一报告，`verified` 表示接收成功。
 
 接收成功后，可在 `cube_intake.packages[].load_request` 指定的路径创建空文件，显式请求
-P67 Core 重新校验、调用原厂 `insmod` 并激活模块。在 `disable_request` 创建空文件可停用。
+Core 重新校验并激活模块。P67 使用原厂 `insmod`，N67 使用本目标的重定位器。在 `disable_request` 创建空文件可停用。
 `waiting_ui` 表示请求已排队，界面线程恢复后会接着处理。发送端可保留请求并继续读取状态。
 `load_result` 中的 `active` 表示激活完成。`disabled` 表示停用完成且部署文件已清除，设置和
 用户数据会保留。再次启用需要重投 `.cube`，缺少部署时返回 `delivery_required`。启用后可从
-手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本或 HEX。资源包和手机投递
-继续按 [路线图](ROADMAP.md) 验收。
+手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本或 HEX。P67 已在 Mirage 验证，
+N67 已通过 ARM 模拟。整机 N67、手机投递和实机继续按 [路线图](ROADMAP.md) 验收。
 
 迁移验证可用 `--p2-probe` 复现旧 Core 插件行为，相关命令留在 [旧版插件实验文档](plugin-docs/README.md)。
 
