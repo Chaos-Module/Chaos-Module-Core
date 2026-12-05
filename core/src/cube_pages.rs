@@ -336,28 +336,18 @@ unsafe extern "C" fn row(
         .surface;
         frame.y += 114;
         surface
-    } else if let Some(value) = text(subtitle, 340) {
-        if let Some(callback) = button {
-            let spec = chaos_ui::InfoCardSpec {
-                y: frame.y,
-                title,
-                value,
-            };
-            frame.y += chaos_ui::info_card_height(1) + 8;
-            chaos_ui::navigation_card(&b, frame.content, spec, callback).surface
-        } else {
-            let columns = if value.is_ascii() { 22 } else { 10 };
-            let wrapped = chaos_ui::wrap_text(value, columns);
-            let lines = wrapped.as_ref().map_or(1, |text| text.lines);
-            let value = wrapped.as_ref().map_or(value, |text| text.as_bytes());
-            let spec = chaos_ui::InfoCardSpec {
-                y: frame.y,
-                title,
-                value,
-            };
-            frame.y += chaos_ui::info_card_height(lines) + 8;
-            chaos_ui::info_card_lines(&b, frame.content, spec, lines).surface
-        }
+    } else if let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) {
+        let spec = chaos_ui::InfoCardSpec {
+            y: frame.y,
+            title,
+            value,
+        };
+        let Some((card, height)) = chaos_ui::wrapping_info_card(&b, frame.content, spec, button)
+        else {
+            return 0;
+        };
+        frame.y += height + 8;
+        card.surface
     } else {
         let surface = chaos_ui::action_card(&b, frame.content, frame.y, title, button);
         frame.y += 114;
