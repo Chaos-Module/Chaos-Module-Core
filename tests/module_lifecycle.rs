@@ -241,10 +241,48 @@ fn page_directory_reader_remains_usable_after_activation_and_checks_bounds() {
     assert_eq!(unsafe { reader.read_data_directory(9, &mut rows) }, Err(INVALID));
     assert_eq!(unsafe { reader.read_data_directory(10, &mut rows) }, Err(-5));
     assert_eq!(unsafe { reader.read_data_directory(0, &mut []) }, Err(INVALID));
+    assert!(!reader.supports_subdirectories());
+    assert_eq!(unsafe { reader.read_directory(b"photos", 0, &mut rows) }, Err(UNAVAILABLE));
 
     assert_eq!(registry.set_enabled("directory_page", false), Ok(true));
     assert!(PAGE_READER.get().is_none());
     assert!(registry.active_page("directory_page").is_none());
+}
+
+#[test]
+fn page_directory_path_extension_checks_bounds_and_preserves_raw_names() {
+    unsafe extern "C" fn read_at(
+        path: *const u8,
+        length: u32,
+        offset: u32,
+        rows: *mut DirectoryEntry,
+        capacity: u32,
+    ) -> i32 {
+        assert_eq!(
+            unsafe { core::slice::from_raw_parts(path, length as usize) },
+            b"photos/\xff"
+        );
+        unsafe { read_page_directory(offset, rows, capacity) }
+    }
+
+    let mut registry = modules::Registry::<1>::new(identity)
+        .with_page_directory(read_page_directory)
+        .with_page_directory_at(read_at);
+    unsafe { registry.register("directory_page", &DIRECTORY_PAGE) }.unwrap();
+    assert_eq!(registry.set_enabled("directory_page", true), Ok(true));
+    let reader = PAGE_READER.get().unwrap();
+    let mut rows = [DirectoryEntry::EMPTY; 2];
+    assert!(reader.supports_subdirectories());
+    assert_eq!(unsafe { reader.read_directory(b"", 1, &mut rows) }, Ok(1));
+    assert_eq!(unsafe { reader.read_directory(b"photos/\xff", 1, &mut rows) }, Ok(1));
+    for bad in [b"/photos".as_slice(), b"photos/", b"photos/../logs", b"photos//logs", b"photos\0"] {
+        assert_eq!(unsafe { reader.read_directory(bad, 0, &mut rows) }, Err(INVALID));
+    }
+    assert_eq!(
+        unsafe { reader.read_directory(&[b'a'; chaos_sdk::DIRECTORY_NAME_BYTES], 0, &mut rows) },
+        Err(INVALID)
+    );
+    assert_eq!(registry.set_enabled("directory_page", false), Ok(true));
 }
 
 #[test]
