@@ -640,10 +640,27 @@ def main() -> None:
                         help="Build the legacy Core plug-in probe in an isolated test directory")
     parser.add_argument("--approve-module", type=Path, action="append", default=[], metavar="PACKAGE",
                         help="Pin a reviewed .chaos-module package in the selected target's Core catalog")
+    parser.add_argument("--check-cube", type=Path, metavar="PACKAGE",
+                        help="Check a native .cube package against one Core target")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
     args = parser.parse_args()
+
+    if args.check_cube is not None:
+        if (args.target is None or args.core or args.clean or args.module is not None
+                or args.module_path is not None or args.regen_assets or args.p2_probe or args.approve_module):
+            parser.error("--check-cube requires a separate invocation with one --target")
+        if args.target not in discover_targets():
+            parser.error(f"unknown target '{args.target}'")
+        from toolchain.cube_package import inspect_package
+        try:
+            _, firmware, _ = load_target_config(args.target)
+            report = inspect_package(args.check_cube, firmware)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return
 
     if args.list_targets:
         for t in discover_targets():
