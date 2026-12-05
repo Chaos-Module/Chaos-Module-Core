@@ -1,5 +1,5 @@
 use chaos_sdk::{
-    ApiTable, DirectoryEntry, Header, Host, IdentityField, ModuleDescriptor, ABI_MISMATCH,
+    ApiTable, DirectoryEntry, Header, Host, IdentityField, ModuleDescriptor, PageDirectoryReader, ABI_MISMATCH,
     ENTRY_DIRECTORY, ENTRY_FILE, INVALID, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
 };
 use std::{
@@ -33,39 +33,44 @@ fn directory(offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
     Ok(count)
 }
 
-unsafe extern "C" fn activate_fixture(api:*const ApiTable,context:*mut c_void)->i32 {
-    let host=unsafe {Host::from_raw(api,context)}.unwrap();
-    host.publish_text("Lifecycle fixture").unwrap();0
+unsafe extern "C" fn activate_sample(api: *const ApiTable, context: *mut c_void) -> i32 {
+    let result = unsafe { Host::from_raw(api, context) }
+        .and_then(|host| host.publish_text("Lifecycle sample"));
+    result.err().unwrap_or(0)
 }
-unsafe extern "C" fn stop_fixture()->i32 {0}
-static TEST_DESCRIPTOR:ModuleDescriptor=ModuleDescriptor::new("test_fixture",activate_fixture,stop_fixture);
+
+unsafe extern "C" fn deactivate_sample() -> i32 {
+    0
+}
+
+static SAMPLE: ModuleDescriptor =
+    ModuleDescriptor::new("lifecycle_sample", activate_sample, deactivate_sample);
 
 #[test]
-fn independent_module_and_host_fixture_can_be_enabled_and_disabled_independently() {
+fn file_management_and_lifecycle_sample_enable_and_disable_independently() {
     let mut registry = modules::Registry::<2>::with_directory(identity, directory);
-    let hello = &TEST_DESCRIPTOR;
     let files = &file_management::CHAOS_MODULE_DESCRIPTOR;
-    unsafe { registry.register("test_fixture", hello) }.unwrap();
+    unsafe { registry.register("lifecycle_sample", &SAMPLE) }.unwrap();
     unsafe { registry.register("file_management", files) }.unwrap();
-    assert_eq!(registry.active_text("test_fixture"), None);
+    assert_eq!(registry.active_text("lifecycle_sample"), None);
     assert_eq!(registry.active_text("file_management"), None);
     assert_eq!(registry.set_enabled("file_management", true), Ok(true));
-    assert_eq!(registry.set_enabled("test_fixture", true), Ok(true));
-    assert_eq!(registry.set_enabled("test_fixture", true), Ok(false));
-    assert_eq!(registry.active_text("test_fixture"), Some("Lifecycle fixture"));
-    assert!(!registry.can_release_package("test_fixture"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(true));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(false));
+    assert_eq!(registry.active_text("lifecycle_sample"), Some("Lifecycle sample"));
+    assert!(!registry.can_release_package("lifecycle_sample"));
     assert_eq!(
         registry.active_text("file_management"),
         Some("/data\nphotos/\nnotes.txt")
     );
 
-    assert_eq!(registry.set_enabled("test_fixture", false), Ok(true));
-    assert_eq!(registry.set_enabled("test_fixture", false), Ok(false));
-    assert_eq!(registry.active_text("test_fixture"), None);
-    assert!(registry.can_release_package("test_fixture"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", false), Ok(true));
+    assert_eq!(registry.set_enabled("lifecycle_sample", false), Ok(false));
+    assert_eq!(registry.active_text("lifecycle_sample"), None);
+    assert!(registry.can_release_package("lifecycle_sample"));
     assert!(registry.active_text("file_management").is_some());
-    assert_eq!(registry.set_enabled("test_fixture", true), Ok(true));
-    assert_eq!(registry.active_text("test_fixture"), Some("Lifecycle fixture"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(true));
+    assert_eq!(registry.active_text("lifecycle_sample"), Some("Lifecycle sample"));
 }
 
 #[test]
@@ -113,19 +118,18 @@ static CLEANUP_FAILURE: ModuleDescriptor =
 #[test]
 fn package_removal_is_blocked_while_running_or_after_failed_cleanup() {
     let mut registry = modules::Registry::<2>::new(identity);
-    let hello = &TEST_DESCRIPTOR;
     let refuse = Box::leak(Box::new(ModuleDescriptor {
-        header: hello.header,
-        id: hello.id,
-        activate: hello.activate,
+        header: SAMPLE.header,
+        id: SAMPLE.id,
+        activate: SAMPLE.activate,
         deactivate: Some(refuse_stop),
     }));
-    unsafe { registry.register("test_fixture", refuse) }.unwrap();
+    unsafe { registry.register("lifecycle_sample", refuse) }.unwrap();
     unsafe { registry.register("cleanup_failure", &CLEANUP_FAILURE) }.unwrap();
-    assert_eq!(registry.set_enabled("test_fixture", true), Ok(true));
-    assert_eq!(registry.set_enabled("test_fixture", false), Err(UNAVAILABLE));
-    assert_eq!(registry.active_text("test_fixture"), Some("Lifecycle fixture"));
-    assert!(!registry.can_release_package("test_fixture"));
+    assert_eq!(registry.set_enabled("lifecycle_sample", true), Ok(true));
+    assert_eq!(registry.set_enabled("lifecycle_sample", false), Err(UNAVAILABLE));
+    assert_eq!(registry.active_text("lifecycle_sample"), Some("Lifecycle sample"));
+    assert!(!registry.can_release_package("lifecycle_sample"));
     assert_eq!(
         registry.set_enabled("cleanup_failure", true),
         Err(RESTART_REQUIRED)
@@ -177,20 +181,100 @@ fn old_host_table_refuses_optional_ui_without_reading_its_suffix() {
     assert_eq!(host.register_page("Test",render_page,close_page),Err(UNAVAILABLE));
 }
 
+thread_local! {
+    static PAGE_READER: std::cell::Cell<Option<PageDirectoryReader>> = const {
+        std::cell::Cell::new(None)
+    };
+}
+
+unsafe extern "C" fn read_page_directory(
+    offset: u32,
+    rows: *mut DirectoryEntry,
+    capacity: u32,
+) -> i32 {
+    match offset {
+        9 => return capacity as i32 + 1,
+        10 => return -5,
+        _ => {}
+    }
+    let rows = unsafe { core::slice::from_raw_parts_mut(rows, capacity as usize) };
+    match directory(offset, rows) {
+        Ok(count) => count as i32,
+        Err(status) => status,
+    }
+}
+
+unsafe extern "C" fn activate_directory_page(api: *const ApiTable, context: *mut c_void) -> i32 {
+    let result = unsafe { Host::from_raw(api, context) }.and_then(|host| {
+        let reader = host.page_directory_reader()?;
+        host.register_page("Files", render_page, close_page)?;
+        PAGE_READER.set(Some(reader));
+        Ok(())
+    });
+    result.err().unwrap_or(0)
+}
+
+unsafe extern "C" fn deactivate_directory_page() -> i32 {
+    PAGE_READER.set(None);
+    0
+}
+
+static DIRECTORY_PAGE: ModuleDescriptor = ModuleDescriptor::new(
+    "directory_page",
+    activate_directory_page,
+    deactivate_directory_page,
+);
+
+#[test]
+fn page_directory_reader_remains_usable_after_activation_and_checks_bounds() {
+    let mut registry = modules::Registry::<1>::new(identity)
+        .with_page_directory(read_page_directory);
+    unsafe { registry.register("directory_page", &DIRECTORY_PAGE) }.unwrap();
+    assert_eq!(registry.set_enabled("directory_page", true), Ok(true));
+    assert!(registry.active_page("directory_page").is_some());
+
+    let reader = PAGE_READER.get().unwrap();
+    let mut rows = [DirectoryEntry::EMPTY; 2];
+    assert_eq!(unsafe { reader.read_data_directory(1, &mut rows) }, Ok(1));
+    assert_eq!(rows[0].name_bytes(), Some(b"notes.txt".as_slice()));
+    assert_eq!(unsafe { reader.read_data_directory(2, &mut rows) }, Ok(0));
+    assert_eq!(unsafe { reader.read_data_directory(9, &mut rows) }, Err(INVALID));
+    assert_eq!(unsafe { reader.read_data_directory(10, &mut rows) }, Err(-5));
+    assert_eq!(unsafe { reader.read_data_directory(0, &mut []) }, Err(INVALID));
+
+    assert_eq!(registry.set_enabled("directory_page", false), Ok(true));
+    assert!(PAGE_READER.get().is_none());
+    assert!(registry.active_page("directory_page").is_none());
+}
+
+#[test]
+fn old_host_cannot_advertise_a_page_directory_reader() {
+    let api = ApiTable {
+        header: Header::for_type::<ApiTable>(),
+        read_identity: None, publish_text: None,
+    };
+    let host = unsafe { Host::from_raw(&api, core::ptr::dangling_mut()) }.unwrap();
+    assert!(matches!(host.page_directory_reader(), Err(UNAVAILABLE)));
+
+    let mut registry = modules::Registry::<1>::new(identity);
+    unsafe { registry.register("directory_page", &DIRECTORY_PAGE) }.unwrap();
+    assert_eq!(registry.set_enabled("directory_page", true), Err(UNAVAILABLE));
+    assert!(registry.active_page("directory_page").is_none());
+}
+
 #[test]
 fn incompatible_duplicate_or_over_capacity_modules_are_refused() {
     let mut registry = modules::Registry::<1>::new(identity);
-    let hello = &TEST_DESCRIPTOR;
     assert_eq!(
-        unsafe { registry.register("test_fixture", &WRONG_ABI) },
+        unsafe { registry.register("lifecycle_sample", &WRONG_ABI) },
         Err(ABI_MISMATCH)
     );
     assert_eq!(
-        unsafe { registry.register("unrelated", hello) },
+        unsafe { registry.register("unrelated", &SAMPLE) },
         Err(INVALID)
     );
-    assert_eq!(unsafe { registry.register("test_fixture", hello) }, Ok(()));
-    assert_eq!(unsafe { registry.register("test_fixture", hello) }, Err(-17));
+    assert_eq!(unsafe { registry.register("lifecycle_sample", &SAMPLE) }, Ok(()));
+    assert_eq!(unsafe { registry.register("lifecycle_sample", &SAMPLE) }, Err(-17));
     assert_eq!(
         unsafe { registry.register("failing", &FAILING) },
         Err(NO_SPACE)

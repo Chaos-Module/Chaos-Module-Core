@@ -380,7 +380,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
             "sha256": report["sha256"],
             "sdk_abi": manifest["sdk_abi"],
             "source_commit": report["source_commit"],
-            "origin": "example" if module_id == "hello_world" else "official",
+            "origin": "official",
         }, artifact.read_bytes()))
     for metadata, image in sources:
         validate_manifest({**metadata,"target_id":target_id,"ap_sha256":firmware["ap_sha256"],
@@ -603,6 +603,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         "loader": {"path": str(loader_out.relative_to(ROOT)), "sha256": sha256_file(loader_out)},
         "installer": {
             "path": str(installer_out.relative_to(ROOT)),
+            "watchface_id": fw_profile["installer"]["watchface_id"],
+            "container_version": fw_profile["installer"]["container_version"],
             "sha256": sha256_file(installer_out),
             "size_bytes": installer_out.stat().st_size,
         },

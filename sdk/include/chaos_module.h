@@ -47,6 +47,14 @@ struct chaos_ui_host {
                             chaos_render_page render, chaos_close_page close);
 };
 
+/* Optional ABI 2 suffix with a context-free /data reader. The callback may
+ * be saved for the current module's mounted page on the UI owner only. */
+struct chaos_page_directory_host {
+    struct chaos_ui_host ui;
+    int32_t (*read_page_directory)(uint32_t offset, struct chaos_directory_entry *rows,
+                                   uint32_t capacity);
+};
+
 struct chaos_module {
     struct chaos_header header;
     uint8_t id[32];
@@ -66,6 +74,7 @@ struct chaos_module {
 _Static_assert(sizeof(struct chaos_host) == 16, "Chaos host ABI");
 _Static_assert(sizeof(struct chaos_directory_host) == 20, "Chaos directory extension ABI");
 _Static_assert(sizeof(struct chaos_ui_host) == 24, "Chaos page extension ABI");
+_Static_assert(sizeof(struct chaos_page_directory_host) == 28, "Chaos page directory extension ABI");
 _Static_assert(sizeof(struct chaos_directory_entry) == 98, "Chaos directory entry ABI");
 _Static_assert(sizeof(struct chaos_module) == 48, "Chaos descriptor ABI");
 #endif

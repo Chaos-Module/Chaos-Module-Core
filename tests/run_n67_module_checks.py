@@ -114,7 +114,7 @@ class ModuleMachine(Machine):
             self.cpu.context_restore(self.worker_context)
             pc=self.cpu.reg_read(UC_ARM_REG_PC)
         self.interval=0
-        self.cpu.emu_start(pc|1,self.stop,count=10_000_000)
+        self.cpu.emu_start(pc|1,self.stop,count=getattr(self,"worker_instruction_budget",10_000_000))
         assert self.interval, 'worker did not yield'
         self.worker_context=self.cpu.context_save()
         assert not self.handles

@@ -212,7 +212,7 @@ class CoreProbe(StockLoader):
             self.cpu.context_restore(self.worker_context)
             pc = self.cpu.reg_read(UC_ARM_REG_PC)
         self.sleep_interval = 0
-        self.cpu.emu_start(pc | 1, RETURN, count=3_000_000)
+        self.cpu.emu_start(pc | 1, RETURN, count=getattr(self, "worker_instruction_budget", 3_000_000))
         assert self.sleep_interval != 0
         self.worker_context = self.cpu.context_save()
         assert not self.handles

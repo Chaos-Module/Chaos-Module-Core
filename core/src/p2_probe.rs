@@ -58,7 +58,8 @@ static mut ENABLED:bool=true;
 static mut ENABLE_ENTRY:FileEntry=FileEntry::EMPTY;
 static mut SNAPSHOT:Snapshot=Snapshot::EMPTY;
 static mut REGISTRY: Registry<COUNT> =
-    Registry::with_directory(read_identity, directory::read_data_directory);
+    Registry::with_directory(read_identity, directory::read_data_directory)
+        .with_page_directory(directory::read_page_directory);
 
 #[derive(Clone, Copy)]
 enum Action {

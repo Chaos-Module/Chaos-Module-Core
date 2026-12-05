@@ -13,6 +13,15 @@ for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) e
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
 local RC='/data/rc.d/chaos.sh'
+local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
+local PRIOR_BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
+-- Optional fixtures come from user's old packages. CI uses a synthetic script
+-- with a known digest, so no legacy implementation is checked in.
+local alpha=arg[2] and disk(arg[2]) or string.rep('a',419)..'\n'
+local alpha_script=arg[2] and script or script:gsub(
+  '%[420%] = "%x+"',
+  '[420] = "8f34cd2709ad285c259cdb1c6887019cabd074083e0fe929107507327ac4262e"')
+
 local cases=0
 local function scenario(options)
   options=options or {}
@@ -35,9 +44,13 @@ local function scenario(options)
     files['/proc/modules']='chaos_core,0,0,0,0x20010000,29116,0,0\n'
     files[CORE]='old-core'
     if native then files['/dev/chaos_core']='CHN1'..string.rep('\0',4)..'\1'..string.rep('\0',3) end
+  elseif options.legacy_loaded then
+    files['/dev/chaos']='legacy-status'
   elseif options.similar then files['/proc/modules']='chaos_core_backup,0,0,0\n' end
   if options.foreign then files[RC]='foreign-owner\n' end
   if options.registration then files[RC]=options.registration end
+  if options.backup then files[BACKUP]=options.backup end
+  if options.prior_backup then files[PRIOR_BACKUP]=options.prior_backup end
   if options.corrupt then files['/package/'..options.corrupt]=files['/package/'..options.corrupt]..'damaged' end
   local commands,renames,writes={}, {}, {}
   local dirs={['/data']=true,['/data/chaos']=true}
@@ -82,8 +95,9 @@ local function scenario(options)
       close=function() return true end,
     }
   end
+  local now=100000
   local env=setmetatable({SCRIPT_PATH='/package/',require=function(n) assert(n=='lvgl');return mock end,
-    print=function()end,io={open=open},os={date=os.date},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
+    print=function()end,io={open=open},os={date=os.date,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
     if native and cmd:match('^mw ') then
@@ -177,7 +191,7 @@ local function scenario(options)
     else files[to]=files[from];files[from]=nil end
     return true
   end
-  local api=assert(load(script,'packaged-loader','t',env))()
+  local api=assert(load(options.alpha_fixture and alpha_script or script,'packaged-loader','t',env))()
   local function hit(y,x)
     for _,n in ipairs(mock.__tree.nodes) do
       if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then return n end
@@ -223,7 +237,7 @@ local function scenario(options)
     assert(files['/data/chaos/user.cfg']=='keep-user-data')
     assert(loads()==0,'updated a resident KO with insmod')
   end
-  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree}
+  return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree,advance=function(seconds)now=now+seconds end}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
@@ -316,6 +330,92 @@ test('resident update preserves config, assets and callbacks; duplicate tap/clea
   assert(s.files['/data/chaos/settings.cfg']=='\0');assert(s.files['/data/chaos/loader.cfg']=='user-preference')
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
+end)
+test('resident 1.2.7 Alpha defers Core load and preserves legacy data',function()
+  local s=scenario{legacy_loaded=true,manager=true,foreign=true}
+  s.click(324)
+  assert(s.loads()==0 and s.api.status().update_pending)
+  assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
+  assert(s.files[RC]=='foreign-owner\n')
+end)
+test('explicit Alpha cancellation backs up the registration and permits a staged update',function()
+  local s=scenario{legacy_loaded=true,manager=true,registration=alpha,alpha_fixture=true}
+  s.click(324)
+  assert(s.files[RC]==alpha and not s.files[BACKUP])
+  s.click(205)
+  assert(s.files[RC]==alpha and not s.files[BACKUP])
+  s.click(319)
+  assert(not s.files[RC] and s.files[BACKUP]==alpha)
+  local status
+  for _,label in ipairs(s.tree.nodes) do
+    if label.kind=='label' and label.props.text=='未注册（手动加载）' then status=label end
+  end
+  assert(status and status.props.text_color==0xA8A8A8)
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  assert(s.files['/data/chaos/settings.cfg']=='\0')
+  s.click(89);s.click(324)
+  assert(s.files['/data/chaos/settings.cfg']=='\1')
+  assert(s.api.status().update_pending and s.loads()==0)
+  s.click(319)
+  assert(s.files[BACKUP]==alpha)
+end)
+test('existing backups are preserved and a failed rename leaves the startup file intact',function()
+  local occupied=scenario{manager=true,registration=alpha,backup='other backup',alpha_fixture=true}
+  occupied.click(319)
+  assert(not occupied.files[RC])
+  assert(occupied.files[BACKUP]=='other backup' and occupied.files[BACKUP..'.2']==alpha)
+  local failed=scenario{manager=true,registration=alpha,rename_fail=BACKUP,alpha_fixture=true}
+  failed.click(319)
+  assert(failed.files[RC]==alpha and not failed.files[BACKUP])
+  assert(failed.files['/data/chaos/user.cfg']=='keep-user-data')
+end)
+test('unknown startup content is backed up only after a timely second tap',function()
+  local changed=string.char(alpha:byte(1) ~ 1)..alpha:sub(2)
+  local s=scenario{manager=true,registration=changed,alpha_fixture=true}
+  s.click(402);s.click(263)
+  assert(s.visible('loader_autostart'))
+  s.click(319)
+  assert(s.files[RC]==changed and not s.files[BACKUP])
+  s.advance(16);s.click(319)
+  assert(s.files[RC]==changed and not s.files[BACKUP])
+  s.click(319)
+  assert(not s.files[RC] and s.files[BACKUP]==changed)
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+end)
+test('backing out or replacing startup content invalidates confirmation',function()
+  local s=scenario{manager=true,registration='unknown startup',alpha_fixture=true}
+  s.click(402);s.click(263);s.click(319)
+  s.click(0);s.click(402);s.click(263);s.click(319)
+  assert(s.files[RC]=='unknown startup' and not s.files[BACKUP])
+  s.files[RC]='new startup'
+  s.click(319)
+  assert(s.files[RC]=='new startup' and not s.files[BACKUP])
+  s.click(319)
+  assert(s.files[RC]=='new startup' and not s.files[BACKUP])
+end)
+local legacy_fixtures = {alpha}
+for i=3,#arg do legacy_fixtures[#legacy_fixtures+1] = disk(arg[i]) end
+test('all known startup variants and Windows line endings preserve original bytes on backup',function()
+  for _,body in ipairs(legacy_fixtures) do
+    local formatted = '\239\187\191' .. (body:gsub('\n', ' \r\n')):gsub('\r\n$', '')
+    for _,variant in ipairs({body,formatted}) do
+      local s=scenario{manager=true,registration=variant,alpha_fixture=true}
+      s.click(319)
+      assert(not s.files[RC] and s.files[BACKUP]==variant, 'legacy startup not recognized')
+    end
+  end
+end)
+test('reset cannot silently migrate the Alpha registration and preserves existing backup',function()
+  local s=scenario{manager=true,registration=alpha,alpha_fixture=true,prior_backup='an older backup'}
+  s.click(347);s.click(6,258)
+  assert(s.files[RC]==alpha and not s.files[BACKUP])
+  assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
+  s.click(319);s.click(347);s.click(6,258)
+  assert(not s.files[RC] and s.files[BACKUP]==alpha)
+  assert(s.files[PRIOR_BACKUP]=='an older backup')
+  assert(not s.files['/data/chaos/user.cfg'])
 end)
 for name,opts in pairs({
   corrupt_core={corrupt='chaos_core.bin'},corrupt_image={corrupt='home_header.bin'},

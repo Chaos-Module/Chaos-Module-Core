@@ -9,9 +9,9 @@ os_family = "nuttx-derived"
 module_abi = 1
 ui_abi = "lvgl9"
 
-# Header fields observed in the p67 3.101.043 installer artifacts.
+# Preserve the legacy watchface ID and increase the version for each P67 installer update.
 [installer]
-container_version = 0x00010207
+container_version = 0x00020000
 container_flags = 0x00000800
 watchface_id = "979820260926"
 watchface_title = "Chaos 安装器 10p 3.101.043"
