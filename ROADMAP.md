@@ -26,6 +26,12 @@ P67 已在 Mirage 跑通 Cube 包部署、共享页面、带编号的批量状�
 - P67 独立 Mirage 实例现场加载 `c8735de`，用固件文件通道递交带编号的请求。响应从 `active` 到 `disabled`，确认归档与部署映像卸下，设置样本仍可读。重新发布归档后同次开机恢复 `active`，两次批量查询分别得到对应编号的 `disabled` 和 `active`。当前 Core 安装器内含 Cube 接收和生命周期，ChaosConnect 的设备侧蓝牙服务待接入。
 - Windows 主机跑通 39 项 Rust、50 项 Python 检查，以及本次 P67 表盘安装器的 35 项升级、启动和重置场景。Android 全量 203 项测试通过。
 
+### P5 资源监测
+
+- `CH-INFO-001` 的采样业务由 [ResourceMonitor 346a0a0](https://github.com/Chaos-Module/Chaos-Module-ResourceMonitor/commit/346a0a0) 提供原生 `.cube`。两款目标的普通 Core 产物已移除静态采样符号。Core 在首页可见时调用模块，用「无源流沙」共享组件显示读数。停用后读数清空，归档和部署映像回收，模块设置保留。
+- P67 和 N67 用实际 ARM 模块构建验证了启用后的首页读数、错误样本失效、停用、清理和重传恢复。默认 N67 Core 回归通过 12 组。P67 原文件管理包继续通过生命周期和页面回归。
+- P67 Mirage 在同一宿主启用文件管理和资源监测。停用资源监测后，文件管理仍为 `active`，资源监测设置样本可读。实机读数准确性、长期运行和 ChaosConnect 蓝牙投递待验。
+
 ### Core 原生包预检
 
 `python build.py --target <target> --check-cube <package>` 校验 CBM1 的固件身份和 ABI、ZIP/CRC、模块与资源摘要、图标和 ARM ELF 结构，并输出包与模块的 SHA-256。P67 和 N67 分别使用该目标构建的文件管理 0.4.0 包，两平台均拒绝对方的包。主机回归覆盖资源路径、错误固件、CRC、摘要和 ELF 浮点 ABI。设备内导入、回调注册、无源流沙界面、启停和真机结果按目标记录。
