@@ -140,6 +140,40 @@ pub(crate) fn read_cube_directory(path: &[u8], offset: u32, rows: &mut [Director
 
 #[cfg(feature = "cube-intake")]
 pub(crate) fn read_cube_preview(path: &[u8], bytes: &mut [u8]) -> Result<usize, i32> {
+    read_cube_at(path, 0, bytes)
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn read_cube_at(path: &[u8], offset: u32, bytes: &mut [u8]) -> Result<usize, i32> {
+    if offset > 1024 * 1024 { return Err(-27); }
+    let fd = open_cube_file(path)?;
+    // A bounded read/skip works on both audited VFS ABIs without assuming a
+    // 32/64-bit off_t layout. No whole-file allocation for paginated viewers.
+    let mut scratch = [0u8;512];
+    let mut skip = offset;
+    let result = (|| {
+        while skip > 0 {
+            let capacity = (skip as usize).min(scratch.len());
+            let count = unsafe { fs_read(fd,scratch.as_mut_ptr().cast(),capacity as u32) };
+            if count == 0 { return Ok(0); }
+            if count < 0 || count as usize > capacity { return Err(IO_ERROR); }
+            skip -= count as u32;
+        }
+        let mut length=0;
+        while length < bytes.len() {
+            let next=&mut bytes[length..];
+            let count=unsafe {fs_read(fd,next.as_mut_ptr().cast(),next.len() as u32)};
+            if count==0 {break;}
+            if count<0 || count as usize>next.len() {return Err(IO_ERROR);}
+            length+=count as usize;
+        }
+        Ok(length)
+    })();
+    if unsafe {fs_close(fd)}==0 {result} else {Err(IO_ERROR)}
+}
+
+#[cfg(feature = "cube-intake")]
+fn cube_file_path(path: &[u8]) -> Result<[u8;DATA_RELATIVE_PATH_BYTES+7],i32> {
     if !valid_data_relative_path(path) {
         return Err(INVALID);
     }
@@ -158,30 +192,28 @@ pub(crate) fn read_cube_preview(path: &[u8], bytes: &mut [u8]) -> Result<usize, 
 
     absolute[end] = b'/';
     absolute[end + 1..end + 1 + name.len()].copy_from_slice(name);
+    Ok(absolute)
+}
+
+#[cfg(feature = "cube-intake")]
+fn open_cube_file(path:&[u8])->Result<i32,i32> {
+    let absolute=cube_file_path(path)?;
     let fd = unsafe { fs_open(absolute.as_ptr(), super::O_RDONLY | FS_O_NOFOLLOW, 0) };
     if fd < 0 {
         return Err(IO_ERROR);
     }
-    let mut length = 0;
-    let result = loop {
-        let next = &mut bytes[length..];
-        if next.is_empty() {
-            break Ok(length);
-        }
-        let count = unsafe { fs_read(fd, next.as_mut_ptr().cast(), next.len() as u32) };
-        if count == 0 {
-            break Ok(length);
-        }
-        if count < 0 || count as usize > next.len() {
-            break Err(IO_ERROR);
-        }
-        length += count as usize;
-    };
-    if unsafe { fs_close(fd) } == 0 {
-        result
-    } else {
-        Err(IO_ERROR)
-    }
+    Ok(fd)
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn remove_cube_file(path:&[u8])->Result<(),i32> {
+    let absolute=cube_file_path(path)?;
+    // Recheck the final component without following symlinks immediately
+    // before unlink. Never recurse and never treat a directory as a file.
+    let fd=open_cube_file(path)?;
+    if unsafe {fs_close(fd)}!=0 {return Err(IO_ERROR);}
+    let unlink:unsafe extern "C" fn(*const u8)->i32=unsafe {mem::transmute(SYMBOLS.nuttx_unlink)};
+    if unsafe {unlink(absolute.as_ptr())}==0 {Ok(())} else {Err(IO_ERROR)}
 }
 
 #[cfg(feature = "cube-intake")]

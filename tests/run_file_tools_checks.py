@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Actual Core/module/decoder ARM instructions; VFS, allocator and GUI are models."""
+import argparse
+from io import BytesIO
+import hashlib
+import json
+from pathlib import Path
+import struct
+from PIL import Image
+from run_official_cube_checks import MultiCubeProbe,OfficialN67Machine
+
+class P67Files(MultiCubeProbe):
+    def __init__(self,ap,packages):
+        super().__init__(ap,packages)
+        from unicorn import UC_HOOK_CODE
+        self.invalidated=set()
+        self.services[0x1c0596d4]=self.invalidate
+        self.cpu.hook_add(UC_HOOK_CODE,self.run_service,begin=0x1c0596d4,end=0x1c0596d4)
+    def invalidate(self,pointer):
+        assert not any(node.get('native_image',(None,))[0]==pointer for node in self.nodes.values())
+        self.invalidated.add(pointer);return 0
+    def unlink(self,pointer):
+        path=self.name(pointer)
+        if path.startswith(b'/data/photos/'):
+            if path in self.unlink_failures:return -5
+            if path not in self.files:return -2
+            del self.files[path];return 0
+        return super().unlink(pointer)
+    def open(self,pointer,flags):
+        if flags==0x1c01 and self.name(pointer)==b'/data':
+            fd=next(fd for fd in range(3,40) if fd not in self.handles)
+            self.handles[fd]=(b'/data',0);return fd
+        return super().open(pointer,flags)
+    def read(self,fd,target,length):
+        path,offset=self.handles[fd]
+        if path in self.directories and path!=b'/data':
+            assert length==98
+            children=sorted(p for p in self.directories|self.files.keys() if p.rsplit(b'/',1)[0]==path)
+            if offset==len(children):return 0
+            child=children[offset]
+            kind=10 if child in self.symlinks else 4 if child in self.directories else 8
+            self.cpu.mem_write(target,struct.pack('<B97s',kind,child.rsplit(b'/',1)[1]))
+            self.handles[fd]=(path,offset+1);return 98
+        return super().read(fd,target,length)
+    def gui(self,name,a,b,c,d):
+        if name=='lv_image_set_src' and self.cpu.mem_read(b,1)[0]==0x19:
+            magic,cf,flags,w,h,stride,_=struct.unpack('<BBHHHHH',self.cpu.mem_read(b,12))
+            length,pixels=self.words(b+12,2)
+            assert (magic,cf,flags,stride,length)==(0x19,0x10,0,w*4,w*h*4)
+            self.nodes[a]['native_image']=(b,pixels,w,h)
+            self.nodes[a]['pixels']=bytes(self.cpu.mem_read(pixels,length))
+            return 0
+        return super().gui(name,a,b,c,d)
+    def free(self,pointer):
+        assert not any(pointer in node.get('native_image',())[:2] for node in self.nodes.values())
+        return super().free(pointer)
+
+class N67Files(OfficialN67Machine):
+    def hook(self,uc,address,size,data):
+        name=self.functions.get(address);a,b,*_=self.args()
+        if name=='image_cache_drop':
+            assert not any(node.get('native_image',(None,))[0]==a for node in self.nodes.values())
+            self.invalidated.add(a);return self.ret(0)
+        if name=='nuttx_unlink' and self.string(a) in self.unlink_failures:return self.ret(-5)
+        if name=='nuttx_read':
+            path,_=self.handles[a]
+            if path.startswith('@directory'):
+                body=bytearray(self.files[path])
+                for offset in range(0,len(body),98):
+                    filename=bytes(body[offset+1:offset+98]).split(b'\0',1)[0].decode()
+                    if '/data/photos/'+filename in self.symlinks:body[offset]=10
+                self.files[path]=bytes(body)
+        if name=='lv_img_set_src' and self.cpu.mem_read(b,1)[0]==5:
+            header,length,pixels=self.words(b,3);w=header>>10&2047;h=header>>21&2047
+            assert header&1023==5 and length==w*h*4
+            self.nodes[a]['native_image']=(b,pixels,w,h)
+            self.nodes[a]['pixels']=bytes(self.cpu.mem_read(pixels,length))
+            return self.ret(0)
+        if name in ('user_free','ufree'):
+            assert not any(a in node.get('native_image',())[:2] for node in self.nodes.values())
+        return super().hook(uc,address,size,data)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ap',type=Path);parser.add_argument('build',type=Path);args=parser.parse_args()
+    report=json.loads((args.build/'build-report.json').read_text());packages=report['cube_intake']['packages']
+    ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
+    n67=report['device_id']=='n67';key=lambda s:s if n67 else s.encode()
+    m=N67Files(ap,packages[0]['module_path']) if n67 else P67Files(ap,packages)
+    m.symlinks=set();m.invalidated=set();m.unlink_failures=set()
+    m.worker_instruction_budget=60_000_000
+    for item in packages:m.files[key(report['core_asset_directory']+'/'+item['bundled_asset'])]=(args.build/item['artifact']).read_bytes()
+    if n67:
+        assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},(args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
+        m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
+        assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
+        assert m.advance()==1_000_000
+    else:
+        m.files[b'/data']=struct.pack('<B97s',4,b'photos');m.boot((args.build/'chaos_core.ko').read_bytes())
+    m.tick(150);assert m.advance()==1_000_000
+    m.directories.add(key('/data/photos'))
+    text=('a'*254+'测试'+'z'*440).encode()
+    m.files[key('/data/photos/notes.txt')]=text
+    m.files[key('/data/photos/victim.txt')]=b'preserve until confirmation'
+    pictures={}
+    for kind in ('PNG','JPEG','BMP'):
+        image=Image.new('RGB',(20,10),(240,12,40));stream=BytesIO();image.save(stream,kind)
+        filename='image.'+kind.lower();pictures[filename]=stream.getvalue();m.files[key('/data/photos/'+filename)]=stream.getvalue()
+    root=m.mount(3)
+    def nodes():
+        found={root}
+        while True:
+            children={p for p,node in m.nodes.items() if node['parent'] in found}
+            if children<=found:break
+            found|=children
+        return {p:node for p,node in m.nodes.items() if p in found}
+    def names():return {node['text'].replace('\n','') for node in nodes().values() if node['text']}
+    def select(title):
+        pointer,=(p for p,node in nodes().items() if node['text'].replace('\n','')==title)
+        while not m.nodes[pointer]['events']:pointer=m.nodes[pointer]['parent']
+        m.click(pointer);m.tick(150);m.tick(150)
+    def header_back():
+        pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==6)
+        m.click(pointer);m.tick(150);m.tick(150)
+    def confirm():
+        pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==258)
+        m.click(pointer);m.tick(150);m.tick(150)
+    select('文件管理');select('photos');select('notes.txt')
+    assert {'文件名','路径','操作','查看文件(图片)','删除文件'}<=names()
+    select('查看文件(文本)');assert '文本查看' in names()
+    panel,=(node for node in nodes().values() if node.get('size',(0,0))[0]==324
+            and node.get('size',(0,0))[1]>=480)
+    path_label,=(node for node in nodes().values() if node['text']=='路径')
+    path_card=m.nodes[path_label['parent']]
+    expected_y=path_card['style'][8]+path_card['size'][1]+10
+    assert (panel['style'].get(7),panel['style'].get(8),panel['style'].get(11))==(6,expected_y,36)
+    assert panel['style'][8]>=376 # long runtime paths grow rather than clipping
+    assert any('测' in node['text'] for node in nodes().values())
+    assert not any('试' in node['text'] for node in nodes().values())
+    select('下一页');assert any(node['text'].startswith('试') for node in nodes().values())
+    select('上一页');assert any('测' in node['text'] for node in nodes().values())
+    select('返回');select('查看文件(HEX)');assert 'HEX查看' in names()
+    assert any(node['text'].startswith('00000000\n61 61 61 61') for node in nodes().values())
+    select('下一页');assert any(node['text'].startswith('00000020\n') for node in nodes().values())
+    select('返回');select('返回')
+    for filename in pictures:
+        select(filename)
+        before=set(m.allocations)
+        select('查看文件(图片)')
+        native,=(node for node in nodes().values() if 'native_image' in node)
+        assert native['native_image'][2:]==(20,10)
+        assert abs(native['pixels'][0]-40)<=3 and abs(native['pixels'][2]-240)<=3
+        extra=set(m.allocations)-before
+        assert len(extra)==2 # retained pixels and descriptor, all scratch freed
+        select('返回');assert not extra&set(m.allocations)
+        assert native['native_image'][0] in m.invalidated
+        select('返回')
+    # Plain data is not treated as an image, and failed decode releases all buffers.
+    select('notes.txt');before=set(m.allocations);select('查看文件(图片)')
+    assert any('无法查看图片' in node['text'] for node in nodes().values())
+    assert not any('native_image' in node for node in nodes().values())
+    assert set(m.allocations)==before
+    select('返回');select('返回');select('victim.txt');select('删除文件')
+    victim=key('/data/photos/victim.txt');assert victim in m.files
+    header_back();assert victim in m.files # cancelling does not mutate
+    select('删除文件')
+    m.symlinks.add(victim);confirm()
+    assert victim in m.files and '删除失败，文件未移除' in names()
+    m.symlinks.clear();m.unlink_failures.add(victim);confirm()
+    assert victim in m.files and '删除失败，文件未移除' in names()
+    m.unlink_failures.clear();confirm();assert victim not in m.files and '已删除文件' in names()
+    assert '当前路径' in names() and 'victim.txt' not in names()
+    # Disabling the module while an image is mounted first destroys its native
+    # widgets, invalidates the owned image source and releases all pixels.
+    select('image.png');before=set(m.allocations);select('查看文件(图片)')
+    native,=(node for node in nodes().values() if 'native_image' in node)
+    extra=set(m.allocations)-before
+    package=next(p for p in packages if p['id']=='file_management')
+    m.files[key(package['disable_request'])]=b'1'
+    assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000
+    assert m.files[key(package['load_result'])]==b'disabled\n'
+    assert not extra&set(m.allocations) and native['native_image'][0] in m.invalidated
+    assert not m.handles
+    print(report['target_id']+': native text/HEX pagination, PNG/JPEG/BMP pixels, descriptor layout, image release, delete cancellation/confirmation and directory refresh passed; device validation pending.')
+
+if __name__=='__main__':main()

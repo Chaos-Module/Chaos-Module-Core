@@ -359,3 +359,6 @@ pub const LV_OBJ_FLAG_HIDDEN: u32 = 0x0001;
 pub const LV_OBJ_FLAG_CLICKABLE: u32 = 0x0002;
 pub const LV_OBJ_FLAG_SCROLLABLE: u32 = 0x0010;
 pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x4000;
+#[cfg(feature="cube-intake")]
+#[path="platform/file_image.rs"]
+pub(crate) mod file_image;

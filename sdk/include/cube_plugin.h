@@ -23,6 +23,12 @@
 #define CUBE_ROW_TEXT 32u
 #define CUBE_ROW_WRAP 64u
 #define CUBE_ROW_MARQUEE 128u
+#define CUBE_ROW_HEADING 256u
+#define CUBE_ROW_PANEL 512u
+/* INFO|GAP: action is 0..=64 pixels of vertical space, never a click ID. */
+#define CUBE_ROW_GAP 1024u
+#define CUBE_FILE_VIEW_PAGE_BYTES 256u
+#define CUBE_FILE_LIMIT (1024u * 1024u)
 
 typedef struct {
     uint32_t size, abi, owner;
@@ -45,6 +51,20 @@ typedef struct {
     int32_t (*read_preview)(uint32_t owner, const uint8_t *path, uint32_t length,
                            uint8_t *output, uint32_t capacity);
 } cube_file_ui_v1;
+/* Optional Chaos tail; old Cube prefixes remain unchanged. Check ui.size.
+ * All callbacks are scoped to the current native render invocation.
+ * remove_file requires the host's one-shot on-screen confirmation first.
+ */
+typedef struct {
+    cube_file_ui_v1 file;
+    int32_t (*read_at)(uint32_t owner, const uint8_t *path, uint32_t length,
+                       uint32_t offset, uint8_t *output, uint32_t capacity);
+    int32_t (*show_image)(uint32_t owner, const uint8_t *path, uint32_t length);
+    int32_t (*confirm_delete)(uint32_t owner, const uint8_t *path, uint32_t length, uint32_t action);
+    int32_t (*remove_file)(uint32_t owner, const uint8_t *path, uint32_t length);
+    /* mode 1 = back one module page; mode 2 = return to module root. */
+    int32_t (*navigate)(uint32_t owner, uint32_t mode);
+} cube_file_tools_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -61,6 +81,7 @@ _Static_assert(sizeof(cube_host_v1)==20,"Cube host ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");
+_Static_assert(sizeof(cube_file_tools_ui_v1)==48,"Chaos file tools ABI");
 _Static_assert(sizeof(cube_directory_entry_v1)==98,"Cube directory record ABI");
 _Static_assert(sizeof(cube_plugin_v1)==40,"Cube descriptor ABI");
 #endif

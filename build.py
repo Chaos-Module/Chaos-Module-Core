@@ -52,6 +52,8 @@ CORE_RESOURCES = [
     "chaos_icon.bin",
     # 设置页行图标：系统设置列表的行高比应用列表小，112 的图标会被裁。
     "settings_chaos_icon.bin",
+    "delete_confirm.bin",
+    "delete_symbol.bin",
 ]
 
 
@@ -615,6 +617,13 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
+    if cube_approvals is not None:
+        decoder = cube_approvals.parent / "image_decode.o"
+        subprocess.run(["clang", "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
+            "-mfloat-abi=soft", "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections",
+            "-fdata-sections", "-I", str(ROOT/"core/native/freestanding"), "-c",
+            str(ROOT/"core/native/image_decode.c"), "-o", str(decoder)], check=True)
+        extra_objects.append(decoder)
     module_specs = probe_specs or cube_approvals
     if module_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
         relocator = module_specs.parent / "bundle.o"
@@ -657,6 +666,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         report["p2_probe"] = probe_report
     if cube_report is not None:
         report["cube_intake"] = cube_report
+        license_body=(ROOT/"third_party/stb/LICENSE").read_bytes()
+        (dist_target/"stb-image.LICENSE.txt").write_bytes(license_body)
+        report["third_party"]=[{"name":"stb_image", "version":"2.34", "license":"MIT",
+            "source_commit":"6b5799bae8a1fe3792691ef4b72ae26434c3e799", "notice":"stb-image.LICENSE.txt"}]
     report_path = dist_target / "build-report.json"
     if core_only:
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -690,6 +703,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     package_resources = [(n, b) for n, b in resource_bytes if n in LOADER_RESOURCES]
     package_resources += [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
     package_resources.append(("chaos_core.bin", ko_out.read_bytes()))
+    if cube_report is not None:
+        package_resources.append(("stb-image.LICENSE.txt",license_body))
 
     from installer.package import build_installer_package
     from toolchain.preview import write_preview

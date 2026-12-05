@@ -46,3 +46,13 @@ pub const fn backend()->chaos_ui::Backend {
         object_flatten:flatten,object_set_bg:background,object_set_radius:radius,
         label_set_color:color,label_set_font_size:font,object_on_click:click }
 }
+
+unsafe extern "C" fn image(parent:*mut c_void,source:*const c_void)->*mut c_void {
+    let object=platform::lv_image_create(parent);
+    if !object.is_null() {
+        platform::lv_image_set_src(object,source);
+        platform::lv_obj_clear_flag(object,platform::LV_OBJ_FLAG_CLICKABLE|platform::LV_OBJ_FLAG_SCROLLABLE);
+    }
+    object
+}
+pub const fn image_backend()->chaos_ui::ImageBackend {chaos_ui::ImageBackend {create:image}}

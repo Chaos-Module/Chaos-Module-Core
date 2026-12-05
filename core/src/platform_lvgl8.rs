@@ -153,3 +153,6 @@ pub fn runtime_property(key:&[u8],value:&mut[u8;256])->bool {
     length>0 && length<256 && value[length as usize]==0 && core::str::from_utf8(&value[..length as usize]).is_ok()
 }
 pub fn runtime_model(value:&mut[u8;256])->bool {identity::read_model(runtime_property,value)}
+#[cfg(feature="cube-intake")]
+#[path="platform/file_image.rs"]
+pub(crate) mod file_image;
