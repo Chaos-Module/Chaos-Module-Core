@@ -38,6 +38,15 @@ fn rejects_damaged_or_ambiguous_records() {
 }
 
 #[test]
+fn accepts_full_width_optional_varints_and_rejects_overflow() {
+    let mut frame = HELLO.to_vec();
+    frame.extend_from_slice(&[0x78, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]);
+    assert_eq!(wire::Request::decode(&frame).unwrap().id, 0x1234_1234);
+    *frame.last_mut().unwrap() = 2;
+    assert!(wire::Request::decode(&frame).is_none());
+}
+
+#[test]
 fn assembles_fragmented_records_and_clears_invalid_lengths() {
     let mut stream = wire::Stream::new();
     let mut framed = (HELLO.len() as u32).to_le_bytes().to_vec();

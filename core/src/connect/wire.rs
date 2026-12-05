@@ -176,15 +176,18 @@ impl<'a> Fields<'a> {
     }
 
     fn number(&mut self) -> Option<u64> {
-        let mut value = 0;
-        for shift in (0..64).step_by(7) {
-            let byte = self.take(1)?[0];
-            if shift == 63 && byte > 1 {
+        for index in 0..10 {
+            let byte = *self.0.get(index)?;
+            if index == 9 && byte > 1 {
                 return None;
             }
-            value |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
-                return Some(value);
+                // A constant-width shift keeps the native ARM module free of
+                // the compiler's external variable-width 64-bit helper.
+                let bytes = self.take(index + 1)?;
+                return Some(bytes.iter().rev().fold(0, |value, byte| {
+                    (value << 7) | u64::from(byte & 0x7f)
+                }));
             }
         }
         None
