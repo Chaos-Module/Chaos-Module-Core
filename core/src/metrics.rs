@@ -1,28 +1,31 @@
-//! Host-side plumbing for business modules: file access forwarding and the
-//! metrics registry.
-//!
-//! A module never receives a firmware address. It calls the `chaos_*` symbols
-//! exported here, and this file is the only place that knows how those map onto
-//! the device. That keeps the module source identical when P2 replaces static
-//! linking with dynamic loading.
+//! Home readout values and formatting, with the static registry used by the
+//! legacy P2 probe and its host tests.
 
 #![allow(dead_code)]
 
+#[cfg(any(feature = "p2-probe", test))]
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 pub use crate::io::{chaos_fs_read, fs_write_file};
 
 // ---- metrics registry ---------------------------------------------------
 
+#[cfg(any(feature = "p2-probe", test))]
 static CPU_VALID: AtomicBool = AtomicBool::new(false);
+#[cfg(any(feature = "p2-probe", test))]
 static CPU_TENTHS: AtomicI32 = AtomicI32::new(-1);
+#[cfg(any(feature = "p2-probe", test))]
 static MEM_USED_KB: AtomicU32 = AtomicU32::new(0);
+#[cfg(any(feature = "p2-probe", test))]
 static MEM_TOTAL_KB: AtomicU32 = AtomicU32::new(0);
+#[cfg(any(feature = "p2-probe", test))]
 static STORAGE_USED_KB: AtomicU32 = AtomicU32::new(0);
+#[cfg(any(feature = "p2-probe", test))]
 static STORAGE_TOTAL_KB: AtomicU32 = AtomicU32::new(0);
 
 /// P1 host contract: CPU in tenths of a percent, capacities in KiB. Only the
 /// resource module owns sampling; this registry validates and stores samples.
+#[cfg(any(feature = "p2-probe", test))]
 #[no_mangle]
 pub unsafe extern "C" fn chaos_resource_publish_v1(
     cpu_tenths: i32, mem_used_kb: u32, mem_total_kb: u32,
@@ -45,6 +48,7 @@ pub struct Snapshot {
     pub storage_kib: Option<(u32, u32)>,
 }
 
+#[cfg(any(feature = "p2-probe", test))]
 pub fn snapshot() -> Snapshot {
     fn usage(used: &AtomicU32, total: &AtomicU32) -> Option<(u32, u32)> {
         let total = total.load(Ordering::Acquire);
