@@ -1,5 +1,5 @@
 use chaos_sdk::{
-    ApiTable, DirectoryEntry, Header, Host, IdentityField, ModuleDescriptor, ABI_MISMATCH,
+    ApiTable, DirectoryEntry, Header, Host, IdentityField, ModuleDescriptor, PageDirectoryReader, ABI_MISMATCH,
     ENTRY_DIRECTORY, ENTRY_FILE, INVALID, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
 };
 use std::{
@@ -179,6 +179,87 @@ fn old_host_table_refuses_optional_ui_without_reading_its_suffix() {
     let api=ApiTable {header:Header::for_type::<ApiTable>(),read_identity:None,publish_text:None};
     let host=unsafe {Host::from_raw(&api,core::ptr::dangling_mut())}.unwrap();
     assert_eq!(host.register_page("Test",render_page,close_page),Err(UNAVAILABLE));
+}
+
+thread_local! {
+    static PAGE_READER: std::cell::Cell<Option<PageDirectoryReader>> = const {
+        std::cell::Cell::new(None)
+    };
+}
+
+unsafe extern "C" fn read_page_directory(
+    offset: u32,
+    rows: *mut DirectoryEntry,
+    capacity: u32,
+) -> i32 {
+    match offset {
+        9 => return capacity as i32 + 1,
+        10 => return -5,
+        _ => {}
+    }
+    let rows = unsafe { core::slice::from_raw_parts_mut(rows, capacity as usize) };
+    match directory(offset, rows) {
+        Ok(count) => count as i32,
+        Err(status) => status,
+    }
+}
+
+unsafe extern "C" fn activate_directory_page(api: *const ApiTable, context: *mut c_void) -> i32 {
+    let result = unsafe { Host::from_raw(api, context) }.and_then(|host| {
+        let reader = host.page_directory_reader()?;
+        host.register_page("Files", render_page, close_page)?;
+        PAGE_READER.set(Some(reader));
+        Ok(())
+    });
+    result.err().unwrap_or(0)
+}
+
+unsafe extern "C" fn deactivate_directory_page() -> i32 {
+    PAGE_READER.set(None);
+    0
+}
+
+static DIRECTORY_PAGE: ModuleDescriptor = ModuleDescriptor::new(
+    "directory_page",
+    activate_directory_page,
+    deactivate_directory_page,
+);
+
+#[test]
+fn page_directory_reader_remains_usable_after_activation_and_checks_bounds() {
+    let mut registry = modules::Registry::<1>::new(identity)
+        .with_page_directory(read_page_directory);
+    unsafe { registry.register("directory_page", &DIRECTORY_PAGE) }.unwrap();
+    assert_eq!(registry.set_enabled("directory_page", true), Ok(true));
+    assert!(registry.active_page("directory_page").is_some());
+
+    let reader = PAGE_READER.get().unwrap();
+    let mut rows = [DirectoryEntry::EMPTY; 2];
+    assert_eq!(unsafe { reader.read_data_directory(1, &mut rows) }, Ok(1));
+    assert_eq!(rows[0].name_bytes(), Some(b"notes.txt".as_slice()));
+    assert_eq!(unsafe { reader.read_data_directory(2, &mut rows) }, Ok(0));
+    assert_eq!(unsafe { reader.read_data_directory(9, &mut rows) }, Err(INVALID));
+    assert_eq!(unsafe { reader.read_data_directory(10, &mut rows) }, Err(-5));
+    assert_eq!(unsafe { reader.read_data_directory(0, &mut []) }, Err(INVALID));
+
+    assert_eq!(registry.set_enabled("directory_page", false), Ok(true));
+    assert!(PAGE_READER.get().is_none());
+    assert!(registry.active_page("directory_page").is_none());
+}
+
+#[test]
+fn old_host_cannot_advertise_a_page_directory_reader() {
+    let api = ApiTable {
+        header: Header::for_type::<ApiTable>(),
+        read_identity: None, publish_text: None,
+    };
+    let host = unsafe { Host::from_raw(&api, core::ptr::dangling_mut()) }.unwrap();
+    assert!(matches!(host.page_directory_reader(), Err(UNAVAILABLE)));
+
+    let mut registry = modules::Registry::<1>::new(identity);
+    unsafe { registry.register("directory_page", &DIRECTORY_PAGE) }.unwrap();
+    assert_eq!(registry.set_enabled("directory_page", true), Err(UNAVAILABLE));
+    assert!(registry.active_page("directory_page").is_none());
 }
 
 #[test]
