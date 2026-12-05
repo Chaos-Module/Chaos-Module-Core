@@ -16,6 +16,8 @@ Core 后台在宿主可用时发布 `/data/chaos/cube.catalog`。首行为 `chao
 
 手机批量查询时向 `cube.status.request` 写入 16 位小写十六进制编号及换行。Core 用临时文件和重命名发布 `cube.status.reply`，首行是 `chaos-cube-status 1 <编号>`，其后每个批准模块有一条状态。状态为 `disabled`、`inactive_with_files`、`working`、`active`、`cleanup_pending` 或 `restart_required`。发送方须核对编号和条目完整性。
 
+仅查看权限通过只读 `cube.status` 获得实时发布的最近一份完整状态。首行是 `chaos-cube-status 1`，条目仍与批准目录逐项匹配。刷新直接读取快照，上传归档、写入带编号请求、启用和停用需要投递权限。快照由 Core 后台写入临时文件并原子替换，设备端文件通道不允许手机覆盖该路径。
+
 同步器先将归档上传至临时路径，再重命名为 `cube-<id>.incoming`。同样以临时文件和重命名提交带编号的 `cube-<id>.load` 或 `cube-<id>.stop`。Core 在 `cube-<id>.load.state` 发布对应编号与结果，完成后消费请求。手环本地诊断仍可用空请求文件读取裸状态。文件路径以批准报告为准，连接层完成读写与重命名授权。
 
 停用确认以部署清理完成为准，保留模块设置和用户文件。回传前断连时，重连后主动刷新状态。批量启停按模块顺序处理，每项分别显示传送进度和设备结果。
