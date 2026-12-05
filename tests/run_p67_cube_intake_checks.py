@@ -24,6 +24,8 @@ PREVIEW_PATH = "/data/photos/" + PREVIEW_NAME
 BROWSED_FILE = PREVIEW_PATH.encode()
 CATALOG = b"/data/chaos/cube.catalog"
 SNAPSHOT = b"/data/chaos/cube.status"
+STATUS_REQUEST = SNAPSHOT + b".request"
+STATUS_REPLY = SNAPSHOT + b".reply"
 
 
 class CubeProbe(CoreProbe):
@@ -177,7 +179,9 @@ class CubeProbe(CoreProbe):
             self.cpu.mem_write(target, struct.pack("<B97s", 4 if child in self.directories else 8, name))
             self.handles[fd] = path, offset + 1
             return 98
-        if path in (self.paths["claimed"], self.paths["stage"], self.paths["module_stage"],
+        if path in (self.paths["load_request"], self.paths["disable_request"], STATUS_REQUEST):
+            length = min(4, length)
+        elif path in (self.paths["claimed"], self.paths["stage"], self.paths["module_stage"],
                     self.paths["published"]):
             length = min(91, length)
         return super().read(fd, target, length)
@@ -205,7 +209,7 @@ class CubeProbe(CoreProbe):
         path, offset = self.handles[fd]
         assert path in (self.paths["stage"], self.paths["status_stage"], self.paths["module_stage"],
                         self.paths["load_result_stage"], self.resource_trial + b"-stage",
-                        CATALOG + b".stage", SNAPSHOT + b".stage") or (
+                        CATALOG + b".stage", SNAPSHOT + b".stage", STATUS_REPLY + b".stage") or (
                             path.startswith(self.resource_stage + b"/")
                         )
         assert offset == len(self.files[path])
@@ -448,6 +452,40 @@ def verify_resource_lifecycle(ap, package, core, contents):
     print("P67 Cube resource lifecycle passed: stage, reset, rollback, cleanup and retransmission")
 
 
+def verify_phone_control(ap, package, core, contents):
+    probe = CubeProbe(ap, package)
+    probe.boot(core)
+    paths = probe.paths
+    begin, stop, refresh = b"1234567890abcdef", b"0123456789abcdef", b"a1234567890bcdef"
+    probe.files[paths["load_request"]] = begin + b"x\n"
+    assert probe.advance() == 1_000_000
+    assert paths["load_result"] not in probe.files and not probe.registrations
+    probe.files[paths["load_request"]] = begin + b"\n"
+    assert probe.advance() == 1_000_000
+    assert probe.files[paths["load_result"]] == begin + b" delivery_required\n"
+    probe.transfer(contents)
+    probe.files[paths["load_request"]] = begin + b"\n"
+    probe.advance_ui(service_ui=False)
+    assert probe.files[paths["load_result"]] == begin + b" waiting_ui\n"
+    probe.tick(150)
+    probe.files[STATUS_REQUEST] = refresh + b"\n"
+    probe.advance_ui(service_ui=False)
+    assert probe.files[paths["load_result"]] == begin + b" active\n"
+    assert probe.files[STATUS_REPLY] == b"chaos-cube-status 1 " + refresh + b"\nfile_management active\n"
+    assert STATUS_REQUEST not in probe.files
+    probe.files[paths["disable_request"]] = stop + b"\n"
+    probe.unlink_failures.add(paths["module_path"])
+    probe.advance_ui()
+    assert probe.files[paths["load_result"]] == stop + b" disabled_cleanup_pending\n"
+    assert probe.files[SNAPSHOT].endswith(b"cleanup_pending\n")
+    probe.unlink_failures.clear()
+    probe.advance_ui(service_ui=False)
+    assert probe.files[paths["load_result"]] == stop + b" disabled\n"
+    assert probe.files[SNAPSHOT].endswith(b"disabled\n")
+    assert paths["disable_request"] not in probe.files
+    print("P67 Cube phone control passed: short reads, token replies, fresh batch status and cleanup retry")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
@@ -629,6 +667,7 @@ def main():
     collision.request_lifecycle(b"driver_unavailable\n")
     assert not collision.registrations
     verify_tools(ap, package, core, contents)
+    verify_phone_control(ap, package, core, contents)
     if package["resources"]:
         verify_resource_lifecycle(ap, package, core, contents)
     print("P67 Cube intake passed: native lifecycle, cleanup, retransmission, Tools, directory, text and HEX preview")

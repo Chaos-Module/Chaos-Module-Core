@@ -486,6 +486,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,
                    "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
+                   "status_request": "/data/chaos/cube.status.request",
+                   "status_reply": "/data/chaos/cube.status.reply",
                    "packages": packages}
 
 
