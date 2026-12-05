@@ -1,14 +1,21 @@
 //! Exact N67 backend for build-approved independent flat bundles.
 //! Images remain resident until reboot. No Lua buffer or P67 loader is involved.
 use crate::{generated_symbols::{SYMBOLS, FS_O_NOFOLLOW}, platform};
+#[cfg(feature = "p2-probe")]
 use chaos_sdk::{Header, ModuleDescriptor};
 use core::{ffi::c_void, mem, ptr};
 
 pub(crate) type Entry = extern "C" fn(i32, *mut *mut u8) -> i32;
 pub(crate) enum LoadError { Failed, BadDescriptor }
 
+type Materialize = unsafe extern "C" fn(*const u8, u32, *mut u8, u32, u32, *mut u32) -> i32;
+
 extern "C" {
+    #[cfg(feature = "p2-probe")]
     fn chaos_n67_materialize_module(input: *const u8, length: u32, output: *mut u8,
+        capacity: u32, base: u32, descriptor: *mut u32) -> i32;
+    #[cfg(feature = "cube-intake")]
+    fn chaos_n67_materialize_cube(input: *const u8, length: u32, output: *mut u8,
         capacity: u32, base: u32, descriptor: *mut u32) -> i32;
 }
 
@@ -90,7 +97,12 @@ unsafe fn map_code(base: u32, size: u32) -> bool {
     ok
 }
 
-pub(crate) unsafe fn load(path: &[u8], _: &'static [u8]) -> Result<*const ModuleDescriptor, LoadError> {
+unsafe fn load_image<T>(
+    path: &[u8],
+    materialize: Materialize,
+    verify: impl FnOnce(&[u8]) -> bool,
+    descriptor_at: impl FnOnce(u32, u32, u32) -> Option<T>,
+) -> Result<T, LoadError> {
     let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0);
     if fd < 0 { return Err(LoadError::Failed); }
     let mut header = [0u8; 80];
@@ -100,7 +112,7 @@ pub(crate) unsafe fn load(path: &[u8], _: &'static [u8]) -> Result<*const Module
         if !read_exact(fd, header.as_mut_ptr(), 80) { return Err(LoadError::Failed); }
         let word = |at: usize| u32::from_le_bytes(header[at..at+4].try_into().unwrap());
         let (size, length) = (word(48), word(68));
-        if !(48..=1024*1024).contains(&size) || !(80..=1024*1024).contains(&length) {
+        if !(40..=1024*1024).contains(&size) || !(80..=1024*1024).contains(&length) {
             return Err(LoadError::Failed);
         }
         input = allocate(length);
@@ -109,32 +121,65 @@ pub(crate) unsafe fn load(path: &[u8], _: &'static [u8]) -> Result<*const Module
         if !read_exact(fd, input.add(80), length-80) { return Err(LoadError::Failed); }
         let mut extra = 0u8;
         if platform::fs_read(fd, (&mut extra as *mut u8).cast(), 1) != 0 { return Err(LoadError::Failed); }
+        if !verify(core::slice::from_raw_parts(input, length as usize)) {
+            return Err(LoadError::Failed);
+        }
         resident = allocate(size);
         if resident.is_null() { return Err(LoadError::Failed); }
         let mut descriptor = 0u32;
-        if chaos_n67_materialize_module(input,length,resident,size,resident as u32,&mut descriptor) != 0 {
+        if materialize(input, length, resident, size, resident as u32, &mut descriptor) != 0 {
             return Err(LoadError::BadDescriptor);
         }
-        let start = resident as u32;
-        let end = start.checked_add(size).ok_or(LoadError::BadDescriptor)?;
-        if descriptor & 3 != 0 || descriptor < start || descriptor > end-48 ||
-            !(descriptor as *const Header).read().accepts::<ModuleDescriptor>() { return Err(LoadError::BadDescriptor); }
-        for offset in [40,44] {
-            let callback = ((descriptor+offset) as *const u32).read();
-            if callback & 1 == 0 || callback & !1 < start+48 || callback & !1 >= end {
-                return Err(LoadError::BadDescriptor);
-            }
-        }
-        // Close can fail before publication; never leave an untracked mapping.
-        Ok((descriptor as *const ModuleDescriptor, size))
+        let callbacks = descriptor_at(resident as u32, size, descriptor).ok_or(LoadError::BadDescriptor)?;
+        Ok((callbacks, size))
     })();
     let closed = platform::fs_close(fd) == 0;
     if !input.is_null() { free(input); }
     match result {
-        Ok((descriptor,size)) if closed && map_code(resident as u32,size) => Ok(descriptor),
+        Ok((callbacks, size)) if closed && map_code(resident as u32, size) => Ok(callbacks),
         other => {
             if !resident.is_null() { free(resident); }
             match other { Err(error) => Err(error), _ => Err(LoadError::Failed) }
         }
+    }
+}
+
+#[cfg(feature = "p2-probe")]
+pub(crate) unsafe fn load(path: &[u8], _: &'static [u8]) -> Result<*const ModuleDescriptor, LoadError> {
+    load_image(path, chaos_n67_materialize_module, |_| true, |start, size, descriptor| {
+        let end = start.checked_add(size)?;
+        if size < 48 || descriptor & 3 != 0 || descriptor < start || descriptor > end - 48
+            || !(descriptor as *const Header).read().accepts::<ModuleDescriptor>()
+        {
+            return None;
+        }
+        for offset in [40, 44] {
+            let callback = ((descriptor + offset) as *const u32).read();
+            if callback & 1 == 0 || callback & !1 < start + 48 || callback & !1 >= end {
+                return None;
+            }
+        }
+        Some(descriptor as *const ModuleDescriptor)
+    })
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn load_cube(
+    path: &[u8], id: &[u8], length: usize, digest: &[u8; 32],
+) -> crate::cube_abi::Registration {
+    use crate::cube_abi::{read_descriptor, Registration};
+    use sha2::{Digest, Sha256};
+
+    let result = unsafe {
+        load_image(path, chaos_n67_materialize_cube, |image| {
+            image.len() == length && <[u8; 32]>::from(Sha256::digest(image)) == *digest
+        }, |start, size, descriptor| {
+            read_descriptor(start as usize, size as usize, descriptor as usize, id)
+        })
+    };
+    match result {
+        Ok(resident) => Registration::Accepted(resident),
+        Err(LoadError::Failed) => Registration::NotLoaded,
+        Err(LoadError::BadDescriptor) => Registration::Rejected,
     }
 }

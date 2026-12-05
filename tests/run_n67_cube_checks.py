@@ -4,6 +4,7 @@
 import argparse
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import shutil
 import struct
@@ -14,8 +15,10 @@ from zipfile import ZipFile
 
 from elftools.elf.elffile import ELFFile
 from run_n67_core_checks import Machine, ROOT
+from run_n67_module_checks import ModuleMachine
 from toolchain.cube_package import read_verified_package
 from toolchain.n67_loader import EntryKind, build_bundle, validate_cube_bundle
+from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_SP
 
 
@@ -112,6 +115,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
     parser.add_argument("package", type=Path)
+    parser.add_argument("--intake-build", type=Path)
     args = parser.parse_args()
     profile = tomllib.loads((ROOT / "firmwares/n67-3.1.190/profile.toml").read_text(encoding="utf-8"))
     ap = args.ap.read_bytes()
@@ -151,6 +155,8 @@ def main():
         assert (SAMPLE.decode(), "", 0) in machine.rows
         assert machine.call(deactivate) == 0 and machine.call(render, 0, UI) == 0xFFFFFFFF
     print("N67 Cube ARM checks passed: materialization at two bases, subdirectory, file information, preview and stop")
+    if args.intake_build:
+        verify_core_intake(ap, profile, args.intake_build)
 
 
 def verify_resource_abi(ap):
@@ -197,6 +203,165 @@ def verify_resource_abi(ap):
     assert machine.call(symbols["nuttx_rmdir"], directory) == 0xFFFFFFFF
     assert machine.words(tls + 0x14) == (39,)
     print("N67 native task identity, mkdir umask and rmdir errno passed against modeled mount operations")
+
+
+class IntakeMachine(ModuleMachine):
+    def __init__(self, ap, module_path):
+        super().__init__(ap)
+        self.cpu.hook_del(self.firmware_hook)
+        for address in self.functions:
+            self.cpu.hook_add(UC_HOOK_CODE, self.hook, begin=address, end=address)
+        self.page_count = 4
+        self.task_slot = next(s["address"] for s in self.bindings if s["name"] == "nuttx_running_task")
+        self.directories = {"/data", "/data/photos"}
+        self.files["/data/photos/note.txt"] = SAMPLE
+        self.module_path = module_path
+        self.open_number_to_corrupt = None
+        self.module_opens = 0
+
+    def owner(self, ui):
+        self.cpu.mem_write(self.task_slot, struct.pack("<I", 0x20004100 if ui else 0x20004200))
+
+    def advance(self):
+        self.owner(False)
+        return super().advance()
+
+    def tick(self, period):
+        self.owner(True)
+        super().tick(period)
+
+    def hook(self, uc, address, size, data):
+        name = self.functions.get(address)
+        a, b, c, _ = self.args()
+        if name == "nuttx_open":
+            path = self.string(a)
+            if b == 0x1C01:
+                if path not in self.directories:
+                    return self.ret(-2)
+                children = sorted(entry for entry in self.directories | self.files.keys()
+                                  if entry.rsplit("/", 1)[0] == path)
+                self.next_fd += 1
+                fd = self.next_fd
+                key = f"@directory{fd}"
+                self.files[key] = b"".join(struct.pack("<B97s", 4 if child in self.directories else 8,
+                                                       child.rsplit("/", 1)[1].encode()) for child in children)
+                self.handles[fd] = [key, 0]
+                return self.ret(fd)
+            if path == self.module_path:
+                self.module_opens += 1
+                if self.module_opens == self.open_number_to_corrupt:
+                    body = self.files[path]
+                    self.files[path] = body[:-1] + bytes([body[-1] ^ 1])
+        elif name == "nuttx_close":
+            path, _ = self.handles[a]
+            if path.startswith("@directory"):
+                del self.files[path]
+        elif name == "nuttx_mkdir":
+            path = self.string(a)
+            assert self.phase == "worker" and b == 0o700 and path.rsplit("/", 1)[0] in self.directories
+            self.directories.add(path)
+            return self.ret(0)
+        elif name == "nuttx_rmdir":
+            path = self.string(a)
+            assert self.phase == "worker" and path in self.directories
+            assert not any(child.startswith(path + "/") for child in self.directories | self.files.keys())
+            self.directories.remove(path)
+            return self.ret(0)
+        elif name == "nuttx_rename":
+            source, target = self.string(a), self.string(b)
+            if source in self.directories:
+                assert self.phase == "worker" and target not in self.directories
+                for child in tuple(self.directories):
+                    if child == source or child.startswith(source + "/"):
+                        self.directories.remove(child)
+                        self.directories.add(target + child[len(source):])
+                for child in tuple(self.files):
+                    if child.startswith(source + "/"):
+                        self.files[target + child[len(source):]] = self.files.pop(child)
+                return self.ret(0)
+        return super().hook(uc, address, size, data)
+
+    def titles(self):
+        return {node["text"] for node in self.nodes.values() if node["text"]}
+
+    def select(self, title):
+        target, = (node["parent"] for node in self.nodes.values()
+                   if node["text"] == title and self.nodes[node["parent"]]["events"])
+        self.click(target)
+        self.tick(150)
+
+
+def verify_core_intake(ap, profile, directory):
+    report = json.loads((directory / "build-report.json").read_text(encoding="utf-8"))
+    package, = report["cube_intake"]["packages"]
+    verified, archive = read_verified_package(directory / package["artifact"], profile)
+    assert verified["deployment"] == package["deployment"]
+    module_path = package["module_path"]
+    machine = IntakeMachine(ap, module_path)
+    bundle = (directory / "assets/chaos_core.n67b").read_bytes()
+    resources = {"n67-stage1.bin": (directory / "assets/n67-stage1.bin").read_bytes()}
+    assert machine.stage(resources, bundle)[0] == 0 and machine.driver
+    machine.phase = "ui"
+    machine.owner(True)
+    command = 0x20003000
+    machine.cpu.mem_write(command, b"R")
+    assert machine.call(machine.words(machine.driver + 12)[0], 0, command, 1) == 1
+    assert machine.worker and set(machine.pages) == {0, 1, 2, 3}
+    machine.mount(3)
+    assert "暂无已启用功能" in machine.titles()
+
+    def run_worker():
+        assert machine.advance() == 1_000_000
+
+    def request(operation, result):
+        machine.files[package[operation]] = b"1"
+        run_worker()
+        machine.tick(150)
+        run_worker()
+        assert machine.files[package["load_result"]] == result, machine.files[package["load_result"]]
+
+    machine.files[package["inbox"]] = archive[:-1]
+    run_worker()
+    assert machine.files[package["status"]] == b"unverified\n" and module_path not in machine.files
+    machine.files[package["inbox"]] = archive
+    run_worker()
+    assert machine.files[package["status"]] == b"verified\n"
+    allocation_count = len(machine.allocations)
+
+    # Replace bytes after the first digest read. N67 must re-verify the
+    # actual memory buffer before materializing it or allocating executable RAM.
+    machine.open_number_to_corrupt = machine.module_opens + 2
+    request("load_request", b"load_failed\n")
+    assert len(machine.allocations) == allocation_count and "文件管理" not in machine.titles()
+    machine.files[package["inbox"]] = archive
+    run_worker()
+    request("load_request", b"active\n")
+    assert len(machine.allocations) == allocation_count + 1
+    for entry in package["resources"]:
+        target = package["data_directory"] + "/" + entry["path"]
+        if "offset" in entry:
+            assert sha256(machine.files[target]).hexdigest() == entry["sha256"]
+        else:
+            assert target in machine.directories
+    settings = package["settings_directory"] + "/preferences"
+    assert package["settings_directory"] in machine.directories
+    machine.files[settings] = b"preserve"
+    machine.select("文件管理")
+    machine.select("photos")
+    machine.select("note.txt")
+    machine.select("查看内容")
+    assert "文件预览" in machine.titles() and any("N67 Cube text preview" in text for text in machine.titles())
+    request("disable_request", b"disabled\n")
+    assert "文件预览" not in machine.titles() and "暂无已启用功能" in machine.titles()
+    assert machine.files[settings] == b"preserve"
+    assert not any(p.startswith(package["data_directory"] + "/resources") for p in machine.directories)
+    assert module_path not in machine.files and package["published"] not in machine.files
+    request("load_request", b"delivery_required\n")
+    machine.files[package["inbox"]] = archive
+    run_worker()
+    request("load_request", b"active\n")
+    assert len(machine.allocations) == allocation_count + 1 and machine.files[settings] == b"preserve"
+    print("N67 Core Cube intake passed: reject, verified load, shared UI, disable and retransmission")
 
 
 if __name__ == "__main__":

@@ -426,15 +426,13 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
 
 
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tuple[Path, dict]:
-    from toolchain.cube_package import read_verified_package
+    from toolchain.cube_package import prepare_device_package
 
-    if firmware["loader"]["type"] != "nuttx-modlib-elf32-rel":
-        raise ValueError("This target supports Cube preflight only; on-device intake is not implemented")
     if len(approved) > 64:
         raise ValueError("Cube intake supports up to 64 approved packages")
     sources = {}
     for path in approved:
-        metadata, contents = read_verified_package(path, firmware)
+        metadata, contents = prepare_device_package(path, firmware)
         identifier = metadata["id"]
         if identifier in sources:
             raise ValueError(f"Duplicate approved Cube package ID: {identifier}")
@@ -445,13 +443,18 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
+        deployment = metadata.get("deployment")
+        suffix = ".n67b" if deployment else ".ko"
+        if deployment is None:
+            deployment = {"offset": metadata["module_offset"], "size_bytes": metadata["module_bytes"],
+                          "sha256": metadata["module_sha256"]}
         paths = {
             "inbox": base + ".incoming",
             "claimed": base + ".claimed",
             "stage": base + ".stage",
             "published": base + ".cube",
-            "module_stage": base + ".ko.stage",
-            "module_path": base + "-" + metadata["module_sha256"] + ".ko",
+            "module_stage": base + suffix + ".stage",
+            "module_path": base + "-" + deployment["sha256"] + suffix,
             "status": base + ".state",
             "status_stage": base + ".state.stage",
             "load_request": base + ".load",
@@ -465,14 +468,15 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
         artifact = f"{identifier}.cube"
         (dist / artifact).write_bytes(contents)
         archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
-        module_digest = list(bytes.fromhex(metadata["module_sha256"]))
+        module_digest = list(bytes.fromhex(deployment["sha256"]))
+        load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
         entries.append(
             f"    ApprovedPackage {{ {rust_paths}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
-            f'module: Artifact {{ size: {metadata["module_bytes"]}, digest: {module_digest} }}, '
-            f'module_offset: {metadata["module_offset"]}, '
+            f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
+            f'module_offset: {deployment["offset"]}, '
             f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
-            f'id: b"{identifier}\\0", load_name: b"chaos.cube.{identifier}\\0" }},\n'
+            f'{load_name}id: b"{identifier}\\0" }},\n'
         )
         packages.append({**metadata, **paths, "artifact": artifact})
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
@@ -492,7 +496,7 @@ def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:
     plan = []
     for entry in entries:
         if any(len(component.encode("utf-8")) > 96 for component in entry["path"].split("/")):
-            raise ValueError(f'Cube resource name exceeds the P67 directory record: {entry["path"]}')
+            raise ValueError(f'Cube resource name exceeds the device directory record: {entry["path"]}')
         suffix = entry["path"].removeprefix("resources")
         path = "".join(f"\\x{byte:02x}" for byte in (staging + suffix).encode("utf-8"))
         source = "None"
@@ -584,8 +588,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
-    if probe_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
-        relocator = probe_specs.parent / "bundle.o"
+    module_specs = probe_specs or cube_approvals
+    if module_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
+        relocator = module_specs.parent / "bundle.o"
         clang = "/opt/homebrew/opt/llvm/bin/clang" if Path("/opt/homebrew/opt/llvm/bin/clang").exists() else "clang"
         subprocess.run([clang,"--target=armv8m.main-none-eabi","-mcpu=cortex-m33","-mthumb",
             "-mfloat-abi=soft","-Oz","-ffreestanding","-fno-builtin","-ffunction-sections",
@@ -736,7 +741,7 @@ def main() -> None:
     parser.add_argument("--check-cube", type=Path, metavar="PACKAGE",
                         help="Check a native .cube package against one Core target")
     parser.add_argument("--approve-cube", type=Path, action="append", default=[], metavar="PACKAGE",
-                        help="Build P67 Core with on-device intake for one reviewed native .cube package")
+                        help="Build Core with on-device intake for one reviewed native .cube package")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")

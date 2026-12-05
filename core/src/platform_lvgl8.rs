@@ -3,9 +3,9 @@
 use core::{ffi::c_void, ptr};
 use crate::generated_symbols::*;
 #[path="platform/identity.rs"] pub mod identity;
-#[cfg(feature="p2-probe")]
+#[cfg(any(feature="p2-probe", feature="cube-intake"))]
 #[path="platform/n67_modules.rs"] pub(crate) mod native_modules;
-#[cfg(feature="p2-probe")]
+#[cfg(any(feature="p2-probe", feature="cube-intake"))]
 #[path="platform/directory.rs"] pub(crate) mod directory;
 
 pub const LV_ALIGN_TOP_LEFT:u32=1;

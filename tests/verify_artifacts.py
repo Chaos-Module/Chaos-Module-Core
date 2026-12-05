@@ -105,6 +105,13 @@ def verify_container(target_dir: Path) -> None:
             check(0 < start < start + size <= len(body)
                   and hashlib.sha256(body[start:start + size]).hexdigest() == package["module_sha256"],
                   "approved Cube image range or digest mismatch: " + package["id"])
+            profile = tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text(encoding="utf-8"))
+            if profile["loader"]["type"] == "n67-staged-owned-buffer":
+                from toolchain.cube_package import inspect_package
+
+                validated = inspect_package(artifact, profile)
+                check("deployment" in validated and validated["deployment"] == package.get("deployment"),
+                      "approved N67 load plan differs from the verified archive")
     core_version = tomllib.loads(
         (ROOT / "core/Cargo.toml").read_text(encoding="utf-8")
     )["package"]["version"]
