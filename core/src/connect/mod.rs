@@ -5,6 +5,8 @@
 
 #[cfg(feature = "cube-intake")]
 pub(crate) mod device;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) mod p67;
 pub(crate) mod serial;
 mod wire;
 

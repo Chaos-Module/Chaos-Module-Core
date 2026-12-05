@@ -90,3 +90,12 @@ calling_convention = "arm-aapcs"
 prototype = "bool(void *client, const uint8_t address[6], uint32_t transport)"
 status = "static_recovered"
 evidence = "C3AFDF0..FE02 copies the device address and transport, and dispatches device request 0x5D immediately after bond state request 0x5C. C3AFE0A..2A returns false on IPC error and normalizes the returned byte to a C bool."
+
+[[symbol]]
+name = "bt_spp_disconnect"
+address = 0x0C3B1625
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app, const uint8_t address[6], uint16_t port)"
+status = "static_recovered"
+evidence = "C3B1626..1646 copies the device address and unique connection port, then calls SPP request 0xF7. This is the operation following the public SPP connect request (0xF6)."

@@ -4,6 +4,8 @@
 //! Callback functions have static lifetime and must forward events to the
 //! owner before touching the session, its files, or the UI.
 
+#[cfg(feature = "cube-intake")]
+use super::p67_proxy::Socket;
 use crate::generated_symbols::SYMBOLS;
 use core::{
     cell::UnsafeCell,
@@ -178,6 +180,17 @@ impl ProxyEvents {
         self.locked.store(false, Ordering::Release);
         event
     }
+
+    pub(crate) fn discard_pending(&self) {
+        if !self.locked.swap(true, Ordering::Acquire) {
+            let pending = unsafe { &mut *self.pending.get() };
+            pending.entries.fill(None);
+            pending.head = 0;
+            pending.len = 0;
+            self.lost.store(false, Ordering::Release);
+            self.locked.store(false, Ordering::Release);
+        }
+    }
 }
 
 unsafe fn copy_proxy_name(source: *const u8, port: u16) -> Option<[u8; PROXY_NAME_BYTES]> {
@@ -250,6 +263,33 @@ impl Server {
         let encrypted: ReadLink = mem::transmute(SYMBOLS.bt_device_is_encrypted);
         let address = DeviceAddress(peer.address);
         bonded(client.as_ptr(), &address, BR_EDR) && encrypted(client.as_ptr(), &address, BR_EDR)
+    }
+
+    /// Opening the proxy requires a matching live SPP registration and an
+    /// authenticated Classic Bluetooth link. File access still needs local approval.
+    #[cfg(feature = "cube-intake")]
+    pub(crate) unsafe fn open_peer(&self, event: ProxyEvent) -> Option<Socket> {
+        let ProxyState::Open(name) = event.state else {
+            return None;
+        };
+        let app = self.app?;
+        if app.as_ptr() as usize != event.app || !self.is_secure_peer(event.peer) {
+            return None;
+        }
+        Socket::open(&name).ok()
+    }
+
+    pub(crate) unsafe fn disconnect_peer(&self, peer: Peer) {
+        if let (Some(client), Some(app)) = (self.client, self.app) {
+            let disconnect: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *const DeviceAddress,
+                u16,
+            ) -> i32 = mem::transmute(SYMBOLS.bt_spp_disconnect);
+            let address = DeviceAddress(peer.address);
+            disconnect(client.as_ptr(), app.as_ptr(), &address, peer.port);
+        }
     }
 
     /// The caller must validate the target and serialize these operations on

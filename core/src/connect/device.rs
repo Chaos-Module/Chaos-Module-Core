@@ -1,8 +1,12 @@
 //! Access the Cube worker's existing files from a single ChaosConnect carrier.
 
-use super::{Error, Mailbox, Mailboxes, Session};
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+use super::serial::Carrier;
+use super::{Error, Mailbox, Mailboxes};
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+use crate::cube_intake::connect_module;
 use crate::{
-    cube_intake::{connect_mailbox, connect_module},
+    cube_intake::connect_mailbox,
     generated_symbols::FS_O_NOFOLLOW,
     io, platform,
     platform::native_modules::{missing_file, rename_path, unlink_if_present},
@@ -21,14 +25,14 @@ pub(crate) struct DeviceMailboxes {
 impl DeviceMailboxes {
     // One authenticated connection owns STAGE and this snapshot. The carrier
     // allocates the session off the stack of the firmware Bluetooth callback.
-    pub(crate) fn session(epoch: u32) -> Session<'static, Self> {
-        Session::new(
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    pub(crate) const fn carrier() -> Carrier<'static, Self> {
+        Carrier::new(
             Self {
                 snapshot: [0; SNAPSHOT_LIMIT + 1],
                 length: 0,
             },
             &connect_module,
-            epoch,
         )
     }
 

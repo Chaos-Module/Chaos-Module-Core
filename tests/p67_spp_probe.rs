@@ -1,7 +1,7 @@
 #![no_std]
 
 #[path = "../core/src/platform/p67_spp.rs"]
-mod spp;
+pub(crate) mod spp;
 
 #[path = "../core/src/mem.rs"]
 mod mem;
@@ -49,6 +49,19 @@ pub extern "C" fn spp_probe(command: u32) -> u32 {
             })
         });
     }
+    if command == 4 {
+        unsafe {
+            server.disconnect_peer(Peer {
+                address: [1, 2, 3, 4, 5, 6],
+                port: 4,
+            })
+        };
+        return 0;
+    }
+    if command == 5 {
+        EVENTS.discard_pending();
+        return 0;
+    }
     if command == 2 {
         return match server.next_proxy_event(&EVENTS) {
             Ok(Some(event)) => match event.state {
@@ -84,11 +97,23 @@ pub extern "C" fn spp_probe(command: u32) -> u32 {
 #[cfg(chaos_spp_mirage)]
 #[allow(dead_code)]
 #[path = "../core/src/platform/native_modules.rs"]
-mod native_modules;
+pub(crate) mod native_modules;
 
 #[cfg(chaos_spp_mirage)]
 #[path = "../core/src/platform/p67_proxy.rs"]
-mod p67_proxy;
+pub(crate) mod p67_proxy;
+
+#[cfg(chaos_spp_mirage)]
+#[allow(dead_code)]
+#[path = "../core/src/connect/mod.rs"]
+mod connect;
+
+#[cfg(chaos_spp_mirage)]
+#[path = "p67_worker_fixture.rs"]
+mod worker_fixture;
+
+#[cfg(chaos_spp_mirage)]
+use worker_fixture::{cube_intake, io, platform};
 
 #[cfg(chaos_spp_mirage)]
 #[allow(dead_code)]
@@ -100,7 +125,10 @@ mod generated_identity {
 mod mirage {
     use super::p67_proxy::{Address, Error as SocketError, Socket, CLOEXEC, NONBLOCK};
     use super::{
-        generated_identity as identity, generated_symbols::SYMBOLS, native_modules, spp_probe,
+        connect::p67::{self, Status},
+        generated_identity as identity,
+        generated_symbols::SYMBOLS,
+        native_modules, spp_probe,
     };
     use core::{ffi::c_void, mem};
 
@@ -139,13 +167,54 @@ mod mirage {
         let secure = spp_probe(3);
         let stopped = spp_probe(1);
         let loopback = unsafe { socket_roundtrip() };
-        let mut report_line = *b"start=000\nstop=000\nlocal=000\nunknown-peer=000\n";
+        let worker = worker_lifecycle();
+        let mut report_line = *b"start=000\nstop=000\nlocal=000\nunknown-peer=000\nworker=000\n";
         write_hex(&mut report_line[6..9], started);
         write_hex(&mut report_line[15..18], stopped);
         write_hex(&mut report_line[25..28], loopback);
         write_hex(&mut report_line[42..45], secure);
+        write_hex(&mut report_line[53..56], worker);
         report(&report_line);
         0
+    }
+
+    fn worker_lifecycle() -> u32 {
+        let Some(before) = super::p67_proxy::monotonic_ms() else {
+            return 1;
+        };
+        native_modules::delay(50_000);
+        if super::p67_proxy::monotonic_ms().is_none_or(|after| after <= before) {
+            return 2;
+        }
+        if !p67::set_enabled(true) {
+            return 3;
+        }
+        if !wait_for(Status::Listening) {
+            return 4;
+        }
+        if p67::pending().is_some() {
+            return 5;
+        }
+        if !p67::set_enabled(false) || !wait_for(Status::Off) {
+            return 6;
+        }
+        if !p67::set_enabled(true) || !wait_for(Status::Listening) {
+            return 7;
+        }
+        if !p67::set_enabled(false) || !wait_for(Status::Off) {
+            return 8;
+        }
+        0
+    }
+
+    fn wait_for(expected: Status) -> bool {
+        for _ in 0..30 {
+            if p67::status() == expected {
+                return true;
+            }
+            native_modules::delay(100_000);
+        }
+        false
     }
 
     unsafe fn socket_roundtrip() -> u32 {
