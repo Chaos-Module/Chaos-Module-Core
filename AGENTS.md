@@ -2,9 +2,9 @@
 
 ## 现行分工（2026-12-05）
 
-ChaosConnect 是 Core 唯一内置业务。Core 维护原生入口、连接、安装和恢复所需的公共设施。文件管理、资源监测及其余业务按实际功能分仓，交付由 Cube 运行的原生 `.cube` 功能包，沿用原有的独立开发、许可与精确目标要求。
+ChaosConnect 是 Core 唯一内置业务。Core 维护原生入口、连接、安装、恢复和 Cube 功能包宿主。用户从 Chaos 安装器和 Chaos 应用使用原生 `.cube` 包，界面采用 Chaos「无源流沙」设计和共享组件。文件管理、资源监测及其余业务按功能分仓，沿用 Cube 包与 SDK 契约、独立开发、许可及精确目标要求。
 
-本分工更新下文涉及 Core 承载业务子模块、Core 插件 SDK 和 `.chaos-module` 交付的旧计划。现行验收按 [ROADMAP.md](ROADMAP.md) 和 [ARCHITECTURE.md](ARCHITECTURE.md) 执行。
+Core 依据公开格式和接口独立实现 Cube 兼容层。Core 和各官方业务仓保持 Apache-2.0，Cube 仓继续按自身许可维护参考宿主和开发工具。现行验收按 [ROADMAP.md](ROADMAP.md) 和 [ARCHITECTURE.md](ARCHITECTURE.md) 执行。
 
 ## 0. 项目定位与不可变约束
 

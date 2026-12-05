@@ -1,5 +1,11 @@
 # Chaos 架构与决策
 
+## ADR-016：在 Chaos Core 内宿主化 Cube（已确定）
+
+Chaos 安装器部署 Core，Chaos 应用统一提供 Cube 功能包的发现、管理和打开入口。文件管理等业务继续交付原生 `.cube`，ChaosConnect 继续内置并负责手机投递。显示层采用 Chaos「无源流沙」设计，通过 Chaos-UI-Components 渲染模块提交的内容与交互；模块保持 Cube SDK 契约。
+
+Core 按公开的 CBM1 包协议、CBA1 回调和设备注册约定独立实现兼容层。Cube 工具仓保留自身许可，AGPL 实现不进入 Apache-2.0 Core。首先用已发布格式构建的 P67 文件管理包验证元数据、容器和 ABI、激活、无源流沙页面、卸停及回退。N67 按独立目标验证，P67 机器码仅用于其精确目标。此决定更新 ADR-015 的独立应用入口设计。
+
 ## ADR-015：Core 内置 ChaosConnect，Cube 承载业务功能（已确定）
 
 ChaosConnect 保留在 Core，负责连接、会话授权、诊断、包投递与状态反馈。Core 同时维护自身的启动、安装、更新和恢复机制。文件管理、资源监测和其余业务由 Cube 宿主启用、运行和更新。每个业务仍是独立仓库，使用 Cube SDK，分别构建、验证和发布原生 `.cube` 包。
