@@ -1,0 +1,86 @@
+"""Execute the production image decoder with a tracked host allocator."""
+import ctypes
+from io import BytesIO
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from PIL import Image
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class FileImageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory=tempfile.TemporaryDirectory(prefix='chaos-image-')
+        cls.addClassCleanup(cls.directory.cleanup)
+        output=Path(cls.directory.name)/'decode.dylib'
+        subprocess.run(['clang','-shared','-fPIC','-O1',str(ROOT/'core/native/image_decode.c'),'-o',str(output)],check=True)
+        cls.library=ctypes.CDLL(str(output))
+        cls.allocate_type=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_uint32)
+        cls.release_type=ctypes.CFUNCTYPE(None,ctypes.c_void_p)
+        cls.decode=cls.library.chaos_decode_image
+        cls.decode.restype=ctypes.c_void_p
+        cls.decode.argtypes=[ctypes.c_void_p,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint32),cls.allocate_type,cls.release_type,ctypes.POINTER(ctypes.c_int32)]
+        cls.libc=ctypes.CDLL(None)
+        cls.libc.malloc.argtypes=[ctypes.c_size_t];cls.libc.malloc.restype=ctypes.c_void_p
+        cls.libc.free.argtypes=[ctypes.c_void_p]
+
+    def run_decoder(self,data,fail=None):
+        owned={};attempts=0;peak=0
+        def allocate(length):
+            nonlocal attempts,peak
+            attempts+=1
+            if attempts==fail:return None
+            pointer=self.libc.malloc(length)
+            if pointer:owned[pointer]=length
+            peak=max(peak,sum(owned.values()))
+            return pointer
+        def release(pointer):
+            self.assertIn(pointer,owned)
+            del owned[pointer];self.libc.free(pointer)
+        alloc=self.allocate_type(allocate);free=self.release_type(release)
+        source=ctypes.create_string_buffer(data);w=ctypes.c_uint32();h=ctypes.c_uint32()
+        error=ctypes.c_int32()
+        pixels=self.decode(source,len(data),ctypes.byref(w),ctypes.byref(h),alloc,free,ctypes.byref(error))
+        self.assertEqual(error.value==0,bool(pixels))
+        if fail and not pixels:self.assertEqual(error.value,-12)
+        result=ctypes.string_at(pixels,w.value*h.value*4) if pixels else None
+        if pixels:release(pixels)
+        self.assertFalse(owned,'decoder leaked memory')
+        self.assertLess(peak,3*1024*1024)
+        return result,w.value,h.value,attempts
+
+    @staticmethod
+    def fixture(image,kind,**kwargs):
+        output=BytesIO();image.save(output,kind,**kwargs);return output.getvalue()
+
+    def test_formats_pixels_alpha_fit_and_release(self):
+        for kind in ('PNG','JPEG','BMP'):
+            with self.subTest(kind=kind):
+                image=Image.new('RGB',(8,6),(240,12,40))
+                pixels,w,h,_=self.run_decoder(self.fixture(image,kind))
+                self.assertEqual((w,h),(8,6));self.assertIsNotNone(pixels)
+                self.assertLessEqual(abs(pixels[0]-40),3);self.assertLessEqual(abs(pixels[2]-240),3)
+        rgba=Image.new('RGBA',(3,2),(1,2,3,50))
+        self.assertEqual(self.run_decoder(self.fixture(rgba,'PNG'))[0],bytes((3,2,1,50))*6)
+        for size,expected in [((512,256),(284,142)),((200,1000),(88,440)),((1,1024),(1,440))]:
+            _,w,h,_=self.run_decoder(self.fixture(Image.new('RGB',size),'PNG'))
+            self.assertEqual((w,h),expected)
+
+    def test_invalid_limits_and_every_allocation_failure(self):
+        for body in (b'',b'not an image',b'\x89PNG\r\n\x1a\n',b'x'*(256*1024+1),
+                     self.fixture(Image.new('RGB',(1025,1)),'PNG'),self.fixture(Image.new('RGB',(600,600)),'PNG')):
+            self.assertIsNone(self.run_decoder(body)[0])
+        for kind in ('PNG','JPEG','BMP'):
+            body=self.fixture(Image.new('RGB',(50,60)),kind)
+            baseline,w,h,attempts=self.run_decoder(body)
+            for failure in range(1,attempts+1):
+                with self.subTest(kind=kind,failure=failure):
+                    result,rw,rh,_=self.run_decoder(body,fail=failure)
+                    # Format detection may recover from an optional failed
+                    # probe. Every allocation path must still be leak-free.
+                    if result is not None:self.assertEqual((result,rw,rh),(baseline,w,h))
+            self.assertIsNone(self.run_decoder(body,fail=attempts)[0])
+
+if __name__=='__main__':unittest.main()

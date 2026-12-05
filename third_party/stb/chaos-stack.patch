@@ -1,0 +1,33 @@
+--- upstream/stb_image.h
++++ chaos/stb_image.h
+@@ -1298 +1298 @@
+-   stbi_uc temp[2048];
++   static stbi_uc temp[2048]; /* Chaos: serialized scratch. */
+@@ -4442 +4442 @@
+-   stbi__zhuffman z_codelength;
++   static stbi__zhuffman z_codelength; /* Chaos: serialized scratch. */
+@@ -4602 +4602 @@
+-   stbi__zbuf a;
++   static stbi__zbuf a; /* Chaos: UI-owner serialized, bounded native stack. */
+@@ -4623 +4623 @@
+-   stbi__zbuf a;
++   static stbi__zbuf a; /* Chaos: UI-owner serialized, bounded native stack. */
+@@ -4639 +4639 @@
+-   stbi__zbuf a;
++   static stbi__zbuf a; /* Chaos: UI-owner serialized, bounded native stack. */
+@@ -4650 +4650 @@
+-   stbi__zbuf a;
++   static stbi__zbuf a; /* Chaos: UI-owner serialized, bounded native stack. */
+@@ -4666 +4666 @@
+-   stbi__zbuf a;
++   static stbi__zbuf a; /* Chaos: UI-owner serialized, bounded native stack. */
+@@ -5161 +5161,2 @@
+-   stbi_uc palette[1024], pal_img_n=0;
++   static stbi_uc palette[1024]; /* Chaos: serialized scratch. */
++   stbi_uc pal_img_n=0;
+@@ -5388 +5389 @@
+-static int stbi__png_info(stbi__context *s, stbi_info_res *res) 
++static int stbi__png_info(stbi__context *s, stbi_info_res *res)
+@@ -6769 +6770 @@
+-      
++
