@@ -1,11 +1,31 @@
 //! The p67 directory stream begins with an owned VFS file descriptor.
 
 use super::{fs_read, SYMBOLS};
-use chaos_sdk::{DirectoryEntry, DIRECTORY_NAME_BYTES, ENTRY_DIRECTORY, ENTRY_FILE, ENTRY_OTHER};
+use chaos_sdk::{
+    DirectoryEntry, DIRECTORY_NAME_BYTES, DIRECTORY_PAGE_SIZE, ENTRY_DIRECTORY, ENTRY_FILE,
+    ENTRY_OTHER, INVALID,
+};
 use core::mem;
 
 const IO_ERROR: i32 = -5;
 const RECORD_BYTES: usize = 98;
+
+/// Stable read-only adapter for mounted pages. No activation context escapes.
+pub(crate) unsafe extern "C" fn read_page_directory(
+    offset: u32,
+    rows: *mut DirectoryEntry,
+    capacity: u32,
+) -> i32 {
+    if rows.is_null() || !rows.is_aligned() || capacity == 0 || capacity as usize > DIRECTORY_PAGE_SIZE {
+        return INVALID;
+    }
+    let rows = unsafe { core::slice::from_raw_parts_mut(rows, capacity as usize) };
+    match read_data_directory(offset, rows) {
+        Ok(count) if count <= rows.len() => count as i32,
+        Err(status) if status < 0 => status,
+        _ => INVALID,
+    }
+}
 
 pub(crate) fn read_data_directory(
     mut offset: u32,

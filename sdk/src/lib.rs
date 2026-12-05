@@ -4,7 +4,7 @@
 //! Calls are synchronous on the Core UI owner. Buffers are borrowed only for
 //! the duration of each call, and Rust data types never cross the ABI boundary.
 
-use core::{ffi::c_void, mem, str};
+use core::{ffi::c_void, marker::PhantomData, mem, str};
 
 pub const ABI_VERSION: u32 = 2;
 pub const MAX_ID: usize = 31;
@@ -107,6 +107,37 @@ pub struct UiApiTable {
     pub register_page: Option<RegisterPage>,
 }
 
+/// Context-free root directory reader for a mounted page on the UI owner.
+pub type ReadPageDirectory = unsafe extern "C" fn(u32, *mut DirectoryEntry, u32) -> i32;
+
+#[repr(C)]
+pub struct PageDirectoryApiTable {
+    pub ui: UiApiTable,
+    pub read_page_directory: Option<ReadPageDirectory>,
+}
+
+/// A read-only service that can outlive the activation borrow. It can only
+/// be used by callbacks on the module's current page.
+#[derive(Clone, Copy)]
+pub struct PageDirectoryReader {
+    read: ReadPageDirectory,
+    _owner: PhantomData<*mut ()>,
+}
+
+impl PageDirectoryReader {
+    /// # Safety
+    /// Call on the module's UI owner while its page is mounted.
+    pub unsafe fn read_data_directory(
+        &self,
+        offset: u32,
+        rows: &mut [DirectoryEntry],
+    ) -> Result<usize, i32> {
+        let capacity = directory_capacity(rows)?;
+        let count = unsafe { (self.read)(offset, rows.as_mut_ptr(), capacity) };
+        directory_count(count, capacity)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct PageRegistration {
     pub title: [u8; MAX_PAGE_TITLE + 1],
@@ -178,6 +209,7 @@ pub struct Host<'a> {
     context: *mut c_void,
     read_data_directory: Option<ReadDataDirectory>,
     register_page: Option<RegisterPage>,
+    read_page_directory: Option<ReadPageDirectory>,
 }
 
 impl<'a> Host<'a> {
@@ -206,6 +238,11 @@ impl<'a> Host<'a> {
             register_page: if header.accepts::<UiApiTable>() {
                 unsafe { (*api.cast::<UiApiTable>()).register_page }
             } else { None },
+            read_page_directory: if header.accepts::<PageDirectoryApiTable>() {
+                unsafe { (*api.cast::<PageDirectoryApiTable>()).read_page_directory }
+            } else {
+                None
+            },
         })
     }
 
@@ -261,20 +298,33 @@ impl<'a> Host<'a> {
     }
 
     pub fn read_data_directory(&self, offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
-        if rows.is_empty() || rows.len() > DIRECTORY_PAGE_SIZE {
-            return Err(INVALID);
-        }
+        let capacity = directory_capacity(rows)?;
         let read = self.read_data_directory.ok_or(UNAVAILABLE)?;
-        let count = unsafe { read(self.context, offset, rows.as_mut_ptr(), rows.len() as u32) };
-        if count < 0 {
-            return Err(count);
-        }
-        let count = count as usize;
-        if count > rows.len() {
-            return Err(INVALID);
-        }
-        Ok(count)
+        let count = unsafe { read(self.context, offset, rows.as_mut_ptr(), capacity) };
+        directory_count(count, capacity)
     }
+
+    pub fn page_directory_reader(&self) -> Result<PageDirectoryReader, i32> {
+        let read = self.read_page_directory.ok_or(UNAVAILABLE)?;
+        Ok(PageDirectoryReader { read, _owner: PhantomData })
+    }
+}
+
+fn directory_capacity(rows: &[DirectoryEntry]) -> Result<u32, i32> {
+    if rows.is_empty() || rows.len() > DIRECTORY_PAGE_SIZE {
+        return Err(INVALID);
+    }
+    Ok(rows.len() as u32)
+}
+
+fn directory_count(count: i32, capacity: u32) -> Result<usize, i32> {
+    if count < 0 {
+        return Err(count);
+    }
+    if count as u32 > capacity {
+        return Err(INVALID);
+    }
+    Ok(count as usize)
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -283,6 +333,7 @@ const _: () = {
     assert!(mem::size_of::<ApiTable>() == 16);
     assert!(mem::size_of::<DirectoryApiTable>() == 20);
     assert!(mem::size_of::<UiApiTable>() == 24);
+    assert!(mem::size_of::<PageDirectoryApiTable>() == 28);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
     assert!(mem::size_of::<ModuleDescriptor>() == 48);
 };

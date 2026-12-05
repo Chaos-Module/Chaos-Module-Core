@@ -13,6 +13,7 @@
 | ApiTable | 16 | Header，read_identity+8，publish_text+12 |
 | DirectoryApiTable | 20 | ApiTable 前缀，read_data_directory+16 |
 | UiApiTable | 24 | DirectoryApiTable 前缀，register_page+20 |
+| PageDirectoryApiTable | 28 | UiApiTable 前缀，read_page_directory+24 |
 | ModuleDescriptor | 48 | Header，NUL/零填充 ID[32]+8，activate+40，deactivate+44 |
 | DirectoryEntry | 98 | kind+0，name[97]+1 |
 
@@ -46,11 +47,11 @@ activate 失败也会调用 deactivate 回滚；回滚失败返回 RESTART_REQUI
 | `read_identity(field, out)` | Model=1/Firmware=2；缓冲 1..192 字节；返回 UTF-8 借用，无 NUL |
 | `publish_text(text)` | 1..192 UTF-8 字节、无 NUL；复制到该模块诊断文本；再次发布覆盖 |
 | `read_data_directory(offset, rows)` | 可选扩展；读取 `/data` 的 1..8 项，跳过 `.`/`..`；offset 是记录数；返回 0 表示末尾 |
+| `page_directory_reader()` | 可选扩展；在激活期间取得只读服务，可在本模块页面挂载期间由 UI owner 使用；不保存上下文 |
 | `register_page(title, render, close)` | 可选扩展；每次激活注册一个页面；标题 1..63 UTF-8 字节，不含控制字符；复制标题，保留回调 |
 
 DirectoryEntry.kind：0 其他、1 目录、2 文件。name 是 NUL 结尾原始文件名字节，
-不保证 UTF-8；`name_bytes()` 可校验终止符。目录接口当前只有 `/data`，没有任意路径、
-分页导航 UI、文件读写/删除/重命名 SDK；不要把目录预览称为完整文件管理。
+不保证 UTF-8；`name_bytes()` 可校验终止符。页面读目录复用相同的分页规则，只开放 `/data`。旧宿主缺少新表尾时返回 UNAVAILABLE。页面挂载期间才能调用该读取服务，停用时清除保存的服务。任意路径及文件内容读写仍待接入。
 
 ## 页面渲染回调
 
