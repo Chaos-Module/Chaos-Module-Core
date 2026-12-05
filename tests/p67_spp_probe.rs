@@ -79,6 +79,10 @@ pub extern "C" fn spp_probe(command: u32) -> u32 {
 mod native_modules;
 
 #[cfg(chaos_spp_mirage)]
+#[path = "../core/src/platform/p67_proxy.rs"]
+mod p67_proxy;
+
+#[cfg(chaos_spp_mirage)]
 #[allow(dead_code)]
 mod generated_identity {
     include!(env!("CHAOS_SPP_IDENTITY"));
@@ -86,12 +90,19 @@ mod generated_identity {
 
 #[cfg(chaos_spp_mirage)]
 mod mirage {
+    use super::p67_proxy::{Address, Error as SocketError, Socket, CLOEXEC, NONBLOCK};
     use super::{
         generated_identity as identity, generated_symbols::SYMBOLS, native_modules, spp_probe,
     };
     use core::{ffi::c_void, mem};
 
     const LOG: &[u8] = b"/data/chaos/spp-probe.state\0";
+    const LOCAL: &[u8] = b"chaos-spp-qa-local\0";
+    const MISSING: &[u8] = b"chaos-spp-qa-missing\0";
+    // Test-only entry points. These create the peer on the same stock kernel.
+    const BIND: usize = 0x0C1FD121;
+    const LISTEN: usize = 0x0C1FD469;
+    const ACCEPT4: usize = 0x0C1CADC5;
 
     #[used]
     #[link_section = ".init_array"]
@@ -118,10 +129,68 @@ mod mirage {
     extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         let started = spp_probe(0);
         let stopped = spp_probe(1);
-        let mut report_line = *b"start=000\nstop=000\n";
+        let loopback = unsafe { socket_roundtrip() };
+        let mut report_line = *b"start=000\nstop=000\nlocal=000\n";
         write_hex(&mut report_line[6..9], started);
         write_hex(&mut report_line[15..18], stopped);
+        write_hex(&mut report_line[25..28], loopback);
         report(&report_line);
+        0
+    }
+
+    unsafe fn socket_roundtrip() -> u32 {
+        let bind: extern "C" fn(i32, *const Address, u32) -> i32 = mem::transmute(BIND);
+        let listen: extern "C" fn(i32, i32) -> i32 = mem::transmute(LISTEN);
+        let accept: extern "C" fn(i32, *mut c_void, *mut u32, i32) -> i32 = mem::transmute(ACCEPT4);
+        if Socket::open(MISSING).is_ok() {
+            return 1;
+        }
+        let Ok(listener) = Socket::new() else {
+            return 2;
+        };
+        let Some(address) = Address::new(LOCAL) else {
+            return 3;
+        };
+        if bind(listener.fd(), &address, Address::len()) != 0 || listen(listener.fd(), 1) != 0 {
+            return 4;
+        }
+        let client = match Socket::open(LOCAL) {
+            Ok(client) => client,
+            Err(SocketError::Os(error)) => return 0x100 | ((error as u32) & 255),
+            Err(_) => return 5,
+        };
+        let peer = accept(
+            listener.fd(),
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            NONBLOCK | CLOEXEC,
+        );
+        if peer < 0 {
+            return 6;
+        }
+        let peer = Socket::from_owned_fd(peer);
+        let mut bytes = [0; 4];
+        if client.read(&mut bytes) != Ok(0) || peer.read(&mut bytes) != Ok(0) {
+            return 7;
+        }
+        if client.write(b"ccn1") != Ok(4) || peer.read(&mut bytes) != Ok(4) || &bytes != b"ccn1" {
+            return 8;
+        }
+        if peer.write(b"cba1") != Ok(4) || client.read(&mut bytes) != Ok(4) || &bytes != b"cba1" {
+            return 9;
+        }
+        // Fill the stream without consuming its peer. It must report backpressure.
+        let block = [0; 1024];
+        if !(0..128).any(|_| matches!(client.write(&block), Ok(size) if size < block.len())) {
+            return 10;
+        }
+        drop(peer);
+        if client.read(&mut bytes) != Err(SocketError::PeerClosed) {
+            return 11;
+        }
+        if !matches!(client.write(b"closed"), Err(SocketError::Os(_))) {
+            return 12;
+        }
         0
     }
 

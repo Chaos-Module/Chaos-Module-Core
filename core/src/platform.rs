@@ -16,6 +16,9 @@ pub(crate) mod cube_registration;
 pub(crate) mod native_modules;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 #[allow(dead_code)]
+pub(crate) mod p67_proxy;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+#[allow(dead_code)]
 pub(crate) mod p67_spp;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod directory;
