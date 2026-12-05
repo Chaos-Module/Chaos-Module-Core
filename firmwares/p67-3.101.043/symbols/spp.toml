@@ -72,3 +72,21 @@ calling_convention = "arm-aapcs"
 prototype = "int(int fd, const struct sockaddr *address, uint32_t length)"
 status = "static_recovered"
 evidence = "Exact AP C2E1922..194E prepares 110 bytes, family 1 and a name beginning at offset 2. C1FD26E dispatches through the socket's connect operation and preserves task errno on failure."
+
+[[symbol]]
+name = "bt_device_is_encrypted"
+address = 0x0C3AFD11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "bool(void *client, const uint8_t address[6], uint32_t transport)"
+status = "static_recovered"
+evidence = "C3AFD1C..2E copies the device address and transport, and dispatches device request 0x5A, immediately after 0x59 (link connected). C3AFD36..56 returns false on IPC error and normalizes the returned byte to a C bool. Matches the public Vela device IPC command order after identity address request 0x4F."
+
+[[symbol]]
+name = "bt_device_is_bonded"
+address = 0x0C3AFDE5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "bool(void *client, const uint8_t address[6], uint32_t transport)"
+status = "static_recovered"
+evidence = "C3AFDF0..FE02 copies the device address and transport, and dispatches device request 0x5D immediately after bond state request 0x5C. C3AFE0A..2A returns false on IPC error and normalizes the returned byte to a C bool."

@@ -62,6 +62,9 @@ pub(crate) struct Peer {
     pub port: u16,
 }
 
+#[repr(C, align(4))]
+struct DeviceAddress([u8; 6]);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProxyState {
     Open([u8; PROXY_NAME_BYTES]),
@@ -121,7 +124,7 @@ impl ProxyEvents {
         }
         let state = match state {
             0 => {
-                let Some(name) = copy_proxy_name(name) else {
+                let Some(name) = copy_proxy_name(name, port) else {
                     self.lost.store(true, Ordering::Release);
                     return;
                 };
@@ -177,7 +180,7 @@ impl ProxyEvents {
     }
 }
 
-unsafe fn copy_proxy_name(source: *const u8) -> Option<[u8; PROXY_NAME_BYTES]> {
+unsafe fn copy_proxy_name(source: *const u8, port: u16) -> Option<[u8; PROXY_NAME_BYTES]> {
     if source.is_null() {
         return None;
     }
@@ -185,9 +188,15 @@ unsafe fn copy_proxy_name(source: *const u8) -> Option<[u8; PROXY_NAME_BYTES]> {
     for (offset, byte) in name.iter_mut().enumerate() {
         *byte = source.add(offset).read();
         if *byte == 0 {
-            let port = name[..offset].strip_prefix(b"btspp-srv")?;
-            let digits = port.strip_prefix(b"-").unwrap_or(port);
-            return (!digits.is_empty() && digits.iter().all(u8::is_ascii_digit)).then_some(name);
+            let digits = name[..offset].strip_prefix(b"btspp-srv-")?;
+            if digits.is_empty() || (digits[0] == b'0' && digits.len() > 1) {
+                return None;
+            }
+            let number = digits.iter().try_fold(0u16, |number, byte| {
+                let digit = byte.checked_sub(b'0').filter(|&digit| digit < 10)?;
+                number.checked_mul(10)?.checked_add(u16::from(digit))
+            })?;
+            return (number == port).then_some(name);
         }
     }
     None
@@ -227,6 +236,20 @@ impl Server {
                     .app
                     .is_some_and(|app| app.as_ptr() as usize == event.app)
         }))
+    }
+
+    /// Run on the owning task after receiving the server's connect event.
+    /// The stack must report a bond and current encryption for Classic Bluetooth.
+    pub(crate) unsafe fn is_secure_peer(&self, peer: Peer) -> bool {
+        let Some(client) = self.client.filter(|_| self.listening) else {
+            return false;
+        };
+        type ReadLink = unsafe extern "C" fn(*mut c_void, *const DeviceAddress, u32) -> bool;
+        const BR_EDR: u32 = 1;
+        let bonded: ReadLink = mem::transmute(SYMBOLS.bt_device_is_bonded);
+        let encrypted: ReadLink = mem::transmute(SYMBOLS.bt_device_is_encrypted);
+        let address = DeviceAddress(peer.address);
+        bonded(client.as_ptr(), &address, BR_EDR) && encrypted(client.as_ptr(), &address, BR_EDR)
     }
 
     /// The caller must validate the target and serialize these operations on
