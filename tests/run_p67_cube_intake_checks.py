@@ -10,7 +10,9 @@ import struct
 from zipfile import ZipFile
 
 from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP
+from unicorn.arm_const import (
+    UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP,
+)
 
 from run_p67_core_probe_checks import CoreProbe
 from run_p67_stock_module_checks import SCRATCH
@@ -22,12 +24,16 @@ class CubeProbe(CoreProbe):
         self.package = package
         self.paths = {key: package[key].encode("ascii") for key in
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",
-                       "module_stage", "module_path", "load_request", "load_result", "load_result_stage")}
+                       "module_stage", "module_path", "load_request", "disable_request", "load_result",
+                       "load_result_stage")}
         self.worker_instruction_budget = 30_000_000
         self.registrations = []
         self.device_write = None
         self.reject_driver = False
         self.foreign_registration = False
+        self.lifecycle = []
+        self.fail_activate = False
+        self.fail_deactivate = False
         self.services[0x0C1AFF60] = self.register_driver
         self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=0x0C1AFF60, end=0x0C1AFF60)
         self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
@@ -58,12 +64,32 @@ class CubeProbe(CoreProbe):
                 magic, descriptor, first, second = struct.unpack("<4sIII", cpu.mem_read(source, 16))
                 assert magic == b"CBR1" and first == second == 0
                 self.registrations.append(descriptor)
+                activate, deactivate = struct.unpack("<2I", cpu.mem_read(descriptor + 20, 8))
+                cpu.hook_add(UC_HOOK_CODE, self.on_activate, begin=activate & ~1, end=activate & ~1)
+                cpu.hook_add(UC_HOOK_CODE, self.on_deactivate, begin=deactivate & ~1, end=deactivate & ~1)
                 if self.foreign_registration:
                     cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x900))
                 cpu.reg_write(UC_ARM_REG_R0, 0)
                 cpu.reg_write(UC_ARM_REG_PC, self.device_write)
                 return
         super().run_service(cpu, address, size, data)
+
+    def on_activate(self, cpu, _address, _size, _data):
+        assert self.ui_phase
+        host = cpu.reg_read(UC_ARM_REG_R0)
+        size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
+        assert (size, abi) == (20, 1) and owner > 0 and open_page & redraw & 1
+        self.lifecycle.append(("activate", host, owner))
+        if self.fail_activate:
+            cpu.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
+            cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    def on_deactivate(self, cpu, _address, _size, _data):
+        assert self.ui_phase
+        self.lifecycle.append(("deactivate",))
+        if self.fail_deactivate:
+            cpu.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
+            cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     def install_app(self, descriptor, pages, count):
         assert self.ui_phase and pages and count == 4
@@ -110,11 +136,19 @@ class CubeProbe(CoreProbe):
         assert self.paths["stage"] not in self.files
         assert self.paths["module_stage"] not in self.files
 
-    def request_load(self, result):
-        self.files[self.paths["load_request"]] = b""
-        assert self.advance() == 1_000_000
+    def request_lifecycle(self, result, *, request="load_request", service_ui=True):
+        self.files[self.paths[request]] = b""
+        for _ in range(22):
+            delay = self.advance()
+            if delay == 1_000_000:
+                break
+            assert delay == 50_000
+            if service_ui:
+                self.tick(150)
+        else:
+            raise AssertionError("worker did not finish the lifecycle request")
         assert self.files[self.paths["load_result"]] == result
-        assert self.paths["load_request"] not in self.files
+        assert self.paths[request] not in self.files
         assert self.paths["load_result_stage"] not in self.files
 
 
@@ -135,7 +169,7 @@ def main():
     core = (args.build / "chaos_core.ko").read_bytes()
     probe = CubeProbe(ap, package)
     paths = probe.paths
-    probe.files[paths["load_result"]] = b"registered\n"
+    probe.files[paths["load_result"]] = b"active\n"
     probe.boot(core)
     assert paths["load_result"] not in probe.files
     assert paths["status"] not in probe.files and paths["published"] not in probe.files
@@ -200,15 +234,44 @@ def main():
     assert probe.files[paths["module_path"]] == image
     assert not probe.registrations
     probe.files[paths["module_path"]] = bytes([image[0] ^ 1]) + image[1:]
-    probe.request_load(b"unverified\n")
+    probe.request_lifecycle(b"unverified\n")
     assert not probe.registrations
     probe.files[paths["module_path"]] = image
-    probe.request_load(b"registered\n")
+    probe.request_lifecycle(b"ui_unavailable\n", service_ui=False)
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
     assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 3
-    probe.request_load(b"registered\n")
+    probe.tick(150)
+    assert not probe.lifecycle
+    probe.request_lifecycle(b"active\n")
+    probe.request_lifecycle(b"active\n")
     assert probe.registrations == [descriptor]
+    assert len(probe.lifecycle) == 1
+    _, host, owner = probe.lifecycle[0]
+
+    probe.fail_deactivate = True
+    probe.request_lifecycle(b"deactivation_failed\n", request="disable_request")
+    probe.request_lifecycle(b"active\n")
+    probe.fail_deactivate = False
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    assert [event[0] for event in probe.lifecycle] == ["activate", "deactivate", "deactivate"]
+
+    probe.fail_activate = True
+    probe.request_lifecycle(b"activation_failed\n")
+    assert [event[0] for event in probe.lifecycle[-2:]] == ["activate", "deactivate"]
+    probe.fail_activate = False
+    probe.request_lifecycle(b"active\n")
+    event, next_host, next_owner = probe.lifecycle[-1]
+    assert event == "activate" and next_host == host and next_owner != owner
+    assert probe.registrations == [descriptor]
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    probe.fail_activate = probe.fail_deactivate = True
+    probe.request_lifecycle(b"restart_required\n")
+    attempts = len(probe.lifecycle)
+    probe.request_lifecycle(b"restart_required\n")
+    probe.request_lifecycle(b"restart_required\n", request="disable_request")
+    assert len(probe.lifecycle) == attempts
 
     frame = SCRATCH + 0x1000
     probe.cpu.mem_write(frame, struct.pack("<4sIII", b"CBR1", descriptor, 0, 0))
@@ -219,16 +282,16 @@ def main():
     foreign.boot(core)
     foreign.files[paths["inbox"]] = contents
     assert foreign.advance() == 1_000_000
-    foreign.request_load(b"registration_failed\n")
-    foreign.request_load(b"registration_failed\n")
+    foreign.request_lifecycle(b"registration_failed\n")
+    foreign.request_lifecycle(b"registration_failed\n")
     assert len(foreign.registrations) == 1
 
     collision = CubeProbe(ap, package)
     collision.reject_driver = True
     collision.boot(core)
-    collision.request_load(b"driver_unavailable\n")
+    collision.request_lifecycle(b"driver_unavailable\n")
     assert not collision.registrations
-    print("P67 Cube intake passed: verified image, retry, stock module load, Core CBR1 and duplicate rejection")
+    print("P67 Cube intake passed: verified image, CBR1, UI-owner enable/disable, rollback, cancellation")
 
 
 if __name__ == "__main__":

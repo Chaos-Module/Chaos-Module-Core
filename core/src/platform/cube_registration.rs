@@ -39,7 +39,14 @@ const _: () = {
 pub(crate) enum Registration {
     NotLoaded,
     Rejected,
-    Accepted,
+    Accepted(Resident),
+}
+
+/// Lifecycle callbacks from an approved image that remains resident this boot.
+#[derive(Clone, Copy)]
+pub(crate) struct Resident {
+    pub activate: unsafe extern "C" fn(*const c_void) -> i32,
+    pub deactivate: unsafe extern "C" fn() -> i32,
 }
 
 pub(crate) fn register_device() -> bool {
@@ -91,35 +98,31 @@ pub(crate) fn load_verified(path: &[u8], name: &[u8], id: &[u8]) -> Registration
     LOADING_TASK.store(0, Ordering::Release);
     let descriptor = CANDIDATE.swap(0, Ordering::AcqRel);
     if handle.is_null() {
-        Registration::NotLoaded
-    } else if unsafe { valid_descriptor(handle, descriptor, id) } {
-        Registration::Accepted
-    } else {
-        Registration::Rejected
+        return Registration::NotLoaded;
     }
+    unsafe { read_descriptor(handle, descriptor, id) }
+        .map_or(Registration::Rejected, Registration::Accepted)
 }
 
-unsafe fn valid_descriptor(handle: *const u8, descriptor: usize, id: &[u8]) -> bool {
+unsafe fn read_descriptor(handle: *const u8, descriptor: usize, id: &[u8]) -> Option<Resident> {
     if !handle.cast::<u32>().is_aligned() || descriptor % 4 != 0 {
-        return false;
+        return None;
     }
     let start = handle
         .add(RESIDENT_TEXT_ADDRESS_OFFSET)
         .cast::<u32>()
         .read() as usize;
     let size = handle.add(RESIDENT_TEXT_SIZE_OFFSET).cast::<u32>().read() as usize;
-    let Some(end) = start.checked_add(size) else {
-        return false;
-    };
+    let end = start.checked_add(size)?;
     let contains = |address: usize, count: usize| {
         start != 0 && address >= start && address <= end && count <= end - address
     };
     if !contains(descriptor, DESCRIPTOR_SIZE) {
-        return false;
+        return None;
     }
     let words = (descriptor as *const [u32; 10]).read();
     let module_id = words[3] as usize;
-    words[0] as usize == DESCRIPTOR_SIZE
+    let valid = words[0] as usize == DESCRIPTOR_SIZE
         && words[1] == u32::from_le_bytes(*b"CBA1")
         && words[2] == 1
         && (1..=256).contains(&(words[4] & !DIRECTORY_FLAG))
@@ -127,5 +130,9 @@ unsafe fn valid_descriptor(handle: *const u8, descriptor: usize, id: &[u8]) -> b
         && slice::from_raw_parts(module_id as *const u8, id.len()) == id
         && words[5..]
             .iter()
-            .all(|&address| address & 1 == 1 && contains((address & !1) as usize, 2))
+            .all(|&address| address & 1 == 1 && contains((address & !1) as usize, 2));
+    valid.then(|| Resident {
+        activate: mem::transmute(words[5] as usize),
+        deactivate: mem::transmute(words[6] as usize),
+    })
 }
