@@ -6,7 +6,7 @@
 
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
-业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `03bb895`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定远端可获取的 `478045f`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
 
 | P2 检查 | 当前证据 |
 | --- | --- |
@@ -24,6 +24,19 @@ python3 tests/run_p67_stock_module_checks.py /path/to/vela_ap.bin dist/p67-3.101
 python3 build.py --target p67-3.101.043 --p2-probe
 python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/p2-probe
 ```
+
+### 当前可复现基线（2026-12-05）
+
+Core 的 `4472497` 恢复了干净检出的主机回归。生命周期用例链接实际 FileManagement 和测试描述符，Hello World 独立保留为开发参考。Windows 使用 Android NDK 的 Clang/LLD 运行 `python tests/run_native_checks.py`，33 项 Rust 检查与 40 项 Python 检查通过。
+
+FileManagement `478045f` 声明支持项目已有的两个目录适配目标。使用下列命令独立构建相同源码，P67 ELF 和 N67 模块容器通过各自的描述符、目标和静态结构检查。
+
+```text
+python build.py --target p67-3.101.043 --module file_management
+python build.py --target n67-3.1.190 --module file_management
+```
+
+本轮产生的是目录预览模块。真机需分别确认首次启用时能显示 `/data` 条目、停用后入口消失并清除部署文件、重新投递能再次启用。正式发布、目录导航与文件操作继续按 P3–P9 验收表追踪。
 
 ### N67 和独立组件插件（2026-12-05）
 
