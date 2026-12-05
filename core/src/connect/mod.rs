@@ -169,6 +169,7 @@ impl<'a, F: Mailboxes> Session<'a, F> {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn receive(
         &mut self,
         now_ms: u64,
