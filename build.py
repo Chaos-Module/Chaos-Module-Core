@@ -754,8 +754,8 @@ def main() -> None:
                         help="Pin a reviewed .chaos-module package in the selected target's Core catalog")
     parser.add_argument("--check-cube", type=Path, metavar="PACKAGE",
                         help="Check a native .cube package against one Core target")
-    parser.add_argument("--approve-cube", type=Path, action="append", default=[], metavar="PACKAGE",
-                        help="Build Core with on-device intake for one reviewed native .cube package")
+    parser.add_argument("--approve-cube", type=Path, nargs="?", const=Path("all"), action="append", default=[], metavar="PACKAGE|all",
+                        help="Pin a Cube package, or use all (default if omitted) to build every supported official Cube submodule")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
@@ -777,10 +777,16 @@ def main() -> None:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
 
-    if args.approve_cube and (args.target is None or args.module is not None
-                             or args.module_path is not None or args.p2_probe or args.approve_module
-                             or args.clean):
-        parser.error("--approve-cube requires one target and a normal Core build")
+    approve_all = Path("all") in args.approve_cube
+    cube_paths = [path for path in args.approve_cube if path != Path("all")]
+    if args.approve_cube.count(Path("all")) > 1:
+        parser.error("--approve-cube all may only be specified once")
+    if args.approve_cube and (args.module is not None or args.module_path is not None
+                             or args.p2_probe or args.approve_module or args.clean
+                             or (args.target is None and not (args.all and approve_all))):
+        parser.error("--approve-cube requires a normal Core build; use --all --approve-cube all for every target")
+    if args.all and cube_paths:
+        parser.error("Explicit --approve-cube packages require one --target; packages cannot be reused across firmware targets")
 
     if args.list_targets:
         for t in discover_targets():
@@ -837,11 +843,15 @@ def main() -> None:
             options["p2_probe"] = True
         if args.approve_module:
             options["approved_modules"] = args.approve_module
-        if args.approve_cube:
-            options["approved_cubes"] = args.approve_cube
         try:
+            if approve_all:
+                from toolchain.cube_modules import build_all
+                _, firmware, symbols = load_target_config(target)
+                options["approved_cubes"] = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols) + cube_paths
+            elif cube_paths:
+                options["approved_cubes"] = cube_paths
             build_target(target, args.regen_assets, core_only=args.core, **options)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
             parser.error(str(exc))
 
 

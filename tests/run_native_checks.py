@@ -49,6 +49,11 @@ def main():
         run(["rustc","--edition=2021","--test","--cfg",'feature="cube"',
              sources["chaos_module_resource_monitor"],"--extern",f"chaos_sdk={sdk}","-o",resource_cube])
         run([resource_cube])
+        c_browser=out/"cube_browser"
+        run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
+             "modules/Chaos-Module-FileManagement/cube/main.c",
+             "modules/Chaos-Module-FileManagement/tests/cube_browser.c","-o",c_browser])
+        run([c_browser])
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),

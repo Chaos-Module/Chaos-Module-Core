@@ -1,0 +1,134 @@
+"""Build pinned official Cube submodules without external SDK/tool repositories."""
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+from toolchain.cube_authoring import native_archive, package
+from toolchain.cube_package import PACKAGE_ID, inspect_package
+from toolchain.imagegen import decode_for_verify
+
+
+def git(repository: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+
+def pinned(repository: Path, revision: str) -> None:
+    if Path(git(repository, "rev-parse", "--show-toplevel")).resolve() != repository.resolve():
+        raise ValueError(f"Initialize submodule {repository.name} with git submodule update --init --recursive")
+    if git(repository, "rev-parse", "HEAD") != revision or git(repository, "status", "--porcelain"):
+        raise ValueError(f"Cube catalog requires clean, pinned submodule {repository.name}")
+
+
+def source_file(repository: Path, name: str) -> Path:
+    if not isinstance(name, str) or Path(name).is_absolute() or ".." in Path(name).parts:
+        raise ValueError("Cube source paths must be strings")
+    path = (repository / name).resolve(strict=True)
+    if not path.is_relative_to(repository.resolve()) or not path.is_file():
+        raise ValueError(f"Cube source escapes its module repository: {name}")
+    return path
+
+
+def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
+    selected, skipped, identifiers = [], [], set()
+    for entry in git(root, "ls-files", "--stage", "--", "modules/").splitlines():
+        fields, relative = entry.split("\t", 1)
+        mode, revision, stage = fields.split()
+        if mode != "160000" or stage != "0":
+            continue
+        repository = root / relative
+        pinned(repository, revision)
+        manifest = repository / "cube/manifest.json"
+        if not manifest.is_file():
+            skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
+            continue
+        recipe = tomllib.loads((repository / "cube/build.toml").read_text(encoding="utf-8"))
+        if set(recipe) - {"schema", "source", "targets", "icon"}:
+            raise ValueError(f"Unsupported fields in Cube build recipe: {relative}")
+        if (repository / "cube/resources").exists():
+            raise ValueError(f"Cube resources need an explicit packaging recipe: {relative}")
+        targets = recipe.get("targets")
+        if (recipe.get("schema") != 1 or not isinstance(targets, list) or not targets
+                or any(not isinstance(item, str) for item in targets) or len(set(targets)) != len(targets)):
+            raise ValueError(f"Invalid Cube build recipe: {relative}/cube/build.toml")
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise ValueError(f"Cube package manifest must be an object: {relative}")
+        identifier = metadata.get("id")
+        if not isinstance(identifier, str) or not PACKAGE_ID.fullmatch(identifier) or identifier in identifiers:
+            raise ValueError(f"Invalid or duplicate Cube module ID: {identifier!r}")
+        identifiers.add(identifier)
+        if target not in targets:
+            skipped.append({"repository": relative, "id": identifier, "reason": f"unsupported target {target}"})
+            continue
+        source = source_file(repository, recipe["source"])
+        if source.suffix not in (".rs", ".c"):
+            raise ValueError(f"Unsupported Cube source language: {source.name}")
+        icon = recipe.get("icon")
+        if not isinstance(icon, dict) or len(icon) != 1 or next(iter(icon)) not in ("file", "script", "shared"):
+            raise ValueError(f"Invalid icon in Cube build recipe: {relative}")
+        kind, value = next(iter(icon.items()))
+        if kind == "shared":
+            if value != "chaos":
+                raise ValueError(f"Unknown shared Cube icon: {value!r}")
+        else:
+            source_file(repository, value)
+        selected.append({"repository": repository, "relative": relative, "revision": revision,
+                         "metadata": metadata, "source": source, "icon": icon})
+    return sorted(selected, key=lambda item: item["metadata"]["id"]), skipped
+
+
+def shared_icon(root: Path) -> bytes:
+    # Convert the existing, licensed Chaos icon; do not borrow a Cube asset.
+    rgba, width, height = decode_for_verify((root / "loader/watchface/assets/chaos_icon.bin").read_bytes())
+    icon = bytearray(struct.pack("<IHHI", 0x1019, 90, 90, 360))
+    for y in range(90):
+        for x in range(90):
+            start = ((y * height // 90) * width + x * width // 90) * 4
+            pixel = rgba[start:start + 4]
+            icon.extend(pixel if (2*x-89)**2 + (2*y-89)**2 <= 90**2 else bytes(4))
+    return bytes(icon)
+
+
+def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list[dict]) -> list[Path]:
+    target = firmware["target_id"]
+    modules, skipped = discover(root, target)
+    for item in skipped:
+        print(f'[cube] Skip {item["repository"]}: {item["reason"]}')
+    outputs, reports = [], []
+    for module in modules:
+        repository, metadata = module["repository"], module["metadata"]
+        identifier = metadata["id"]
+        work_root = build / target / "cube-modules"
+        work_root.mkdir(parents=True, exist_ok=True)
+        output = dist / target / "cube-modules" / identifier / (identifier + ".cube")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=identifier+"-", dir=work_root) as name:
+            work = Path(name)
+            kind, value = next(iter(module["icon"].items()))
+            if kind == "script":
+                icon_path = work / "icon.bin"
+                subprocess.run([sys.executable, str(source_file(repository, value)), str(icon_path)], check=True)
+                icon = icon_path.read_bytes()
+            else:
+                icon = shared_icon(root) if kind == "shared" else source_file(repository, value).read_bytes()
+            native = native_archive(module["source"], work, firmware, symbols)
+            staged = work / (identifier + ".cube")
+            package(staged, metadata, firmware, native, icon)
+            report = inspect_package(staged, firmware)
+            pinned(repository, module["revision"])
+            output.write_bytes(staged.read_bytes())
+        report.update(source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
+                      source_repository=module["relative"], artifact=str(output.relative_to(dist / target)))
+        (output.parent / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+        outputs.append(output)
+        reports.append(report)
+        print(f'[cube] Built {identifier} {metadata["version"]} for {target}: {output}')
+    summary = dist / target / "cube-modules/build-report.json"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(json.dumps({"target_id": target, "modules": reports, "skipped": skipped}, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+    print(f"[cube] {target}: built {len(outputs)} package(s), skipped {len(skipped)} submodule(s)")
+    return outputs

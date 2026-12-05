@@ -21,6 +21,7 @@ RUST_TARGET = "thumbv8m.main-none-eabi"
 def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict]) -> bytes:
     library = output / "module.a"
     if source.suffix == ".c":
+        library = output / "module.o"
         subprocess.run([
             "clang",f"--target={RUST_TARGET}","-mcpu=cortex-m33","-mthumb","-mfloat-abi=soft",
             "-Oz","-ffreestanding","-fno-builtin","-ffunction-sections","-fdata-sections",
