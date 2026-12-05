@@ -11,6 +11,8 @@ pub const MAX_ID: usize = 31;
 pub const MAX_TEXT: usize = 192;
 pub const DIRECTORY_PAGE_SIZE: usize = 8;
 pub const DIRECTORY_NAME_BYTES: usize = 97;
+/// Maximum byte length below /data, excluding its prefix and the NUL.
+pub const DATA_RELATIVE_PATH_BYTES: usize = 249;
 pub const MAX_PAGE_TITLE: usize = 63;
 pub const ENTRY_OTHER: u8 = 0;
 pub const ENTRY_DIRECTORY: u8 = 1;
@@ -116,11 +118,22 @@ pub struct PageDirectoryApiTable {
     pub read_page_directory: Option<ReadPageDirectory>,
 }
 
+pub type ReadPageDirectoryAt =
+    unsafe extern "C" fn(*const u8, u32, u32, *mut DirectoryEntry, u32) -> i32;
+
+/// Optional ABI 2 suffix. Paths are relative to /data and passed as raw bytes.
+#[repr(C)]
+pub struct PageDirectoryPathApiTable {
+    pub directory: PageDirectoryApiTable,
+    pub read_page_directory_at: Option<ReadPageDirectoryAt>,
+}
+
 /// A read-only service that can outlive the activation borrow. It can only
 /// be used by callbacks on the module's current page.
 #[derive(Clone, Copy)]
 pub struct PageDirectoryReader {
     read: ReadPageDirectory,
+    read_at: Option<ReadPageDirectoryAt>,
     _owner: PhantomData<*mut ()>,
 }
 
@@ -136,6 +149,48 @@ impl PageDirectoryReader {
         let count = unsafe { (self.read)(offset, rows.as_mut_ptr(), capacity) };
         directory_count(count, capacity)
     }
+
+    pub fn supports_subdirectories(&self) -> bool {
+        self.read_at.is_some()
+    }
+
+    /// An empty path reads /data. Otherwise, every component names a direct
+    /// child of the preceding directory.
+    ///
+    /// # Safety
+    /// Call on the module's UI owner while its page is mounted.
+    pub unsafe fn read_directory(
+        &self,
+        path: &[u8],
+        offset: u32,
+        rows: &mut [DirectoryEntry],
+    ) -> Result<usize, i32> {
+        if path.is_empty() {
+            return unsafe { self.read_data_directory(offset, rows) };
+        }
+        if !valid_data_relative_path(path) {
+            return Err(INVALID);
+        }
+        let capacity = directory_capacity(rows)?;
+        let read = self.read_at.ok_or(UNAVAILABLE)?;
+        let count = unsafe {
+            read(path.as_ptr(), path.len() as u32, offset, rows.as_mut_ptr(), capacity)
+        };
+        directory_count(count, capacity)
+    }
+}
+
+pub fn valid_directory_component(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() < DIRECTORY_NAME_BYTES
+        && name != b"."
+        && name != b".."
+        && !name.iter().any(|byte| *byte == b'/' || byte.is_ascii_control())
+}
+
+pub fn valid_data_relative_path(path: &[u8]) -> bool {
+    path.len() <= DATA_RELATIVE_PATH_BYTES
+        && path.split(|&byte| byte == b'/').all(valid_directory_component)
 }
 
 #[derive(Clone, Copy)]
@@ -210,6 +265,7 @@ pub struct Host<'a> {
     read_data_directory: Option<ReadDataDirectory>,
     register_page: Option<RegisterPage>,
     read_page_directory: Option<ReadPageDirectory>,
+    read_page_directory_at: Option<ReadPageDirectoryAt>,
 }
 
 impl<'a> Host<'a> {
@@ -240,6 +296,11 @@ impl<'a> Host<'a> {
             } else { None },
             read_page_directory: if header.accepts::<PageDirectoryApiTable>() {
                 unsafe { (*api.cast::<PageDirectoryApiTable>()).read_page_directory }
+            } else {
+                None
+            },
+            read_page_directory_at: if header.accepts::<PageDirectoryPathApiTable>() {
+                unsafe { (*api.cast::<PageDirectoryPathApiTable>()).read_page_directory_at }
             } else {
                 None
             },
@@ -306,7 +367,11 @@ impl<'a> Host<'a> {
 
     pub fn page_directory_reader(&self) -> Result<PageDirectoryReader, i32> {
         let read = self.read_page_directory.ok_or(UNAVAILABLE)?;
-        Ok(PageDirectoryReader { read, _owner: PhantomData })
+        Ok(PageDirectoryReader {
+            read,
+            read_at: self.read_page_directory_at,
+            _owner: PhantomData,
+        })
     }
 }
 
@@ -334,6 +399,7 @@ const _: () = {
     assert!(mem::size_of::<DirectoryApiTable>() == 20);
     assert!(mem::size_of::<UiApiTable>() == 24);
     assert!(mem::size_of::<PageDirectoryApiTable>() == 28);
+    assert!(mem::size_of::<PageDirectoryPathApiTable>() == 32);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
     assert!(mem::size_of::<ModuleDescriptor>() == 48);
 };

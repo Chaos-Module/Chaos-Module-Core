@@ -1,14 +1,18 @@
 //! The p67 directory stream begins with an owned VFS file descriptor.
 
-use super::{fs_read, SYMBOLS};
+use super::{fs_close, fs_open, fs_read, SYMBOLS};
+use crate::generated_symbols::FS_O_NOFOLLOW;
 use chaos_sdk::{
-    DirectoryEntry, DIRECTORY_NAME_BYTES, DIRECTORY_PAGE_SIZE, ENTRY_DIRECTORY, ENTRY_FILE,
-    ENTRY_OTHER, INVALID,
+    valid_data_relative_path, DirectoryEntry, DATA_RELATIVE_PATH_BYTES, DIRECTORY_NAME_BYTES,
+    DIRECTORY_PAGE_SIZE, ENTRY_DIRECTORY, ENTRY_FILE, ENTRY_OTHER, INVALID,
 };
 use core::mem;
 
 const IO_ERROR: i32 = -5;
 const RECORD_BYTES: usize = 98;
+// Both verified opendir implementations use these VFS flags for directory FDs.
+const OPEN_DIRECTORY: i32 = 0xC01 | FS_O_NOFOLLOW;
+const DATA_ROOT: &[u8] = b"/data";
 
 /// Stable read-only adapter for mounted pages. No activation context escapes.
 pub(crate) unsafe extern "C" fn read_page_directory(
@@ -20,25 +24,122 @@ pub(crate) unsafe extern "C" fn read_page_directory(
         return INVALID;
     }
     let rows = unsafe { core::slice::from_raw_parts_mut(rows, capacity as usize) };
-    match read_data_directory(offset, rows) {
-        Ok(count) if count <= rows.len() => count as i32,
+    directory_result(read_data_directory(offset, rows), rows.len())
+}
+
+pub(crate) unsafe extern "C" fn read_page_directory_at(
+    path: *const u8,
+    length: u32,
+    offset: u32,
+    rows: *mut DirectoryEntry,
+    capacity: u32,
+) -> i32 {
+    if path.is_null() || length == 0 || length as usize > DATA_RELATIVE_PATH_BYTES
+        || rows.is_null() || !rows.is_aligned() || capacity == 0 || capacity as usize > DIRECTORY_PAGE_SIZE
+    {
+        return INVALID;
+    }
+    let path = unsafe { core::slice::from_raw_parts(path, length as usize) };
+    if !valid_data_relative_path(path) {
+        return INVALID;
+    }
+    let rows = unsafe { core::slice::from_raw_parts_mut(rows, capacity as usize) };
+    directory_result(read_subdirectory(path, offset, rows), rows.len())
+}
+
+fn directory_result(result: Result<usize, i32>, capacity: usize) -> i32 {
+    match result {
+        Ok(count) if count <= capacity => count as i32,
         Err(status) if status < 0 => status,
         _ => INVALID,
     }
 }
 
 pub(crate) fn read_data_directory(
-    mut offset: u32,
+    offset: u32,
     rows: &mut [DirectoryEntry],
 ) -> Result<usize, i32> {
-    let mut written=0;
-    visit_directory(b"/data\0",usize::MAX,|entry| {
-        if offset!=0 {offset-=1;return true;}
-        if written==rows.len() {return false;}
-        rows[written]=*entry;written+=1;
-        written<rows.len()
-    })?;
-    Ok(written)
+    type OpenDirectory = unsafe extern "C" fn(*const u8) -> *mut i32;
+    type CloseDirectory = unsafe extern "C" fn(*mut i32) -> i32;
+    let open: OpenDirectory = unsafe { mem::transmute(SYMBOLS.nuttx_opendir) };
+    let close: CloseDirectory = unsafe { mem::transmute(SYMBOLS.nuttx_closedir) };
+    let directory = unsafe { open(b"/data\0".as_ptr()) };
+    if directory.is_null() {
+        return Err(IO_ERROR);
+    }
+    let result = read_entries(unsafe { directory.read() }, offset, rows);
+    if unsafe { close(directory) } == 0 {
+        result
+    } else {
+        Err(IO_ERROR)
+    }
+}
+
+fn read_subdirectory(path: &[u8], offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+    let mut absolute = [0; DATA_RELATIVE_PATH_BYTES + 7];
+    absolute[..DATA_ROOT.len()].copy_from_slice(DATA_ROOT);
+    let mut end = DATA_ROOT.len();
+    // Each prefix must resolve to a real directory. The audited NuttX
+    // O_NOFOLLOW flag checks the last component of each open.
+    let mut components = path.split(|&byte| byte == b'/');
+    loop {
+        let fd = unsafe { fs_open(absolute.as_ptr(), OPEN_DIRECTORY, 0) };
+        if fd < 0 {
+            return Err(IO_ERROR);
+        }
+        let Some(component) = components.next() else {
+            let result = read_entries(fd, offset, rows);
+            return if unsafe { fs_close(fd) } == 0 { result } else { Err(IO_ERROR) };
+        };
+        if unsafe { fs_close(fd) } != 0 {
+            return Err(IO_ERROR);
+        }
+        absolute[end] = b'/';
+        end += 1;
+        absolute[end..end + component.len()].copy_from_slice(component);
+        end += component.len();
+    }
+}
+
+fn read_entries(fd: i32, mut offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+    let mut written = 0;
+    loop {
+        if written == rows.len() {
+            break Ok(written);
+        }
+        // Read the same fixed-size record as the firmware's readdir into
+        // initialized caller storage. A short record cannot yield a name.
+        let mut raw = [0u8; RECORD_BYTES];
+        let count = unsafe { fs_read(fd, raw.as_mut_ptr().cast(), RECORD_BYTES as u32) };
+        if count == 0 {
+            break Ok(written);
+        }
+        if count != RECORD_BYTES as i32 {
+            break Err(IO_ERROR);
+        }
+        let mut entry = DirectoryEntry::EMPTY;
+        entry.name.copy_from_slice(&raw[1..1 + DIRECTORY_NAME_BYTES]);
+        let Some(name) = entry.name_bytes() else {
+            break Err(IO_ERROR);
+        };
+        if name == b"." || name == b".." {
+            continue;
+        }
+        if name.contains(&b'/') {
+            break Err(IO_ERROR);
+        }
+        if offset != 0 {
+            offset -= 1;
+            continue;
+        }
+        entry.kind = match raw[0] {
+            4 => ENTRY_DIRECTORY,
+            8 => ENTRY_FILE,
+            _ => ENTRY_OTHER,
+        };
+        rows[written] = entry;
+        written += 1;
+    }
 }
 
 /// Internal bounded directory traversal. SDK scope remains /data; only the
