@@ -24,6 +24,9 @@ const CATALOG_PATH: &[u8] = b"/data/chaos/cube.catalog\0";
 const CATALOG_STAGE: &[u8] = b"/data/chaos/cube.catalog.stage\0";
 const STATUS_PATH: &[u8] = b"/data/chaos/cube.status\0";
 const STATUS_STAGE: &[u8] = b"/data/chaos/cube.status.stage\0";
+const STATUS_REQUEST: &[u8] = b"/data/chaos/cube.status.request\0";
+const STATUS_REPLY: &[u8] = b"/data/chaos/cube.status.reply\0";
+const STATUS_REPLY_STAGE: &[u8] = b"/data/chaos/cube.status.reply.stage\0";
 
 struct ApprovedPackage {
     inbox: &'static [u8],
@@ -71,6 +74,7 @@ struct WorkerSlot {
     protects_resources: bool,
     deployed: bool,
     restart_required: bool,
+    request: Request,
 }
 
 #[derive(Clone, Copy)]
@@ -80,6 +84,7 @@ enum Pending {
     Disable,
     Cleanup,
     FinishLoad { status: Option<&'static [u8]>, keep: bool },
+    FinishStop(&'static [u8]),
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +92,12 @@ enum IntakeError {
     Io,
     Missing,
     Rejected,
+}
+
+#[derive(Clone, Copy)]
+enum Request {
+    Local,
+    Phone([u8; 16]),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,9 +145,11 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         protects_resources: false,
         deployed: false,
         restart_required: false,
+        request: Request::Local,
     }; COUNT];
     unlink_if_present(CATALOG_PATH);
     unlink_if_present(STATUS_PATH);
+    unlink_if_present(STATUS_REPLY);
     for (package, slot) in APPROVED_PACKAGES.iter().zip(&mut slots) {
         unlink_if_present(package.load_result);
         slot.deployed = request_state(package.published) == Some(true)
@@ -149,20 +162,28 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             process_package(index, package, slot, driver_ready);
         }
         let states = core::array::from_fn(|index| slots[index].state());
-        if published != Some(states) && publish_snapshot(&states) {
+        if published != Some(states) && publish_snapshot(STATUS_STAGE, STATUS_PATH, &states, None) {
             published = Some(states);
         }
         if !catalog_published && published.is_some() && driver_ready {
             catalog_published = publish_status(CATALOG_STAGE, CATALOG_PATH, CATALOG);
         }
+        if catalog_published {
+            if let Ok(Some(Request::Phone(token))) = read_request(STATUS_REQUEST) {
+                if publish_snapshot(STATUS_REPLY_STAGE, STATUS_REPLY, &states, Some(token)) {
+                    unlink_if_present(STATUS_REQUEST);
+                }
+            }
+        }
         delay(POLL_US);
     }
 }
 
-fn publish_snapshot(states: &[ModuleState; COUNT]) -> bool {
-    let Ok(fd) = create_stage(STATUS_STAGE) else { return false; };
+fn publish_snapshot(stage: &[u8], path: &[u8], states: &[ModuleState; COUNT], token: Option<[u8; 16]>) -> bool {
+    let Ok(fd) = create_stage(stage) else { return false; };
     let write = |body: &[u8]| unsafe { io::fs_write_all(fd, body) };
-    let wrote = write(b"chaos-cube-status 1\n")
+    let wrote = write(b"chaos-cube-status 1")
+        && token.is_none_or(|value| write(b" ") && write(&value)) && write(b"\n")
         && APPROVED_PACKAGES.iter().zip(states).all(|(package, state)| {
             let state = match state {
                 ModuleState::Disabled => b" disabled\n".as_slice(),
@@ -174,7 +195,7 @@ fn publish_snapshot(states: &[ModuleState; COUNT]) -> bool {
             };
             write(&package.id[..package.id.len() - 1]) && write(state)
         });
-    close(fd).is_ok() && wrote && rename_path(STATUS_STAGE, STATUS_PATH)
+    close(fd).is_ok() && wrote && rename_path(stage, path)
 }
 
 fn process_package(
@@ -183,8 +204,9 @@ fn process_package(
     slot: &mut WorkerSlot,
     driver_ready: bool,
 ) {
-    let stop_requested = request_state(package.disable_request);
-    let disabling = stop_requested == Some(true);
+    let stop = read_request(package.disable_request);
+    let stop_requested = stop.as_ref().ok().copied().flatten();
+    let disabling = stop_requested.is_some();
     let path = match slot.pending {
         Pending::Idle => None,
         Pending::Enable => Some(package.load_request),
@@ -194,11 +216,15 @@ fn process_package(
             return;
         }
         Pending::FinishLoad { status, keep } => {
-            if disabling {
-                queue_ui(index, package, slot, Pending::Disable, Action::Disable);
+            if let Some(request) = stop_requested {
+                queue_ui(index, package, slot, Pending::Disable, Action::Disable, request);
             } else {
                 finish_load(package, slot, status, keep);
             }
+            return;
+        }
+        Pending::FinishStop(status) => {
+            finish_stop(package, slot, status);
             return;
         }
     };
@@ -215,14 +241,14 @@ fn process_package(
                 let keep = matches!(outcome, Outcome::Active | Outcome::RestartRequired);
                 slot.protects_resources |= keep;
                 finish_load(package, slot, Some(outcome_status(outcome)), keep);
-            } else if publish_result(package, outcome_status(outcome)) {
-                unlink_if_present(path);
+            } else {
+                finish_stop(package, slot, outcome_status(outcome));
             }
             return;
         }
         let cancel = match slot.pending {
             Pending::Enable => disabling || request_state(path) == Some(false),
-            Pending::Disable => stop_requested == Some(false),
+            Pending::Disable => matches!(stop, Ok(None)),
             _ => false,
         };
         if !cancel || !cube_runtime::cancel(index) {
@@ -233,10 +259,10 @@ fn process_package(
             return;
         }
         slot.pending = Pending::Idle;
-        publish_result(package, b"cancelled\n");
+        publish_result(package, slot.request, b"cancelled\n");
     }
-    if disabling {
-        queue_ui(index, package, slot, Pending::Disable, Action::Disable);
+    if let Some(request) = stop_requested {
+        queue_ui(index, package, slot, Pending::Disable, Action::Disable, request);
         return;
     }
     process_inbox(package, slot);
@@ -304,10 +330,11 @@ fn process_load(
     slot: &mut WorkerSlot,
     driver_ready: bool,
 ) {
-    if request_state(package.load_request) != Some(true) || !publish_result(package, b"checking\n")
-    {
+    let Ok(Some(request)) = read_request(package.load_request) else { return; };
+    if !publish_result(package, request, b"checking\n") {
         return;
     }
+    slot.request = request;
     let ready = if !driver_ready {
         Err(b"driver_unavailable\n".as_slice())
     } else {
@@ -315,7 +342,7 @@ fn process_load(
     };
     match ready {
         Ok(resident) => {
-            queue_ui(index, package, slot, Pending::Enable, Action::Enable(resident));
+            queue_ui(index, package, slot, Pending::Enable, Action::Enable(resident), request);
             if !matches!(slot.pending, Pending::Enable) {
                 finish_load(package, slot, Some(b"io_error\n"), false);
             }
@@ -388,7 +415,7 @@ fn finish_load(
         }
         slot.prepared_resources = false;
     }
-    if status.is_none_or(|value| publish_result(package, value))
+    if status.is_none_or(|value| publish_result(package, slot.request, value))
         && unlink_if_present(package.load_request)
     {
         slot.pending = Pending::Idle;
@@ -401,18 +428,27 @@ fn queue_ui(
     slot: &mut WorkerSlot,
     pending: Pending,
     action: Action,
+    request: Request,
 ) {
-    if publish_result(package, b"waiting_ui\n") && cube_runtime::submit(index, action) {
+    if publish_result(package, request, b"waiting_ui\n") && cube_runtime::submit(index, action) {
         slot.pending = pending;
+        slot.request = request;
     }
 }
 
 fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     slot.pending = Pending::Cleanup;
     if !remove_deployment(package) {
-        publish_result(package, b"disabled_cleanup_pending\n");
-    } else if publish_result(package, b"disabled\n") && unlink_if_present(package.disable_request) {
+        publish_result(package, slot.request, b"disabled_cleanup_pending\n");
+    } else if publish_result(package, slot.request, b"disabled\n") && unlink_if_present(package.disable_request) {
         slot.deployed = false;
+        slot.pending = Pending::Idle;
+    }
+}
+
+fn finish_stop(package: &ApprovedPackage, slot: &mut WorkerSlot, status: &'static [u8]) {
+    slot.pending = Pending::FinishStop(status);
+    if publish_result(package, slot.request, status) && unlink_if_present(package.disable_request) {
         slot.pending = Pending::Idle;
     }
 }
@@ -446,8 +482,44 @@ fn request_state(path: &[u8]) -> Option<bool> {
     }
 }
 
-fn publish_result(package: &ApprovedPackage, status: &[u8]) -> bool {
-    publish_status(package.load_result_stage, package.load_result, status)
+fn read_request(path: &[u8]) -> Result<Option<Request>, IntakeError> {
+    let fd = open(path, READ);
+    if fd < 0 {
+        return if missing_file(fd) { Ok(None) } else { Err(IntakeError::Io) };
+    }
+    let mut data = [0u8; 18];
+    let mut total = 0;
+    let result = loop {
+        if total == data.len() { break Err(IntakeError::Rejected); }
+        let remaining = &mut data[total..];
+        let read = unsafe { platform::fs_read(fd, remaining.as_mut_ptr().cast(), remaining.len() as u32) };
+        if read < 0 || read as usize > remaining.len() { break Err(IntakeError::Io); }
+        if read == 0 {
+            break match &data[..total] {
+                b"" | b"1" | b"load" | b"stop" | b"load\n" | b"stop\n" | b"load\r\n" | b"stop\r\n" => Ok(Some(Request::Local)),
+                [token @ .., b'\n'] if token.len() == 16 && token.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => {
+                    Ok(Some(Request::Phone(token.try_into().unwrap())))
+                }
+                _ => Err(IntakeError::Rejected),
+            };
+        }
+        total += read as usize;
+    };
+    close(fd).and(result)
+}
+
+fn publish_result(package: &ApprovedPackage, request: Request, status: &[u8]) -> bool {
+    match request {
+        Request::Local => publish_status(package.load_result_stage, package.load_result, status),
+        Request::Phone(token) => {
+            let mut reply = [0u8; 64];
+            let end = 17 + status.len();
+            reply[..16].copy_from_slice(&token);
+            reply[16] = b' ';
+            reply[17..end].copy_from_slice(status);
+            publish_status(package.load_result_stage, package.load_result, &reply[..end])
+        }
+    }
 }
 
 fn outcome_status(outcome: Outcome) -> &'static [u8] {
