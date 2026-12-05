@@ -19,7 +19,7 @@ mod generated_symbols {
 }
 
 use core::ffi::c_void;
-use spp::{Callbacks, Error, ProxyEvents, ProxyState, Server};
+use spp::{Callbacks, Error, Peer, ProxyEvents, ProxyState, Server};
 
 extern "C" fn connection(_: *mut c_void, _: *const u8, _: u16, _: u16, _: u32) {}
 extern "C" fn proxy(
@@ -41,6 +41,14 @@ static mut SERVER: Server = Server::new();
 pub extern "C" fn spp_probe(command: u32) -> u32 {
     // The harness serializes all commands on one task.
     let server = unsafe { &mut *core::ptr::addr_of_mut!(SERVER) };
+    if command == 3 {
+        return u32::from(unsafe {
+            server.is_secure_peer(Peer {
+                address: [1, 2, 3, 4, 5, 6],
+                port: 4,
+            })
+        });
+    }
     if command == 2 {
         return match server.next_proxy_event(&EVENTS) {
             Ok(Some(event)) => match event.state {
@@ -128,12 +136,14 @@ mod mirage {
 
     extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         let started = spp_probe(0);
+        let secure = spp_probe(3);
         let stopped = spp_probe(1);
         let loopback = unsafe { socket_roundtrip() };
-        let mut report_line = *b"start=000\nstop=000\nlocal=000\n";
+        let mut report_line = *b"start=000\nstop=000\nlocal=000\nunknown-peer=000\n";
         write_hex(&mut report_line[6..9], started);
         write_hex(&mut report_line[15..18], stopped);
         write_hex(&mut report_line[25..28], loopback);
+        write_hex(&mut report_line[42..45], secure);
         report(&report_line);
         0
     }
