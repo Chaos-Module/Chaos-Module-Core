@@ -19,6 +19,11 @@ from run_p67_gallery_checks import Gallery
 from run_p67_stock_module_checks import SCRATCH
 
 
+PREVIEW_NAME = "节日 photos-media_manage_data.txt"
+PREVIEW_PATH = "/data/photos/" + PREVIEW_NAME
+BROWSED_FILE = PREVIEW_PATH.encode()
+
+
 class CubeProbe(CoreProbe):
     def __init__(self, ap, package):
         super().__init__(ap, {}, b"")
@@ -200,7 +205,7 @@ class CubeUiProbe(CubeProbe):
         super().tick(period)
 
     def read(self, fd, target, length):
-        if self.handles[fd][0] == b"/data/photos/clip.txt":
+        if self.handles[fd][0] == BROWSED_FILE:
             assert self.ui_phase
             length = min(length, 3)
         return super().read(fd, target, length)
@@ -209,9 +214,12 @@ class CubeUiProbe(CubeProbe):
         rendered = {node["text"].replace("\n", "") for node in self.nodes.values()}
         return all(label in rendered for label in labels)
 
+    def label(self, text):
+        node, = [node for node in self.nodes.values() if node["text"].replace("\n", "") == text]
+        return node
+
     def select(self, label):
-        node, = [node for node in self.nodes.values() if node["text"] == label]
-        self.click(node["parent"])
+        self.click(self.label(label)["parent"])
         self.tick(150)
 
 
@@ -221,8 +229,8 @@ def verify_tools(ap, package, core, contents):
     probe.files[b"/data"] = struct.pack("<B97s", 4, b"photos") + b"".join(
         struct.pack("<B97s", 8, f"root{index}".encode()) for index in range(9)
     )
-    probe.files[b"/data/photos"] = struct.pack("<B97s", 8, b"clip.txt")
-    probe.files[b"/data/photos/clip.txt"] = b"Chaos preview"
+    probe.files[b"/data/photos"] = struct.pack("<B97s", 8, PREVIEW_NAME.encode())
+    probe.files[BROWSED_FILE] = b"Chaos preview"
     probe.mount(3)
     assert probe.visible("工具", "暂无已启用功能") and not probe.visible("文件管理")
     probe.transfer(contents)
@@ -234,9 +242,19 @@ def verify_tools(ap, package, core, contents):
     assert probe.visible("上一页", "root8") and not probe.visible("photos")
     probe.select("上一页")
     probe.select("photos")
-    assert probe.visible("/data/photos", "clip.txt", "文件") and not probe.visible("photos")
-    probe.select("clip.txt")
-    assert probe.visible("文件信息", "查看内容", "查看 HEX", "/data/photos/clip.txt")
+    assert probe.visible("/data/photos", PREVIEW_NAME, "文件") and not probe.visible("photos")
+    wrapped_title = probe.label(PREVIEW_NAME)
+    assert "\n" in wrapped_title["text"]
+    row = probe.nodes[wrapped_title["parent"]]
+    assert row["size"][1] > 112 and row["events"]
+    assert probe.label("文件")["style"][8] > 61
+    probe.select(PREVIEW_NAME)
+    assert probe.visible("文件信息", "查看内容", "查看 HEX", PREVIEW_PATH)
+    wrapped_path = probe.label(PREVIEW_PATH)
+    assert "\n" in wrapped_path["text"]
+    path_card = probe.nodes[wrapped_path["parent"]]
+    preview_card = probe.nodes[probe.label("查看内容")["parent"]]
+    assert preview_card["style"][8] >= path_card["style"][8] + path_card["size"][1]
     probe.select("查看内容")
     assert probe.visible("文件预览", "Chaos preview")
     back, = [node for node, model in probe.nodes.items()
@@ -252,11 +270,11 @@ def verify_tools(ap, package, core, contents):
     probe.click(back)
     probe.tick(150)
     # The selected entry was replaced after the information page opened.
-    probe.files[b"/data/photos"] = struct.pack("<B97s", 10, b"clip.txt")
+    probe.files[b"/data/photos"] = struct.pack("<B97s", 10, PREVIEW_NAME.encode())
     opens = len(probe.opened)
     probe.select("查看内容")
     assert probe.visible("读取文件失败")
-    assert all(path != b"/data/photos/clip.txt" for path, _ in probe.opened[opens:])
+    assert all(path != BROWSED_FILE for path, _ in probe.opened[opens:])
     probe.request_lifecycle(b"disabled\n", request="disable_request")
     assert probe.visible("工具", "暂无已启用功能")
     assert not probe.visible("文件管理") and not probe.visible("文件预览")
