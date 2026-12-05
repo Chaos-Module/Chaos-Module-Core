@@ -51,6 +51,7 @@ def main():
             ("app_registration", "tests/app_registration.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
             ("io_access", "tests/io_access.rs", []),
+            ("connect_wire", "tests/connect_wire.rs", []),
             ("metrics", "tests/metrics.rs", []),
             ("settings_entry", "tests/settings_entry.rs", []),
             ("components", sources["chaos_ui"], []),
