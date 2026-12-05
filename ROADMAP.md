@@ -797,3 +797,24 @@ P67与N67已执行实际模块/Core ARM指令，核对未启用无卡片、启�
 生成目录中的旧副本也被移除；只在显式p2-probe中携带旧底图。资源指纹、Lua暂存/回读校验、
 容器文件清单和静态验证采用同一清单。两目标标准产物及P67旧探针静态检查通过，P67 35项/
 N67 6项安装器Lua回归通过，主机更新为49项Rust/52项Python。
+
+
+### 2026-12-05：--approve-cube all
+
+实现按精确gitlink发现、目标筛选、独立C/Rust编译与Cube预检。用户可运行
+`python3 build.py --all --approve-cube all`或`python3 build.py --approve-cube --all`，
+为所有当前目标分别编译全部兼容官方业务包并加入Core兼容目录。
+FileManagement `4c16a47`和ResourceMonitor `9ac6d1c`提供cube/build.toml；UI库由Core强制链接。
+构建脚本没有导入外部Cube工具实现或依赖Research。C声明以本仓已验证宿主ABI独立编写，
+文件管理模块C主机回归通过；无专用图标的文件管理沿用现有Chaos图标转换成CBM1要求的格式。
+
+P67/N67各自生成文件管理0.4.0和资源监测0.3.0包。`tests/run_official_cube_checks.py <AP>
+<dist/target/cube-intake>`执行实际两个模块及Core指令，覆盖兼容目录、独立加载、模块主页卡片、
+文件管理页面、停用资源监测不关闭文件管理、设置保留与重传。P67使用原厂加载器，N67使用实际
+materializer；VFS/UI/任务为模型，未新增真机或Mirage验收结论。两目标安装包静态检查通过。
+
+
+本轮实现Core `408b78a`，C ABI/编译入口 `1c7eedf`，FileManagement最终gitlink `c4d4739`、
+ResourceMonitor `9ac6d1c`。主机49项Rust、61项Python及文件管理C业务回归通过；
+P67/N67的两模块联合ARM回归与完整产物静态检查通过。生成的每模块报告保存精确源码gitlink、
+映像/包摘要、目标身份；汇总报告列出不适用目标和共享依赖。没有推送或真机验收。

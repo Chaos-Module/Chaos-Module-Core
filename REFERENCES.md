@@ -202,3 +202,8 @@ N67 第二目标用完整固件 `miwear.watch.n67cn_v3.1.190_full_77174e6a.bin`�
 只读Figma `7:689`，核对CPU卡112高、内存/存储125高、12px间距、标题20/14、读数20/61、
 进度20/103/284/13、圆角36。沿用Apache共享组件和已有宿主只读资源协议独立实现注册接口，
 没有导入Figma参考React、修改原设计或新增固件绑定。
+
+
+2026-12-05 官方Cube编译器输入：C兼容声明核对本仓core/src/cube_abi.rs、cube_runtime.rs、
+cube_pages.rs及sdk/src/lib.rs已验证布局，C实际业务源为固定FileManagement子仓；
+Rust实际业务源为固定ResourceMonitor子仓。没有新增外部资料或研究目录构建依赖。

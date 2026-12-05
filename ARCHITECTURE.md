@@ -358,3 +358,18 @@ hides missing files, without claiming release of resident code or device proof.
 启停与加载路径跟随所选目录。worker驻留槽在静态有界数组，不随批准数增加挤占8KiB任务栈。
 列表/详情/插件页面分离，详情开关只启停行为，不删除安装文件；远程disable保持原有部署清理语义。
 所有控件调用公共组件库，ToggleCard几何来自Figma130:957/959。构建摘要批准机制未因UI用语改变而删除。
+
+
+### 官方Cube子模块全量构建
+
+`--approve-cube all`依据Git索引中的modules/ gitlink自动发现官方子模块；初始化、HEAD与
+固定gitlink匹配、清洁工作树是所有参与源码的构建前置条件。每个业务仓在cube/build.toml
+声明schema=1、source（C或Rust）、targets及icon（file/script/shared三选一）。共享组件仓
+继续由Core编译，只有Cube业务包参与该目录。目标不支持项在终端与报告中列出，不借其他固件包。
+缺少业务构建声明、重复ID、源文件越界或编译期间源码变化都会失败，不能静默登记旧产物。
+
+C模块使用sdk/include/cube_plugin.h的独立接口声明和本仓CBR1入口；Rust模块使用本仓SDK。
+包构建、目标/AP/ABI/ELF预检完成后，将包送到原有prepare_cube_intake流程，N67继续生成独立
+module.n67b投递数据。官方源码映像不静态合入Core；每个包保有自身加载和启停生命周期。
+此开关沿用--approve-cube投递与启用语义。构建源报告位于dist/<target>/cube-modules/，
+实际Core兼容目录与设备投递包位于dist/<target>/cube-intake/。

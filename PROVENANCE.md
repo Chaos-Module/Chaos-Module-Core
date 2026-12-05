@@ -217,3 +217,9 @@ were copied. Device execution remains unverified; see target runtime.md.
 ResourceMonitor使用同仓业务解析器并自行提供标题/顺序/格式化。只读Figma7:689几何，
 由Apache UI子仓实现通用HomeReadoutCard，无原图/图标导入。未读取、复制或改写Cube/
 Canopus/旧Chaos实现，没有声称净室开发或改变许可证。原固件与Research保持原样。
+
+
+2026-12-05 官方Cube全量构建：sdk/include/cube_plugin.h为本仓Core已实现CBA1宿主表、
+目录/预览表及描述符的独立C声明，只包含接口事实、类型和常量；未读取、复制外部Cube SDK头或
+工具实现。C模块链接本仓Apache-2.0 CBR1入口，Rust链接本仓SDK。默认共享图标由现有Chaos
+图标做确定性90px格式转换，未引入新素材。子模块配方/源码固定gitlink，构建输出隔离在生成目录。
