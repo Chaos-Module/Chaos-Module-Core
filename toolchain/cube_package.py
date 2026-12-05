@@ -210,6 +210,11 @@ def _validate_symbols(image: bytes, sections: list[tuple], section: tuple) -> No
 
 def inspect_package(path: Path, firmware: dict) -> dict:
     """Validate without extracting or executing files and return package identity."""
+    report, _ = read_verified_package(path, firmware)
+    return report
+
+
+def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
     _expect(bool(firmware.get("cube_target")), "Cube packages are not enabled for the selected target")
     with path.open("rb") as file:
         data = file.read(MAX_PACKAGE + 1)
@@ -235,4 +240,4 @@ def inspect_package(path: Path, firmware: dict) -> dict:
         "module_bytes": len(module),
         "elf_sections": sections,
         "resource_entries": resource_count,
-    }
+    }, data

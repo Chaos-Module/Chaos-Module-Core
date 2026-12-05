@@ -44,7 +44,7 @@ def check(cond: bool, msg: str) -> None:
 
 def artifact_target(directory: Path) -> str:
     """Probe is an output variant, never a target identity or asset namespace."""
-    return directory.parent.name if directory.name == "p2-probe" else directory.name
+    return directory.parent.name if directory.name in ("p2-probe", "cube-intake") else directory.name
 
 
 def parse_container(blob: bytes) -> list[dict]:
@@ -85,9 +85,22 @@ def verify_container(target_dir: Path) -> None:
     report = json.loads((target_dir / "build-report.json").read_text(encoding="utf-8"))
     check(report["target_id"] == target, "build report target differs from output target")
     probe = target_dir.name == "p2-probe"
+    cube_intake = target_dir.name == "cube-intake"
     check(report.get("plugin_management_enabled") is probe, "unexpected legacy plug-in manager")
     check(report.get("business_module_runtime") == ("legacy-probe" if probe else "cube"),
           "unexpected business module runtime in build report")
+    check(("cube_intake" in report) == cube_intake, "unexpected Cube intake report")
+    packages = report.get("cube_intake", {}).get("packages", [])
+    if cube_intake:
+        check(bool(packages), "Cube intake has no approved packages")
+    for package in packages:
+        artifact = target_dir / package["artifact"]
+        check(artifact.is_file(), "approved Cube artifact missing: " + package["id"])
+        if artifact.is_file():
+            body = artifact.read_bytes()
+            check(len(body) == package["size_bytes"]
+                  and hashlib.sha256(body).hexdigest() == package["package_sha256"],
+                  "approved Cube package digest mismatch: " + package["id"])
     core_version = tomllib.loads(
         (ROOT / "core/Cargo.toml").read_text(encoding="utf-8")
     )["package"]["version"]
@@ -329,11 +342,15 @@ def verify_images(target_dir: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", default="p67-3.101.043")
-    parser.add_argument("--p2-probe", action="store_true", help="Verify the experimental installer variant")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--p2-probe", action="store_true", help="Verify the legacy probe installer")
+    variants.add_argument("--cube-intake", action="store_true", help="Verify the Cube intake installer")
     args = parser.parse_args()
     target_dir = ROOT / "dist" / args.target
     if args.p2_probe:
         target_dir /= "p2-probe"
+    if args.cube_intake:
+        target_dir /= "cube-intake"
     if not target_dir.exists():
         print(f"no build output at {target_dir}")
         return 1

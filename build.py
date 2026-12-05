@@ -308,8 +308,9 @@ def verify_assets() -> list[str]:
 
 
 def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_abi: str,
-                      probe_specs: Path | None = None) -> Path:
-    cargo_dir = bindings_dir.parent / ("probe-cargo" if probe_specs is not None else "cargo")
+                      probe_specs: Path | None = None, cube_approvals: Path | None = None) -> Path:
+    kind = "cube-cargo" if cube_approvals else "probe-cargo" if probe_specs else "cargo"
+    cargo_dir = bindings_dir.parent / kind
     environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir,
                    "CHAOS_BINDINGS_DIR": str(bindings_dir), "CHAOS_UI_ABI": ui_abi,
                    "CARGO_TARGET_DIR": str(cargo_dir)}
@@ -317,6 +318,9 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
     if probe_specs is not None:
         features = ["--features", "p2-probe"]
         environment["CHAOS_P2_SPECS"] = str(probe_specs)
+    elif cube_approvals is not None:
+        features = ["--features", "cube-intake"]
+        environment["CHAOS_CUBE_APPROVALS"] = str(cube_approvals)
     subprocess.run(
         [
             "cargo", "rustc", "-p", "chaos_core", "--release", "--locked", *features,
@@ -421,6 +425,43 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     return output, report
 
 
+def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tuple[Path, dict]:
+    from toolchain.cube_package import read_verified_package
+
+    if len(approved) > 64:
+        raise ValueError("Cube intake supports up to 64 approved packages")
+    sources = {}
+    for path in approved:
+        metadata, contents = read_verified_package(path, firmware)
+        identifier = metadata["id"]
+        if identifier in sources:
+            raise ValueError(f"Duplicate approved Cube package ID: {identifier}")
+        sources[identifier] = (metadata, contents)
+    specs = BUILD_DIR / firmware["target_id"] / "cube-intake" / "approved.rs"
+    specs.parent.mkdir(parents=True, exist_ok=True)
+    entries, packages = [], []
+    for identifier, (metadata, contents) in sources.items():
+        base = f"/data/chaos/cube-{identifier}"
+        paths = {
+            "inbox": base + ".incoming",
+            "claimed": base + ".claimed",
+            "stage": base + ".stage",
+            "published": base + ".cube",
+            "status": base + ".state",
+            "status_stage": base + ".state.stage",
+        }
+        rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
+        artifact = f"{identifier}.cube"
+        (dist / artifact).write_bytes(contents)
+        size = metadata["size_bytes"]
+        digest = list(bytes.fromhex(metadata["package_sha256"]))
+        entries.append(f"    ApprovedPackage {{ {rust_paths}, size: {size}, digest: {digest} }},\n")
+        packages.append({**metadata, **paths, "artifact": artifact})
+    specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
+                     f"{len(entries)}] = [\n" + "".join(entries) + "];\n", encoding="utf-8")
+    return specs, {"operation": "verify-and-stage", "packages": packages}
+
+
 def loader_resources(device_id: str) -> list[str]:
     return [name for name in LOADER_RESOURCES
             if device_id == "p67" or name != "loader_autostart.bin"]
@@ -451,7 +492,8 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
 
 
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
-                 p2_probe: bool = False, approved_modules: list[Path] | None = None) -> None:
+                 p2_probe: bool = False, approved_modules: list[Path] | None = None,
+                 approved_cubes: list[Path] | None = None) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
 
@@ -477,19 +519,25 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     dist_target = DIST_DIR / target_id
     if p2_probe:
         dist_target /= "p2-probe"
+    elif approved_cubes:
+        dist_target /= "cube-intake"
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
     probe_specs = None
     probe_report = None
+    cube_approvals = None
+    cube_report = None
     if p2_probe:
         probe_specs, probe_report = prepare_p2_probe(
             target_id, fw_profile, rust_target, dist_target, approved_modules
         )
+    elif approved_cubes:
+        cube_approvals, cube_report = prepare_cube_intake(fw_profile, dist_target, approved_cubes)
     ui_abi = fw_profile["ui_abi"]
     assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target)
     asset_dir = core_asset_directory(target_id, assets_out)
-    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs)
+    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
@@ -532,6 +580,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     if probe_report is not None:
         report["module_delivery"] = probe_report
         report["p2_probe"] = probe_report
+    if cube_report is not None:
+        report["cube_intake"] = cube_report
     report_path = dist_target / "build-report.json"
     if core_only:
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -642,6 +692,8 @@ def main() -> None:
                         help="Pin a reviewed .chaos-module package in the selected target's Core catalog")
     parser.add_argument("--check-cube", type=Path, metavar="PACKAGE",
                         help="Check a native .cube package against one Core target")
+    parser.add_argument("--approve-cube", type=Path, action="append", default=[], metavar="PACKAGE",
+                        help="Build P67 Core with on-device intake for one reviewed native .cube package")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
@@ -649,7 +701,8 @@ def main() -> None:
 
     if args.check_cube is not None:
         if (args.target is None or args.core or args.clean or args.module is not None
-                or args.module_path is not None or args.regen_assets or args.p2_probe or args.approve_module):
+                or args.module_path is not None or args.regen_assets or args.p2_probe or args.approve_module
+                or args.approve_cube):
             parser.error("--check-cube requires a separate invocation with one --target")
         if args.target not in discover_targets():
             parser.error(f"unknown target '{args.target}'")
@@ -661,6 +714,11 @@ def main() -> None:
             parser.error(str(exc))
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
+
+    if args.approve_cube and (args.target is None or args.module is not None
+                             or args.module_path is not None or args.p2_probe or args.approve_module
+                             or args.clean):
+        parser.error("--approve-cube requires one target and a normal Core build")
 
     if args.list_targets:
         for t in discover_targets():
@@ -717,6 +775,8 @@ def main() -> None:
             options["p2_probe"] = True
         if args.approve_module:
             options["approved_modules"] = args.approve_module
+        if args.approve_cube:
+            options["approved_cubes"] = args.approve_cube
         try:
             build_target(target, args.regen_assets, core_only=args.core, **options)
         except (OSError, ValueError) as exc:

@@ -10,7 +10,7 @@ use core::ffi::c_void;
 
 use crate::generated_symbols::*;
 pub mod identity;
-#[cfg(feature = "p2-probe")]
+#[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod native_modules;
 #[cfg(feature = "p2-probe")]
 pub(crate) mod directory;
