@@ -1,6 +1,6 @@
 //! P67 implementation of the public Cube CBR1 registration endpoint.
 
-use crate::cube_abi::{read_descriptor, Registration};
+use crate::cube_abi::{calling_task, read_descriptor, Registration};
 use crate::generated_identity::{RESIDENT_TEXT_ADDRESS_OFFSET, RESIDENT_TEXT_SIZE_OFFSET};
 use crate::generated_symbols::SYMBOLS;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -39,10 +39,6 @@ pub(crate) fn register_device() -> bool {
         unsafe extern "C" fn(*const u8, *const FileOperations, u32, *mut c_void) -> i32;
     let register: RegisterDriver = unsafe { mem::transmute(SYMBOLS.nuttx_register_driver) };
     unsafe { register(DEVICE.as_ptr(), &OPERATIONS, 0o600, ptr::null_mut()) == 0 }
-}
-
-pub(crate) fn calling_task() -> usize {
-    unsafe { ptr::read_volatile(SYMBOLS.nuttx_running_task as *const usize) }
 }
 
 extern "C" fn register_descriptor(_file: *mut c_void, frame: *const u8, len: u32) -> i32 {

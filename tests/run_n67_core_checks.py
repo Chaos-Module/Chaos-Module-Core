@@ -36,7 +36,7 @@ class Machine:
             0xc0f0790:'ufree',0xc51dae8:'mpu_alloc',0xc51d970:'mpu_config',0xc51db40:'mpu_release',0xc52c8e0:'cache'})
         abi=tomllib.loads((ROOT/'firmwares/n67-3.1.190/abi/settings.toml').read_text())
         self.cpu.mem_write(0x200a4b1c,struct.pack('<10I',*abi['original_vtable']))
-        self.cpu.hook_add(UC_HOOK_CODE,self.hook)
+        self.firmware_hook=self.cpu.hook_add(UC_HOOK_CODE,self.hook)
     def args(self):return [self.cpu.reg_read(r) for r in [UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3]]
     def words(self,p,n=1):return struct.unpack('<'+'I'*n,self.cpu.mem_read(p,4*n))
     def string(self,p):

@@ -31,6 +31,7 @@ extern "C" fn write(_file:*mut c_void,input:*const u8,length:u32)->i32 {
     let result=app::register();
     if result==0 {unsafe{crate::schedule_settings_entry();}
         #[cfg(feature="p2-probe")] unsafe{crate::p2_probe::start();}
+        #[cfg(feature="cube-intake")] crate::cube_intake::start();
     }
     RESULT.store(result,Ordering::Release);
     REGISTERING.store(false,Ordering::Release);

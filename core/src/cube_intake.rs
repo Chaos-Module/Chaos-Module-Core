@@ -10,6 +10,7 @@ use crate::{
     generated_symbols::FS_O_NOFOLLOW,
     io, platform,
 };
+#[cfg(not(chaos_lvgl8))]
 use platform::cube_registration::{load_verified, register_device};
 use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
@@ -36,6 +37,7 @@ struct ApprovedPackage {
     data_directory: &'static [u8],
     settings_directory: &'static [u8],
     id: &'static [u8],
+    #[cfg(not(chaos_lvgl8))]
     load_name: &'static [u8],
     archive: Artifact,
     module: Artifact,
@@ -92,7 +94,10 @@ pub fn start() {
 }
 
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
+    #[cfg(not(chaos_lvgl8))]
     let driver_ready = register_device();
+    #[cfg(chaos_lvgl8)]
+    let driver_ready = true; // The staged backend reads the descriptor from its own allocation.
     let mut slots = [WorkerSlot {
         registration: Registration::NotLoaded,
         pending: Pending::Idle,
@@ -284,7 +289,12 @@ fn verify_deployment(
         slot.prepared_resources = true;
     }
     if matches!(slot.registration, Registration::NotLoaded) {
-        slot.registration = load_verified(package.module_path, package.load_name, package.id);
+        #[cfg(not(chaos_lvgl8))]
+        { slot.registration = load_verified(package.module_path, package.load_name, package.id); }
+        #[cfg(chaos_lvgl8)]
+        { slot.registration = platform::native_modules::load_cube(
+            package.module_path, package.id, package.module.size, &package.module.digest,
+        ); }
     }
     match slot.registration {
         Registration::Accepted(resident) => Ok(resident),

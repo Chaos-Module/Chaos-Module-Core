@@ -1,10 +1,10 @@
 //! Run Cube lifecycle callbacks on the native UI owner.
 
 use crate::{
-    cube_abi::Resident,
+    cube_abi::{calling_task, Resident},
     cube_intake::COUNT,
     cube_pages,
-    platform::{self, cube_registration::calling_task},
+    platform,
 };
 use core::{
     cell::UnsafeCell,

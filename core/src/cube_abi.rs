@@ -5,6 +5,11 @@ use core::{ffi::c_void, mem, slice};
 const DESCRIPTOR_SIZE: usize = 40;
 const DIRECTORY_FLAG: u32 = 1 << 31;
 
+pub(crate) fn calling_task() -> usize {
+    use crate::generated_symbols::SYMBOLS;
+    unsafe { core::ptr::read_volatile(SYMBOLS.nuttx_running_task as *const usize) }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Registration {
     NotLoaded,

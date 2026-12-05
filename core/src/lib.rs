@@ -18,11 +18,11 @@ pub mod components;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
 mod cube_abi;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
+#[cfg(feature = "cube-intake")]
 mod cube_intake;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
+#[cfg(feature = "cube-intake")]
 mod cube_pages;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
+#[cfg(feature = "cube-intake")]
 mod cube_runtime;
 #[cfg(chaos_lvgl8)]
 pub mod control_n67;
