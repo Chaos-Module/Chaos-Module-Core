@@ -49,7 +49,8 @@ static UI_REQUEST: AtomicPtr<UiRequest> = AtomicPtr::new(ptr::null_mut());
 static UI_DONE: AtomicBool = AtomicBool::new(false);
 static mut REGISTRY: Registry<COUNT> =
     Registry::with_directory(read_identity, directory::read_data_directory)
-        .with_page_directory(directory::read_page_directory);
+        .with_page_directory(directory::read_page_directory)
+        .with_page_directory_at(directory::read_page_directory_at);
 
 #[derive(Clone, Copy)]
 enum Action {
