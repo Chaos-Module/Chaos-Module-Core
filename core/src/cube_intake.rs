@@ -1,5 +1,5 @@
-//! Stage reviewed Cube packages in the Core worker. The allowlist binds the
-//! complete archive, including metadata and resources, to the target profile.
+//! Stage reviewed Cube packages and their native images in the Core worker.
+//! The allowlist binds the complete archive to the target profile.
 
 use crate::{generated_symbols::FS_O_NOFOLLOW, io, platform};
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
@@ -14,10 +14,24 @@ struct ApprovedPackage {
     claimed: &'static [u8],
     stage: &'static [u8],
     published: &'static [u8],
+    module_stage: &'static [u8],
+    module_path: &'static [u8],
     status: &'static [u8],
     status_stage: &'static [u8],
+    archive: Artifact,
+    module: Artifact,
+    module_offset: usize,
+}
+
+struct Artifact {
     size: usize,
     digest: [u8; 32],
+}
+
+struct CopySpan {
+    fd: i32,
+    start: usize,
+    end: usize,
 }
 
 include!(env!("CHAOS_CUBE_APPROVALS"));
@@ -96,36 +110,71 @@ fn process_inbox(package: &ApprovedPackage) {
 }
 
 fn stage_package(package: &ApprovedPackage, input: i32) -> Result<(), IntakeError> {
-    let staged = if unlink_if_present(package.stage) {
-        open(package.stage, WRITE)
-    } else {
-        -1
-    };
-    let result = if staged < 0 {
-        Err(IntakeError::Io)
-    } else {
-        let result = verify_bytes(package, input, Some(staged));
+    let result = create_stage(package.stage).and_then(|staged| {
+        let copy = CopySpan {
+            fd: staged,
+            start: 0,
+            end: package.archive.size,
+        };
+        let result = verify_bytes(&package.archive, input, Some(copy));
         close(staged).and(result)
-    };
-    let result = close(input).and(result).and_then(|()| {
-        let check = open(package.stage, READ);
-        if check < 0 {
-            return Err(IntakeError::Io);
-        }
-        let verified = verify_bytes(package, check, None).map_err(|_| IntakeError::Io);
-        close(check).and(verified)
     });
-    if result.is_ok() && rename_path(package.stage, package.published) {
+    let result = close(input)
+        .and(result)
+        .and_then(|()| stage_module(package));
+    // Publish the digest-named image first. Updating an archive cannot overwrite
+    // another version's image, even when the final rename needs retrying.
+    if result.is_ok()
+        && rename_path(package.module_stage, package.module_path)
+        && rename_path(package.stage, package.published)
+    {
         return Ok(());
     }
     unlink_if_present(package.stage);
+    unlink_if_present(package.module_stage);
     result.and(Err(IntakeError::Io))
 }
 
+fn stage_module(package: &ApprovedPackage) -> Result<(), IntakeError> {
+    let staged = create_stage(package.module_stage)?;
+    let copy = CopySpan {
+        fd: staged,
+        start: package.module_offset,
+        end: package.module_offset + package.module.size,
+    };
+    let result = verify_stage(package.stage, &package.archive, Some(copy));
+    close(staged).and(result)?;
+    verify_stage(package.module_stage, &package.module, None)
+}
+
+fn create_stage(path: &[u8]) -> Result<i32, IntakeError> {
+    if !unlink_if_present(path) {
+        return Err(IntakeError::Io);
+    }
+    let fd = open(path, WRITE);
+    if fd < 0 {
+        return Err(IntakeError::Io);
+    }
+    Ok(fd)
+}
+
+fn verify_stage(
+    path: &[u8],
+    artifact: &Artifact,
+    copy: Option<CopySpan>,
+) -> Result<(), IntakeError> {
+    let fd = open(path, READ);
+    if fd < 0 {
+        return Err(IntakeError::Io);
+    }
+    let result = verify_bytes(artifact, fd, copy).map_err(|_| IntakeError::Io);
+    close(fd).and(result)
+}
+
 fn verify_bytes(
-    package: &ApprovedPackage,
+    artifact: &Artifact,
     input: i32,
-    output: Option<i32>,
+    copy: Option<CopySpan>,
 ) -> Result<(), IntakeError> {
     let mut digest = Sha256::new();
     let mut bytes = [0u8; 512];
@@ -139,20 +188,25 @@ fn verify_bytes(
         if count < 0 || count as usize > bytes.len() {
             return Err(IntakeError::Io);
         }
-        received += count as usize;
-        if received > package.size {
+        let next = received + count as usize;
+        if next > artifact.size {
             return Err(IntakeError::Rejected);
         }
         let chunk = &bytes[..count as usize];
         digest.update(chunk);
-        if let Some(fd) = output {
-            if !unsafe { io::fs_write_all(fd, chunk) } {
+        if let Some(span) = &copy {
+            let start = span.start.max(received);
+            let end = span.end.min(next);
+            if start < end
+                && !unsafe { io::fs_write_all(span.fd, &chunk[start - received..end - received]) }
+            {
                 return Err(IntakeError::Io);
             }
         }
+        received = next;
     }
     let calculated: [u8; 32] = digest.finalize().into();
-    if received != package.size || calculated != package.digest {
+    if received != artifact.size || calculated != artifact.digest {
         return Err(IntakeError::Rejected);
     }
     Ok(())
