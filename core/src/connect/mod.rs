@@ -5,6 +5,7 @@
 
 #[cfg(feature = "cube-intake")]
 pub(crate) mod device;
+pub(crate) mod serial;
 mod wire;
 
 use wire::{crc_update, Request, Stream, CHUNK, CRC_START, MAX_PAYLOAD, MAX_RECORD};
@@ -118,8 +119,12 @@ pub(crate) struct Session<'a, F: Mailboxes> {
 
 impl<'a, F: Mailboxes> Session<'a, F> {
     /// The carrier supplies a nonzero epoch unique across its connections.
-    pub(crate) fn new(files: F, modules: &'a dyn Fn(usize) -> Option<Module>, epoch: u32) -> Self {
-        assert_ne!(epoch, 0);
+    pub(crate) const fn new(
+        files: F,
+        modules: &'a dyn Fn(usize) -> Option<Module>,
+        epoch: u32,
+    ) -> Self {
+        assert!(epoch != 0);
         Self {
             state: State {
                 files,
@@ -181,18 +186,8 @@ impl<'a, F: Mailboxes> Session<'a, F> {
             payload,
         } = self;
         let framed = stream.feed(bytes, |packet| {
-            if state.closed {
-                return;
-            }
-            if let Some(request) = Request::decode(packet) {
-                let result = state.dispatch(&request, now_ms, payload);
-                let (status, answer) = match result {
-                    Ok(size) => (0, &payload[..size]),
-                    Err(error) => (error as u8, &payload[..0]),
-                };
-                if let Some(size) = request.encode_reply(status, answer, response) {
-                    send(&response[..size]);
-                }
+            if let Some(size) = state.reply(packet, now_ms, payload, response) {
+                send(&response[..size]);
             }
         });
         if !framed || state.closed {
@@ -215,6 +210,24 @@ impl<F: Mailboxes> Drop for Session<'_, F> {
 }
 
 impl<F: Mailboxes> State<'_, F> {
+    fn reply(
+        &mut self,
+        packet: &[u8],
+        now_ms: u64,
+        payload: &mut [u8; MAX_PAYLOAD],
+        response: &mut [u8; MAX_RECORD],
+    ) -> Option<usize> {
+        if self.closed {
+            return None;
+        }
+        let request = Request::decode(packet)?;
+        let (status, answer) = match self.dispatch(&request, now_ms, payload) {
+            Ok(size) => (0, &payload[..size]),
+            Err(error) => (error as u8, &payload[..0]),
+        };
+        request.encode_reply(status, answer, response)
+    }
+
     fn close(&mut self) {
         self.close_reader();
         self.abort();

@@ -234,15 +234,19 @@ impl Stream {
         self.used = 0;
     }
 
+    pub fn remaining(&self) -> usize {
+        if self.used < 4 {
+            4 - self.used
+        } else {
+            let length = u32::from_le_bytes(self.record[..4].try_into().unwrap()) as usize;
+            4 + length - self.used
+        }
+    }
+
     /// The adapter closes the stream if a record cannot be framed.
     pub fn feed(&mut self, mut bytes: &[u8], mut record: impl FnMut(&[u8])) -> bool {
         while !bytes.is_empty() {
-            let limit = if self.used < 4 {
-                4
-            } else {
-                let length = u32::from_le_bytes(self.record[..4].try_into().unwrap()) as usize;
-                4 + length
-            };
+            let limit = self.used + self.remaining();
             let count = bytes.len().min(limit - self.used);
             self.record[self.used..self.used + count].copy_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
