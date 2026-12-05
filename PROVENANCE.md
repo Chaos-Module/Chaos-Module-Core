@@ -196,3 +196,12 @@ materializer. Only MC targets/symbols/n67-3.1.190.json was read for candidate
 interface facts; exact AP independently checked pthread, VFS, errno and lookup
 flags before new bindings. No external implementation, firmware bytes or assets
 were copied. Device execution remains unverified; see target runtime.md.
+
+## 2026-12-05：P67 旧自启动片段迁移
+
+从用户提供的 1.2.7 Alpha 表盘安装包验证旧安装器生成的标准启动片段，记录其长度和 SHA-256。
+产品只使用这些指纹识别旧片段，旧版脚本文本、加载代码与资源均留在原安装包。主机测试可提供该片段作为本地输入，常规回归使用合成数据。
+
+## 2026-12-05：补充旧插件测试包的自启动片段识别
+
+读取用户工作区中 75 个 P67 安装包，按同一表盘 ID 与容器头筛选。主机从包中独立运行生成脚本文本的函数，采得六种实际输出，包括多个表盘版本同为 1.2.7 Alpha 的插件阶段包。产品仅记录去除文本传输格式差异后的长度与 SHA-256，未引入旧版脚本文本、旧代码或原始固件。公开回归使用合成输入，本地主机可附加原始样本。

@@ -13,7 +13,7 @@
 
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
-业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `03bb895`。HelloWorld已由用户删除，不恢复；Cube/组件开发示例使用独立Example仓库。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `6ef7212`（保留本地 N67 支持历史，合入远端分页及独立构建）。HelloWorld已由用户删除，不恢复；Cube/组件开发示例使用独立Example仓库。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
 
 | P2 检查 | 当前证据 |
 | --- | --- |
@@ -31,6 +31,21 @@ python3 tests/run_p67_stock_module_checks.py /path/to/vela_ap.bin dist/p67-3.101
 python3 build.py --target p67-3.101.043 --p2-probe
 python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.043/p2-probe
 ```
+
+### 当前可复现基线（2026-12-05）
+
+Core 的 `4472497` 恢复了干净检出的主机回归。生命周期用例链接实际 FileManagement 和测试描述符；本项目继续保留用户删除 HelloWorld 的结果。Windows 使用 Android NDK 的 Clang/LLD 运行 `python tests/run_native_checks.py`，33 项 Rust 检查与 40 项 Python 检查通过。
+
+FileManagement `478045f` 声明支持项目已有的两个目录适配目标。使用下列命令独立构建相同源码，P67 ELF 和 N67 模块容器通过各自的描述符、目标和静态结构检查。
+
+```text
+python build.py --target p67-3.101.043 --module file_management
+python build.py --target n67-3.1.190 --module file_management
+```
+
+FileManagement `0026dda` 将预览推进到可操作的只读页面。从「插件管理 → 文件管理」打开 `/data`，每页八项并显示类型，支持上一页、下一页、刷新、空目录及读失败提示。Core 的 ABI 2 可选表尾提供无需激活上下文的读取回调。宿主关闭页面后，迟到的点击不再读取目录。独立模块单元检查 2 项通过，Core 主机检查 36 项 Rust 与 40 项 Python 通过。P67 和 N67 的独立产物均通过目标静态检查。
+
+真机需针对两台手环各验一次：启用后打开文件管理，验证八项以上时能翻页、最后一页不会翻出空白页，刷新回到第一页，退出或停用后入口与部署文件按既定生命周期清理，重新投递后可再打开。Figma 当前需要登录查看，页面沿用已核验的共享标题、按钮及列表样式，详细对照待补。子目录导航、文件详情与写操作尚未完成，P5 以及后续各阶段继续按验收表推进。
 
 ### N67 和独立组件插件（2026-12-05）
 
@@ -648,3 +663,28 @@ P67原厂loader的新路径投递/拒绝/停用/重试通过，独立Example两�
 与重进通过；N67三个资源失败场景的回收/重试保持。主机34 Rust/41 Python通过。
 默认python3 build.py --all继续生成两目标完整Core，额外Example仍需明确批准。
 无新固件地址、无SDK ABI变动、无推送。对应CH-INSTALL-002模块发现和入口基础。
+
+## 2026-12-05：P67 从 1.2.7 Alpha 迁移自启动
+
+对应 CH-INSTALL-003/004/007。容器版本递增到 1.2.9。安装器的取消注册操作只迁移已验证的原版 Alpha 启动片段，并在原目录之外保留备份。未知、修改过的片段以及不一致的备份均原样保留。升级时设置开关沿用旧值，用户可手动调整后更新。真机开机、外部管理器重建和旧版回退待验收。
+
+## 2026-12-05：P67 旧自启动变体与人工确认
+
+CH-INSTALL-003/007。兼容版表盘容器版本递增到 1.2.10，增加六种已核验历史片段。遇到未识别内容，只有用户在同一页短时重复选择取消注册，且仍为同一份文件，才把唯一目标片段移到可恢复备份。原文件字节和现有备份保留，外部管理器继续负责重建。实机迁移、自启动重建及重启待验收。
+
+## 2026-12-05：Chaos 2.0.0 版本标识
+
+用户确认 Chaos-Module-Core 是 Chaos 2.0.0 的重构版。Core 版本由 Cargo 清单提供，旧安装器迁移逻辑沿用。P67 表盘 ID 保留，容器版本提高到 0x00020000，以覆盖 1.2.10 过渡安装器。CH-INSTALL-007 的实机覆盖与重启待复测。
+
+
+## 2026-12-05：同步远端并合并插件与文件管理改动
+
+合入Core远端`416fa27`及其12个提交，保留本地插件目录扫描、连字符目录识别、
+启用开关详情页、两格式导入和用户删除HelloWorld的结果。SDK页面目录扩展、
+FileManagement分页、跨平台主机检查、Chaos2.0.0标识及P67旧安装器迁移同时保留。
+FileManagement在`6ef7212`合并本地`03bb895`和远端`d903d3f`，两条历史均可追溯。
+
+主机37项Rust/42项Python、两目标完整Core编译、两目标静态产物检查、P67原厂加载器
+以及P67 35项/N67 6项安装器Lua场景通过。目录回归更新为实际进入FileManagement页面
+并返回插件详情，模拟器指令预算按真实载荷大小有界增加；不改变设备校验或执行路径。
+真机加载、分页及安装器迁移验收仍待完成。推送结果以本次Git远端核对为准。

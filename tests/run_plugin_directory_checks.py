@@ -30,7 +30,14 @@ def main():
         assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
         m.advance()
     else:
-        m=Gallery(ap);m.boot((args.output/'chaos_core.ko').read_bytes())
+        m=Gallery(ap)
+        m.files[b'/data']=b''.join(struct.pack('<B97s',kind,name) for kind,name in
+            [(4,b'.'),(4,b'..'),(4,b'photos'),(8,b'notes.txt')])
+        m.boot((args.output/'chaos_core.ko').read_bytes())
+    # The FileManagement page increases the hashed payload. Bound execution
+    # proportionally to bytes instead of the older preview-only 3M budget.
+    largest=max(module['size_bytes'] for module in report['module_delivery']['modules'])
+    m.worker_instruction_budget=max(10_000_000,largest*1000)
     def key(path):return path if n67 else path.encode()
     def put(path,body):m.files[key(path)]=body
     def delete(path):m.files.pop(key(path),None)
@@ -57,7 +64,7 @@ def main():
     assert track['style'][32]&0xffffff==0x3a3a3c
     m.click(switch)
     assert any('缺少插件校验信息' in text for text in names())
-    delete(unknown);enter();assert 'example-module' not in names()
+    delete(unknown);enter();assert '暂无插件' in names()
     module=next(x for x in report['module_delivery']['modules'] if x['id']=='file_management')
     path=module['path'];package=path.removesuffix('module.elf')+'module.chaos-module'
     payload=(args.output/module['artifact']).read_bytes()
@@ -103,12 +110,19 @@ def main():
     track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
     assert (track['style'][7],track['style'][8])==(228,30)
     m.click(switch);m.settle()
-    assert '此插件没有独立页面' in names()
+    assert '此插件没有独立页面' not in names()
     switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
     track=next(n for n in m.nodes.values() if n['parent']==switch and n.get('size')==(76,46))
     assert track['style'][32]&0xffffff==0x2478f5
     page=next(n['parent'] for n in m.nodes.values() if n['text']=='进入插件页面')
-    assert not m.nodes[page]['events']
+    assert m.nodes[page]['events']
+    m.click(page)
+    assert '文件管理' in names() and any('/data' in text for text in names()), names()
+    assert '刷新' in names() and any('photos' in text for text in names()), names()
+    back=next(p for p,n in m.nodes.items() if n['events'] and n.get('size')==(72,72))
+    m.click(back);m.settle()
+    assert '开启' in names() and '进入插件页面' in names()
+    switch=next(n['parent'] for n in m.nodes.values() if n['text']=='开启')
     if not n67:
         m.watch_deactivation(b'file_management');m.fail_deactivate=True
         m.click(switch);m.settle()
@@ -132,12 +146,12 @@ def main():
     # back to a valid package; replacing it is picked up on the next entry.
     put(path,b'broken');enter();assert any('校验失败' in text for text in names())
     put(path,payload);enter();assert any('已启用' in text for text in names())
-    delete(path);delete(package);enter();assert 'example-module' not in names()
+    delete(path);delete(package);enter();assert '文件管理' not in names()
     # Refresh must not run callbacks after leaving the page.
     put(path,payload);m.pause(4);m.mount(4);m.pause(4)
     assert '正在读取插件…' not in names()
-    m.settle();assert 'example-module' not in names()
-    enter();assert 'example-module' in names()
+    m.settle();assert '文件管理' not in names()
+    enter();assert '文件管理' in names()
     delete(path)
     m.scan_error=True;enter();assert '读取插件目录失败' in names()
     m.scan_error=False;enter();assert '暂无插件' in names()

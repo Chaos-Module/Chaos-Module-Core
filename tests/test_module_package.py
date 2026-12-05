@@ -21,6 +21,7 @@ class PluginPackages(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory(prefix='chaos-plugin-package-')
+        cls.addClassCleanup(cls.temp.cleanup)
         cls.root=Path(cls.temp.name)
         source=cls.root/'sample.c'
         source.write_text('''#include "chaos_module.h"
@@ -38,20 +39,23 @@ CHAOS_MODULE("sample",start,stop);
             str(cls.root/'sample.o'),'-o',str(cls.elf)],check=True)
         cls.bundle,_=build_bundle(cls.elf.read_bytes(),'CHAOS_MODULE_DESCRIPTOR',descriptor=True)
         (cls.root/'sample.n67b').write_bytes(cls.bundle)
-        cls.profiles={target:tomllib.loads((ROOT/'firmwares'/target/'profile.toml').read_text())
+        cls.profiles={target:tomllib.loads((ROOT/'firmwares'/target/'profile.toml').read_text(encoding="utf-8"))
             for target in ('p67-3.101.043','n67-3.1.190')}
-        library=cls.root/('bundle.dylib' if sys.platform=='darwin' else 'bundle.so')
+        extension = {'win32': '.dll', 'darwin': '.dylib'}.get(sys.platform, '.so')
+        library = cls.root / ('bundle' + extension)
         subprocess.run([clang,'-shared','-fPIC','-Wall','-Wextra','-Werror','-O2',
             str(ROOT/'loader/n67/bundle.c'),'-o',str(library)],check=True)
         cls.library=ctypes.CDLL(str(library))
+        if sys.platform == 'win32':
+            # Windows keeps the DLL file locked until its handle is released.
+            from _ctypes import FreeLibrary
+
+            cls.addClassCleanup(FreeLibrary, cls.library._handle)
         for name in ('chaos_n67_materialize','chaos_n67_materialize_module'):
             method=getattr(cls.library,name)
             method.argtypes=[ctypes.c_void_p,ctypes.c_uint32,ctypes.c_void_p,
                 ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32)]
             method.restype=ctypes.c_int
-
-    @classmethod
-    def tearDownClass(cls):cls.temp.cleanup()
 
     def package(self,target):
         source=self.root/'source.json'

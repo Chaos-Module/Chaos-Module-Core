@@ -1,6 +1,6 @@
 # Chaos
 
-面向 Xiaomi Vela / NuttX 穿戴设备的原生框架与模块体系重写。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
+Chaos-Module-Core 是 Chaos 2.0.0 的重构版，为 Xiaomi Vela / NuttX 穿戴设备重建原生框架和模块体系。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
 
 | 机型 | Target | 验证状态 |
 |---|---|---|
@@ -26,7 +26,7 @@ Core 依赖两个静态子仓库：
 - `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
 
-通过 ABI 2 独立构建的子仓库包括 `Chaos-Module-FileManagement` 和 `Chaos-Module-HelloWorld`。文件管理已能通过 SDK 生成 `/data` 的目录预览。Hello World 是 Cube 开发参考。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。N67 已用现有分阶段后端支持独立模块，并与 P67 共用 SDK、投递和启停流程；两目标均通过编译产物的 ARM 模拟检查。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
+业务子仓 `Chaos-Module-FileManagement` 通过 ABI 2 独立构建。文件管理在插件管理中提供 `/data` 的八项分页与刷新，旧宿主仍可显示诊断预览。组件开发示例使用独立 Chaos-Example-Module 仓库，HelloWorld 已从本项目删除。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。N67 已用现有分阶段后端支持独立模块，并与 P67 共用 SDK、投递和启停流程；两目标均通过编译产物的 ARM 模拟检查。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
 
 ## 获取与构建
 
@@ -76,7 +76,7 @@ python3 build.py --target n67-3.1.190 \
 ```sh
 python3 tests/run_native_checks.py
 luac -p loader/watchface/loader.lua
-lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 0.1.0
+lua tests/run_loader.lua dist/p67-3.101.043/assets dist/p67-3.101.043/loader.lua 2.0.0
 lua tests/loader_updates.lua dist/p67-3.101.043
 ```
 
@@ -105,9 +105,14 @@ N67 另有 `lua tests/loader_updates.lua dist/n67-3.1.190`、`lua tests/n67_back
 
 ## 更新与自启动
 
+P67 的 Chaos 2.0.0 安装器沿用 1.2.7 Alpha 的表盘 ID。容器版本提高到 `0x00020000`，可覆盖 1.2.7 Alpha 和 1.2.8 至 1.2.10 的过渡安装器。安装器主页和手环「关于」页显示 Chaos 2.0.0。后续表盘安装包仍需独立递增容器版本。
+
+从 1.2.7 Alpha 更新并曾开启自启动时，覆盖表盘后打开「注入设置 → 自启动 → 取消注册自启动」。安装器会识别多个旧版片段，并把原文件移到 `/data/chaos/.autorun-chaos.sh.bak`。已有备份时另存编号文件。片段若无法识别，需留在同一页面，按提示在 15 秒内再点一次「取消注册」才能备份。到自启动管理器应用或重建，再返回新版安装器。需要系统设置入口时开启「注入到设置」，然后点「更新模块」。若显示「已更新，请重启」，重启后回到新版安装器手动注入。升级保留旧版用户文件、配置和资源。
+
+
 安装新版表盘后，Core已驻留时主按钮显示“更新模块”。点击后校验完整载荷、部署独立资源目录，再以临时文件回读和rename提交KO，显示“已更新，请重启”。现有配置默认保留，当前驻留代码继续运行；不会执行rmmod或重复insmod。更新失败保留原KO与原资源，不回收旧资源目录，避免影响仍在运行的Core。资源监视仍静态链接进Core，独立模块使用Core自带的投递流程；表盘更新的是整份Core，不会热替换驻留代码。包内Core版本是待部署版本，不冒充驻留版本。
 
-自启动设置第一张卡“注册自启动”，第二张卡“取消注册自启动”；重复注册保持幂等。先安装用户指定的MIBAND10PRO-AUTORUN管理器，并先成功注入或更新本包，即可注册自己的启动片段。注册只写片段，不在按钮回调中执行开机命令；`persistent_autoload=false`记录开机尚未完成真机验证，不再禁用注册功能。只注册`/data/rc.d/chaos.sh`；不创建`rc.d`、不改`/data/rc`、管理器总闸或flash。同名片段若属于旧安装器则拒绝覆盖，请先用旧安装器撤销注册。注册或撤销后到管理器点击“应用／重建自启动”。片段存在只表示已注册，开机执行及防砖恢复须另做实机验收。
+自启动设置第一张卡“注册自启动”，第二张卡“取消注册自启动”；重复注册保持幂等。先安装用户指定的MIBAND10PRO-AUTORUN管理器，并先成功注入或更新本包，即可注册自己的启动片段。注册只写片段，不在按钮回调中执行开机命令；`persistent_autoload=false`记录开机尚未完成真机验证，不再禁用注册功能。只注册`/data/rc.d/chaos.sh`；不创建`rc.d`、不改`/data/rc`、管理器总闸或flash。已有同名片段时，先取消旧版注册。识别失败时先提示确认，换页、超时或片段变化会取消确认。注册或撤销后到管理器点击“应用／重建自启动”。片段存在只表示已注册，开机执行及防砖恢复须另做实机验收。
 
 上段注册协议适用于 P67。N67 已移除整个自启动入口和页面，设置页仅保留注入开关、清除重置与日志；构建报告为 `autostart_registration=unsupported`，安装包不包含自启动页资源。仅P67提供自启动注册/撤销入口。N67 的缓存一致性、与其他固件加载器的 MPU 并发、解释器销毁和真机显示仍未验证，详见 [目标证据](firmwares/n67-3.1.190/abi/runtime.md)。本轮未冻结动态模块后端，也未通过持久化发布门禁。
 

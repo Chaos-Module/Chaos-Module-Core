@@ -16,6 +16,7 @@ Run after `python3 build.py --target p67-3.101.043`:
 from __future__ import annotations
 
 import struct
+import tomllib
 import argparse
 import json
 import hashlib
@@ -47,7 +48,7 @@ def artifact_target(directory: Path) -> str:
 
 
 def parse_container(blob: bytes) -> list[dict]:
-    magic, version = struct.unpack_from("<II", blob, 0)
+    magic, = struct.unpack_from("<I", blob, 0)
     check(magic == WF_MAGIC, f"container magic 0x{magic:08X} != 0x{WF_MAGIC:08X}")
     preview_off, = struct.unpack_from("<I", blob, 0x20)
     check(0 < preview_off < len(blob), "preview offset outside container")
@@ -81,9 +82,13 @@ def parse_container(blob: bytes) -> list[dict]:
 
 def verify_container(target_dir: Path) -> None:
     target = artifact_target(target_dir)
-    report = json.loads((target_dir / "build-report.json").read_text())
+    report = json.loads((target_dir / "build-report.json").read_text(encoding="utf-8"))
     check(report["target_id"] == target, "build report target differs from output target")
     check(report.get("plugin_management_enabled") is True, "Core build omitted plugin management")
+    core_version = tomllib.loads(
+        (ROOT / "core/Cargo.toml").read_text(encoding="utf-8")
+    )["package"]["version"]
+    check(report.get("core_version") == core_version, "build report has a different Core version")
     delivery = report.get("module_delivery", {})
     check(delivery.get("protocol") == 2, "Core build omitted its module delivery catalog")
     check(delivery == report.get("p2_probe"), "legacy delivery report differs from the Core catalog")
@@ -98,7 +103,20 @@ def verify_container(target_dir: Path) -> None:
     check(path.exists(), "chaos-installer.bin missing")
     if not path.exists():
         return
-    records = parse_container(path.read_bytes())
+    blob = path.read_bytes()
+    profile = tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text(encoding="utf-8"))
+    installer = profile["installer"]
+    reported = report["installer"]
+    version, = struct.unpack_from("<I", blob, 4)
+    check(blob[0x28:0x34] == installer["watchface_id"].encode("ascii"),
+          "watchface ID in the container differs from the target profile")
+    check(version == installer["container_version"], "container version differs from the target profile")
+    check(reported["watchface_id"] == installer["watchface_id"]
+          and reported["container_version"] == version, "installer identity differs from the build report")
+    if target == "p67-3.101.043":
+        check(blob[0x28:0x34] == b"979820260926" and version > 0x0001020A,
+              "P67 installer cannot update the 1.2.10 transition watchface")
+    records = parse_container(blob)
     names = [r["name"] for r in records]
     print(f"  container resources ({len(names)}): {', '.join(names)}")
     # Stock watchfaces put the entry point and its images under _lua/_Lua/, and
@@ -111,9 +129,15 @@ def verify_container(target_dir: Path) -> None:
         check(required in names, f"container missing '{required}'")
     check(all(n.startswith("_lua/_Lua/") for n in names),
           "every resource must live under _lua/_Lua/")
+    loader = next((r for r in records if r["name"] == "_lua/_Lua/loader.lua"), None)
+    if loader:
+        expected = ("local CORE_VERSION = " + json.dumps(core_version)).encode()
+        check(expected in loader["payload"].splitlines(), "installer shows a different Core version")
     core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
+        check(("V" + core_version + "\0").encode() in core["payload"],
+              "packaged Core About page has a different version")
         check("插件管理\0".encode() in core["payload"], "packaged Core has no plugin management page")
         check(b"/data/chaos/p2.catalog\0" in core["payload"], "packaged Core has no module delivery service")
     if target == "n67-3.1.190":
@@ -133,7 +157,6 @@ def verify_container(target_dir: Path) -> None:
             check(row.encode() in text,"incorrect N67 payload checksum: "+name)
 
     # Preview slot must be a decodable image, not a PNG file dropped in.
-    blob = path.read_bytes()
     preview_off = struct.unpack_from("<I", blob, 0x20)[0]
     first_off = min(r_off for r_off in
                     [struct.unpack_from("<I", blob, SCRIPT_OFF + i * DEF_SIZE + 8)[0]
