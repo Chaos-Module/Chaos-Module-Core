@@ -246,7 +246,7 @@ unsafe fn render_details(
     }
     if confirming {
         chaos_ui::action_card_with_height(b, body, y, 70, "确认停用\0".as_bytes(), Some(stop));
-        chaos_ui::action_card_with_height(b, body, y + 78, 70, "取消\0".as_bytes(), Some(back));
+        chaos_ui::action_card_with_height(b, body, y + 78, 70, "取消\0".as_bytes(), Some(cancel));
     } else {
         chaos_ui::action_card_with_height(
             b,
@@ -331,13 +331,22 @@ unsafe extern "C" fn stop(event: *mut c_void) {
 
 unsafe extern "C" fn back(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
-    if active(event, page) {
+    if page.visible && core_pages::clicked(event) {
         match page.screen {
             Screen::List(_) => {
                 platform::activity_page_back();
             }
             Screen::Details { offset, .. } => page.screen = Screen::List(offset),
             Screen::Confirm { offset, index } => page.screen = Screen::Details { offset, index },
+        }
+    }
+}
+
+unsafe extern "C" fn cancel(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Confirm { offset, index } = page.screen {
+        if active(event, page) {
+            page.screen = Screen::Details { offset, index };
         }
     }
 }

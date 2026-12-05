@@ -366,14 +366,14 @@ pub fn register() -> i32 {
         let pages = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
             core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>(),
             core::ptr::addr_of!(TOOLS_DESC).cast::<c_void>(),
-            #[cfg(feature = "cube-intake")]
-            core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>(),
+            #[cfg(feature="p2-probe")]
+            core::ptr::addr_of!(PLUGINS_DESC).cast::<c_void>(),
             #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
             core::ptr::addr_of!(CONNECT_DESC).cast::<c_void>(),
             #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
             core::ptr::addr_of!(CONNECT_APPROVAL_DESC).cast::<c_void>(),
-            #[cfg(feature="p2-probe")]
-            core::ptr::addr_of!(PLUGINS_DESC).cast::<c_void>()];
+            #[cfg(feature = "cube-intake")]
+            core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>()];
         // This firmware's installer has no status return. R0 after the call
         // can be a logging result or the input pointer; neither is an errno.
         // The registry lookup below is the installation acknowledgement.
