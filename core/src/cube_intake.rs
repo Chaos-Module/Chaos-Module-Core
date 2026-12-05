@@ -654,7 +654,9 @@ fn read_request(path: &[u8]) -> Result<Option<Request>, IntakeError> {
 }
 
 fn publish_result(package: &ApprovedPackage, request: Request, status: &[u8]) -> bool {
-    if let Some(index) = APPROVED_PACKAGES.iter().position(|p| core::ptr::eq(p, package)) {
+    // The generated catalog is const and can have distinct promotions at
+    // different call sites. Match its unique stable ID, not storage identity.
+    if let Some(index) = APPROVED_PACKAGES.iter().position(|p| p.id == package.id) {
         let code = match status {
             b"io_error\n" => 1,
             b"delivery_required\n" => 2,
