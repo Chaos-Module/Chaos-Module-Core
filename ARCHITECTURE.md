@@ -24,7 +24,9 @@ Core 后台在宿主可用时发布 `/data/chaos/cube.catalog`。首行为 `chao
 
 安卓客户端使用经典蓝牙 SPP，设备会话使用现有 WearPacket 和 CCN1。设备载波为每条已认证连接分配会话，设备端界面确认本次连接的读取或投递权限。授权过期、断连或闲置超时会清理会话句柄和未发布的暂存文件。CCN1 的握手字段用于协议协商，授权决定独立由设备端提供。[Android RFCOMM 接口](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices) · [openvela SPP 接口](https://github.com/open-vela/frameworks_bluetooth/blob/dev/framework/include/bt_spp.h)
 
-Cube 路由以当前构建的批准目录映射文件名。手机上传至会话自己的暂存区，校验连续偏移、完整长度和 CRC 后才允许发布到标记或归档路径。发布时保留已有请求，Core 的 Cube worker 对归档执行整包 SHA-256 校验并负责实际加载。本阶段设备端 SPP 注册和确认界面仍待接入，现有 Rust 会话通过安卓文件引擎的进程回环验证。
+Cube 路由以当前构建的批准目录映射文件名。手机上传至会话自己的暂存区，校验连续偏移、完整长度和 CRC 后才允许发布到标记或归档路径。发布时保留已有请求，Core 的 Cube worker 对归档执行整包 SHA-256 校验并负责实际加载。Rust 会话已通过安卓文件引擎的进程回环验证。
+
+P67 的 SPP 适配器在独立任务创建客户端，为 ChaosConnect UUID 启动单连接监听，并由同一任务停止和注销。Mirage 的探针在蓝牙服务就绪后成功完成这一流程。开机接入需要处理服务未就绪时的注册失败。注销失败可能已经消耗句柄，适配器保留故障状态并停止重用它。数据通道和无源流沙授权界面待接入 Core 的运行流程。[固件绑定及证据](firmwares/p67-3.101.043/symbols/spp.toml)
 
 ### Cube 资源采样扩展
 

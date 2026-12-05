@@ -25,7 +25,8 @@ P67 已在 Mirage 跑通 Cube 包部署、共享页面、带编号的批量状�
 - 安卓同步器 `1ae3161` 接入原生 `.cube` 导入、目标和整包 SHA-256 匹配、批量队列、传输进度与真实状态。Flutter 回环验证旧答复、重复启用、停用后重传和设置保留，同时使用 P67 与 N67 实际产物测试导入。[Android 同步器提交](https://github.com/Chaos-Module/Chaos-Android-Sync/commit/1ae3161)
 - P67 独立 Mirage 实例现场加载 `c8735de`，用固件文件通道递交带编号的请求。响应从 `active` 到 `disabled`，确认归档与部署映像卸下，设置样本仍可读。重新发布归档后同次开机恢复 `active`，两次批量查询分别得到对应编号的 `disabled` 和 `active`。当前 Core 安装器内含 Cube 接收和生命周期，ChaosConnect 的设备侧蓝牙服务待接入。
 - Windows 主机跑通 39 项 Rust、50 项 Python 检查，以及本次 P67 表盘安装器的 35 项升级、启动和重置场景。Android 全量 203 项测试通过。
-- ChaosConnect Core 已实现安卓 CCN1 帧、会话授权、定长暂存与模块文件路由，并接到 Cube worker 的批准路径。主机验证覆盖未授权访问、授权超时、断线清理、错误 CRC 与目标路径限制。安卓 `FileEngine` 连接真实 Rust 会话进程完成握手、目录读回、暂存上传和发布。两目标构建、P67 Cube 与 N67 资源监测 ARM 回归通过。设备侧 SPP 注册以及本机授权界面待接入。
+- ChaosConnect Core 已实现安卓 CCN1 帧、会话授权、定长暂存与模块文件路由，并接到 Cube worker 的批准路径。主机验证覆盖未授权访问、授权超时、断线清理、错误 CRC 与目标路径限制。安卓 `FileEngine` 连接真实 Rust 会话进程完成握手、目录读回、暂存上传和发布。两目标构建、P67 Cube 与 N67 资源监测 ARM 回归通过。
+- P67 的 SPP 注册适配器 `746b322` 通过精确 AP 的 ARM 模拟，覆盖 UUID、单连接监听以及注册、监听、停止和注销失败。`python tests/run_p67_spp_probe.py <AP> --mirage-module <probe.ko>` 同时生成 Mirage 探针。独立 Mirage 实例刚开机的探针报告 `start=002`，蓝牙服务就绪后重测获得 `start=000` 和 `stop=000`。此测试覆盖设备侧监听生命周期。手机连接、CCN1 收发、手环授权界面和真机验收待补。
 
 ### P5 资源监测
 
