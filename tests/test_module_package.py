@@ -43,7 +43,11 @@ CHAOS_MODULE("sample",start,stop);
             for target in ('p67-3.101.043','n67-3.1.190')}
         extension = {'win32': '.dll', 'darwin': '.dylib'}.get(sys.platform, '.so')
         library = cls.root / ('bundle' + extension)
-        subprocess.run([clang,'-shared','-fPIC','-Wall','-Wextra','-Werror','-O2',
+        exports = ('chaos_n67_materialize', 'chaos_n67_materialize_module')
+        shared_flags = ['-fPIC']
+        if sys.platform == 'win32':
+            shared_flags = ['-fuse-ld=lld', *(f'-Wl,/export:{name}' for name in exports)]
+        subprocess.run([clang,'-shared',*shared_flags,'-Wall','-Wextra','-Werror','-O2',
             str(ROOT/'loader/n67/bundle.c'),'-o',str(library)],check=True)
         cls.library=ctypes.CDLL(str(library))
         if sys.platform == 'win32':
@@ -51,7 +55,7 @@ CHAOS_MODULE("sample",start,stop);
             from _ctypes import FreeLibrary
 
             cls.addClassCleanup(FreeLibrary, cls.library._handle)
-        for name in ('chaos_n67_materialize','chaos_n67_materialize_module'):
+        for name in exports:
             method=getattr(cls.library,name)
             method.argtypes=[ctypes.c_void_p,ctypes.c_uint32,ctypes.c_void_p,
                 ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32)]
