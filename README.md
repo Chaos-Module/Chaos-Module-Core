@@ -49,7 +49,7 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 
 两目标共用组件、主页、更多、关于和业务源码；N67 适配 LVGL8 结构、样式、字体及事件，现有图片逐像素无损转换为 v8 格式。固件地址不进入业务子仓，绑定与 Cargo 缓存按目标隔离。未知后端、错误 UI ABI 或 AP 身份拒绝构建。
 
-组织成员可递归获取开发中的私有模块。默认 `--all` 或 `--target` 生成 Core 安装包，业务功能由 Cube 单独构建、安装及运行。
+组织成员可递归获取开发中的私有模块。默认 `--all` 或 `--target` 生成内置 Cube 宿主的 Core 安装包。默认批准目录为空，业务功能由各仓库单独构建成 `.cube`，经对应构建批准后安装及运行。
 
 ## Cube 功能开发
 
@@ -61,7 +61,7 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 python3 build.py --target p67-3.101.043 --check-cube file_management.cube
 ```
 
-设备接收测试可用 `--approve-cube file_management.cube` 构建。产物位于
+使用 `--approve-cube file_management.cube` 将已审查的业务包加入对应固件的批准目录。产物位于
 `dist/<target>/cube-intake/`。请使用产物目录里的 `.cube`。N67 的联调构建会在归档中加入
 由目标 ELF 生成的 `module.n67b`，因此发布包的摘要会更新。包先上传到临时文件，传完后重命名到构建报告
 `cube_intake.packages[].inbox` 指定的路径。后台核对整包长度及 SHA-256，写入并回读暂存文件，
