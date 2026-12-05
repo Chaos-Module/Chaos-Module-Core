@@ -26,6 +26,33 @@ status = "static_recovered"
 evidence = "Exact AP 3e264bc2...f82f; independently checked instructions and call sites, see abi/runtime.md plugin backend entry"
 
 [[symbol]]
+name = "nuttx_running_task"
+address = 0x200B11D0
+isa = "data"
+calling_convention = "none"
+prototype = "volatile struct tcb_s *current_task (pointer slot)"
+status = "static_recovered"
+evidence = "Exact AP C0EF48C reads 0x200B11D0, obtains the active task's TLS pointer at +0x44, and C0E4120 returns that TLS's errno field. The ARM Cube check switches this slot and executes both original paths."
+
+[[symbol]]
+name = "nuttx_mkdir"
+address = 0x0C37E249
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, unsigned mode)"
+status = "static_recovered"
+evidence = "Exact AP NSH mkdir command at C10038C passes path and mode at C1003F2. C37E248 masks mode against group umask before dispatching to VFS mount operations slot +0x50 at C37E2A0."
+
+[[symbol]]
+name = "nuttx_rmdir"
+address = 0x0C37F775
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path)"
+status = "static_recovered"
+evidence = "Exact AP NSH rmdir command at C0FDB94 passes one path at C0FDBAA. C37F774 calls VFS mount operations slot +0x54 at C37F7D6 and signals a negative VFS error through the current task's errno."
+
+[[symbol]]
 name = "nuttx_opendir"
 address = 0x0C0E4139
 isa = "thumb"

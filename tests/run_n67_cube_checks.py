@@ -116,6 +116,7 @@ def main():
     profile = tomllib.loads((ROOT / "firmwares/n67-3.1.190/profile.toml").read_text(encoding="utf-8"))
     ap = args.ap.read_bytes()
     assert sha256(ap).hexdigest() == profile["ap_sha256"]
+    verify_resource_abi(ap)
     report, contents = read_verified_package(args.package, profile)
     assert report["id"] == "file_management"
     with ZipFile(BytesIO(contents)) as archive:
@@ -150,6 +151,52 @@ def main():
         assert (SAMPLE.decode(), "", 0) in machine.rows
         assert machine.call(deactivate) == 0 and machine.call(render, 0, UI) == 0xFFFFFFFF
     print("N67 Cube ARM checks passed: materialization at two bases, subdirectory, file information, preview and stop")
+
+
+def verify_resource_abi(ap):
+    machine = CubeMachine(ap)
+    symbols = {entry["name"]: entry["address"] for entry in machine.bindings}
+    slot = symbols["nuttx_running_task"]
+    scratch = 0x20006000
+    directory = scratch + 0x100
+    path = b"/data/cube/fixture\0"
+    inode, operations = scratch + 0x180, scratch + 0x200
+    mkdir_callback, rmdir_callback = scratch + 0x300, scratch + 0x304
+    machine.cpu.mem_write(directory, path)
+    machine.cpu.mem_write(inode + 0xE, struct.pack("<HI", 3, operations))
+    machine.cpu.mem_write(operations + 0x50, struct.pack("<2I", mkdir_callback | 1, rmdir_callback | 1))
+
+    for location in (scratch + 0x400, scratch + 0x800):
+        tls, group = location + 0x100, location + 0x200
+        machine.cpu.mem_write(location + 0x44, struct.pack("<I", tls))
+        machine.cpu.mem_write(tls, struct.pack("<I", group))
+        machine.cpu.mem_write(group + 0x50, struct.pack("<I", 0o027))
+        machine.cpu.mem_write(slot, struct.pack("<I", location))
+        machine.functions.pop(symbols["nuttx_errno_location"] & ~1, None)
+        assert machine.call(symbols["nuttx_errno_location"]) == tls + 0x14
+
+    def resolve(query, *_):
+        assert machine.words(query)[0] == directory
+        machine.cpu.mem_write(query + 4, struct.pack("<I", inode))
+        machine.cpu.mem_write(query + 16, struct.pack("<I", directory + len(b"/data/")))
+        return 0
+
+    def mkdir(node, relative, mode, *_):
+        assert node == inode and machine.string(relative) == "cube/fixture" and mode == 0o750
+        return 0
+
+    def rmdir(node, relative, *_):
+        assert node == inode and machine.string(relative) == "cube/fixture"
+        return -39
+
+    for name in ("nuttx_mkdir", "nuttx_rmdir"):
+        machine.functions.pop(symbols[name] & ~1)
+    machine.callbacks.update({0x0C379FFC: resolve, 0x0C379D84: lambda *_: 0,
+                              mkdir_callback: mkdir, rmdir_callback: rmdir})
+    assert machine.call(symbols["nuttx_mkdir"], directory, 0o777) == 0
+    assert machine.call(symbols["nuttx_rmdir"], directory) == 0xFFFFFFFF
+    assert machine.words(tls + 0x14) == (39,)
+    print("N67 native task identity, mkdir umask and rmdir errno passed against modeled mount operations")
 
 
 if __name__ == "__main__":
