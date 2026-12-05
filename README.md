@@ -2,7 +2,7 @@
 
 Chaos-Module-Core 是 Chaos 2.0.0 的重构版，为 Xiaomi Vela / NuttX 穿戴设备重建原生框架和模块体系。设备端以 Rust `no_std` 为主，表盘安装器使用 Lua，主机构建使用 Python。
 
-Core 内置业务为 ChaosConnect。文件管理、资源监测等业务迁往 [Cube](https://github.com/Chaos-Module/Cube)，以原生 `.cube` 包独立发行。迁移顺序与验收状态见 [现行计划](ROADMAP.md#现行计划2026-12-05)。
+Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [Cube](https://github.com/Chaos-Module/Cube) 工具，以原生 `.cube` 包独立发行。Cube 宿主将融合进 Chaos 应用，界面采用「无源流沙」设计。[现行计划](ROADMAP.md#现行计划2026-12-05)
 
 | 机型 | Target | 验证状态 |
 |---|---|---|
@@ -54,6 +54,12 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 ## Cube 功能开发
 
 在独立仓库中开发原生功能包，使用 [Cube 开发指南](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 打包与验证 `.cube`。当前 Cube 目标为 P67 `3.101.043`。
+
+可在电脑上检查现有模块包的目标、ABI、内容摘要及 ARM ELF 结构。检查输出用于确认后续投递的文件身份，设备导入和运行按路线图单独验收。
+
+```sh
+python3 build.py --target p67-3.101.043 --check-cube file_management.cube
+```
 
 迁移验证可用 `--p2-probe` 复现旧 Core 插件行为，相关命令留在 [旧版插件实验文档](plugin-docs/README.md)。
 
