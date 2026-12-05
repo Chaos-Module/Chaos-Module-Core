@@ -1,43 +1,59 @@
 #[path = "../core/src/connect/mod.rs"]
 mod connect;
 
-use connect::{Error, Mailbox, Mailboxes, Module, Session};
+#[cfg(test)]
+use connect::Session;
+use connect::{Error, Mailbox, Mailboxes, Module};
 use std::{cell::RefCell, rc::Rc};
 
 #[cfg(not(test))]
-fn main() -> std::io::Result<()> {
+fn main() {
+    use connect::serial::{Carrier, Serial};
     use std::io::{Read, Write};
-    let store = Store::default();
-    let mut session = Session::new(store.clone(), &module, 77);
-    let clock = std::time::Instant::now();
-    let mut input = std::io::stdin().lock();
-    let mut output = std::io::stdout().lock();
-    let mut bytes = [0; 128];
-    loop {
-        let size = input.read(&mut bytes)?;
-        if size == 0 {
-            break;
-        }
-        let now = clock.elapsed().as_millis() as u64;
-        let mut result = Ok(());
-        let live = session.receive(now, &bytes[..size], |reply| {
-            if result.is_ok() {
-                result = output.write_all(reply).and_then(|()| output.flush());
+
+    struct Pipe<R, W> {
+        input: R,
+        output: W,
+    }
+
+    impl<R: Read, W: Write> Serial for Pipe<R, W> {
+        fn read(&mut self, output: &mut [u8]) -> Result<usize, ()> {
+            let limit = output.len().min(128);
+            match self.input.read(&mut output[..limit]) {
+                Ok(0) | Err(_) => Err(()),
+                Ok(size) => Ok(size),
             }
-        });
-        result?;
-        if !live {
-            break;
         }
-        if let Some(epoch) = session.pending_approval(now) {
-            assert!(session.decide(epoch, Some(true), now));
+
+        fn write(&mut self, bytes: &[u8]) -> Result<usize, ()> {
+            let size = self
+                .output
+                .write(&bytes[..bytes.len().min(64)])
+                .map_err(|_| ())?;
+            self.output.flush().map_err(|_| ())?;
+            Ok(size)
+        }
+    }
+
+    let store = Store::default();
+    let mut carrier = Carrier::new(store.clone(), &module);
+    let clock = std::time::Instant::now();
+    let now = || clock.elapsed().as_millis() as u64;
+    let mut pipe = Pipe {
+        input: std::io::stdin().lock(),
+        output: std::io::stdout().lock(),
+    };
+    carrier.attach(77, now());
+    while carrier.poll(&mut pipe, now()) {
+        // Emulate a local watch confirmation. The Flutter peer cannot call it.
+        if let Some(epoch) = carrier.pending_approval(now()) {
+            assert!(carrier.decide(epoch, Some(true), now()));
         }
     }
     assert_eq!(
         store.0.borrow().published,
         Some((Mailbox::Incoming(0), b"123456789".to_vec()))
     );
-    Ok(())
 }
 
 #[cfg(test)]
