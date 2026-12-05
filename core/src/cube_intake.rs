@@ -66,6 +66,27 @@ struct CopySpan {
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
+pub(crate) fn connect_module(index: usize) -> Option<crate::connect::Module> {
+    let package = APPROVED_PACKAGES.get(index)?;
+    Some(crate::connect::Module {
+        id: &package.id[..package.id.len() - 1],
+        length: package.archive.size as u32,
+    })
+}
+
+pub(crate) fn connect_mailbox(mailbox: crate::connect::Mailbox) -> Option<&'static [u8]> {
+    use crate::connect::Mailbox::*;
+    match mailbox {
+        Catalog => Some(CATALOG_PATH),
+        StatusRequest => Some(STATUS_REQUEST),
+        StatusReply => Some(STATUS_REPLY),
+        Incoming(index) => Some(APPROVED_PACKAGES.get(index)?.inbox),
+        Load(index) => Some(APPROVED_PACKAGES.get(index)?.load_request),
+        Stop(index) => Some(APPROVED_PACKAGES.get(index)?.disable_request),
+        Result(index) => Some(APPROVED_PACKAGES.get(index)?.load_result),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct WorkerSlot {
     registration: Registration,
