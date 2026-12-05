@@ -442,6 +442,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
     entries, packages = [], []
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
+        module_data = f"/data/cube/{identifier}"
         paths = {
             "inbox": base + ".incoming",
             "claimed": base + ".claimed",
@@ -455,8 +456,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             "disable_request": base + ".stop",
             "load_result": base + ".load.state",
             "load_result_stage": base + ".load.state.stage",
-            "data_directory": f"/data/cube/{identifier}",
-            "settings_directory": f"/data/cube/{identifier}/settings",
+            "data_directory": module_data,
+            "settings_directory": module_data + "/settings",
         }
         rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
         artifact = f"{identifier}.cube"
@@ -468,13 +469,38 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {metadata["module_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {metadata["module_offset"]}, '
-            f'has_resources: {str(bool(metadata["resource_entries"])).lower()}, '
+            f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
             f'id: b"{identifier}\\0", load_name: b"chaos.cube.{identifier}\\0" }},\n'
         )
         packages.append({**metadata, **paths, "artifact": artifact})
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "packages": packages}
+
+
+def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:
+    staging = data_directory + "/.resources-stage"
+    paths = {
+        "live": data_directory + "/resources",
+        "stage": staging,
+        "previous": data_directory + "/.resources-previous",
+        "trial": data_directory + "/.resources-trial",
+        "trial_stage": data_directory + "/.resources-trial-stage",
+    }
+    plan = []
+    for entry in entries:
+        if any(len(component.encode("utf-8")) > 96 for component in entry["path"].split("/")):
+            raise ValueError(f'Cube resource name exceeds the P67 directory record: {entry["path"]}')
+        suffix = entry["path"].removeprefix("resources")
+        path = "".join(f"\\x{byte:02x}" for byte in (staging + suffix).encode("utf-8"))
+        source = "None"
+        if "offset" in entry:
+            digest = list(bytes.fromhex(entry["sha256"]))
+            source = (f'Some(resources::ResourceSource {{ offset: {entry["offset"]}, artifact: '
+                      f'Artifact {{ size: {entry["size_bytes"]}, digest: {digest} }} }})')
+        plan.append(f'\n        resources::ResourceEntry {{ path: b"{path}\\0", source: {source} }},')
+    fields = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
+    return f'ResourcePlan {{ {fields}, entries: &[{"".join(plan)}] }}'
 
 
 def loader_resources(device_id: str) -> list[str]:

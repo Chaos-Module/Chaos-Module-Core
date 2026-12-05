@@ -34,6 +34,12 @@ class CubeProbe(CoreProbe):
                        "load_result_stage", "data_directory", "settings_directory")}
         self.directories = {b"/data"}
         self.created_directories = []
+        root = self.paths["data_directory"]
+        self.resource_root = root + b"/resources"
+        self.resource_stage = root + b"/.resources-stage"
+        self.resource_previous = root + b"/.resources-previous"
+        self.resource_trial = root + b"/.resources-trial"
+        self.expected_constructor_resources = {}
         self.worker_instruction_budget = 30_000_000
         self.registrations = []
         self.device_write = None
@@ -42,7 +48,7 @@ class CubeProbe(CoreProbe):
         self.lifecycle = []
         self.fail_activate = False
         self.fail_deactivate = False
-        services = {0x0C1AFF60: self.register_driver, 0x0C1D05E8: self.mkdir}
+        services = {0x0C1AFF60: self.register_driver, 0x0C1D05E8: self.mkdir, 0x0C1D1648: self.rmdir}
         self.services.update(services)
         for address in services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
@@ -67,14 +73,22 @@ class CubeProbe(CoreProbe):
 
     def open(self, pointer, flags):
         path = self.name(pointer)
-        managed = (b"/data/cube", self.paths["data_directory"], self.paths["settings_directory"])
-        if path not in managed:
+        managed = (b"/data/cube", self.paths["data_directory"], self.paths["settings_directory"],
+                   self.resource_root, self.resource_stage, self.resource_previous)
+        resource_file = any(path.startswith(root + b"/") for root in managed[3:])
+        if path not in managed and not resource_file:
             return super().open(pointer, flags)
-        assert flags == 0x1C01 and not self.ui_phase
-        if path in self.files:
-            return -20
-        if path not in self.directories:
-            return -2
+        assert not self.ui_phase
+        if flags == 0x1C01:
+            if path in self.files:
+                return -20
+            if path not in self.directories:
+                return -2
+        else:
+            assert resource_file and path not in self.directories
+            if flags == 0x1026:
+                assert path.rsplit(b"/", 1)[0] in self.directories
+            return super().open(pointer, flags)
         fd = next(fd for fd in range(3, 20) if fd not in self.handles)
         self.handles[fd] = (path, 0)
         return fd
@@ -88,6 +102,14 @@ class CubeProbe(CoreProbe):
         self.created_directories.append(path)
         return 0
 
+    def rmdir(self, pointer):
+        path = self.name(pointer)
+        assert not self.ui_phase
+        assert path in self.directories
+        assert not any(child.startswith(path + b"/") for child in self.directories | self.files.keys())
+        self.directories.remove(path)
+        return 0
+
     def run_service(self, cpu, address, size, data):
         if address == 0x0C1D2640:
             fd = cpu.reg_read(UC_ARM_REG_R0)
@@ -96,6 +118,7 @@ class CubeProbe(CoreProbe):
                 source = cpu.reg_read(UC_ARM_REG_R1)
                 magic, descriptor, first, second = struct.unpack("<4sIII", cpu.mem_read(source, 16))
                 assert magic == b"CBR1" and first == second == 0
+                assert all(self.files[path] == value for path, value in self.expected_constructor_resources.items())
                 self.registrations.append(descriptor)
                 activate, deactivate = struct.unpack("<2I", cpu.mem_read(descriptor + 20, 8))
                 cpu.hook_add(UC_HOOK_CODE, self.on_activate, begin=activate & ~1, end=activate & ~1)
@@ -140,20 +163,48 @@ class CubeProbe(CoreProbe):
         return 4
 
     def read(self, fd, target, length):
-        path, _ = self.handles[fd]
-        if path in (self.paths["claimed"], self.paths["stage"], self.paths["module_stage"]):
+        path, offset = self.handles[fd]
+        if path in self.directories and path != b"/data":
+            assert not self.ui_phase and length == 98
+            children = sorted(child for child in self.directories | self.files.keys()
+                              if child.rsplit(b"/", 1)[0] == path)
+            if offset == len(children):
+                return 0
+            child = children[offset]
+            name = child.rsplit(b"/", 1)[1]
+            self.cpu.mem_write(target, struct.pack("<B97s", 4 if child in self.directories else 8, name))
+            self.handles[fd] = path, offset + 1
+            return 98
+        if path in (self.paths["claimed"], self.paths["stage"], self.paths["module_stage"],
+                    self.paths["published"]):
             length = min(91, length)
         return super().read(fd, target, length)
 
     def rename(self, source, destination):
-        if self.name(source) not in self.files:
+        path, dest = self.name(source), self.name(destination)
+        if path in self.directories:
+            assert not self.ui_phase and dest.rsplit(b"/", 1)[0] in self.directories
+            if (dest in self.rename_failures or (path, dest) in self.rename_failures
+                    or dest in self.directories):
+                return -1
+            for child in tuple(self.directories):
+                if child == path or child.startswith(path + b"/"):
+                    self.directories.remove(child)
+                    self.directories.add(dest + child[len(path):])
+            for child in tuple(self.files):
+                if child.startswith(path + b"/"):
+                    self.files[dest + child[len(path):]] = self.files.pop(child)
+            return 0
+        if path not in self.files:
             return -1
         return super().rename(source, destination)
 
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
         assert path in (self.paths["stage"], self.paths["status_stage"], self.paths["module_stage"],
-                        self.paths["load_result_stage"])
+                        self.paths["load_result_stage"], self.resource_trial + b"-stage") or (
+                            path.startswith(self.resource_stage + b"/")
+                        )
         assert offset == len(self.files[path])
         count = min(length, 79)
         data = bytes(self.cpu.mem_read(source, count))
@@ -308,6 +359,92 @@ def verify_tools(ap, package, core, contents):
     assert not probe.handles
 
 
+def verify_resource_lifecycle(ap, package, core, contents):
+    probe = CubeProbe(ap, package)
+    probe.boot(core)
+    probe.transfer(contents)
+    root, stage, previous, trial = (
+        probe.resource_root, probe.resource_stage, probe.resource_previous, probe.resource_trial)
+    old_file = root + b"/legacy/old.txt"
+    before = b"previous version"
+    preferences = probe.paths["settings_directory"] + b"/preferences"
+    with ZipFile(BytesIO(contents)) as archive:
+        files = {entry["path"].removeprefix("resources").encode(): archive.read(entry["path"])
+                 for entry in package["resources"] if "offset" in entry}
+    assert files and any(files.values()), "fixture must have a nonempty resource file"
+    directories = {root + entry["path"].removeprefix("resources").encode()
+                   for entry in package["resources"] if "offset" not in entry}
+    probe.expected_constructor_resources = {root + path: value for path, value in files.items()}
+    sample = next(path for path, data in files.items() if data)
+    probe.directories.update({b"/data/cube", probe.paths["data_directory"],
+                              probe.paths["settings_directory"], root, root + b"/legacy"})
+    probe.files.update({old_file: before, preferences: b"keep"})
+
+    probe.corrupt_writes.add(stage + sample)
+    probe.request_lifecycle(b"io_error\n")
+    assert probe.files[old_file] == before and not probe.registrations and stage not in probe.directories
+
+    # An interrupted swap is restored before a new, independently failing stage.
+    probe.directories.difference_update({root + b"/legacy"})
+    probe.directories.update({previous, previous + b"/legacy"})
+    probe.files[previous + b"/legacy/old.txt"] = probe.files.pop(old_file)
+    probe.files.update({root + b"/partial": b"partial", trial: b"1"})
+    probe.request_lifecycle(b"io_error\n")
+    assert probe.files[old_file] == before and root + b"/partial" not in probe.files
+    assert previous not in probe.directories and trial not in probe.files
+    probe.corrupt_writes.clear()
+
+    probe.rename_failures.add((stage, root))
+    probe.request_lifecycle(b"io_error\n")
+    assert probe.files[old_file] == before and not probe.registrations
+    probe.rename_failures.clear()
+
+    probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
+    assert len(probe.registrations) == 1 and trial in probe.files
+    del probe.files[probe.paths["load_request"]]
+    probe.advance_ui(service_ui=False)
+    assert probe.files[probe.paths["load_result"]] == b"cancelled\n"
+    assert probe.files[old_file] == before and not probe.lifecycle
+
+    probe.fail_activate = True
+    probe.request_lifecycle(b"activation_failed\n")
+    assert probe.files[old_file] == before and trial not in probe.files
+    assert root + sample not in probe.files and probe.files[preferences] == b"keep"
+    probe.fail_activate = False
+    probe.request_lifecycle(b"active\n")
+    assert directories <= probe.directories and old_file not in probe.files
+    assert all(probe.files[root + path] == value for path, value in files.items())
+    assert trial not in probe.files and previous not in probe.directories
+    mkdir_calls = len(probe.created_directories)
+    probe.request_lifecycle(b"active\n")
+    assert len(probe.created_directories) == mkdir_calls and len(probe.registrations) == 1
+
+    probe.unlink_failures.add(root + sample)
+    probe.request_lifecycle(b"disabled_cleanup_pending\n", request="disable_request", pending=True)
+    assert probe.files[preferences] == b"keep" and root + sample in probe.files
+    probe.unlink_failures.clear()
+    probe.advance_ui(service_ui=False)
+    assert probe.files[probe.paths["load_result"]] == b"disabled\n"
+    assert probe.files[preferences] == b"keep" and root not in probe.directories
+    probe.request_lifecycle(b"delivery_required\n")
+    probe.transfer(contents)
+    probe.request_lifecycle(b"active\n")
+    assert probe.files[preferences] == b"keep" and len(probe.registrations) == 1
+    assert all(probe.files[root + path] == value for path, value in files.items())
+
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    probe.transfer(contents)
+    probe.directories.update({root, root + b"/legacy"})
+    probe.files[old_file] = before
+    probe.fail_activate = True
+    probe.rename_failures.add((previous, root))
+    probe.request_lifecycle(b"waiting_ui\n", pending=True)
+    assert trial in probe.files and previous in probe.directories
+    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    assert previous not in probe.directories and probe.files[preferences] == b"keep"
+    print("P67 Cube resource lifecycle passed: stage, reset, rollback, cleanup and retransmission")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
@@ -398,7 +535,7 @@ def main():
     assert not probe.registrations
     assert probe.files.pop(paths["settings_directory"]) == b"directory path occupied"
     probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
-    assert probe.created_directories == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
+    assert probe.created_directories[:3] == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
     assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 3
@@ -478,6 +615,8 @@ def main():
     collision.request_lifecycle(b"driver_unavailable\n")
     assert not collision.registrations
     verify_tools(ap, package, core, contents)
+    if package["resources"]:
+        verify_resource_lifecycle(ap, package, core, contents)
     print("P67 Cube intake passed: native lifecycle, cleanup, retransmission, Tools, directory, text and HEX preview")
 
 

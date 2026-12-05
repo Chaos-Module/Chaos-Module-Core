@@ -122,6 +122,15 @@ status = "static_recovered"
 evidence = "Exact AP C1D05E8 saves path and mode, masks mode with umask at C1D0608, dispatches to mount operations slot +0x5C at C1D063A and returns zero on success. The public Cube P67 SDK lists the same binding."
 
 [[symbol]]
+name = "nuttx_rmdir"
+address = 0x0C1D1649
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path)"
+status = "static_recovered"
+evidence = "Exact AP remove wrapper C1EABE0 calls C1D1648 after EISDIR. C1D1648 resolves the path and calls mount operations slot +0x60 at C1D16EC; C1D16D2 stores errno and returns -1 on failure."
+
+[[symbol]]
 name = "nuttx_opendir"
 address = 0x0C1E4529
 isa = "thumb"

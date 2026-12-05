@@ -1,6 +1,9 @@
 //! Stage reviewed Cube packages and their native images in the Core worker.
 //! The allowlist binds the complete archive to the target profile.
 
+#[path = "cube_resources.rs"]
+mod resources;
+
 use crate::{
     cube_runtime::{self, Action, Outcome},
     generated_symbols::FS_O_NOFOLLOW,
@@ -9,6 +12,7 @@ use crate::{
 use platform::cube_registration::{load_verified, register_device, Registration};
 use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
+use resources::ResourcePlan;
 use sha2::{Digest, Sha256};
 
 const POLL_US: u32 = 1_000_000;
@@ -35,7 +39,7 @@ struct ApprovedPackage {
     archive: Artifact,
     module: Artifact,
     module_offset: usize,
-    has_resources: bool,
+    resources: ResourcePlan,
 }
 
 struct Artifact {
@@ -56,6 +60,8 @@ pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 struct WorkerSlot {
     registration: Registration,
     pending: Pending,
+    prepared_resources: bool,
+    protects_resources: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +70,7 @@ enum Pending {
     Enable,
     Disable,
     Cleanup,
+    FinishLoad { status: Option<&'static [u8]>, keep: bool },
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +95,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let mut slots = [WorkerSlot {
         registration: Registration::NotLoaded,
         pending: Pending::Idle,
+        prepared_resources: false,
+        protects_resources: false,
     }; COUNT];
     for package in &APPROVED_PACKAGES {
         unlink_if_present(package.load_result);
@@ -116,12 +125,27 @@ fn process_package(
             finish_cleanup(package, slot);
             return;
         }
+        Pending::FinishLoad { status, keep } => {
+            if disabling {
+                queue_ui(index, package, slot, Pending::Disable, Action::Disable);
+            } else {
+                finish_load(package, slot, status, keep);
+            }
+            return;
+        }
     };
     if let Some(path) = path {
         if let Some(outcome) = cube_runtime::take_result(index) {
+            let enabling = matches!(slot.pending, Pending::Enable);
             slot.pending = Pending::Idle;
             if matches!(outcome, Outcome::Disabled) {
+                slot.prepared_resources = false;
+                slot.protects_resources = false;
                 finish_cleanup(package, slot);
+            } else if enabling {
+                let keep = matches!(outcome, Outcome::Active | Outcome::RestartRequired);
+                slot.protects_resources |= keep;
+                finish_load(package, slot, Some(outcome_status(outcome)), keep);
             } else if publish_result(package, outcome_status(outcome)) {
                 unlink_if_present(path);
             }
@@ -135,10 +159,12 @@ fn process_package(
         if !cancel || !cube_runtime::cancel(index) {
             return;
         }
-        slot.pending = Pending::Idle;
-        if !disabling {
-            publish_result(package, b"cancelled\n");
+        if matches!(slot.pending, Pending::Enable) {
+            finish_load(package, slot, (!disabling).then_some(b"cancelled\n".as_slice()), false);
+            return;
         }
+        slot.pending = Pending::Idle;
+        publish_result(package, b"cancelled\n");
     }
     if disabling {
         queue_ui(index, package, slot, Pending::Disable, Action::Disable);
@@ -214,30 +240,23 @@ fn process_load(
     }
     let ready = if !driver_ready {
         Err(b"driver_unavailable\n".as_slice())
-    } else if package.has_resources {
-        Err(b"pending_resources\n".as_slice())
     } else {
-        verify_deployment(package, &mut slot.registration)
+        verify_deployment(package, slot)
     };
     match ready {
-        Ok(resident) => queue_ui(
-            index,
-            package,
-            slot,
-            Pending::Enable,
-            Action::Enable(resident),
-        ),
-        Err(status) => {
-            if publish_result(package, status) {
-                unlink_if_present(package.load_request);
+        Ok(resident) => {
+            queue_ui(index, package, slot, Pending::Enable, Action::Enable(resident));
+            if !matches!(slot.pending, Pending::Enable) {
+                finish_load(package, slot, Some(b"io_error\n"), false);
             }
         }
+        Err(status) => finish_load(package, slot, Some(status), false),
     }
 }
 
 fn verify_deployment(
     package: &ApprovedPackage,
-    registration: &mut Registration,
+    slot: &mut WorkerSlot,
 ) -> Result<platform::cube_registration::Resident, &'static [u8]> {
     let verification = verify_file(package.published, &package.archive, None)
         .and_then(|()| verify_file(package.module_path, &package.module, None));
@@ -254,13 +273,47 @@ fn verify_deployment(
     {
         return Err(b"io_error\n");
     }
-    if matches!(registration, Registration::NotLoaded) {
-        *registration = load_verified(package.module_path, package.load_name, package.id);
+    if matches!(slot.registration, Registration::Rejected) {
+        return Err(b"registration_failed\n");
     }
-    match *registration {
+    if !slot.protects_resources {
+        if !package.resources.prepare(package.published) {
+            return Err(b"io_error\n");
+        }
+        slot.prepared_resources = true;
+    }
+    if matches!(slot.registration, Registration::NotLoaded) {
+        slot.registration = load_verified(package.module_path, package.load_name, package.id);
+    }
+    match slot.registration {
         Registration::Accepted(resident) => Ok(resident),
         Registration::Rejected => Err(b"registration_failed\n"),
         Registration::NotLoaded => Err(b"load_failed\n"),
+    }
+}
+
+fn finish_load(
+    package: &ApprovedPackage,
+    slot: &mut WorkerSlot,
+    status: Option<&'static [u8]>,
+    keep: bool,
+) {
+    slot.pending = Pending::FinishLoad { status, keep };
+    if slot.prepared_resources {
+        let finished = if keep {
+            package.resources.commit()
+        } else {
+            package.resources.rollback()
+        };
+        if !finished {
+            return;
+        }
+        slot.prepared_resources = false;
+    }
+    if status.is_none_or(|value| publish_result(package, value))
+        && unlink_if_present(package.load_request)
+    {
+        slot.pending = Pending::Idle;
     }
 }
 
@@ -302,7 +355,7 @@ fn remove_deployment(package: &ApprovedPackage) -> bool {
     ] {
         removed &= unlink_if_present(path);
     }
-    removed
+    package.resources.remove(package.data_directory) && removed
 }
 
 fn request_state(path: &[u8]) -> Option<bool> {

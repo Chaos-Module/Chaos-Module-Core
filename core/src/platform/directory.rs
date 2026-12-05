@@ -30,6 +30,35 @@ pub(crate) fn ensure_directory(path: &[u8]) -> bool {
     fd >= 0 && unsafe { fs_close(fd) == 0 }
 }
 
+#[cfg(feature = "cube-intake")]
+pub(crate) fn directory_exists(path: &[u8]) -> Option<bool> {
+    let fd = unsafe { fs_open(path.as_ptr(), OPEN_DIRECTORY, 0) };
+    if fd >= 0 {
+        (unsafe { fs_close(fd) } == 0).then_some(true)
+    } else {
+        super::native_modules::missing_file(fd).then_some(false)
+    }
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn first_directory_entry(path: &[u8]) -> Result<Option<DirectoryEntry>, i32> {
+    let fd = unsafe { fs_open(path.as_ptr(), OPEN_DIRECTORY, 0) };
+    if fd < 0 {
+        return Err(if super::native_modules::missing_file(fd) { -2 } else { IO_ERROR });
+    }
+    let mut row = [DirectoryEntry::EMPTY];
+    let result = read_entries(fd, 0, &mut row).map(|count| (count == 1).then_some(row[0]));
+    if unsafe { fs_close(fd) } == 0 { result } else { Err(IO_ERROR) }
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn remove_empty_directory(path: &[u8]) -> bool {
+    type Rmdir = unsafe extern "C" fn(*const u8) -> i32;
+    let rmdir: Rmdir = unsafe { mem::transmute(SYMBOLS.nuttx_rmdir) };
+    let result = unsafe { rmdir(path.as_ptr()) };
+    result == 0 || super::native_modules::missing_file(result)
+}
+
 /// Stable read-only adapter for mounted pages. No activation context escapes.
 pub(crate) unsafe extern "C" fn read_page_directory(
     offset: u32,
