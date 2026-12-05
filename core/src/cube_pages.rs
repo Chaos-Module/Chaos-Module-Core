@@ -14,11 +14,12 @@ const ROW_INFO: u32 = 1;
 const ROW_LINK: u32 = 2;
 const ROW_SWITCH: u32 = 4;
 const ROW_CHECKED: u32 = 8;
+const ROW_RADIO: u32 = 16;
 const ROW_TEXT: u32 = 32;
 const ROW_WRAP: u32 = 64;
 const ROW_MARQUEE: u32 = 128;
 const ROW_FLAGS: u32 =
-    ROW_INFO | ROW_LINK | ROW_SWITCH | ROW_CHECKED | ROW_TEXT | ROW_WRAP | ROW_MARQUEE;
+    ROW_INFO | ROW_LINK | ROW_SWITCH | ROW_CHECKED | ROW_RADIO | ROW_TEXT | ROW_WRAP | ROW_MARQUEE;
 
 // These values belong to the firmware's UI owner. Host callbacks check the
 // calling task before accessing them and are accepted only during an event.
@@ -324,6 +325,17 @@ unsafe extern "C" fn row(
     };
     let surface = if flags & ROW_TEXT != 0 {
         draw_text(&b, frame, title)
+    } else if flags & ROW_RADIO != 0 {
+        let surface = chaos_ui::radio_card(
+            &b,
+            frame.content,
+            frame.y,
+            title,
+            flags & ROW_CHECKED != 0,
+            button,
+        );
+        frame.y += chaos_ui::RADIO_CARD_STEP;
+        surface
     } else if flags & ROW_SWITCH != 0 {
         let surface = chaos_ui::toggle_card(
             &b,
