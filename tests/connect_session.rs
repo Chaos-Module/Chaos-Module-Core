@@ -280,3 +280,108 @@ fn expiry_and_disconnect_release_transfer_and_read_state() {
     assert!(!session.receive(15_020, &record(0x42, &[]), |_| panic!("expired")));
     assert_eq!(store.0.borrow().calls, ["stage", "close", "discard"]);
 }
+
+#[cfg(test)]
+#[derive(Default)]
+struct Link {
+    input: std::collections::VecDeque<u8>,
+    output: Vec<u8>,
+    blocked: bool,
+    eof: bool,
+}
+
+#[cfg(test)]
+impl connect::serial::Serial for Link {
+    fn read(&mut self, output: &mut [u8]) -> Result<usize, ()> {
+        if self.eof {
+            return Err(());
+        }
+        let count = output.len().min(3).min(self.input.len());
+        for byte in &mut output[..count] {
+            *byte = self.input.pop_front().unwrap();
+        }
+        Ok(count)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, ()> {
+        if self.blocked {
+            return Ok(0);
+        }
+        let count = bytes.len().min(7);
+        self.output.extend_from_slice(&bytes[..count]);
+        Ok(count)
+    }
+}
+
+#[test]
+fn serial_backpressure_preserves_order_and_releases_stalled_work() {
+    use connect::serial::Carrier;
+
+    let store = Store::default();
+    let mut carrier = Carrier::new(store.clone(), &module);
+    let mut link = Link::default();
+    carrier.attach(40, 0);
+    link.input.extend(record(1, b"CCA1"));
+    let open = [path(TEMP), 9u32.to_le_bytes().to_vec(), vec![0]].concat();
+    link.input.extend(record(0x20, &open));
+    link.blocked = true;
+    for now in 1..10 {
+        assert!(carrier.poll(&mut link, now));
+    }
+    assert_eq!(link.input.len(), record(0x20, &open).len());
+    assert!(carrier.decide(40, Some(true), 10));
+    assert!(store.0.borrow().calls.is_empty());
+
+    link.blocked = false;
+    for now in 11..40 {
+        assert!(carrier.poll(&mut link, now));
+    }
+    let first = u32::from_le_bytes(link.output[..4].try_into().unwrap()) as usize + 4;
+    assert_eq!(
+        link.output[..first]
+            .windows(8)
+            .find(|w| &w[..4] == b"CCN1")
+            .unwrap()[6..],
+        [1, 0]
+    );
+    assert_eq!(
+        link.output[first..]
+            .windows(8)
+            .find(|w| &w[..4] == b"CCN1")
+            .unwrap()[6..],
+        [0x20, 0]
+    );
+    assert_eq!(store.0.borrow().calls, ["stage"]);
+
+    link.blocked = true;
+    link.input.extend(record(0x21, b"\0\0\0\x00123456789"));
+    for now in 40..47 {
+        assert!(carrier.poll(&mut link, now));
+    }
+    assert!(!carrier.poll(&mut link, 5_050));
+    assert_eq!(store.0.borrow().calls, ["stage", "discard"]);
+}
+
+#[test]
+fn serial_reconnect_expires_the_old_approval_and_closes_silent_links() {
+    use connect::serial::Carrier;
+
+    let store = Store::default();
+    let mut carrier = Carrier::new(store.clone(), &module);
+    let mut link = Link::default();
+    carrier.attach(20, 0);
+    link.input.extend(record(1, b"CCA1"));
+    for now in 1..15 {
+        assert!(carrier.poll(&mut link, now));
+    }
+    assert_eq!(carrier.pending_approval(15), Some(20));
+    link.eof = true;
+    assert!(!carrier.poll(&mut link, 16));
+    assert_eq!(carrier.pending_approval(16), None);
+    link = Link::default();
+    carrier.attach(21, 17);
+    assert!(!carrier.decide(20, Some(true), 18));
+    assert!(carrier.poll(&mut link, 10_016));
+    assert!(!carrier.poll(&mut link, 10_017));
+    assert!(store.0.borrow().calls.is_empty());
+}
