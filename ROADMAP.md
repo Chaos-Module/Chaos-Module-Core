@@ -23,7 +23,8 @@ P67 已在 Mirage 跑通 Cube 包部署、共享页面、带编号的批量状�
 
 - Core `3742c2a`、`c8735de` 发布批准目录和批量运行状态，查询和启停回执带请求编号。P67 使用真实 AP 和文件管理 0.4.0 的 ARM 验证覆盖短读、状态刷新、拒绝截断请求、清理重试及无部署时的状态。相同宿主逻辑与 N67 重定位、文件预览和生命周期一道通过 ARM 测试。
 - 安卓同步器 `1ae3161` 接入原生 `.cube` 导入、目标和整包 SHA-256 匹配、批量队列、传输进度与真实状态。Flutter 回环验证旧答复、重复启用、停用后重传和设置保留，同时使用 P67 与 N67 实际产物测试导入。[Android 同步器提交](https://github.com/Chaos-Module/Chaos-Android-Sync/commit/1ae3161)
-- P67 独立 Mirage 实例现场加载 `c8735de`，用固件文件通道递交带编号的请求。响应从 `active` 到 `disabled`，确认归档与部署映像卸下，设置样本仍可读。重新发布归档后同次开机恢复 `active`，两次批量查询分别得到对应编号的 `disabled` 和 `active`。Android 至固件的实机蓝牙通道待验。
+- P67 独立 Mirage 实例现场加载 `c8735de`，用固件文件通道递交带编号的请求。响应从 `active` 到 `disabled`，确认归档与部署映像卸下，设置样本仍可读。重新发布归档后同次开机恢复 `active`，两次批量查询分别得到对应编号的 `disabled` 和 `active`。当前 Core 安装器内含 Cube 接收和生命周期，ChaosConnect 的设备侧蓝牙服务待接入。
+- Windows 主机跑通 39 项 Rust、50 项 Python 检查，以及本次 P67 表盘安装器的 35 项升级、启动和重置场景。Android 全量 203 项测试通过。
 
 ### Core 原生包预检
 
