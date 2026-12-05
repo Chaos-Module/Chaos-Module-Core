@@ -19,10 +19,10 @@ Core 全量编译（全部已登记目标）：
 python3 build.py --all
 ```
 
-Core 依赖两个静态子仓库：
+Core 使用共享组件库。资源监测和文件管理均作为独立 Cube 功能包构建。
 
-- `modules/Chaos-Module-ResourceMonitor`：通过宿主文件 API 读取 procfs，解析 CPU、内存和存储指标。
 - `modules/Chaos-UI-Components`：由宿主提供 Backend 的原生 UI 组件。
+- `modules/Chaos-Module-ResourceMonitor`：启用后提供首页的 CPU、内存与存储读数。构建方法见 [模块说明](modules/Chaos-Module-ResourceMonitor/README.md)。
 
 业务子仓 `Chaos-Module-FileManagement` 通过 ABI 2 独立构建。文件管理在插件管理中提供 `/data` 的八项分页与刷新，旧宿主仍可显示诊断预览。组件开发示例使用独立 Chaos-Example-Module 仓库，HelloWorld 已从本项目删除。P2 探针已在 P67 模拟环境里用原厂加载器验证两个模块。N67 已用现有分阶段后端支持独立模块，并与 P67 共用 SDK、投递和启停流程；两目标均通过编译产物的 ARM 模拟检查。动态模块的手环验收和完整恢复进度见 [ROADMAP.md](ROADMAP.md)。
 
