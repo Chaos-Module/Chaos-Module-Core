@@ -29,6 +29,7 @@ class Radio(StockLoader):
         self.events = []
         self.responses = {}
         self.client = None
+        self.proxy_callback = None
         stubs = {
             0x0C3AC5E8: self.init_client,
             0x0C2093EC: lambda: 37,
@@ -74,6 +75,7 @@ class Radio(StockLoader):
         assert app == APP
         length, pty, connection, proxy = struct.unpack("<4I", self.cpu.mem_read(callbacks, 16))
         assert length == 16 and pty == 0 and connection & proxy & 1
+        self.proxy_callback = proxy
         self.events.append("add callbacks")
         return APP
 
@@ -114,6 +116,15 @@ class Radio(StockLoader):
                 self.cpu.mem_write(segment["p_vaddr"], segment.data())
         return elf["e_entry"]
 
+    def notify_proxy(self, state, name=None, *, app=APP, channel=PORT, port=4):
+        assert self.proxy_callback is not None
+        address = SCRATCH + 0x1000
+        self.cpu.mem_write(address, bytes([1, 2, 3, 4, 5, 6]))
+        if name is not None:
+            self.cpu.mem_write(address + 8, name + b"\0")
+        self.cpu.mem_write(SCRATCH + 0xF000, struct.pack("<II", port, address + 8 if name is not None else 0))
+        self.call(self.proxy_callback, app, address, state, channel)
+
 
 def build_probe(device, profile, symbols, mirage_module):
     with tempfile.TemporaryDirectory(prefix="chaos-spp-probe-") as path:
@@ -121,14 +132,14 @@ def build_probe(device, profile, symbols, mirage_module):
         header = work / "bindings.rs"
         generate_bindings(symbols, profile["target_id"], header)
         rust = {**os.environ, "CHAOS_SPP_BINDINGS": str(header)}
-        obj = work / "probe.o"
+        library = work / "probe.a"
         exe = work / "probe.elf"
         compile_probe = [
-            "rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+            "rustc", "--edition=2021", "--crate-type=staticlib", "-Clto=fat", "-Ccodegen-units=1",
             "--target=thumbv8m.main-none-eabi", "-Copt-level=z", "-Cpanic=abort",
             "tests/p67_spp_probe.rs",
         ]
-        subprocess.run([*compile_probe, "-o", obj], cwd=ROOT, env=rust, check=True)
+        subprocess.run([*compile_probe, "-o", library], cwd=ROOT, env=rust, check=True)
         linker = shutil.which("ld.lld")
         if linker is None:
             raise RuntimeError("ld.lld is required")
@@ -138,17 +149,20 @@ def build_probe(device, profile, symbols, mirage_module):
             ".rodata : { *(.rodata .rodata.*) } .data : { *(.data .data.*) } "
             ".bss : { *(.bss .bss.*) } /DISCARD/ : { *(.ARM.exidx*) } }"
         )
-        subprocess.run([linker, "-T", script, "--entry=spp_probe", "--gc-sections", "-o", exe, obj],
+        subprocess.run([linker, "-T", script, "--entry=spp_probe", "--undefined=spp_probe",
+                        "--gc-sections", "-o", exe, library],
                        check=True)
         if mirage_module is not None:
             from toolchain.elf_postprocess import validate_and_postprocess
 
             identity = work / "identity.rs"
             generate_identity(device, profile, identity)
+            mirage_library = work / "mirage.a"
             mirage_obj = work / "mirage.o"
             mirage_elf = work / "mirage.elf"
-            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "-o", mirage_obj], cwd=ROOT,
+            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "-o", mirage_library], cwd=ROOT,
                            env={**rust, "CHAOS_SPP_IDENTITY": str(identity)}, check=True)
+            subprocess.run([linker, "-r", "--undefined=spp_probe", "-o", mirage_obj, mirage_library], check=True)
             link_module(mirage_obj, mirage_elf)
             mirage_module.parent.mkdir(parents=True, exist_ok=True)
             validate_and_postprocess(mirage_elf, mirage_module)
@@ -183,6 +197,20 @@ def main():
     assert radio.call(entry, 0) == 0
     assert radio.call(entry, 0) == 0 and radio.events == [0xF4]
 
+    radio.notify_proxy(0, b"btspp-srv-4", app=APP + 4)
+    radio.notify_proxy(0, b"btspp-srv-4", channel=PORT + 1)
+    radio.notify_proxy(2)
+    assert radio.call(entry, 2) == 0
+    radio.notify_proxy(0, b"btspp-srv-4")
+    radio.notify_proxy(3)
+    radio.notify_proxy(1)
+    assert [radio.call(entry, 2) for _ in range(4)] == [0x404, 0x504, 0x504, 0]
+    radio.notify_proxy(0, b"btspp-srv-4/other")
+    assert radio.call(entry, 2) == 4
+    for _ in range(5):
+        radio.notify_proxy(1)
+    assert radio.call(entry, 2) == 4 and radio.call(entry, 2) == 0
+
     radio.responses[0xF5] = 6
     assert radio.call(entry, 1) == 0x206 and radio.events[-1] == 0xF5
     radio.events.clear()
@@ -198,7 +226,7 @@ def main():
     count = len(radio.events)
     assert radio.call(entry, 0) == 3 and radio.call(entry, 1) == 3
     assert len(radio.events) == count
-    print("P67 SPP ARM passed: dedicated client, UUID, single-peer listener, stop and failed cleanup")
+    print("P67 SPP ARM passed: dedicated client, private listener, callback ABI, stop and failed cleanup")
 
 
 if __name__ == "__main__":

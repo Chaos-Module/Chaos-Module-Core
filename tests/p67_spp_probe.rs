@@ -3,24 +3,60 @@
 #[path = "../core/src/platform/p67_spp.rs"]
 mod spp;
 
+#[path = "../core/src/mem.rs"]
+mod mem;
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
 #[allow(dead_code)]
 mod generated_symbols {
     include!(env!("CHAOS_SPP_BINDINGS"));
 }
 
 use core::ffi::c_void;
-use spp::{Callbacks, Error, Server};
+use spp::{Callbacks, Error, ProxyEvents, ProxyState, Server};
 
 extern "C" fn connection(_: *mut c_void, _: *const u8, _: u16, _: u16, _: u32) {}
-extern "C" fn proxy(_: *mut c_void, _: *const u8, _: u32, _: u16, _: u16, _: *const u8) {}
+extern "C" fn proxy(
+    app: *mut c_void,
+    address: *const u8,
+    state: u32,
+    channel: u16,
+    port: u16,
+    name: *const u8,
+) {
+    unsafe { EVENTS.capture(app, address, state, channel, port, name) }
+}
 
 static CALLBACKS: Callbacks = Callbacks::new(connection, proxy);
+static EVENTS: ProxyEvents = ProxyEvents::new();
 static mut SERVER: Server = Server::new();
 
 #[no_mangle]
 pub extern "C" fn spp_probe(command: u32) -> u32 {
     // The harness serializes all commands on one task.
     let server = unsafe { &mut *core::ptr::addr_of_mut!(SERVER) };
+    if command == 2 {
+        return match server.next_proxy_event(&EVENTS) {
+            Ok(Some(event)) => match event.state {
+                ProxyState::Open(name)
+                    if name.starts_with(b"btspp-srv-4\0")
+                        && event.peer.address == [1, 2, 3, 4, 5, 6] =>
+                {
+                    0x400 | u32::from(event.peer.port)
+                }
+                ProxyState::Closed => 0x500 | u32::from(event.peer.port),
+                _ => 0x600,
+            },
+            Ok(None) => 0,
+            Err(()) => 4,
+        };
+    }
     let result = if command == 0 {
         unsafe { server.start(&CALLBACKS) }
     } else {
@@ -41,10 +77,6 @@ pub extern "C" fn spp_probe(command: u32) -> u32 {
 #[allow(dead_code)]
 #[path = "../core/src/platform/native_modules.rs"]
 mod native_modules;
-
-#[cfg(chaos_spp_mirage)]
-#[path = "../core/src/mem.rs"]
-mod mem;
 
 #[cfg(chaos_spp_mirage)]
 #[allow(dead_code)]

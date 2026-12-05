@@ -5,7 +5,13 @@
 //! owner before touching the session, its files, or the UI.
 
 use crate::generated_symbols::SYMBOLS;
-use core::{ffi::c_void, mem, ptr::NonNull};
+use core::{
+    cell::UnsafeCell,
+    ffi::c_void,
+    mem,
+    ptr::NonNull,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 const CHANNEL: u16 = 19;
 const UUID: ServiceUuid = ServiceUuid {
@@ -47,6 +53,146 @@ const _: () = assert!(mem::size_of::<ServiceUuid>() == 20);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(mem::size_of::<Callbacks>() == 16);
 
+const PROXY_NAME_BYTES: usize = 24;
+const EVENT_CAPACITY: usize = 4;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Peer {
+    pub address: [u8; 6],
+    pub port: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProxyState {
+    Open([u8; PROXY_NAME_BYTES]),
+    Closed,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ProxyEvent {
+    app: usize,
+    pub peer: Peer,
+    pub state: ProxyState,
+}
+
+// Both callbacks and the owner use a try-lock. Any event that cannot be
+// delivered in order invalidates the live session rather than losing a close.
+pub(crate) struct ProxyEvents {
+    locked: AtomicBool,
+    lost: AtomicBool,
+    pending: UnsafeCell<EventQueue>,
+}
+
+struct EventQueue {
+    entries: [Option<ProxyEvent>; EVENT_CAPACITY],
+    head: usize,
+    len: usize,
+}
+
+// `pending` is accessed only while holding the atomic lock.
+unsafe impl Sync for ProxyEvents {}
+
+impl ProxyEvents {
+    pub(crate) const fn new() -> Self {
+        Self {
+            locked: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
+            pending: UnsafeCell::new(EventQueue {
+                entries: [None; EVENT_CAPACITY],
+                head: 0,
+                len: 0,
+            }),
+        }
+    }
+
+    /// For the duration of a Vela callback, `address` holds six bytes and
+    /// `name`, when present, is a NUL-terminated proxy name.
+    pub(crate) unsafe fn capture(
+        &self,
+        app: *mut c_void,
+        address: *const u8,
+        state: u32,
+        channel: u16,
+        port: u16,
+        name: *const u8,
+    ) {
+        if app.is_null() || address.is_null() || channel != CHANNEL {
+            return;
+        }
+        let state = match state {
+            0 => {
+                let Some(name) = copy_proxy_name(name) else {
+                    self.lost.store(true, Ordering::Release);
+                    return;
+                };
+                ProxyState::Open(name)
+            }
+            1 | 3 => ProxyState::Closed,
+            _ => return,
+        };
+        if self.locked.swap(true, Ordering::Acquire) {
+            self.lost.store(true, Ordering::Release);
+            return;
+        }
+        let pending = &mut *self.pending.get();
+        let event = ProxyEvent {
+            app: app as usize,
+            peer: Peer {
+                address: address.cast::<[u8; 6]>().read(),
+                port,
+            },
+            state,
+        };
+        if pending.len == EVENT_CAPACITY {
+            self.lost.store(true, Ordering::Release);
+        } else {
+            pending.entries[(pending.head + pending.len) % EVENT_CAPACITY] = Some(event);
+            pending.len += 1;
+        }
+        self.locked.store(false, Ordering::Release);
+    }
+
+    /// An error requires discarding the active stream and restarting the listener.
+    fn take(&self) -> Result<Option<ProxyEvent>, ()> {
+        if self.locked.swap(true, Ordering::Acquire) {
+            return Ok(None);
+        }
+        let pending = unsafe { &mut *self.pending.get() };
+        let lost = self.lost.swap(false, Ordering::AcqRel);
+        let event = if lost {
+            pending.entries.fill(None);
+            pending.head = 0;
+            pending.len = 0;
+            Err(())
+        } else if pending.len == 0 {
+            Ok(None)
+        } else {
+            let event = pending.entries[pending.head].take();
+            pending.head = (pending.head + 1) % EVENT_CAPACITY;
+            pending.len -= 1;
+            Ok(event)
+        };
+        self.locked.store(false, Ordering::Release);
+        event
+    }
+}
+
+unsafe fn copy_proxy_name(source: *const u8) -> Option<[u8; PROXY_NAME_BYTES]> {
+    if source.is_null() {
+        return None;
+    }
+    let mut name = [0; PROXY_NAME_BYTES];
+    for (offset, byte) in name.iter_mut().enumerate() {
+        *byte = source.add(offset).read();
+        if *byte == 0 {
+            let port = name[..offset].strip_prefix(b"btspp-srv")?;
+            let digits = port.strip_prefix(b"-").unwrap_or(port);
+            return (!digits.is_empty() && digits.iter().all(u8::is_ascii_digit)).then_some(name);
+        }
+    }
+    None
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Error {
     ClientUnavailable,
@@ -72,6 +218,15 @@ impl Server {
             listening: false,
             uncertain: false,
         }
+    }
+
+    pub(crate) fn next_proxy_event(&self, events: &ProxyEvents) -> Result<Option<ProxyEvent>, ()> {
+        Ok(events.take()?.filter(|event| {
+            self.listening
+                && self
+                    .app
+                    .is_some_and(|app| app.as_ptr() as usize == event.app)
+        }))
     }
 
     /// The caller must validate the target and serialize these operations on
