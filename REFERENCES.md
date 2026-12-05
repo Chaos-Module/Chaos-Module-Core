@@ -185,3 +185,7 @@ Computer Use 打开 Chaos Figma 文件时，页面要求登录，未能核对文
 用户开通 Figma 后只读复核 [文件管理](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=25-107) 和 [文件菜单](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=25-165)。两个设计帧宽 336 px，黑色背景、深灰色卡片、左上返回与顶部标题。列表依次显示当前路径、上一页、目录和文件、下一页。文件菜单单列文件信息、路径及可用操作。当前阶段实现导航与只读列表，文件操作按实际能力接入。
 
 同次核对 [ChaosConnect](https://www.figma.com/design/cZNPeF8Yc7roQqrffOHXr7/Chaos-Module?node-id=2-201) 的 336 px 布局。Connect 页首为启用开关，其后依次为连接状态、开发者模式和权限控制。未修改设计稿。
+
+## 2026-12-05：Chaos 内宿主化 Cube
+
+按 [Cube 公开开发规范](https://github.com/Chaos-Module/Cube/blob/5c12516/docs/DEVELOPMENT.md#package-format) 核对 ZIP_STORED、CBM1 和 ARM ELF 的交付格式。Core 预检用 Python 标准库独立实现，对照文件管理 0.4.0 原生包及独立编译的测试模块。未引入 Cube 宿主代码。无源流沙界面由 Chaos 共享组件承载，最新对应设计节点待复核。
