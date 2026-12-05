@@ -16,7 +16,8 @@ python3 build.py --all --approve-cube all
 单目标可用 `python3 build.py --target p67-3.101.043 --approve-cube all`；
 `python3 build.py --approve-cube --all` 是全目标的简写。
 输出为 `dist/<target>/cube-intake/chaos-installer.bin` 与同目录业务 `.cube` 包。
-这些包已登记到对应Core的兼容目录，按现有流程投递和启用。
+这些包同时装入安装器，安装后随 Core 加载默认启用。手动关闭的模块会记住选择，重启后保持关闭。
+在 Core 首页右上角「更多 → 插件管理」查看全部已登记模块并开关；从详情可进入已启用的插件页面。
 组件库作为Core强制依赖编译，不生成独立Cube包。
 
 | 机型 | Target | 验证状态 |
@@ -86,13 +87,15 @@ python3 build.py --target p67-3.101.043 --check-cube file_management.cube
 Core 重新校验并激活模块。P67 使用原厂 `insmod`，N67 使用本目标的重定位器。在 `disable_request` 创建空文件可停用。
 `waiting_ui` 表示请求已排队，界面线程恢复后会接着处理。发送端可保留请求并继续读取状态。
 `load_result` 中的 `active` 表示激活完成。`disabled` 表示停用完成且部署文件已清除，设置和
-用户数据会保留。再次启用需要重投 `.cube`，缺少部署时返回 `delivery_required`。启用后可从
+用户数据会保留。全量构建的随包模块可从插件管理直接重新启用，后台从本次安装器的校验包恢复；
+仅用 `--approve-cube FILE` 登记的外部包仍需重投 `.cube`，缺少部署时返回 `delivery_required`。启用后可从
 手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本或 HEX。P67 已在 Mirage 验证，
 N67 已通过 ARM 模拟。整机 N67、手机投递和实机继续按 [路线图](ROADMAP.md) 验收。
 
 支持原生 Cube 的 Android 同步器通过「设备 → 管理模块」连接该目录，可批量查询、导入 `.cube`、启用与停用。同步器只在收到本次请求的设备确认后更新结果。带编号的文件通道约定见 [架构文档](ARCHITECTURE.md#p4-原生-cube-投递约定)，P67 模拟器验证和蓝牙进度见 [路线图](ROADMAP.md)。
 
 迁移验证可用 `--p2-probe` 复现旧 Core 插件行为，相关命令留在 [旧版插件实验文档](plugin-docs/README.md)。
+现行界面、默认启用、配置及恢复规则见 [Cube 插件管理](plugin-docs/cube-management.md)。
 
 ## 主机检查
 
