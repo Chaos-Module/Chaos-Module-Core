@@ -6,7 +6,7 @@ use core::{ffi::c_void, mem, ptr, slice, str};
 
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const PAGE_DEPTH: usize = 8;
-const ROWS: usize = 32;
+const ROWS: usize = 64;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
 const PREVIEW_BYTES: u32 = 2049;
@@ -42,6 +42,7 @@ struct Render {
     content: *mut c_void,
     directory: bool,
     file_actions: bool,
+    keyboard_shown: bool,
     count: usize,
     y: i32,
 }
@@ -77,12 +78,19 @@ struct CreateDirectoryUiV1 {
     create_directory: unsafe extern "C" fn(u32, *const u8, u32) -> i32,
 }
 
+#[repr(C)]
+struct NameInputUiV1 {
+    directory: CreateDirectoryUiV1,
+    keyboard: unsafe extern "C" fn(u32, u32, u32, u32, u32) -> i32,
+}
+
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::size_of::<FileUiV1>() == 28);
     assert!(mem::size_of::<FileActionsUiV1>() == 40);
     assert!(mem::size_of::<CreateDirectoryUiV1>() == 48);
+    assert!(mem::size_of::<NameInputUiV1>() == 52);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -165,35 +173,39 @@ pub(crate) unsafe fn repaint() {
             content,
             directory: resident.directory,
             file_actions: resident.file_actions,
+            keyboard_shown: false,
             count: 0,
             y: 6,
         });
         let size = if resident.file_actions {
-            mem::size_of::<CreateDirectoryUiV1>()
+            mem::size_of::<NameInputUiV1>()
         } else if resident.directory {
             mem::size_of::<FileUiV1>()
         } else {
             mem::size_of::<UiV1>()
         };
-        let api = CreateDirectoryUiV1 {
-            actions: FileActionsUiV1 {
-                files: FileUiV1 {
-                    ui: UiV1 {
-                        size: size as u32,
-                        abi: 1,
-                        owner,
-                        parent: content as u32,
-                        row,
+        let api = NameInputUiV1 {
+            directory: CreateDirectoryUiV1 {
+                actions: FileActionsUiV1 {
+                    files: FileUiV1 {
+                        ui: UiV1 {
+                            size: size as u32,
+                            abi: 1,
+                            owner,
+                            parent: content as u32,
+                            row,
+                        },
+                        read_directory,
+                        read_preview,
                     },
-                    read_directory,
-                    read_preview,
+                    can_remove,
+                    remove,
+                    remove_result,
                 },
-                can_remove,
-                remove,
-                remove_result,
+                can_create_in,
+                create_directory,
             },
-            can_create_in,
-            create_directory,
+            keyboard: name_keyboard,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -407,6 +419,45 @@ unsafe extern "C" fn row(
     ACTIONS[frame.count] = button.map(|_| action as u16);
     frame.count += 1;
     surface as u32
+}
+
+unsafe extern "C" fn name_keyboard(
+    owner: u32, parent: u32, layout: u32, action_base: u32, submit_enabled: u32,
+) -> i32 {
+    if !file_action_access(owner) {
+        return -13;
+    }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else {
+        return -13;
+    };
+    let layout = match layout {
+        0 => chaos_ui::KeyLayout::Lower,
+        1 => chaos_ui::KeyLayout::Upper,
+        2 => chaos_ui::KeyLayout::Symbols,
+        _ => return -22,
+    };
+    if frame.content as u32 != parent
+        || action_base == 0
+        || action_base > u32::from(u16::MAX - chaos_ui::KEYBOARD_SUBMIT)
+        || submit_enabled > 1
+    {
+        return -22;
+    }
+    if frame.keyboard_shown || frame.count > ROWS - 31 {
+        return -28;
+    }
+    frame.keyboard_shown = true;
+    let height = chaos_ui::keyboard(&components::backend(), frame.content, frame.y, layout, |key| {
+        if frame.count == ROWS || (key == chaos_ui::KEYBOARD_SUBMIT && submit_enabled == 0) {
+            return None;
+        }
+        let index = frame.count;
+        ACTIONS[index] = Some(action_base as u16 + key);
+        frame.count += 1;
+        Some(CLICK[index])
+    });
+    frame.y += height;
+    0
 }
 
 unsafe fn draw_text(b: &chaos_ui::Backend, frame: &mut Render, title: &[u8]) -> *mut c_void {

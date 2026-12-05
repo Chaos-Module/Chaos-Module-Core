@@ -102,7 +102,9 @@ class CubeProbe(CoreProbe):
         path = self.name(pointer)
         assert not self.ui_phase and mode == 0o700
         assert path.rsplit(b"/", 1)[0] in self.directories
-        assert path not in self.files and path not in self.directories
+        if path in self.files or path in self.directories:
+            self.cpu.mem_write(SCRATCH + 0x200, struct.pack("<i", 17))
+            return -1
         self.directories.add(path)
         self.created_directories.append(path)
         return 0

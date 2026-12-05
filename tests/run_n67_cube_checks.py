@@ -259,6 +259,9 @@ class IntakeMachine(ModuleMachine):
         elif name == "nuttx_mkdir":
             path = self.string(a)
             assert self.phase == "worker" and b == 0o700 and path.rsplit("/", 1)[0] in self.directories
+            if path in self.files or path in self.directories:
+                uc.mem_write(self.errno, struct.pack("<i", 17))
+                return self.ret(-1)
             self.directories.add(path)
             return self.ret(0)
         elif name == "nuttx_rmdir":

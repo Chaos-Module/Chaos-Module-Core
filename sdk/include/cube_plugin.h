@@ -24,6 +24,14 @@
 #define CUBE_ROW_TEXT 32u
 #define CUBE_ROW_WRAP 64u
 #define CUBE_ROW_MARQUEE 128u
+#define CUBE_KEYS_LOWER 0u
+#define CUBE_KEYS_UPPER 1u
+#define CUBE_KEYS_SYMBOLS 2u
+#define CUBE_KEY_SHIFT 128u
+#define CUBE_KEY_MODE 129u
+#define CUBE_KEY_BACKSPACE 130u
+#define CUBE_KEY_CLEAR 131u
+#define CUBE_KEY_SUBMIT 132u
 
 typedef struct {
     uint32_t size, abi, owner;
@@ -65,6 +73,13 @@ typedef struct {
     int32_t (*can_create_in)(uint32_t owner, const uint8_t *parent, uint32_t length);
     int32_t (*create_directory)(uint32_t owner, const uint8_t *path, uint32_t length);
 } cube_create_directory_ui_v1;
+/* Draws the shared keyboard inside the current page. The module owns the
+ * draft and receives action_base + ASCII byte or CUBE_KEY_* in event(). */
+typedef struct {
+    cube_create_directory_ui_v1 directory;
+    int32_t (*keyboard)(uint32_t owner, uint32_t parent, uint32_t layout,
+                        uint32_t action_base, uint32_t submit_enabled);
+} cube_name_input_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -83,6 +98,7 @@ _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");
 _Static_assert(sizeof(cube_file_actions_ui_v1)==40,"Chaos file actions ABI");
 _Static_assert(sizeof(cube_create_directory_ui_v1)==48,"Chaos create directory ABI");
+_Static_assert(sizeof(cube_name_input_ui_v1)==52,"Chaos name input ABI");
 _Static_assert(sizeof(cube_directory_entry_v1)==98,"Cube directory record ABI");
 _Static_assert(sizeof(cube_plugin_v1)==40,"Cube descriptor ABI");
 #endif

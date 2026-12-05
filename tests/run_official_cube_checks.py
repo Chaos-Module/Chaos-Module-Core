@@ -235,7 +235,7 @@ def main():
     browser_tap('文件管理')
     browser_tap('刷新')
     browser_tap('chaos')
-    assert '删除此目录' not in browser_labels()
+    assert not {'删除此目录', '新建目录'} & browser_labels()
     browser_tap('上一级')
     browser_tap('photos')
     browser_tap('删除此目录')
@@ -278,8 +278,39 @@ def main():
     assert '已删除' in browser_labels() and key('/data/photos') not in m.directories
     browser_back()
     assert '/data' in browser_labels() and 'photos' not in browser_labels()
+
+    browser_tap('新建目录')
+    assert not any(node['text'] == '确定' and under_root(handle, browser)
+                   and m.nodes[node['parent']]['events'] for handle, node in m.nodes.items())
+    browser_tap('q')
+    browser_back()
+    assert m.advance() == 1_000_000 and key('/data/q') not in m.directories
+    m.tick(150)
+
+    existing = key('/data/A-2')
+    m.files[existing] = b'keep existing file'
+    browser_tap('新建目录')
+    for value in ('大写', 'A', '123', '-', '2', '确定'):
+        browser_tap(value)
+    assert '正在创建' in browser_labels() and m.files[existing] == b'keep existing file'
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert '同名条目已存在' in browser_labels() and existing not in m.directories
+    assert m.files[existing] == b'keep existing file'
+
+    browser_tap('修改名称')
+    for value in ('退格', '3', '确定'):
+        browser_tap(value)
+    created = key('/data/A-3')
+    assert created not in m.directories
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert '目录已创建' in browser_labels() and created in m.directories
+    browser_back()
+    browser_tap('A-3')
+    assert '/data/A-3' in browser_labels() and '空目录' in browser_labels()
     assert not m.handles
-    print(report['target_id']+': official modules, watch management and worker-owned file removal passed.')
+    print(report['target_id']+': official modules, watch management, file removal and named directory creation passed.')
 
 
 if __name__=='__main__':main()
