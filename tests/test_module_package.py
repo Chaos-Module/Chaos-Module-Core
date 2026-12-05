@@ -71,6 +71,17 @@ CHAOS_MODULE("sample",start,stop);
             self.assertEqual(metadata['id'],'sample')
             self.assertEqual(metadata['size_bytes'],len(image))
 
+    def test_optional_author_roundtrip_and_invalid_strings(self):
+        target='p67-3.101.043';firmware=self.profiles[target]
+        source=self.root/'source-author.json';output=self.root/'author.chaos-module'
+        for author in ('chaos','测试作者','', 'x'*65, 'bad\0author', 12):
+            source.write_text(json.dumps(dict(id='sample',name='Sample',version='0.1.0',target=target,author=author)))
+            if isinstance(author,str) and len(author.encode())<=64 and '\0' not in author:
+                create_package(self.elf,source,output,firmware)
+                self.assertEqual(unpack_package(output,firmware)[0]['author'],author)
+            else:
+                with self.assertRaises(ValueError):create_package(self.elf,source,output,firmware)
+
     def test_wrong_target_corruption_truncation_and_extra_bytes_are_refused(self):
         target='n67-3.1.190';path=self.package(target);original=path.read_bytes()
         with self.assertRaises(ValueError):unpack_package(path,self.profiles['p67-3.101.043'])

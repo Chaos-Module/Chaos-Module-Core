@@ -21,11 +21,18 @@ Core 只内置 ChaosConnect。其余业务全部迁到 Cube，使用原生 `.cub
 
 ## 迁移前的进度
 
+插件设备路径：`/data/chaos/plugin/<模块文件夹>/module.elf`，允许同目录`module.chaos-module`共存（ELF优先）。
+目录支持连字符，目录名与SDK ID分开；按可信载荷识别改名目录，重复身份拒绝操作。
+进入管理页后台重读，列表→详情→开启开关→进入插件页面；停用保留文件。
+详情按Figma130:934复用InfoCard/ActionCard，新ToggleCard在组件库实现。
+实际构建、目录/组件模拟与真机证据分开；构建摘要目录的加载限制仍存在。
+本轮功能提交f4e8f84，UI库9baa6ea，Example65d87c7；双目标目录与画廊模拟通过，34Rust/42Python主机检查通过，真机待验收。
+
 最新构建规则：`python3 build.py --all` 直接生成所有目标完整Core，包含插件管理和独立模块投递支持；不要求Example或--p2-probe。安装原路径dist/<target>/chaos-installer.bin。后端真机/恢复仍待验收。下方早期“仅实验构建启用”描述为历史状态。
 
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
-业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定远端可获取的 `d903d3f`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定 `6ef7212`（保留本地 N67 支持历史，合入远端分页及独立构建）。HelloWorld已由用户删除，不恢复；Cube/组件开发示例使用独立Example仓库。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
 
 | P2 检查 | 当前证据 |
 | --- | --- |
@@ -46,7 +53,7 @@ python3 tests/run_p67_core_probe_checks.py /path/to/vela_ap.bin dist/p67-3.101.0
 
 ### 当前可复现基线（2026-12-05）
 
-Core 的 `4472497` 恢复了干净检出的主机回归。生命周期用例链接实际 FileManagement 和测试描述符，Hello World 独立保留为开发参考。Windows 使用 Android NDK 的 Clang/LLD 运行 `python tests/run_native_checks.py`，33 项 Rust 检查与 40 项 Python 检查通过。
+Core 的 `4472497` 恢复了干净检出的主机回归。生命周期用例链接实际 FileManagement 和测试描述符；本项目继续保留用户删除 HelloWorld 的结果。Windows 使用 Android NDK 的 Clang/LLD 运行 `python tests/run_native_checks.py`，33 项 Rust 检查与 40 项 Python 检查通过。
 
 FileManagement `478045f` 声明支持项目已有的两个目录适配目标。使用下列命令独立构建相同源码，P67 ELF 和 N67 模块容器通过各自的描述符、目标和静态结构检查。
 
@@ -649,6 +656,33 @@ run_n67_core_checks十二组和实际Lua5.4.0打包安装器六组场景通过�
 十二组、内存采样回归通过，N67独立模块与失败回收流程继续按现有模型验证。
 安装器Lua检查和最终产物报告随本次交付核对。未推送、未执行真机安装。
 
+
+## 2026-12-05：固定插件目录、进入自动刷新和模拟器两格式导入
+
+用户固定/data/chaos/plugin/<模块名称文件夹>/module.elf，并要求每次进入管理页
+实时读取；随后明确允许.elf/.chaos-module共存，使用模拟器直接导入。目录名称采用
+稳定module ID，构建输出plugin/<id>/module.elf为可复制的正确目标载荷；独立Example
+还输出同目录module.chaos-module，两者可直接导入模拟器，ELF优先且损坏不回退。
+包仅作为CHM1分发封装，仍以Core批准的目标载荷长度/SHA判断可执行性，未批准项可见但不执行。
+
+页面进入/恢复和从模块返回时请求worker扫描，显示读取/空/错误/校验/启用状态；
+文件新增删除替换在下一次进入更新。至多64项、512目录记录，稳定排序，离开后不重建隐藏页。
+点击可用项在后台复制到同目录stage、回读核对、rename再调用原后端，页面绘制和激活
+仍在UI owner。已运行代码不因删除/替换文件热卸载。部分截图状态用现有组件，不新增重复UI。
+
+保留用户提交a60690c删除HelloWorld；构建器移除该仓硬编码门禁，host生命周期改用
+明确的测试夹具+实际FileManagement模块，ARM回归不再依赖残留旧产物。补齐编译器为
+快照产生的__aeabi_memmove4，实际ARM80项内存检查覆盖重叠、对齐、零长度和canary。
+
+关键实现：core/src/plugin_files.rs、p2_probe.rs、plugin_pages.rs、platform/directory.rs；
+build.py和business_module.py生成新部署树与报告。P67/N67的run_plugin_directory_checks
+执行实际Core/模块指令，通过目录增删替换、损坏/未批准、直接CHM1导入、共存优先级、
+错误恢复、过期刷新与64项边界；其他固件服务仍为模型，无本轮真机结果。
+P67原厂loader的新路径投递/拒绝/停用/重试通过，独立Example两个目标画廊/互动/返回
+与重进通过；N67三个资源失败场景的回收/重试保持。主机34 Rust/41 Python通过。
+默认python3 build.py --all继续生成两目标完整Core，额外Example仍需明确批准。
+无新固件地址、无SDK ABI变动、无推送。对应CH-INSTALL-002模块发现和入口基础。
+
 ## 2026-12-05：P67 从 1.2.7 Alpha 迁移自启动
 
 对应 CH-INSTALL-003/004/007。容器版本递增到 1.2.9。安装器的取消注册操作只迁移已验证的原版 Alpha 启动片段，并在原目录之外保留备份。未知、修改过的片段以及不一致的备份均原样保留。升级时设置开关沿用旧值，用户可手动调整后更新。真机开机、外部管理器重建和旧版回退待验收。
@@ -660,3 +694,25 @@ CH-INSTALL-003/007。兼容版表盘容器版本递增到 1.2.10，增加六种�
 ## 2026-12-05：Chaos 2.0.0 版本标识
 
 用户确认 Chaos-Module-Core 是 Chaos 2.0.0 的重构版。Core 版本由 Cargo 清单提供，旧安装器迁移逻辑沿用。P67 表盘 ID 保留，容器版本提高到 0x00020000，以覆盖 1.2.10 过渡安装器。CH-INSTALL-007 的实机覆盖与重启待复测。
+
+
+## 2026-12-05：同步远端并合并插件与文件管理改动
+
+合入Core远端`416fa27`及其12个提交，保留本地插件目录扫描、连字符目录识别、
+启用开关详情页、两格式导入和用户删除HelloWorld的结果。SDK页面目录扩展、
+FileManagement分页、跨平台主机检查、Chaos2.0.0标识及P67旧安装器迁移同时保留。
+FileManagement在`6ef7212`合并本地`03bb895`和远端`d903d3f`，两条历史均可追溯。
+
+主机37项Rust/42项Python、两目标完整Core编译、两目标静态产物检查、P67原厂加载器
+以及P67 35项/N67 6项安装器Lua场景通过。目录回归更新为实际进入FileManagement页面
+并返回插件详情，模拟器指令预算按真实载荷大小有界增加；不改变设备校验或执行路径。
+真机加载、分页及安装器迁移验收仍待完成。推送结果以本次Git远端核对为准。
+
+
+同步复查时远端新增SDK子目录接口`3604051`，继续合入，并保留插件管理的有界目录扫描。
+主机检查更新为38项Rust/42项Python通过，两个目标完整Core重新编译通过。
+SDK支持/data子目录的路径校验与可选ABI表尾；FileManagement页面仍保持远端0.2.0实际功能边界。
+
+
+再次同步远端`bae6923`，保留现行Cube业务运行时迁移计划、ADR-015及AGENTS分工更新。
+本轮完成文档与既有实现的Git合并；迁移实施与验收仍按现行计划推进，历史插件验证记录保留。

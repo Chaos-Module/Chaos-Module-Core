@@ -47,6 +47,7 @@ def main():
         libraries["file_management"] = file_management
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
+            ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
             ("io_access", "tests/io_access.rs", []),

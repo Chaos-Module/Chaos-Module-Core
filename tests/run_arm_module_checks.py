@@ -18,8 +18,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("modules", type=Path)
     root = parser.parse_args().modules
-    cpu, hello = load_module(root / "hello_world/hello_world.elf")
-    cpu, files = load_module(root / "file_management/file_management.elf", cpu=cpu, code_base=0x10100000)
+    cpu, files = load_module(root / "file_management/file_management.elf")
     output = {}
     directory = [(1, b"photos"), (2, b"notes.txt")]
 
@@ -59,22 +58,18 @@ def main() -> None:
         assert activate & 1 and deactivate & 1
         return activate, deactivate
 
-    start_hello, stop_hello = callbacks(hello, b"hello_world")
     start_files, stop_files = callbacks(files, b"file_management")
     cpu.mem_write(API, struct.pack("<4I", 16, 0, 0, PUBLISH | 1))
-    assert call(start_hello, API, 1) == -71 and output == {}
+    assert call(start_files, API, 1) == -71 and output == {}
     cpu.mem_write(API, struct.pack("<4I", 16, DESCRIPTOR_ABI, 0, PUBLISH | 1))
-    assert call(start_hello, API, 1) == 0
     assert call(start_files, API, 2) == -19 and 2 not in output
     cpu.mem_write(API, struct.pack("<5I", 20, DESCRIPTOR_ABI, 0, PUBLISH | 1, READ_DIRECTORY | 1))
     assert call(start_files, API, 2) == 0
-    assert output == {1: "Hello, Chaos!", 2: "/data\nphotos/\nnotes.txt"}
-    assert call(stop_hello) == 0
-    assert call(start_hello, API, 1) == 0
+    assert output == {2: "/data\nphotos/\nnotes.txt"}
     assert call(stop_files) == 0
     directory.clear()
     assert call(start_files, API, 2) == 0 and output[2] == "/data"
-    print("Two ARM modules ran together with one SDK table; incompatible ABI and missing directory capability were rejected.")
+    print("Independent ARM module used the SDK table; incompatible ABI and missing directory capability were rejected.")
 
 
 if __name__ == "__main__":

@@ -27,6 +27,11 @@ pub(crate) fn unlink_if_present(path: &[u8]) -> bool {
     unsafe { unlink(path.as_ptr()) == 0 || errno().read() == 2 }
 }
 
+pub(crate) fn missing_file(result:i32)->bool {
+    let errno:unsafe extern "C" fn()->*const i32=unsafe {mem::transmute(SYMBOLS.nuttx_errno_location)};
+    result == -2 || (result == -1 && unsafe {errno().read()} == 2)
+}
+
 pub(crate) fn rename_path(source: &[u8], destination: &[u8]) -> bool {
     type Rename = unsafe extern "C" fn(*const u8, *const u8) -> i32;
     let rename: Rename = unsafe { mem::transmute(SYMBOLS.nuttx_rename) };
@@ -75,7 +80,7 @@ pub(crate) enum LoadError {
 }
 
 pub(crate) unsafe fn load(
-    path: &'static [u8],
+    path: &[u8],
     name: &'static [u8],
 ) -> Result<*const ModuleDescriptor, LoadError> {
     type Insmod = unsafe extern "C" fn(*const u8, *const u8) -> *const u8;

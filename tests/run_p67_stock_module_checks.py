@@ -207,7 +207,7 @@ def main():
     assert hashlib.sha256(ap).hexdigest() == profile["ap_sha256"], "AP does not match p67-3.101.043"
     loader = StockLoader(ap)
     prior = {}
-    paths = [args.modules / name / f"{name}.elf" for name in ("hello_world", "file_management")]
+    paths = [args.modules / name / f"{name}.elf" for name in ("file_management",)]
     for owner, path in enumerate([*paths, *args.extra], 1):
         name = path.stem
         image = path.read_bytes()
@@ -223,7 +223,7 @@ def main():
         assert all(address + size <= callback < address + code_size and callback & 1
                    for callback in (activate, deactivate))
         assert loader.call(activate, API, owner) == 0
-        expected = {"hello_world": "Hello, Chaos!", "file_management": "/data\nphotos/\nnotes.txt"}
+        expected = {"file_management": "/data\nphotos/\nnotes.txt"}
         message = loader.published.pop(owner)
         assert message and message == expected.get(name, message)
         assert loader.call(deactivate) == 0

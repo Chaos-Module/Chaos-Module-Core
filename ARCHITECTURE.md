@@ -264,3 +264,43 @@ one target. --core skips packaging but retains all Core functionality. Legacy
 --p2-probe selects only a separate output path, not additional capabilities.
 Reports expose plugin_management_enabled=true and module_delivery; p2_probe
 is retained as a compatibility alias for existing test/client report readers.
+
+
+### Plugin filesystem discovery and simulator imports (2026-12-05)
+
+At the user's request, device deployment uses
+/data/chaos/plugin/<stable-module-id>/module.elf. A module.chaos-module may
+coexist in the same directory. The ELF-named target payload takes priority;
+only its absence selects CHM1 extraction. P67 uses ARM ET_REL; N67 keeps its
+verified descriptor bundle backend under the common deployment filename.
+Build output includes a ready-to-copy plugin/<id> tree and report device paths.
+
+Each plugin page resume and return from a plugin page requests a fresh worker
+scan. The UI displays a reading state; worker performs bounded directory/file
+IO and SHA verification, then hands a snapshot to the UI owner via the existing
+single-request handshake. Generation numbers reject stale results; hidden
+pages are not rebuilt. No scanning runs in draw/click callbacks or continuously
+per frame. Missing directories yield an empty state; errors and overflow are
+visible. Safe IDs only, at most 64 cards and 512 directory records per scan.
+
+Discovery does not imply approval or execution. Unknown modules are visible
+but inert. Known payloads must match the build-pinned length/SHA before they
+are marked ready; clicking stages/copies/rechecks the payload before native
+load. Package metadata on-device is untrusted and not used to authorize or
+label execution: host approval already validated target/AP/ABI and pinned exact
+payload, UI uses the approved version. CHM1 magic and bounded manifest span
+only locate that payload. File changes never hot-replace resident code.
+
+Same-image reactivation may use a directly imported payload or package; no
+incoming request is required from the simulator. Explicit disable keeps the
+existing delete-deployed/stage/incoming contract and preserves package/user
+files; deleting disk files does not unload active native callbacks. A refresh
+hides missing files, without claiming release of resident code or device proof.
+
+
+2026-12-05 插件导入与详情：文件夹名称不充当SDK身份，允许有界ASCII连字符文件夹，
+由当前Core记录的完整载荷长度/SHA识别别名，点击时仍重新回读校验。重复身份保留可见错误，
+不依赖遍历顺序选择。扫描/启停在worker，UI只接收快照；选择的目录通过单生产者邮箱复制，
+启停与加载路径跟随所选目录。worker驻留槽在静态有界数组，不随批准数增加挤占8KiB任务栈。
+列表/详情/插件页面分离，详情开关只启停行为，不删除安装文件；远程disable保持原有部署清理语义。
+所有控件调用公共组件库，ToggleCard几何来自Figma130:957/959。构建摘要批准机制未因UI用语改变而删除。
