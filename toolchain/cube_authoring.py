@@ -1,0 +1,100 @@
+"""Build a Chaos Cube package from a Rust module source and a reviewed target."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import tomllib
+from zipfile import ZipFile, ZipInfo
+
+from build import load_target_config
+from toolchain.cube_package import inspect_package
+
+ROOT = Path(__file__).resolve().parents[1]
+RUST_TARGET = "thumbv8m.main-none-eabi"
+
+
+def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict]) -> bytes:
+    library = output / "module.a"
+    subprocess.run([
+        "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=chaos_feature",
+        "--target", RUST_TARGET, "--cfg", 'feature="cube"', "-C", "opt-level=z",
+        "-C", "panic=abort", "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
+        str(source), "-o", str(library),
+    ], cwd=ROOT, check=True)
+    native = output / "module.ko"
+    objects = []
+    if firmware["target_id"] == "p67-3.101.043":
+        values = {symbol["name"]: symbol["address"] for symbol in symbols}
+        config = tomllib.loads((ROOT / "firmwares/p67-3.101.043/abi/io.toml").read_text())
+        entry = output / "entry.o"
+        subprocess.run([
+            "clang", f"--target={RUST_TARGET}", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+            "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections",
+            f"-DCHAOS_OPEN={values['nuttx_open']}", f"-DCHAOS_WRITE={values['nuttx_write']}",
+            f"-DCHAOS_CLOSE={values['nuttx_close']}", f"-DCHAOS_O_WRONLY={config['o_wronly']}",
+            "-c", str(ROOT / "loader/p67/cube_entry.c"), "-o", str(entry),
+        ], check=True)
+        objects = [str(entry), "-u", "chaos_cube_entry"]
+    subprocess.run([
+        shutil.which("ld.lld") or "ld.lld", "-r", "--gc-sections", "-u", "cube_plugin", "-T",
+        str(ROOT / "toolchain/module.ld"), "-o", str(native), *objects, str(library),
+    ], check=True)
+    return native.read_bytes()
+
+
+def package(destination: Path, metadata: dict, firmware: dict, native: bytes, icon: bytes) -> None:
+    target = firmware["cube_target"]
+    manifest = bytearray(256)
+    struct.pack_into("<4sHHII", manifest, 0, b"CBM1", 1, 1, metadata["version_code"], 1)
+    manifest[16:48] = bytes.fromhex(firmware["ap_sha256"])
+    for offset, width, value in (
+        (48, 32, metadata["id"]), (80, 64, metadata["name"]),
+        (144, 16, metadata["version"]), (160, 32, target),
+    ):
+        data = value.encode("utf-8")
+        if not 0 < len(data) < width:
+            raise ValueError(f"Cube manifest field exceeds its byte limit: {value!r}")
+        manifest[offset:offset + len(data)] = data
+    manifest[192:224] = sha256(native).digest()
+    manifest[224:256] = sha256(icon).digest()
+    readable = {"schema": 1, **metadata, "abi": 1, "target": target, "permissions": "full",
+                "icon": "icon.bin", "module": "module.ko"}
+    with ZipFile(destination, "w", allowZip64=False) as archive:
+        for name, data in (
+            ("manifest.cbm", manifest), ("icon.bin", icon), ("module.ko", native),
+            ("manifest.json", json.dumps(readable, ensure_ascii=False, indent=2).encode("utf-8")),
+        ):
+            entry = ZipInfo(name, date_time=(2025, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            archive.writestr(entry, data)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", required=True, choices=("p67-3.101.043", "n67-3.1.190"))
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--icon", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    _, firmware, symbols = load_target_config(args.target)
+    metadata = json.loads(args.manifest.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="chaos-cube-authoring-") as directory:
+        work = Path(directory)
+        native = native_archive(args.source.resolve(), work, firmware, symbols)
+        built = work / "module.cube"
+        package(built, metadata, firmware, native, args.icon.read_bytes())
+        report = inspect_package(built, firmware)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_bytes(built.read_bytes())
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
