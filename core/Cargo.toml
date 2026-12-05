@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
 
 [features]
 p2-probe = ["dep:sha2"]
+cube-intake = ["dep:sha2"]
 
 # Phase 1 links the business module statically: the dynamic loader arrives in
 # phase 2. The module itself is unchanged by that switch — it only talks to the

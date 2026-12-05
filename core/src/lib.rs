@@ -16,6 +16,8 @@ pub mod app;
 pub mod about_data;
 pub mod components;
 pub mod core_pages;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8)))]
+mod cube_intake;
 #[cfg(chaos_lvgl8)]
 pub mod control_n67;
 #[cfg(not(chaos_target_generated))]
@@ -74,6 +76,8 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         unsafe { schedule_settings_entry() };
         #[cfg(feature = "p2-probe")]
         unsafe { p2_probe::start() };
+        #[cfg(feature = "cube-intake")]
+        cube_intake::start();
     }
 }
 

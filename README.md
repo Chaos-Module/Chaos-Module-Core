@@ -61,6 +61,11 @@ N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer
 python3 build.py --target p67-3.101.043 --check-cube file_management.cube
 ```
 
+P67 的设备接收测试可用 `--approve-cube file_management.cube` 构建。产物位于
+`dist/p67-3.101.043/cube-intake/`。包先上传到临时文件，传完后重命名到构建报告
+`cube_intake.packages[].inbox` 指定的路径。后台核对整包长度及 SHA-256，写入并回读暂存文件，
+然后发布已验证包。状态文件路径见同一报告，`verified` 表示接收成功。
+
 迁移验证可用 `--p2-probe` 复现旧 Core 插件行为，相关命令留在 [旧版插件实验文档](plugin-docs/README.md)。
 
 ## 主机检查

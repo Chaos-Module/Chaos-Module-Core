@@ -1,10 +1,10 @@
 //! Native module and task ABI of the selected firmware. The caller owns the
 //! verified file and never removes a resident native module.
 
-use crate::{
-    generated_identity::{RESIDENT_TEXT_ADDRESS_OFFSET, RESIDENT_TEXT_SIZE_OFFSET},
-    generated_symbols::SYMBOLS,
-};
+use crate::generated_symbols::SYMBOLS;
+#[cfg(feature = "p2-probe")]
+use crate::generated_identity::{RESIDENT_TEXT_ADDRESS_OFFSET, RESIDENT_TEXT_SIZE_OFFSET};
+#[cfg(feature = "p2-probe")]
 use chaos_sdk::{Header, ModuleDescriptor};
 use core::{ffi::c_void, mem, ptr};
 
@@ -74,11 +74,13 @@ pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
 /// The selected target has returned a new resident record whose executable
 /// allocation begins with the descriptor. Both callback words must point to
 /// Thumb code inside that allocation before the SDK reads them as pointers.
+#[cfg(feature = "p2-probe")]
 pub(crate) enum LoadError {
     Failed,
     BadDescriptor,
 }
 
+#[cfg(feature = "p2-probe")]
 pub(crate) unsafe fn load(
     path: &[u8],
     name: &'static [u8],

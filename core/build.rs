@@ -28,6 +28,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CHAOS_ASSET_DIR");
     println!("cargo:rerun-if-env-changed=CHAOS_BINDINGS_DIR");
     println!("cargo:rerun-if-env-changed=CHAOS_UI_ABI");
+    println!("cargo:rerun-if-env-changed=CHAOS_CUBE_APPROVALS");
+    if let Ok(path) = env::var("CHAOS_CUBE_APPROVALS") {
+        println!("cargo:rerun-if-changed={path}");
+    }
     println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
     println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
     if let Ok(directory) = env::var("CHAOS_BINDINGS_DIR") {
