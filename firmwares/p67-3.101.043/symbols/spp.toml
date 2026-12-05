@@ -1,0 +1,56 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "bt_client_create"
+address = 0x0C3AF1A9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "Exact AP C3AF1AC allocates a private 0xd4-byte object. C3AF1CC obtains its task ID. C3AF1E0 registers the client with the task owner; C3AF1FE..206 releases the IPC and allocation on registration failure."
+
+[[symbol]]
+name = "bt_client_destroy"
+address = 0x0C3AF24D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *client)"
+status = "static_recovered"
+evidence = "C3AF24C..268 removes the client registration, closes IPC and frees the instance."
+
+[[symbol]]
+name = "bt_spp_register"
+address = 0x0C3B14D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *client, const struct spp_callbacks *)"
+status = "static_recovered"
+evidence = "C3B14D0 passes the callback pointer into C3B1434 with a null name. C3B1452 checks the client's SPP slot and C3B1488 issues the registration request."
+
+[[symbol]]
+name = "bt_spp_unregister"
+address = 0x0C3B14E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app)"
+status = "static_recovered"
+evidence = "C3B14E0..1528 clears the SPP app slot before service acknowledgement. The CLZ/right-shift at C3B151A..151E returns 1 for a successful request and 0 when the radio reports an error."
+
+[[symbol]]
+name = "bt_spp_listen"
+address = 0x0C3B152D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app, uint16_t channel, const struct bt_uuid *, uint8_t max_peers)"
+status = "static_recovered"
+evidence = "C3B1534 loads the fifth stack argument. C3B153E stores the 16-bit channel, C3B1542..1558 copies 20 UUID bytes, C3B1560 stores the connection count."
+
+[[symbol]]
+name = "bt_spp_stop"
+address = 0x0C3B1589
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app, uint16_t channel)"
+status = "static_recovered"
+evidence = "C3B158A preserves the third argument and C3B1598 serializes it as a 16-bit server channel before the stop request."
