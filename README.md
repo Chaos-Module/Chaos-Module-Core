@@ -4,6 +4,9 @@ Chaos-Module-Core 是 Chaos 2.0.0 的重构版，为 Xiaomi Vela / NuttX 穿戴�
 
 Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [Cube](https://github.com/Chaos-Module/Cube) 工具，以原生 `.cube` 包独立发行。Cube 宿主已接入 Chaos 联调版，模块界面使用「无源流沙」共享组件。[现行计划](ROADMAP.md#现行计划2026-12-05)
 
+Chaos-UI-Components 是 Core 的强制编译依赖，不是需要启用的业务包。
+主页资源卡片由资源监测模块激活时注册；未启用时没有预留统计卡片，停用成功后自动移除。
+
 | 机型 | Target | 验证状态 |
 |---|---|---|
 | Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
