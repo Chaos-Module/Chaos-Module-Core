@@ -52,6 +52,7 @@ pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 #[derive(Clone, Copy)]
 enum IntakeError {
     Io,
+    Missing,
     Rejected,
 }
 
@@ -129,11 +130,11 @@ fn process_inbox(package: &ApprovedPackage) {
     let result = stage_package(package, fd);
     let status = match result {
         Ok(()) => b"verified\n".as_slice(),
-        Err(IntakeError::Io) => b"io_error\n",
+        Err(IntakeError::Io | IntakeError::Missing) => b"io_error\n",
         Err(IntakeError::Rejected) => b"unverified\n",
     };
     if publish_status(package.status_stage, package.status, status)
-        && !matches!(result, Err(IntakeError::Io))
+        && matches!(result, Ok(()) | Err(IntakeError::Rejected))
     {
         unlink_if_present(package.claimed);
     }
@@ -153,27 +154,36 @@ fn process_load(
     } else if package.has_resources {
         b"pending_resources\n"
     } else {
-        if matches!(registration, Registration::NotLoaded) {
-            if verify_stage(package.published, &package.archive, None).is_err()
-                || verify_stage(package.module_path, &package.module, None).is_err()
-            {
-                if publish_result(package, b"unverified\n") {
-                    unlink_if_present(package.load_request);
-                }
-                return;
-            }
-            *registration = load_verified(package.module_path, package.load_name, package.id);
-        }
-        match *registration {
-            Registration::Accepted(resident) => {
-                outcome_status(cube_runtime::run_on_ui(index, Action::Enable(resident)))
-            }
-            Registration::Rejected => b"registration_failed\n",
-            Registration::NotLoaded => b"load_failed\n",
-        }
+        enable_deployment(package, index, registration)
     };
     if publish_result(package, status) {
         unlink_if_present(package.load_request);
+    }
+}
+
+fn enable_deployment(
+    package: &ApprovedPackage,
+    index: usize,
+    registration: &mut Registration,
+) -> &'static [u8] {
+    let verification = verify_file(package.published, &package.archive, None)
+        .and_then(|()| verify_file(package.module_path, &package.module, None));
+    if let Err(error) = verification {
+        return match error {
+            IntakeError::Missing => b"delivery_required\n",
+            IntakeError::Io => b"io_error\n",
+            IntakeError::Rejected => b"unverified\n",
+        };
+    }
+    if matches!(registration, Registration::NotLoaded) {
+        *registration = load_verified(package.module_path, package.load_name, package.id);
+    }
+    match *registration {
+        Registration::Accepted(resident) => {
+            outcome_status(cube_runtime::run_on_ui(index, Action::Enable(resident)))
+        }
+        Registration::Rejected => b"registration_failed\n",
+        Registration::NotLoaded => b"load_failed\n",
     }
 }
 
@@ -183,11 +193,35 @@ fn process_disable(package: &ApprovedPackage, index: usize) -> bool {
     }
     if publish_result(package, b"stopping\n") {
         let outcome = cube_runtime::run_on_ui(index, Action::Disable);
+        if matches!(outcome, Outcome::Disabled) && !remove_deployment(package) {
+            publish_result(package, b"disabled_cleanup_pending\n");
+            return true;
+        }
         if publish_result(package, outcome_status(outcome)) {
             unlink_if_present(package.disable_request);
         }
     }
     true
+}
+
+fn remove_deployment(package: &ApprovedPackage) -> bool {
+    // These paths belong to this deployment. The module's settings and data
+    // live elsewhere. The disable request remains until all removals succeed.
+    let mut removed = true;
+    for path in [
+        package.load_request,
+        package.inbox,
+        package.claimed,
+        package.stage,
+        package.module_stage,
+        package.published,
+        package.module_path,
+        package.status_stage,
+        package.status,
+    ] {
+        removed &= unlink_if_present(path);
+    }
+    removed
 }
 
 fn request_present(path: &[u8]) -> bool {
@@ -222,7 +256,7 @@ fn stage_package(package: &ApprovedPackage, input: i32) -> Result<(), IntakeErro
     });
     let result = close(input)
         .and(result)
-        .and_then(|()| stage_module(package));
+        .and_then(|()| stage_module(package).map_err(|_| IntakeError::Io));
     // Publish the digest-named image first. Updating an archive cannot overwrite
     // another version's image, even when the final rename needs retrying.
     if result.is_ok()
@@ -243,9 +277,9 @@ fn stage_module(package: &ApprovedPackage) -> Result<(), IntakeError> {
         start: package.module_offset,
         end: package.module_offset + package.module.size,
     };
-    let result = verify_stage(package.stage, &package.archive, Some(copy));
+    let result = verify_file(package.stage, &package.archive, Some(copy));
     close(staged).and(result)?;
-    verify_stage(package.module_stage, &package.module, None)
+    verify_file(package.module_stage, &package.module, None)
 }
 
 fn create_stage(path: &[u8]) -> Result<i32, IntakeError> {
@@ -259,16 +293,20 @@ fn create_stage(path: &[u8]) -> Result<i32, IntakeError> {
     Ok(fd)
 }
 
-fn verify_stage(
+fn verify_file(
     path: &[u8],
     artifact: &Artifact,
     copy: Option<CopySpan>,
 ) -> Result<(), IntakeError> {
     let fd = open(path, READ);
     if fd < 0 {
-        return Err(IntakeError::Io);
+        return Err(if missing_file(fd) {
+            IntakeError::Missing
+        } else {
+            IntakeError::Io
+        });
     }
-    let result = verify_bytes(artifact, fd, copy).map_err(|_| IntakeError::Io);
+    let result = verify_bytes(artifact, fd, copy);
     close(fd).and(result)
 }
 

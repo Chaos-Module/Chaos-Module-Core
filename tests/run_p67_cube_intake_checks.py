@@ -136,19 +136,26 @@ class CubeProbe(CoreProbe):
         assert self.paths["stage"] not in self.files
         assert self.paths["module_stage"] not in self.files
 
-    def request_lifecycle(self, result, *, request="load_request", service_ui=True):
-        self.files[self.paths[request]] = b""
+    def transfer(self, contents):
+        self.files[self.paths["inbox"]] = contents
+        assert self.advance() == 1_000_000
+        self.assert_status(b"verified\n")
+
+    def advance_ui(self, service_ui=True):
         for _ in range(22):
             delay = self.advance()
             if delay == 1_000_000:
-                break
+                return
             assert delay == 50_000
             if service_ui:
                 self.tick(150)
-        else:
-            raise AssertionError("worker did not finish the lifecycle request")
+        raise AssertionError("worker did not finish the lifecycle request")
+
+    def request_lifecycle(self, result, *, request="load_request", service_ui=True, pending=False):
+        self.files[self.paths[request]] = b""
+        self.advance_ui(service_ui)
         assert self.files[self.paths["load_result"]] == result
-        assert self.paths[request] not in self.files
+        assert (self.paths[request] in self.files) is pending
         assert self.paths["load_result_stage"] not in self.files
 
 
@@ -251,12 +258,26 @@ def main():
 
     probe.fail_deactivate = True
     probe.request_lifecycle(b"deactivation_failed\n", request="disable_request")
+    assert probe.files[paths["published"]] == contents and probe.files[paths["module_path"]] == image
     probe.request_lifecycle(b"active\n")
     probe.fail_deactivate = False
-    probe.request_lifecycle(b"disabled\n", request="disable_request")
+    saved = b"/data/cube/file_management/settings/preferences"
+    probe.files[saved] = b"example setting"
+    probe.files[paths["load_request"]] = b""
+    probe.unlink_failures.add(paths["module_path"])
+    probe.request_lifecycle(b"disabled_cleanup_pending\n", request="disable_request", pending=True)
+    assert paths["load_request"] not in probe.files and paths["published"] not in probe.files
+    assert probe.files[paths["module_path"]] == image
+    probe.unlink_failures.clear()
+    probe.advance_ui()
+    assert probe.files[paths["load_result"]] == b"disabled\n"
+    assert paths["disable_request"] not in probe.files and paths["module_path"] not in probe.files
+    assert paths["status"] not in probe.files and probe.files[saved] == b"example setting"
     probe.request_lifecycle(b"disabled\n", request="disable_request")
     assert [event[0] for event in probe.lifecycle] == ["activate", "deactivate", "deactivate"]
 
+    probe.request_lifecycle(b"delivery_required\n")
+    probe.transfer(contents)
     probe.fail_activate = True
     probe.request_lifecycle(b"activation_failed\n")
     assert [event[0] for event in probe.lifecycle[-2:]] == ["activate", "deactivate"]
@@ -266,12 +287,14 @@ def main():
     assert event == "activate" and next_host == host and next_owner != owner
     assert probe.registrations == [descriptor]
     probe.request_lifecycle(b"disabled\n", request="disable_request")
+    probe.transfer(contents)
     probe.fail_activate = probe.fail_deactivate = True
     probe.request_lifecycle(b"restart_required\n")
     attempts = len(probe.lifecycle)
     probe.request_lifecycle(b"restart_required\n")
     probe.request_lifecycle(b"restart_required\n", request="disable_request")
     assert len(probe.lifecycle) == attempts
+    assert probe.files[saved] == b"example setting" and probe.files[paths["published"]] == contents
 
     frame = SCRATCH + 0x1000
     probe.cpu.mem_write(frame, struct.pack("<4sIII", b"CBR1", descriptor, 0, 0))
@@ -291,7 +314,7 @@ def main():
     collision.boot(core)
     collision.request_lifecycle(b"driver_unavailable\n")
     assert not collision.registrations
-    print("P67 Cube intake passed: verified image, CBR1, UI-owner enable/disable, rollback, cancellation")
+    print("P67 Cube intake passed: native lifecycle, cleanup retry, preserved settings, required retransmission")
 
 
 if __name__ == "__main__":
