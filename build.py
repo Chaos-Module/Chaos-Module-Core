@@ -451,6 +451,9 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             "module_path": base + "-" + metadata["module_sha256"] + ".ko",
             "status": base + ".state",
             "status_stage": base + ".state.stage",
+            "load_request": base + ".load",
+            "load_result": base + ".load.state",
+            "load_result_stage": base + ".load.state.stage",
         }
         rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
         artifact = f"{identifier}.cube"
@@ -461,7 +464,9 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             f"    ApprovedPackage {{ {rust_paths}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {metadata["module_bytes"]}, digest: {module_digest} }}, '
-            f'module_offset: {metadata["module_offset"]} }},\n'
+            f'module_offset: {metadata["module_offset"]}, '
+            f'has_resources: {str(bool(metadata["resource_entries"])).lower()}, '
+            f'id: b"{identifier}\\0", load_name: b"chaos.cube.{identifier}\\0" }},\n'
         )
         packages.append({**metadata, **paths, "artifact": artifact})
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "

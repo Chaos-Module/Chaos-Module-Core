@@ -68,6 +68,24 @@ status = "static_recovered"
 evidence = "Exact AP wrapper calls C1E8650; C1E878C returns the retained module record. P2 stock-loader simulation verifies null on duplicate and read-only allocation pointer/size."
 
 [[symbol]]
+name = "nuttx_register_driver"
+address = 0x0C1AFF61
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, const struct file_operations *ops, unsigned mode, void *private_data)"
+status = "static_recovered"
+evidence = "Exact AP C1AFF60 preserves four arguments, passes path and mode to C1BA908, then stores ops at inode+0x10 and private_data at inode+0x18. Cube p67 reference uses this same binding."
+
+[[symbol]]
+name = "nuttx_running_task"
+address = 0x200B24D4
+isa = "data"
+calling_convention = "none"
+prototype = "volatile struct tcb_s *current_task (pointer slot)"
+status = "static_recovered"
+evidence = "Exact AP C205D1C and C205E0C load this slot to obtain the calling task for scheduler queries with pid 0. C205D34 reads that task's pid at +0x2C. Used only for pointer equality."
+
+[[symbol]]
 name = "nuttx_spawnattr_init"
 address = 0x0C1EA725
 isa = "thumb"
