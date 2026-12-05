@@ -1,0 +1,161 @@
+//! P67 Classic Bluetooth server registration for the ChaosConnect service.
+//!
+//! Client creation, start and shutdown belong to the same dedicated task.
+//! Callback functions have static lifetime and must forward events to the
+//! owner before touching the session, its files, or the UI.
+
+use crate::generated_symbols::SYMBOLS;
+use core::{ffi::c_void, mem, ptr::NonNull};
+
+const CHANNEL: u16 = 19;
+const UUID: ServiceUuid = ServiceUuid {
+    kind: 16,
+    padding: [0; 3],
+    value: 0x43434e31_0001_4a10_8000_4348414f5301u128.to_le_bytes(),
+};
+
+type ConnectionCallback = extern "C" fn(*mut c_void, *const u8, u16, u16, u32);
+type ProxyCallback = extern "C" fn(*mut c_void, *const u8, u32, u16, u16, *const u8);
+
+#[repr(C)]
+pub(crate) struct Callbacks {
+    size: usize,
+    pty_open: Option<extern "C" fn(*mut c_void, *const u8, u16, u16, *const u8)>,
+    connection: ConnectionCallback,
+    proxy: ProxyCallback,
+}
+
+impl Callbacks {
+    pub(crate) const fn new(connection: ConnectionCallback, proxy: ProxyCallback) -> Self {
+        Self {
+            size: mem::size_of::<Self>(),
+            pty_open: None,
+            connection,
+            proxy,
+        }
+    }
+}
+
+#[repr(C, align(4))]
+struct ServiceUuid {
+    kind: u8,
+    padding: [u8; 3],
+    value: [u8; 16],
+}
+
+const _: () = assert!(mem::size_of::<ServiceUuid>() == 20);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(mem::size_of::<Callbacks>() == 16);
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Error {
+    ClientUnavailable,
+    RegisterFailed,
+    ListenFailed(i32),
+    StopFailed(i32),
+    UnregisterFailed(i32),
+    RecoveryRequired,
+}
+
+pub(crate) struct Server {
+    client: Option<NonNull<c_void>>,
+    app: Option<NonNull<c_void>>,
+    listening: bool,
+    uncertain: bool,
+}
+
+impl Server {
+    pub(crate) const fn new() -> Self {
+        Self {
+            client: None,
+            app: None,
+            listening: false,
+            uncertain: false,
+        }
+    }
+
+    /// The caller must validate the target and serialize these operations on
+    /// the task that owns the firmware client.
+    pub(crate) unsafe fn start(&mut self, callbacks: &'static Callbacks) -> Result<(), Error> {
+        if self.uncertain {
+            return Err(Error::RecoveryRequired);
+        }
+        if self.listening {
+            return Ok(());
+        }
+        let client = if let Some(client) = self.client {
+            client
+        } else {
+            let create: unsafe extern "C" fn() -> *mut c_void =
+                mem::transmute(SYMBOLS.bt_client_create);
+            let client = NonNull::new(create()).ok_or(Error::ClientUnavailable)?;
+            self.client = Some(client);
+            client
+        };
+        let app = if let Some(app) = self.app {
+            app
+        } else {
+            let register: unsafe extern "C" fn(*mut c_void, *const Callbacks) -> *mut c_void =
+                mem::transmute(SYMBOLS.bt_spp_register);
+            let Some(app) = NonNull::new(register(client.as_ptr(), callbacks)) else {
+                self.release_client(client);
+                return Err(Error::RegisterFailed);
+            };
+            self.app = Some(app);
+            app
+        };
+        let listen: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            u16,
+            *const ServiceUuid,
+            u8,
+        ) -> i32 = mem::transmute(SYMBOLS.bt_spp_listen);
+        let status = listen(client.as_ptr(), app.as_ptr(), CHANNEL, &UUID, 1);
+        if status != 0 {
+            return Err(Error::ListenFailed(status));
+        }
+        self.listening = true;
+        Ok(())
+    }
+
+    /// The owner closes any data connection before stopping the service.
+    pub(crate) unsafe fn stop(&mut self) -> Result<(), Error> {
+        if self.uncertain {
+            return Err(Error::RecoveryRequired);
+        }
+        let Some(client) = self.client else {
+            return Ok(());
+        };
+        if let Some(app) = self.app {
+            if self.listening {
+                let stop: unsafe extern "C" fn(*mut c_void, *mut c_void, u16) -> i32 =
+                    mem::transmute(SYMBOLS.bt_spp_stop);
+                let status = stop(client.as_ptr(), app.as_ptr(), CHANNEL);
+                if status != 0 {
+                    return Err(Error::StopFailed(status));
+                }
+                self.listening = false;
+            }
+            let unregister: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
+                mem::transmute(SYMBOLS.bt_spp_unregister);
+            let status = unregister(client.as_ptr(), app.as_ptr());
+            // This firmware reports success as 1 for unregister.
+            if status != 1 {
+                // Firmware can consume the handle before remote confirmation.
+                // Leave the client inert until reboot instead of calling it again.
+                self.uncertain = true;
+                return Err(Error::UnregisterFailed(status));
+            }
+            self.app = None;
+        }
+        self.release_client(client);
+        Ok(())
+    }
+
+    unsafe fn release_client(&mut self, client: NonNull<c_void>) {
+        let destroy: unsafe extern "C" fn(*mut c_void) = mem::transmute(SYMBOLS.bt_client_destroy);
+        destroy(client.as_ptr());
+        self.client = None;
+    }
+}

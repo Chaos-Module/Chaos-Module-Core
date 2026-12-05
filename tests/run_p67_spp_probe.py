@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Execute the P67 SPP wrapper with stock firmware and a simulated BT service."""
+
+import argparse
+from hashlib import sha256
+from io import BytesIO
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+from uuid import UUID
+
+from run_p67_stock_module_checks import ELFFile, ROOT, SCRATCH, StockLoader, UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_SP
+
+from build import generate_bindings, generate_identity, link_module, load_target_config
+
+TARGET = "p67-3.101.043"
+APP = SCRATCH + 0x700
+PORT = 19
+SERVICE_UUID = UUID("43434e31-0001-4a10-8000-4348414f5301")
+
+
+class Radio(StockLoader):
+    def __init__(self, ap: bytes):
+        super().__init__(ap)
+        self.events = []
+        self.responses = {}
+        self.client = None
+        stubs = {
+            0x0C3AC5E8: self.init_client,
+            0x0C2093EC: lambda: 37,
+            0x0C3B17A4: self.register_client,
+            0x0C3B1924: self.unregister_client,
+            0x0C3AC53C: self.close_client,
+            0x0C3A9688: lambda kind: APP if kind == 1 else 0,
+            0x0C3A96EC: self.add_callbacks,
+            0x0C3A9770: self.detach_callbacks,
+            0x0C3A97F4: self.release_app,
+            0x0C3AC528: self.release_app,
+            0x0C3AC47C: self.radio_ipc,
+        }
+        self.services.update(stubs)
+        for address in stubs:
+            self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
+
+    def init_client(self, client, kind, _name, _arg):
+        assert kind == 1 and self.allocations[client] == 0xD4
+        self.client = client
+        self.cpu.mem_write(client, struct.pack("<I", 41))
+        self.events.append("initialize client")
+        return 0
+
+    def register_client(self, client, _, same_group, _name):
+        assert client == self.client and not same_group
+        group, = struct.unpack("<I", self.cpu.mem_read(self.cpu.reg_read(UC_ARM_REG_SP), 4))
+        assert group == 37
+        self.events.append("register client")
+        return 0
+
+    def unregister_client(self, handle):
+        assert handle == 41
+        self.events.append("unregister client")
+        return 0
+
+    def close_client(self, client):
+        assert client == self.client
+        self.events.append("close client")
+        return 0
+
+    def add_callbacks(self, app, _, callbacks):
+        assert app == APP
+        length, pty, connection, proxy = struct.unpack("<4I", self.cpu.mem_read(callbacks, 16))
+        assert length == 16 and pty == 0 and connection & proxy & 1
+        self.events.append("add callbacks")
+        return APP
+
+    def detach_callbacks(self, app, _, callback_handle):
+        assert app == callback_handle == APP
+        self.events.append("detach callbacks")
+        return 0
+
+    def release_app(self, first, second=0):
+        assert first == APP or (first == self.client and second == APP)
+        self.events.append("release app")
+        return 0
+
+    def radio_ipc(self, client, message, opcode):
+        assert client == self.client
+        status = self.responses.get(opcode, 0)
+        payload = message + 0x40
+        if opcode == 0xF4:
+            assert bytes(self.cpu.mem_read(payload, 20)) == b"\x10\0\0\0" + SERVICE_UUID.int.to_bytes(16, "little")
+            assert bytes(self.cpu.mem_read(payload + 20, 3)) == bytes([PORT, 0, 1])
+        elif opcode == 0xF5:
+            assert bytes(self.cpu.mem_read(payload, 2)) == bytes([PORT, 0])
+        elif opcode == 0xF2:
+            self.events.append(opcode)
+            if status == 0:
+                self.cpu.mem_write(message + 16, struct.pack("<I", 1))
+            return status
+        else:
+            assert opcode == 0xF3
+        self.cpu.mem_write(message + 12, struct.pack("<I", status))
+        self.events.append(opcode)
+        return 0
+
+    def load_probe(self, image):
+        elf = ELFFile(BytesIO(image))
+        for segment in elf.iter_segments():
+            if segment["p_type"] == "PT_LOAD" and segment["p_filesz"]:
+                self.cpu.mem_write(segment["p_vaddr"], segment.data())
+        return elf["e_entry"]
+
+
+def build_probe(device, profile, symbols, mirage_module):
+    with tempfile.TemporaryDirectory(prefix="chaos-spp-probe-") as path:
+        work = Path(path)
+        header = work / "bindings.rs"
+        generate_bindings(symbols, profile["target_id"], header)
+        rust = {**os.environ, "CHAOS_SPP_BINDINGS": str(header)}
+        obj = work / "probe.o"
+        exe = work / "probe.elf"
+        compile_probe = [
+            "rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+            "--target=thumbv8m.main-none-eabi", "-Copt-level=z", "-Cpanic=abort",
+            "tests/p67_spp_probe.rs",
+        ]
+        subprocess.run([*compile_probe, "-o", obj], cwd=ROOT, env=rust, check=True)
+        linker = shutil.which("ld.lld")
+        if linker is None:
+            raise RuntimeError("ld.lld is required")
+        script = work / "probe.ld"
+        script.write_text(
+            "SECTIONS { .text 0x21002000 : { *(.text .text.*) } "
+            ".rodata : { *(.rodata .rodata.*) } .data : { *(.data .data.*) } "
+            ".bss : { *(.bss .bss.*) } /DISCARD/ : { *(.ARM.exidx*) } }"
+        )
+        subprocess.run([linker, "-T", script, "--entry=spp_probe", "--gc-sections", "-o", exe, obj],
+                       check=True)
+        if mirage_module is not None:
+            from toolchain.elf_postprocess import validate_and_postprocess
+
+            identity = work / "identity.rs"
+            generate_identity(device, profile, identity)
+            mirage_obj = work / "mirage.o"
+            mirage_elf = work / "mirage.elf"
+            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "-o", mirage_obj], cwd=ROOT,
+                           env={**rust, "CHAOS_SPP_IDENTITY": str(identity)}, check=True)
+            link_module(mirage_obj, mirage_elf)
+            mirage_module.parent.mkdir(parents=True, exist_ok=True)
+            validate_and_postprocess(mirage_elf, mirage_module)
+        return exe.read_bytes()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ap", type=Path)
+    parser.add_argument("--mirage-module", type=Path, help="Write a QA-only listener module")
+    args = parser.parse_args()
+    ap = args.ap.read_bytes()
+    device, profile, symbols = load_target_config(TARGET)
+    assert sha256(ap).hexdigest() == profile["ap_sha256"]
+    elf = build_probe(device, profile, symbols, args.mirage_module)
+    radio = Radio(ap)
+    entry = radio.load_probe(elf)
+
+    radio.responses[0xF2] = 9
+    assert radio.call(entry, 0) == 2
+    assert radio.events == ["initialize client", "register client", "add callbacks", 0xF2,
+                            "release app", "unregister client", "close client"]
+    assert not radio.allocations
+    radio.events.clear()
+    radio.responses.clear()
+
+    radio.responses[0xF4] = 9
+    assert radio.call(entry, 0) == 0x109
+    assert radio.events == ["initialize client", "register client", "add callbacks", 0xF2, 0xF4]
+    radio.events.clear()
+    radio.responses.clear()
+    assert radio.call(entry, 0) == 0
+    assert radio.call(entry, 0) == 0 and radio.events == [0xF4]
+
+    radio.responses[0xF5] = 6
+    assert radio.call(entry, 1) == 0x206 and radio.events[-1] == 0xF5
+    radio.events.clear()
+    radio.responses.clear()
+    assert radio.call(entry, 1) == 0
+    assert radio.events == [0xF5, "detach callbacks", "release app", 0xF3,
+                            "unregister client", "close client"]
+    assert not radio.allocations
+    assert radio.call(entry, 1) == 0 and radio.events.count(0xF3) == 1
+
+    radio.responses[0xF3] = 9
+    assert radio.call(entry, 0) == 0 and radio.call(entry, 1) == 0x300
+    count = len(radio.events)
+    assert radio.call(entry, 0) == 3 and radio.call(entry, 1) == 3
+    assert len(radio.events) == count
+    print("P67 SPP ARM passed: dedicated client, UUID, single-peer listener, stop and failed cleanup")
+
+
+if __name__ == "__main__":
+    main()
