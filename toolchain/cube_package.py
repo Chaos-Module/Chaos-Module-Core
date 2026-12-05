@@ -11,7 +11,8 @@ import zipfile
 
 MAX_PACKAGE = 4 * 1024 * 1024
 MANDATORY_FILES = {"manifest.cbm", "icon.bin", "module.ko"}
-ROOT_FILES = MANDATORY_FILES | {"manifest.json"}
+N67_PLAN = "module.n67b"
+ROOT_FILES = MANDATORY_FILES | {"manifest.json", N67_PLAN}
 PACKAGE_ID = re.compile(r"[a-z][a-z0-9_-]{0,30}")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?")
 RESERVED_IDS = {"archive", "modules", "plugin"}
@@ -100,7 +101,7 @@ def _local_end(data: bytes, info: zipfile.ZipInfo, offset: int, directory_offset
     return end
 
 
-def _read_zip(data: bytes) -> tuple[dict, bytes, list[dict], int]:
+def _read_zip(data: bytes) -> tuple[dict, bytes, list[dict], dict]:
     _expect(ZIP_END.size <= len(data) <= MAX_PACKAGE, "Invalid Cube package length")
     footer = len(data) - ZIP_END.size
     magic, disk, central_disk, entries_disk, entries, size, central, comment = ZIP_END.unpack_from(data, footer)
@@ -110,7 +111,7 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, list[dict], int]:
     root = {}
     resources = sha256()
     entries_for_deployment = []
-    module_offset = 0
+    root_offsets = {}
     offset = 0
     central_size = 0
     previous = None
@@ -130,8 +131,7 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, list[dict], int]:
             if key[0] != "resources":
                 _expect(previous is None, "Cube root files must precede resources")
                 root[info.filename] = body
-                if info.filename == "module.ko":
-                    module_offset = offset - len(body)
+                root_offsets[info.filename] = offset - len(body)
             else:
                 _expect(previous is None or previous < key, "Cube resources are out of order")
                 _expect(not info.is_dir() or not body, "Cube directory entry contains data")
@@ -148,7 +148,7 @@ def _read_zip(data: bytes) -> tuple[dict, bytes, list[dict], int]:
     _expect(offset == central and central_size == size, "Unaccounted data in Cube ZIP")
     _expect(MANDATORY_FILES <= root.keys(), "A required Cube ZIP entry is missing")
     _expect(len(root.get("manifest.json", b"")) <= 4096, "Cube readable manifest is too large")
-    return root, resources.digest(), entries_for_deployment, module_offset
+    return root, resources.digest(), entries_for_deployment, root_offsets
 
 
 def _deployment_resources(entries: list[dict]) -> list[dict]:
@@ -239,11 +239,37 @@ def inspect_package(path: Path, firmware: dict) -> dict:
 
 
 def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
-    _expect(bool(firmware.get("cube_target")), "Cube packages are not enabled for the selected target")
+    data = _read_package(path)
+    report, _ = _inspect_contents(data, firmware)
+    return report, data
+
+
+def prepare_device_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
+    """Include the derived N67 load image in the package sent to the device."""
+    data = _read_package(path)
+    report, plan = _inspect_contents(data, firmware)
+    if plan is None or "deployment" in report:
+        return report, data
+
+    prepared = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(prepared, "w") as output:
+        output.writestr(zipfile.ZipInfo(N67_PLAN), plan)
+        for entry in source.infolist():
+            output.writestr(zipfile.ZipInfo(entry.filename), source.read(entry))
+    package = prepared.getvalue()
+    report, _ = _inspect_contents(package, firmware)
+    return report, package
+
+
+def _read_package(path: Path) -> bytes:
     with path.open("rb") as file:
-        data = file.read(MAX_PACKAGE + 1)
+        return file.read(MAX_PACKAGE + 1)
+
+
+def _inspect_contents(data: bytes, firmware: dict) -> tuple[dict, bytes | None]:
+    _expect(bool(firmware.get("cube_target")), "Cube packages are not enabled for the selected target")
     try:
-        root, resource_digest, resources, module_offset = _read_zip(data)
+        root, resource_digest, resources, root_offsets = _read_zip(data)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, UnicodeError) as exc:
         raise ValueError(f"Invalid Cube ZIP: {exc}") from exc
     body = root["manifest.cbm"]
@@ -255,24 +281,33 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
             or (not resources and len(body) == 256), "Cube resource SHA-256 mismatch")
     _validate_icon(icon)
     staged = firmware.get("loader", {}).get("type") == "n67-staged-owned-buffer"
+    _expect(staged or N67_PLAN not in root, "N67 load plan is not valid for this Cube target")
     sections = _validate_elf(module, staged=staged)
     load_report = {}
+    bundle = None
     if staged:
         from toolchain.n67_loader import AP_SHA256, EntryKind, build_bundle, validate_cube_bundle
 
         _expect(body[16:48] == AP_SHA256, "N67 Cube load plan requires the verified AP identity")
         bundle, _ = build_bundle(module, "cube_plugin", entry_kind=EntryKind.CUBE_MODULE)
         load_report["native_load_plan"] = validate_cube_bundle(bundle, manifest["id"])
+        if N67_PLAN in root:
+            _expect(root[N67_PLAN] == bundle, "N67 load plan does not match the verified module ELF")
+            load_report["deployment"] = {
+                "offset": root_offsets[N67_PLAN],
+                "size_bytes": len(bundle),
+                "sha256": sha256(bundle).hexdigest(),
+            }
     return {
         **manifest,
         "core_target": firmware["target_id"],
         "package_sha256": sha256(data).hexdigest(),
         "module_sha256": body[192:224].hex(),
         "size_bytes": len(data),
-        "module_offset": module_offset,
+        "module_offset": root_offsets["module.ko"],
         "module_bytes": len(module),
         "elf_sections": sections,
         "resource_entries": len(resources),
         "resources": _deployment_resources(resources),
         **load_report,
-    }, data
+    }, bundle

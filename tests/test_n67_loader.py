@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 
 from toolchain.n67_loader import EntryKind, HEADER, FIXUP, build_bundle, build_runtime, stage_bytes, validate_cube_bundle
-from toolchain.cube_package import inspect_package
+from toolchain.cube_package import inspect_package, prepare_device_package
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -220,8 +220,22 @@ const struct {
         write_package(n67, self.cube_elf)
         report = inspect_package(package, n67)
         self.assertEqual(report["native_load_plan"], validate_cube_bundle(self.cube_bundle, "sample"))
+        prepared, contents = prepare_device_package(package, n67)
+        self.assertNotIn("deployment", report)
+        deployed = prepared["deployment"]
+        offset = deployed["offset"]
+        self.assertEqual(contents[offset:offset + deployed["size_bytes"]], self.cube_bundle)
+        self.assertEqual(deployed["sha256"], hashlib.sha256(self.cube_bundle).hexdigest())
+        package.write_bytes(contents)
+        self.assertEqual(prepare_device_package(package, n67), (prepared, contents))
         with self.assertRaisesRegex(ValueError, "firmware or AP fingerprint"):
             inspect_package(package, p67)
+
+        write_package(n67, self.cube_elf)
+        with ZipFile(package, "a") as archive:
+            archive.writestr("module.n67b", self.cube_bundle[:-1] + bytes([self.cube_bundle[-1] ^ 1]))
+        with self.assertRaisesRegex(ValueError, "does not match the verified module ELF"):
+            inspect_package(package, n67)
 
         write_package(n67, self.elf)
         with self.assertRaisesRegex(ValueError, "missing entry symbol"):
