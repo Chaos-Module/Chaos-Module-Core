@@ -20,6 +20,10 @@ use sha2::{Digest, Sha256};
 const POLL_US: u32 = 1_000_000;
 const READ: i32 = platform::O_RDONLY | FS_O_NOFOLLOW;
 const WRITE: i32 = platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC | FS_O_NOFOLLOW;
+const CATALOG_PATH: &[u8] = b"/data/chaos/cube.catalog\0";
+const CATALOG_STAGE: &[u8] = b"/data/chaos/cube.catalog.stage\0";
+const STATUS_PATH: &[u8] = b"/data/chaos/cube.status\0";
+const STATUS_STAGE: &[u8] = b"/data/chaos/cube.status.stage\0";
 
 struct ApprovedPackage {
     inbox: &'static [u8],
@@ -65,6 +69,8 @@ struct WorkerSlot {
     pending: Pending,
     prepared_resources: bool,
     protects_resources: bool,
+    deployed: bool,
+    restart_required: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -81,6 +87,29 @@ enum IntakeError {
     Io,
     Missing,
     Rejected,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModuleState {
+    Disabled,
+    Installed,
+    Working,
+    Active,
+    CleanupPending,
+    RestartRequired,
+}
+
+impl WorkerSlot {
+    fn state(&self) -> ModuleState {
+        match self.pending {
+            Pending::Cleanup => ModuleState::CleanupPending,
+            Pending::Idle if self.restart_required => ModuleState::RestartRequired,
+            Pending::Idle if self.protects_resources => ModuleState::Active,
+            Pending::Idle if self.deployed => ModuleState::Installed,
+            Pending::Idle => ModuleState::Disabled,
+            _ => ModuleState::Working,
+        }
+    }
 }
 
 pub fn start() {
@@ -103,16 +132,49 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         pending: Pending::Idle,
         prepared_resources: false,
         protects_resources: false,
+        deployed: false,
+        restart_required: false,
     }; COUNT];
-    for package in &APPROVED_PACKAGES {
+    unlink_if_present(CATALOG_PATH);
+    unlink_if_present(STATUS_PATH);
+    for (package, slot) in APPROVED_PACKAGES.iter().zip(&mut slots) {
         unlink_if_present(package.load_result);
+        slot.deployed = request_state(package.published) == Some(true)
+            && request_state(package.module_path) == Some(true);
     }
+    let mut catalog_published = false;
+    let mut published = None;
     loop {
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
             process_package(index, package, slot, driver_ready);
         }
+        let states = core::array::from_fn(|index| slots[index].state());
+        if published != Some(states) && publish_snapshot(&states) {
+            published = Some(states);
+        }
+        if !catalog_published && published.is_some() && driver_ready {
+            catalog_published = publish_status(CATALOG_STAGE, CATALOG_PATH, CATALOG);
+        }
         delay(POLL_US);
     }
+}
+
+fn publish_snapshot(states: &[ModuleState; COUNT]) -> bool {
+    let Ok(fd) = create_stage(STATUS_STAGE) else { return false; };
+    let write = |body: &[u8]| unsafe { io::fs_write_all(fd, body) };
+    let wrote = write(b"chaos-cube-status 1\n")
+        && APPROVED_PACKAGES.iter().zip(states).all(|(package, state)| {
+            let state = match state {
+                ModuleState::Disabled => b" disabled\n".as_slice(),
+                ModuleState::Installed => b" inactive_with_files\n",
+                ModuleState::Working => b" working\n",
+                ModuleState::Active => b" active\n",
+                ModuleState::CleanupPending => b" cleanup_pending\n",
+                ModuleState::RestartRequired => b" restart_required\n",
+            };
+            write(&package.id[..package.id.len() - 1]) && write(state)
+        });
+    close(fd).is_ok() && wrote && rename_path(STATUS_STAGE, STATUS_PATH)
 }
 
 fn process_package(
@@ -143,6 +205,7 @@ fn process_package(
     if let Some(path) = path {
         if let Some(outcome) = cube_runtime::take_result(index) {
             let enabling = matches!(slot.pending, Pending::Enable);
+            slot.restart_required = matches!(outcome, Outcome::RestartRequired);
             slot.pending = Pending::Idle;
             if matches!(outcome, Outcome::Disabled) {
                 slot.prepared_resources = false;
@@ -176,7 +239,7 @@ fn process_package(
         queue_ui(index, package, slot, Pending::Disable, Action::Disable);
         return;
     }
-    process_inbox(package);
+    process_inbox(package, slot);
     process_load(package, index, slot, driver_ready);
 }
 
@@ -206,7 +269,7 @@ fn claim(package: &ApprovedPackage) -> Option<Result<i32, IntakeError>> {
     Some(if fd < 0 { Err(IntakeError::Io) } else { Ok(fd) })
 }
 
-fn process_inbox(package: &ApprovedPackage) {
+fn process_inbox(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     let Some(claim) = claim(package) else {
         return;
     };
@@ -222,6 +285,7 @@ fn process_inbox(package: &ApprovedPackage) {
         return;
     }
     let result = stage_package(package, fd);
+    slot.deployed |= result.is_ok();
     let status = match result {
         Ok(()) => b"verified\n".as_slice(),
         Err(IntakeError::Io | IntakeError::Missing) => b"io_error\n",
@@ -268,7 +332,10 @@ fn verify_deployment(
         .and_then(|()| verify_file(package.module_path, &package.module, None));
     if let Err(error) = verification {
         return Err(match error {
-            IntakeError::Missing => b"delivery_required\n",
+            IntakeError::Missing => {
+                slot.deployed = false;
+                b"delivery_required\n"
+            }
             IntakeError::Io => b"io_error\n",
             IntakeError::Rejected => b"unverified\n",
         });
@@ -345,6 +412,7 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     if !remove_deployment(package) {
         publish_result(package, b"disabled_cleanup_pending\n");
     } else if publish_result(package, b"disabled\n") && unlink_if_present(package.disable_request) {
+        slot.deployed = false;
         slot.pending = Pending::Idle;
     }
 }

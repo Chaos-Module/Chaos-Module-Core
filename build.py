@@ -479,9 +479,14 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             f'{load_name}id: b"{identifier}\\0" }},\n'
         )
         packages.append({**metadata, **paths, "artifact": artifact})
+    catalog = f"chaos-cube 1 {firmware['target_id']} {firmware['ap_sha256']}\n"
+    catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages)
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
-                     f"{len(entries)}] = [\n" + "".join(entries) + "];\n", encoding="utf-8")
-    return specs, {"operation": "stage-and-manage", "packages": packages}
+                     f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
+                     + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n", encoding="utf-8")
+    return specs, {"operation": "stage-and-manage", "protocol": 1,
+                   "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
+                   "packages": packages}
 
 
 def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:

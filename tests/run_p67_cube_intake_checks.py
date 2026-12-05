@@ -22,6 +22,8 @@ from run_p67_stock_module_checks import SCRATCH
 PREVIEW_NAME = "节日 photos-media_manage_data.txt"
 PREVIEW_PATH = "/data/photos/" + PREVIEW_NAME
 BROWSED_FILE = PREVIEW_PATH.encode()
+CATALOG = b"/data/chaos/cube.catalog"
+SNAPSHOT = b"/data/chaos/cube.status"
 
 
 class CubeProbe(CoreProbe):
@@ -202,7 +204,8 @@ class CubeProbe(CoreProbe):
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
         assert path in (self.paths["stage"], self.paths["status_stage"], self.paths["module_stage"],
-                        self.paths["load_result_stage"], self.resource_trial + b"-stage") or (
+                        self.paths["load_result_stage"], self.resource_trial + b"-stage",
+                        CATALOG + b".stage", SNAPSHOT + b".stage") or (
                             path.startswith(self.resource_stage + b"/")
                         )
         assert offset == len(self.files[path])
@@ -463,7 +466,14 @@ def main():
     probe = CubeProbe(ap, package)
     paths = probe.paths
     probe.files[paths["load_result"]] = b"active\n"
+    probe.files[CATALOG] = b"previous build"
+    probe.files[SNAPSHOT] = b"chaos-cube-status 1\nfile_management active\n"
     probe.boot(core)
+    assert probe.files[CATALOG] == (
+        f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
+        f"{package['id']} {package['package_sha256']}\n"
+    ).encode()
+    assert probe.files[SNAPSHOT] == b"chaos-cube-status 1\nfile_management disabled\n"
     assert paths["load_result"] not in probe.files
     assert paths["status"] not in probe.files and paths["published"] not in probe.files
 
@@ -484,6 +494,7 @@ def main():
     probe.assert_status(b"verified\n")
     assert probe.files[paths["published"]] == contents
     assert probe.files[paths["module_path"]] == image
+    assert probe.files[SNAPSHOT].endswith(b"file_management inactive_with_files\n")
     assert paths["inbox"] not in probe.files and paths["claimed"] not in probe.files
 
     probe.files[paths["inbox"]] = bytes([contents[0] ^ 1]) + contents[1:]
@@ -553,6 +564,7 @@ def main():
     probe.request_lifecycle(b"active\n")
     assert probe.registrations == [descriptor]
     assert len(probe.lifecycle) == 1
+    assert probe.files[SNAPSHOT].endswith(b"file_management active\n")
     _, host, owner = probe.lifecycle[0]
 
     probe.fail_deactivate = True
@@ -565,11 +577,13 @@ def main():
     probe.files[paths["load_request"]] = b""
     probe.unlink_failures.add(paths["module_path"])
     probe.request_lifecycle(b"disabled_cleanup_pending\n", request="disable_request", pending=True)
+    assert probe.files[SNAPSHOT].endswith(b"file_management cleanup_pending\n")
     assert paths["load_request"] not in probe.files and paths["published"] not in probe.files
     assert probe.files[paths["module_path"]] == image
     probe.unlink_failures.clear()
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == b"disabled\n"
+    assert probe.files[SNAPSHOT].endswith(b"file_management disabled\n")
     assert paths["disable_request"] not in probe.files and paths["module_path"] not in probe.files
     assert paths["status"] not in probe.files and probe.files[saved] == b"example setting"
     assert paths["settings_directory"] in probe.directories
