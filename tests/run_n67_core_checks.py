@@ -101,7 +101,7 @@ class Machine:
             self.driver=b
         elif name=='app_lookup':result=self.apps.get(a,0)
         elif name=='app_install':
-            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',5)
+            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',4)
             app=bytes(uc.mem_read(a,60));app_id=struct.unpack_from('<H',app,16)[0]
             assert self.string(self.words(a+8)[0])=='chaos'
             assert self.string(self.words(a+12)[0]).startswith('/data/chaos/assets/')
@@ -232,7 +232,7 @@ def main():
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
     assert len(m.cache)==4,'both stage and resident cache publication must run'
     m.phase='ui';command=0x20003000;m.cpu.mem_write(command,b'R')
-    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,4}
+    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3}
     status=0x20004000;assert m.call(m.words(m.driver+8)[0],0,status,12)==12
     assert bytes(m.cpu.mem_read(status,9))==b'CHN1'+bytes(4)+b'\1'
     timers=len(m.timers);assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert len(m.timers)==timers
@@ -276,11 +276,7 @@ def main():
     m.click(more);assert m.navigation[-1]&65535==1
     checks+=1
     m.mount(1)
-    plugin=next(n for n in m.nodes.values() if n['text']=='插件管理')
-    m.click(plugin['parent']);assert m.navigation[-1]&65535==4
-    plugin_root=m.mount(4)
-    assert any(n['text']=='插件管理' and n['parent']!=plugin_root for n in m.nodes.values())
-    assert any(n['text']=='正在读取插件…' for n in m.nodes.values())
+    assert not any(n['text']=='插件管理' for n in m.nodes.values())
     about=next(n['parent'] for n in m.nodes.values() if n['text']=='关于')
     while not m.nodes[about]['events']:about=m.nodes[about]['parent']
     m.click(about);assert m.navigation[-1]&65535==2
@@ -297,7 +293,7 @@ def main():
         m.call(m.words(page+88)[0],page) # pause
         assert len(m.timers)<=before
         m.call(m.words(page+96)[0],page) # ui_destroy
-    assert all(values[1]==150 for values in m.timers.values()),'page-owned timers survived destruction'
+    assert not m.timers,'page-owned timers survived destruction'
     checks+=1
     print(f'N67 actual ARM stage/Core checks passed: {checks}; alloc/MPU/cache/VFS/GUI are modeled boundaries; NOT device validation')
 if __name__=='__main__':main()
