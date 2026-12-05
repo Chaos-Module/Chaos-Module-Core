@@ -7,6 +7,7 @@ use crate::{
     io, platform,
 };
 use platform::cube_registration::{load_verified, register_device, Registration};
+use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
 use sha2::{Digest, Sha256};
 
@@ -27,6 +28,8 @@ struct ApprovedPackage {
     disable_request: &'static [u8],
     load_result: &'static [u8],
     load_result_stage: &'static [u8],
+    data_directory: &'static [u8],
+    settings_directory: &'static [u8],
     id: &'static [u8],
     load_name: &'static [u8],
     archive: Artifact,
@@ -244,6 +247,12 @@ fn verify_deployment(
             IntakeError::Io => b"io_error\n",
             IntakeError::Rejected => b"unverified\n",
         });
+    }
+    if !ensure_directory(b"/data/cube\0")
+        || !ensure_directory(package.data_directory)
+        || !ensure_directory(package.settings_directory)
+    {
+        return Err(b"io_error\n");
     }
     if matches!(registration, Registration::NotLoaded) {
         *registration = load_verified(package.module_path, package.load_name, package.id);

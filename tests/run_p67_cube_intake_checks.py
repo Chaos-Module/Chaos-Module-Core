@@ -31,7 +31,9 @@ class CubeProbe(CoreProbe):
         self.paths = {key: package[key].encode("ascii") for key in
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",
                        "module_stage", "module_path", "load_request", "disable_request", "load_result",
-                       "load_result_stage")}
+                       "load_result_stage", "data_directory", "settings_directory")}
+        self.directories = {b"/data"}
+        self.created_directories = []
         self.worker_instruction_budget = 30_000_000
         self.registrations = []
         self.device_write = None
@@ -40,8 +42,10 @@ class CubeProbe(CoreProbe):
         self.lifecycle = []
         self.fail_activate = False
         self.fail_deactivate = False
-        self.services[0x0C1AFF60] = self.register_driver
-        self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=0x0C1AFF60, end=0x0C1AFF60)
+        services = {0x0C1AFF60: self.register_driver, 0x0C1D05E8: self.mkdir}
+        self.services.update(services)
+        for address in services:
+            self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
         self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
 
     def boot(self, image):
@@ -59,6 +63,29 @@ class CubeProbe(CoreProbe):
             "<12I", self.cpu.mem_read(operations, 48))
         assert first == second == third == 0 and self.device_write & 1 and not any(others)
         self.files[b"/dev/cube"] = b""
+        return 0
+
+    def open(self, pointer, flags):
+        path = self.name(pointer)
+        managed = (b"/data/cube", self.paths["data_directory"], self.paths["settings_directory"])
+        if path not in managed:
+            return super().open(pointer, flags)
+        assert flags == 0x1C01 and not self.ui_phase
+        if path in self.files:
+            return -20
+        if path not in self.directories:
+            return -2
+        fd = next(fd for fd in range(3, 20) if fd not in self.handles)
+        self.handles[fd] = (path, 0)
+        return fd
+
+    def mkdir(self, pointer, mode):
+        path = self.name(pointer)
+        assert not self.ui_phase and mode == 0o700
+        assert path.rsplit(b"/", 1)[0] in self.directories
+        assert path not in self.files and path not in self.directories
+        self.directories.add(path)
+        self.created_directories.append(path)
         return 0
 
     def run_service(self, cpu, address, size, data):
@@ -364,9 +391,14 @@ def main():
     assert not probe.registrations
     probe.files[paths["module_path"]] = bytes([image[0] ^ 1]) + image[1:]
     probe.request_lifecycle(b"unverified\n")
-    assert not probe.registrations
+    assert not probe.registrations and not probe.created_directories
     probe.files[paths["module_path"]] = image
+    probe.files[paths["settings_directory"]] = b"directory path occupied"
+    probe.request_lifecycle(b"io_error\n")
+    assert not probe.registrations
+    assert probe.files.pop(paths["settings_directory"]) == b"directory path occupied"
     probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
+    assert probe.created_directories == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
     assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 3
@@ -391,7 +423,7 @@ def main():
     assert probe.files[paths["published"]] == contents and probe.files[paths["module_path"]] == image
     probe.request_lifecycle(b"active\n")
     probe.fail_deactivate = False
-    saved = b"/data/cube/file_management/settings/preferences"
+    saved = paths["settings_directory"] + b"/preferences"
     probe.files[saved] = b"example setting"
     probe.files[paths["load_request"]] = b""
     probe.unlink_failures.add(paths["module_path"])
@@ -403,6 +435,7 @@ def main():
     assert probe.files[paths["load_result"]] == b"disabled\n"
     assert paths["disable_request"] not in probe.files and paths["module_path"] not in probe.files
     assert paths["status"] not in probe.files and probe.files[saved] == b"example setting"
+    assert paths["settings_directory"] in probe.directories
     probe.request_lifecycle(b"disabled\n", request="disable_request")
     assert [event[0] for event in probe.lifecycle] == ["activate", "deactivate", "deactivate"]
 

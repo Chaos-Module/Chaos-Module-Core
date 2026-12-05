@@ -113,6 +113,15 @@ status = "static_recovered"
 evidence = "Exact AP C209770 copies optional action head, stack size and stack address; C2097C8 initializes the task and C2097E6 activates it. Stock caller C2403EA passes argv and envp on the stack."
 
 [[symbol]]
+name = "nuttx_mkdir"
+address = 0x0C1D05E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, unsigned mode)"
+status = "static_recovered"
+evidence = "Exact AP C1D05E8 saves path and mode, masks mode with umask at C1D0608, dispatches to mount operations slot +0x5C at C1D063A and returns zero on success. The public Cube P67 SDK lists the same binding."
+
+[[symbol]]
 name = "nuttx_opendir"
 address = 0x0C1E4529
 isa = "thumb"
