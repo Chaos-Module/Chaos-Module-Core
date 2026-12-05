@@ -17,9 +17,18 @@ Core 只内置 ChaosConnect。其余业务全部迁到 Cube，使用原生 `.cub
 | P8 | 完成 Core 内置 ChaosConnect 与 Android 同步器、Cube 的端到端包投递。验证授权、包来源及完整性、进度反馈和异常恢复。 |
 | P9 | 逐项核对旧版等效行为、配置迁移、多目标、可信发布和回退。完成旧 Core 插件入口与产物退场。 |
 
-当前先推进 P67 的 Cube 文件管理及旧 Core 插件入口迁移。以下为变更前的研发记录，Core ABI 2 和 `.chaos-module` 的模拟结果只作为迁移参考。
+当前先推进 P67 的 Cube 文件管理及旧 Core 插件入口迁移。
+
+### P67 Cube 文件管理与 Mirage 验收进度
+
+- Core `41c204e` 的默认安装包已移除旧插件管理页和投递线程。两目标全量构建、安装包静态检查和 38 项 Rust／42 项 Python 主机检查通过。旧探针通过显式 `--p2-probe` 独立构建。
+- [Cube 目录 SDK](https://github.com/Chaos-Module/Cube/commit/59501b3) 提供渲染回调内的只读目录分页，原 ABI 1 模块使用原表。宿主目录回归及 Cube 主平台 ARM 模拟通过。
+- 文件管理 `221ba1a` 已生成 `file_management.cube`。构建器验证了 ARM ELF 与包结构，业务主机回归覆盖分页、进入子目录、刷新、返回与读失败后保留列表。现有页面调用 Cube 原生列表 API，共享 Chaos UI 组件适配、文件内容预览和写操作待完成。
+- 在独立 Mirage P67 实例核对精确 AP 摘要，重启后用系统加载器同时加载本次 Core 与 Cube。Cube 状态节点已可读，原生包已投至 `/data/cube/plugin`。本次读到的应用注册与导入计数为零，端到端 UI、导入、启停及实机仍待验证。
 
 ## 迁移前的进度
+
+以下为变更前的研发记录，Core ABI 2 和 `.chaos-module` 的模拟结果作为迁移参考。
 
 插件设备路径：`/data/chaos/plugin/<模块文件夹>/module.elf`，允许同目录`module.chaos-module`共存（ELF优先）。
 目录支持连字符，目录名与SDK ID分开；按可信载荷识别改名目录，重复身份拒绝操作。

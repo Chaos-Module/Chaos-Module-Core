@@ -28,7 +28,7 @@
 | CH-WF-001 | 表盘管理 10 → 切换 8 | 枚举内置/市场表盘，显示名称/ID、当前勾选、8项翻页及内置筛选，调用切换和刷新 | 固件表盘目录/节点；运行态筛选 | 043 表盘 API | WatchfaceManagement / 枚举、切换、UI | S/N0/V0 | `supervisor/src/page/watchface.rs:22`、`:61`；`supervisor/src/watchface.rs:163` | 不能把返回0单独当作显示生效 |
 | CH-WF-002 | 页 10 摇一摇 → 9 | 启停摇动轮换，选择参与表盘、是否包含内置项 | `/data/chaos/shake.cfg`、`shake-wfaces.cfg` | 043 手势订阅、表盘生命周期 | WatchfaceManagement / 手势、配置、表盘切换 | S/N0/V0 | `supervisor/src/page/watchface.rs:84`；`supervisor/src/watchface.rs:665` | 节点变化/重启参与表保存、资源撤销待验证 |
 | CH-WF-003 | USAGE 表盘管理描述 | 文档称可看占用和删除；页10实际只有摇动开关和两个列表入口，切换分支未见删除 | 表盘文件与登记 | 043 删除 API 未确认 | WatchfaceManagement / 待确认枚举与删除能力 | U/N0/V0 | `docs/USAGE.md`；`supervisor/src/page/watchface.rs:128` | 保留需求，不能标成旧版已可删除；RW6 明确删除未接通 |
-| CH-FILE-001 | 主页 → 文件 50 | 默认 /data，上级/根目录浏览、刷新、8项分页、目录详情 | 文件系统；运行态路径/页码 | 043 VFS | FileManagement / 限域VFS、UI、目录句柄 | S/N1/V1 | `supervisor/src/page/file_manager.rs`；`supervisor/src/file_manager.rs` | 新版在插件管理页提供 `/data` 的八项分页、刷新、类型和读失败反馈；子目录、上级/根路径导航、目录详情及实机验证待完成 |
+| CH-FILE-001 | 主页 → 文件 50 | 默认 /data，上级/根目录浏览、刷新、8项分页、目录详情 | 文件系统；运行态路径/页码 | 043 VFS | FileManagement / Cube 目录 SDK、UI | S/N1/V1 | `supervisor/src/page/file_manager.rs`；`supervisor/src/file_manager.rs` | P67 原生 `.cube` 包通过构建和主机回归，支持子目录、上级/根路径、分页及路径查看；Cube 实际导入、页面与实机待验收 |
 | CH-FILE-002 | 文件详情 51 | 前2KiB文本；二进制前256字节HEX，避免执行文件 | 文件读取缓冲 | 043 VFS；有界文本展示 | FileManagement / 有界读取、文本/HEX展示 | S/N0/V0 | `docs/USAGE.md` 本机文件管理器；`supervisor/src/file_manager.rs` | 设计中的独立图片查看/独立HEX页不等于此提交实现 |
 | CH-FILE-003 | 页50新建目录；51重命名/删除 | 名称及路径≤255字节，拒绝斜杠/点/控制字符/覆盖；仅删空目录，根不可删改，弹窗确认 | 目标路径及原生文件操作 | 043 VFS、键盘 | FileManagement / 路径验证、mkdir/rename/remove、确认 | S/N0/V0 | `supervisor/src/file_manager.rs:53`；`supervisor/src/file_path.rs` | 系统权限、短I/O、错误状态及资源释放待真机 |
 
