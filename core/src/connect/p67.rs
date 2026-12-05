@@ -31,7 +31,7 @@ pub(crate) enum Status {
     RecoveryRequired,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum Permission {
     Deny = 1,
@@ -45,6 +45,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static STATUS: AtomicU8 = AtomicU8::new(Status::Off as u8);
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static DECISION: AtomicU32 = AtomicU32::new(0);
+static RESOLVED: AtomicU32 = AtomicU32::new(0);
 static EVENTS: ProxyEvents = ProxyEvents::new();
 static CALLBACKS: Callbacks = Callbacks::new(connection_callback, proxy_callback);
 
@@ -64,7 +65,7 @@ pub(crate) fn status() -> Status {
 }
 
 pub(crate) fn set_enabled(enabled: bool) -> bool {
-    if enabled && !exact_target() {
+    if enabled && !supported() {
         return false;
     }
     if status() == Status::RecoveryRequired {
@@ -84,6 +85,10 @@ pub(crate) fn set_enabled(enabled: bool) -> bool {
     true
 }
 
+pub(crate) fn enabled() -> bool {
+    ENABLED.load(Ordering::Acquire)
+}
+
 pub(crate) fn pending() -> Option<u32> {
     let epoch = PENDING.load(Ordering::Acquire);
     (epoch != 0 && ENABLED.load(Ordering::Acquire)).then_some(epoch)
@@ -101,7 +106,20 @@ pub(crate) fn decide(epoch: u32, permission: Permission) -> bool {
             .is_ok()
 }
 
-fn exact_target() -> bool {
+pub(crate) fn resolved(epoch: u32) -> Option<Permission> {
+    let value = RESOLVED.load(Ordering::Acquire);
+    if epoch == 0 || value >> 2 != epoch || !enabled() {
+        return None;
+    }
+    match value & 3 {
+        1 => Some(Permission::Deny),
+        2 => Some(Permission::Read),
+        3 => Some(Permission::Transfer),
+        _ => None,
+    }
+}
+
+pub(crate) fn supported() -> bool {
     use crate::generated_identity::{
         BOOT_BUILD_ADDRESS, BOOT_VERSION_ADDRESS, FIRMWARE_BUILD, FIRMWARE_VERSION,
     };
@@ -128,6 +146,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         stopping |= STOP_REQUESTED.swap(false, Ordering::AcqRel);
         if stopping || !ENABLED.load(Ordering::Acquire) {
             end_session(&server, carrier, &mut active);
+            RESOLVED.store(0, Ordering::Release);
             listening = false;
             match unsafe { server.stop() } {
                 Ok(()) => {
@@ -179,6 +198,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                     }
                     if let Some(socket) = unsafe { server.open_peer(event) } {
                         epoch += 1;
+                        RESOLVED.store(0, Ordering::Release);
                         carrier.attach(epoch, now);
                         active = Some((event.peer, socket));
                     } else {
@@ -202,8 +222,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             2 => Some(false),
             _ => None,
         };
-        if decision != 0 {
-            carrier.decide(decision >> 2, permission, now);
+        if decision != 0 && carrier.decide(decision >> 2, permission, now) {
+            RESOLVED.store(decision, Ordering::Release);
         }
         if let Some((_, socket)) = active.as_mut() {
             if !carrier.poll(socket, now) {
@@ -231,6 +251,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
 fn clear_session(carrier: &mut Carrier<'_, DeviceMailboxes>, active: &mut Option<(Peer, Socket)>) {
     PENDING.store(0, Ordering::Release);
     DECISION.store(0, Ordering::Release);
+    // Keep the decision receipt long enough to render it after a rejection closes the stream.
     carrier.disconnect();
     *active = None;
 }

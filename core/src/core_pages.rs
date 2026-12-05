@@ -26,7 +26,7 @@ unsafe fn state(page:*mut c_void)->Option<(&'static State,u16)> {
         TOOLS_ID=>Some((&TOOLS,id)),_=>None }
 }
 
-fn clicked(event:*mut c_void)->bool {
+pub(crate) fn clicked(event:*mut c_void)->bool {
     !event.is_null() && unsafe { platform::lv_event_get_code(event)==7 }
 }
 pub unsafe extern "C" fn open_settings(event:*mut c_void) {
@@ -38,7 +38,7 @@ pub unsafe extern "C" fn open_tools(event:*mut c_void) {
 unsafe extern "C" fn open_about(event:*mut c_void) {
     if clicked(event) { open(ABOUT_ID); }
 }
-unsafe fn open(id:u16) {
+pub(crate) unsafe fn open(id:u16) {
     if app::registered() && app::app_id()!=0 {
         platform::activity_page_goto((u32::from(app::app_id())<<16)|u32::from(id),0,0,0);
     }
@@ -71,7 +71,7 @@ unsafe fn pause(state:&State) {
     if !timer.is_null() { platform::lv_timer_del(timer); }
 }
 
-unsafe fn body(root:*mut c_void)->*mut c_void {
+pub(crate) unsafe fn body(root:*mut c_void)->*mut c_void {
     let b=components::backend();
     let object=chaos_ui::page_content(&b,root);
     if object.is_null() { return object; }
@@ -99,10 +99,14 @@ unsafe fn mount(state:&State,id:u16) {
         return;
     }
     if id==SETTINGS_ID {
+        const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
         #[cfg(feature="p2-probe")]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6 + 120 * i32::from(HAS_CONNECT),
             title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
-        let about_y=if cfg!(feature="p2-probe") {126} else {6};
+        #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
+            title:b"ChaosConnect\0",value:"连接安卓同步器\0".as_bytes()},crate::connect_ui::open);
+        let about_y = 6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="p2-probe")));
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
         return;
