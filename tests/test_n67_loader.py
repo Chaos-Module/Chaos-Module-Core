@@ -9,7 +9,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from toolchain.n67_loader import HEADER, FIXUP, build_bundle, build_runtime, stage_bytes
+from toolchain.n67_loader import EntryKind, HEADER, FIXUP, build_bundle, build_runtime, stage_bytes, validate_cube_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,9 +38,38 @@ int chaos_n67_load(void) { bss[0] = helper(); return (int)*pointer; }
                         str(cls.directory / "sample.o"), "-o", str(cls.directory / "sample.elf")], check=True)
         cls.elf = (cls.directory / "sample.elf").read_bytes()
         cls.bundle, cls.report = build_bundle(cls.elf, "chaos_n67_load")
+        cube_source = cls.directory / "cube.c"
+        cube_source.write_text("""
+#include <stdint.h>
+static volatile uint32_t active;
+static int32_t activate(const void *host) { active = host != 0; return active ? 0 : -1; }
+static int32_t deactivate(void) { active = 0; return 0; }
+static const char *title(uint32_t page) { return page == 0 ? "Cube sample" : 0; }
+static int32_t render(uint32_t page, const void *ui) { return active && ui && page == 0 ? 0 : -1; }
+static int32_t event(uint32_t page, uint32_t action) { return active && page == 0 && action == 42 ? 0 : -1; }
+const struct {
+    uint32_t size, magic, abi;
+    const char *id;
+    uint32_t pages;
+    int32_t (*activate)(const void *);
+    int32_t (*deactivate)(void);
+    const char *(*title)(uint32_t);
+    int32_t (*render)(uint32_t, const void *);
+    int32_t (*event)(uint32_t, uint32_t);
+} cube_plugin = {40, 0x31414243, 1, "sample", 1, activate, deactivate, title, render, event};
+""", encoding="ascii")
+        cube_object = cls.directory / "cube.o"
+        subprocess.run([clang, "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
+                        "-mfloat-abi=soft", "-ffreestanding", "-fno-builtin", "-Oz", "-c", str(cube_source),
+                        "-o", str(cube_object)], check=True)
+        cube_elf = cls.directory / "cube.elf"
+        subprocess.run([linker, "-r", "-T", str(ROOT / "toolchain/module.ld"),
+                        str(cube_object), "-o", str(cube_elf)], check=True)
+        cls.cube_bundle, _ = build_bundle(cube_elf.read_bytes(), "cube_plugin", entry_kind=EntryKind.CUBE_MODULE)
         if sys.platform == "win32":
             lib = cls.directory / "bundle.dll"
-            flags = ["-fuse-ld=lld", "-Xlinker", "/export:chaos_n67_materialize"]
+            flags = ["-fuse-ld=lld", "-Xlinker", "/export:chaos_n67_materialize",
+                     "-Xlinker", "/export:chaos_n67_materialize_cube"]
         else:
             lib = cls.directory / ("bundle.dylib" if sys.platform == "darwin" else "bundle.so")
             flags = ["-fPIC"]
@@ -51,6 +80,9 @@ int chaos_n67_load(void) { bss[0] = helper(); return (int)*pointer; }
         cls.native.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
                               ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
         cls.native.restype = ctypes.c_int
+        cls.cube_native = cls.library.chaos_n67_materialize_cube
+        cls.cube_native.argtypes = cls.native.argtypes
+        cls.cube_native.restype = ctypes.c_int
 
     @classmethod
     def tearDownClass(cls):
@@ -115,6 +147,51 @@ int chaos_n67_load(void) { bss[0] = helper(); return (int)*pointer; }
             cpu.emu_start(entry, stop, count=10000)
             self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), stop)
             self.assertEqual(cpu.reg_read(UC_ARM_REG_R0), 0x12345678)
+
+    def test_cube_descriptor_relocates_and_executes_without_constructor(self):
+        try:
+            from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
+            from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_XPSR, UC_ARM_REG_PC
+        except ImportError:
+            self.skipTest("optional ARM instruction audit requires unicorn==2.1.4")
+
+        report = validate_cube_bundle(self.cube_bundle, "sample")
+        with self.assertRaisesRegex(ValueError, "descriptor ID"):
+            validate_cube_bundle(self.cube_bundle, "other")
+        source = ctypes.create_string_buffer(self.cube_bundle)
+        size = report["image_bytes"]
+        output = ctypes.create_string_buffer(size)
+        entry = ctypes.c_uint32()
+        stop = 0x20001000
+        for base in (0x3C010000, 0x3D200000):
+            self.assertLess(self.native(source, len(self.cube_bundle), output, size, base, ctypes.byref(entry)), 0)
+            self.assertEqual(self.cube_native(source, len(self.cube_bundle), output, size, base, ctypes.byref(entry)), 0)
+            self.assertEqual(entry.value, base + report["entry_offset"])
+            _, _, _, pointer, _, activate, deactivate, title, render, event = struct.unpack_from(
+                "<10I", output.raw, entry.value - base)
+            self.assertEqual(output.raw[pointer - base:pointer - base + 7], b"sample\0")
+            cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+            cpu.mem_map(base, 0x10000)
+            cpu.mem_write(base, output.raw)
+            cpu.mem_map(0x20000000, 0x20000)
+
+            def call(address, first=0, second=0):
+                cpu.reg_write(UC_ARM_REG_SP, 0x2001F000)
+                cpu.reg_write(UC_ARM_REG_LR, stop | 1)
+                cpu.reg_write(UC_ARM_REG_XPSR, 0x1000000)
+                cpu.reg_write(UC_ARM_REG_R0, first)
+                cpu.reg_write(UC_ARM_REG_R1, second)
+                cpu.emu_start(address, stop, count=10000)
+                self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), stop)
+                return cpu.reg_read(UC_ARM_REG_R0)
+
+            self.assertEqual(call(render, 0, 1), 0xFFFFFFFF)
+            self.assertEqual(call(activate, 1), 0)
+            self.assertEqual(bytes(cpu.mem_read(call(title), 12)), b"Cube sample\0")
+            self.assertEqual(call(render, 0, 1), 0)
+            self.assertEqual(call(event, 0, 42), 0)
+            self.assertEqual(call(deactivate), 0)
+            self.assertEqual(call(render, 0, 1), 0xFFFFFFFF)
 
     def test_rejects_bad_identity_size_checksum_before_any_write(self):
         for offset in (0, 9, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80):

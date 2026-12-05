@@ -93,8 +93,8 @@ def build_repository(root: Path, build: Path, dist: Path, firmware: dict, rust_t
     artifact = output / f"{module_id}.elf"
     shutil.copy2(unverified, artifact)
     if firmware["loader"]["type"] == "n67-staged-owned-buffer":
-        from toolchain.n67_loader import build_bundle, validate_module_bundle
-        body, _ = build_bundle(artifact.read_bytes(), ENTRY, descriptor=True)
+        from toolchain.n67_loader import EntryKind, build_bundle, validate_module_bundle
+        body, _ = build_bundle(artifact.read_bytes(), ENTRY, entry_kind=EntryKind.LEGACY_MODULE)
         artifact = output / f"{module_id}.n67b"
         artifact.write_bytes(body)
         verification = validate_module_bundle(body, module_id)

@@ -12,7 +12,7 @@ import unittest
 import zlib
 
 from toolchain.module_package import create_package, unpack_package
-from toolchain.n67_loader import build_bundle, validate_module_bundle
+from toolchain.n67_loader import EntryKind, build_bundle, validate_module_bundle
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -37,7 +37,7 @@ CHAOS_MODULE("sample",start,stop);
         cls.elf=cls.root/'sample.elf'
         subprocess.run([linker,'-r','-T',str(ROOT/'toolchain/module.ld'),
             str(cls.root/'sample.o'),'-o',str(cls.elf)],check=True)
-        cls.bundle,_=build_bundle(cls.elf.read_bytes(),'CHAOS_MODULE_DESCRIPTOR',descriptor=True)
+        cls.bundle,_=build_bundle(cls.elf.read_bytes(),'CHAOS_MODULE_DESCRIPTOR',entry_kind=EntryKind.LEGACY_MODULE)
         (cls.root/'sample.n67b').write_bytes(cls.bundle)
         cls.profiles={target:tomllib.loads((ROOT/'firmwares'/target/'profile.toml').read_text(encoding="utf-8"))
             for target in ('p67-3.101.043','n67-3.1.190')}
