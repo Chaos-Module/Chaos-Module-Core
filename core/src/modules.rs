@@ -5,6 +5,7 @@ use chaos_sdk::{
     ApiTable, DirectoryApiTable, DirectoryEntry, Header, IdentityField, ModuleDescriptor,
     ABI_MISMATCH, DIRECTORY_PAGE_SIZE, INVALID, MAX_TEXT, NO_SPACE, RESTART_REQUIRED, UNAVAILABLE,
     UiApiTable, PageDirectoryApiTable, PageRegistration, ReadPageDirectory, RenderPage, ClosePage, MAX_PAGE_TITLE,
+    PageDirectoryPathApiTable, ReadPageDirectoryAt,
 };
 use core::{ffi::c_void, slice, str};
 
@@ -18,6 +19,7 @@ pub struct Registry<const N: usize> {
     read_identity: ReadIdentity,
     read_data_directory: Option<ReadDataDirectory>,
     read_page_directory: Option<ReadPageDirectory>,
+    read_page_directory_at: Option<ReadPageDirectoryAt>,
 }
 
 struct Module {
@@ -45,7 +47,7 @@ struct Activation<'a> {
 
 const UI_API: UiApiTable = UiApiTable {
     directory: DirectoryApiTable { base: ApiTable {
-        header: Header::for_type::<PageDirectoryApiTable>(),
+        header: Header::for_type::<PageDirectoryPathApiTable>(),
         read_identity: Some(read_identity),
         publish_text: Some(publish_text),
     },
@@ -60,6 +62,7 @@ impl<const N: usize> Registry<N> {
             read_identity,
             read_data_directory: None,
             read_page_directory: None,
+            read_page_directory_at: None,
         }
     }
 
@@ -72,6 +75,11 @@ impl<const N: usize> Registry<N> {
 
     pub const fn with_page_directory(mut self, read: ReadPageDirectory) -> Self {
         self.read_page_directory = Some(read);
+        self
+    }
+
+    pub const fn with_page_directory_at(mut self, read: ReadPageDirectoryAt) -> Self {
+        self.read_page_directory_at = Some(read);
         self
     }
 
@@ -115,6 +123,7 @@ impl<const N: usize> Registry<N> {
         let read_identity = self.read_identity;
         let read_data_directory = self.read_data_directory;
         let read_page_directory = self.read_page_directory;
+        let read_page_directory_at = self.read_page_directory_at;
         let module = self.find_mut(id).ok_or(UNAVAILABLE)?;
         if matches!(module.activity, Activity::CleanupFailed) {
             return Err(RESTART_REQUIRED);
@@ -143,9 +152,12 @@ impl<const N: usize> Registry<N> {
             read_data_directory,
             output: &mut output,
         };
-        let page_api = PageDirectoryApiTable {
-            ui: UI_API,
-            read_page_directory,
+        let page_api = PageDirectoryPathApiTable {
+            directory: PageDirectoryApiTable {
+                ui: UI_API,
+                read_page_directory,
+            },
+            read_page_directory_at,
         };
         let api = core::ptr::addr_of!(page_api).cast::<ApiTable>();
         let status = unsafe { activate(api, (&mut context as *mut Activation<'_>).cast()) };
