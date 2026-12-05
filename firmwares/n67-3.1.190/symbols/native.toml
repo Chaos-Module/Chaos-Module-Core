@@ -3,6 +3,15 @@ schema = 1
 target_id = "n67-3.1.190"
 
 [[symbol]]
+name = "image_cache_drop"
+address = 0x0C241C89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *source)"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f: C241C88..92 preserves source R0, dispatches cache table +8. Init C4BE61E..630 installs C267C61 at +8. C267C60..92 walks LRU, compares source using C241D04 and removes matches through C267A30; next link captured before removal. Only owned variable source invalidated, never null global flush."
+
+[[symbol]]
 name = "app_install"
 address = 0x0C4497CD
 isa = "thumb"

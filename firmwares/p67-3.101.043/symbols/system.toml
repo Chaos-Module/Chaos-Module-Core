@@ -4,6 +4,24 @@ schema = 1
 target_id = "p67-3.101.043"
 
 [[symbol]]
+name = "user_memalign"
+address = 0x0C1F9065
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t alignment, uint32_t size)"
+status = "static_recovered"
+evidence = "AP 519307...5756ec mapped at C0C0000: C1F9064..86 moves R0 alignment to R1, R1 size to R2, loads user heap into R0 and calls C1F8500; null result sets task errno=12. Existing stock-loader ARM model intercepts this same wrapper."
+
+[[symbol]]
+name = "user_free"
+address = 0x0C1F8FF9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "AP 519307...5756ec: C1F8FF8..9006 moves pointer R0 to R1, loads same user heap as memalign into R0, calls C1F7F04. SPP C3AF1EE..206 releases its user allocation through this wrapper."
+
+[[symbol]]
 name = "property_get"
 address = 0x0C3DADB1
 isa = "thumb"

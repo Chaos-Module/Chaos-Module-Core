@@ -10,6 +10,15 @@ schema = 1
 target_id = "p67-3.101.043"
 
 [[symbol]]
+name = "image_cache_drop"
+address = 0x1C0596D5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *source)"
+status = "static_recovered"
+evidence = "Exact AP 519307...5756ec: startup AC8..B08 maps AP[4D440:CD940] to executable 1C000000. 1C0596D4..71E takes source R0, calls header-cache drop 1C0597FC, creates key source/type and calls cache_drop 1C05939C on global+128. Null flush branch exists but Chaos passes only its owned descriptor."
+
+[[symbol]]
 name = "activity_page_finish"
 address = 0x0CA6B9E9
 isa = "thumb"
