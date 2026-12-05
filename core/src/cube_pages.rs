@@ -70,11 +70,19 @@ struct FileActionsUiV1 {
     remove_result: extern "C" fn(u32) -> i32,
 }
 
+#[repr(C)]
+struct CreateDirectoryUiV1 {
+    actions: FileActionsUiV1,
+    can_create_in: unsafe extern "C" fn(u32, *const u8, u32) -> i32,
+    create_directory: unsafe extern "C" fn(u32, *const u8, u32) -> i32,
+}
+
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::size_of::<FileUiV1>() == 28);
     assert!(mem::size_of::<FileActionsUiV1>() == 40);
+    assert!(mem::size_of::<CreateDirectoryUiV1>() == 48);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -161,27 +169,31 @@ pub(crate) unsafe fn repaint() {
             y: 6,
         });
         let size = if resident.file_actions {
-            mem::size_of::<FileActionsUiV1>()
+            mem::size_of::<CreateDirectoryUiV1>()
         } else if resident.directory {
             mem::size_of::<FileUiV1>()
         } else {
             mem::size_of::<UiV1>()
         };
-        let api = FileActionsUiV1 {
-            files: FileUiV1 {
-                ui: UiV1 {
-                    size: size as u32,
-                    abi: 1,
-                    owner,
-                    parent: content as u32,
-                    row,
+        let api = CreateDirectoryUiV1 {
+            actions: FileActionsUiV1 {
+                files: FileUiV1 {
+                    ui: UiV1 {
+                        size: size as u32,
+                        abi: 1,
+                        owner,
+                        parent: content as u32,
+                        row,
+                    },
+                    read_directory,
+                    read_preview,
                 },
-                read_directory,
-                read_preview,
+                can_remove,
+                remove,
+                remove_result,
             },
-            can_remove,
-            remove,
-            remove_result,
+            can_create_in,
+            create_directory,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -465,7 +477,36 @@ unsafe extern "C" fn remove(owner: u32, path: *const u8, length: u32, kind: u32)
     if can_remove(owner, path, length, kind) != 1 {
         return -13;
     }
-    crate::cube_file_actions::submit(owner, slice::from_raw_parts(path, length as usize), kind as u8)
+    crate::cube_file_actions::submit(
+        owner,
+        slice::from_raw_parts(path, length as usize),
+        crate::cube_file_actions::Operation::Remove(kind as u8),
+    )
+}
+
+unsafe extern "C" fn can_create_in(owner: u32, parent: *const u8, length: u32) -> i32 {
+    if !file_action_access(owner) || length > DATA_RELATIVE_PATH_BYTES as u32 {
+        return 0;
+    }
+    let parent = if length == 0 {
+        &[]
+    } else if parent.is_null() {
+        return 0;
+    } else {
+        slice::from_raw_parts(parent, length as usize)
+    };
+    i32::from(platform::directory::can_create_cube_directory(parent))
+}
+
+unsafe extern "C" fn create_directory(owner: u32, path: *const u8, length: u32) -> i32 {
+    if !file_action_access(owner) || path.is_null() || !(1..=DATA_RELATIVE_PATH_BYTES as u32).contains(&length) {
+        return -13;
+    }
+    crate::cube_file_actions::submit(
+        owner,
+        slice::from_raw_parts(path, length as usize),
+        crate::cube_file_actions::Operation::CreateDirectory,
+    )
 }
 
 extern "C" fn remove_result(owner: u32) -> i32 {

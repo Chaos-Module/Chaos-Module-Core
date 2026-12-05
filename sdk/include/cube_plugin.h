@@ -49,7 +49,7 @@ typedef struct {
 /* Opt in with both DIRECTORY and FILE_ACTIONS. Check ui.size before use.
  * These functions are available during render for the active page owner.
  * remove_entry copies the path and queues work; it is not a success receipt.
- * remove_result returns 1 while pending, 0 when removed, or a negative status.
+ * remove_result returns 1 while pending, 0 on success, or a negative status.
  * Consuming the result releases the single file-operation slot. */
 typedef struct {
     cube_file_ui_v1 files;
@@ -57,6 +57,14 @@ typedef struct {
     int32_t (*remove_entry)(uint32_t owner, const uint8_t *path, uint32_t length, uint32_t kind);
     int32_t (*remove_result)(uint32_t owner);
 } cube_file_actions_ui_v1;
+/* Appends directory creation to the same file-operation slot. The parent for
+ * can_create_in may be empty (/data). create_directory takes the complete
+ * /data-relative path including the new name. Poll actions.remove_result. */
+typedef struct {
+    cube_file_actions_ui_v1 actions;
+    int32_t (*can_create_in)(uint32_t owner, const uint8_t *parent, uint32_t length);
+    int32_t (*create_directory)(uint32_t owner, const uint8_t *path, uint32_t length);
+} cube_create_directory_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -74,6 +82,7 @@ _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");
 _Static_assert(sizeof(cube_file_actions_ui_v1)==40,"Chaos file actions ABI");
+_Static_assert(sizeof(cube_create_directory_ui_v1)==48,"Chaos create directory ABI");
 _Static_assert(sizeof(cube_directory_entry_v1)==98,"Cube directory record ABI");
 _Static_assert(sizeof(cube_plugin_v1)==40,"Cube descriptor ABI");
 #endif
