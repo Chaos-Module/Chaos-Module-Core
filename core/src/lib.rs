@@ -28,6 +28,8 @@ mod cube_intake;
 #[cfg(feature = "cube-intake")]
 mod cube_pages;
 #[cfg(feature = "cube-intake")]
+mod cube_manager;
+#[cfg(feature = "cube-intake")]
 mod cube_readouts;
 #[cfg(feature = "cube-intake")]
 mod cube_runtime;

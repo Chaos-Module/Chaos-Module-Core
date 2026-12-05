@@ -86,7 +86,7 @@ def verify_container(target_dir: Path) -> None:
     check(report["target_id"] == target, "build report target differs from output target")
     probe = target_dir.name == "p2-probe"
     cube_intake = target_dir.name == "cube-intake"
-    check(report.get("plugin_management_enabled") is probe, "unexpected legacy plug-in manager")
+    check(report.get("plugin_management_enabled") is True, "missing plug-in manager")
     check(report.get("business_module_runtime") == ("legacy-probe" if probe else "cube"),
           "unexpected business module runtime in build report")
     check(("cube_intake" in report) == (not probe), "unexpected Cube intake report")
@@ -172,8 +172,8 @@ def verify_container(target_dir: Path) -> None:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
         check(("V" + core_version + "\0").encode() in core["payload"],
               "packaged Core About page has a different version")
-        check(("插件管理\0".encode() in core["payload"]) == probe,
-              "unexpected legacy plug-in page in packaged Core")
+        check(("插件管理\0".encode() in core["payload"]),
+              "missing plug-in manager in packaged Core")
         check((b"/data/chaos/p2.catalog\0" in core["payload"]) == probe,
               "unexpected legacy delivery service in packaged Core")
         check((b"/data/chaos/cube.catalog\0" in core["payload"]) == (not probe),
@@ -220,8 +220,14 @@ def verify_container(target_dir: Path) -> None:
             check(core["payload"] == (target_dir / "chaos_core.ko").read_bytes(),
                   "packaged KO differs from validated KO")
             from build import core_resources
-            CORE_RESOURCES = core_resources(probe)
+            CORE_RESOURCES = core_resources(probe) + [p["bundled_asset"] for p in packages if p.get("bundled_asset")]
             resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
+            for package in packages:
+                if package.get("bundled_asset"):
+                    body = resources.get(package["bundled_asset"])
+                    check(body == (target_dir / package["artifact"]).read_bytes(),
+                          "bundled Cube differs from verified device-ready archive: " + package["id"])
+                    check(package.get("default_enabled") is True, "bundled Cube is not enabled by default")
             digest=hashlib.sha256(target.encode()+b"\0")
             for name in sorted(CORE_RESOURCES):
                 body=resources[name]

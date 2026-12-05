@@ -102,7 +102,10 @@ unsafe fn mount(state:&State,id:u16) {
         #[cfg(feature="p2-probe")]
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
             title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
-        let about_y=if cfg!(feature="p2-probe") {126} else {6};
+        #[cfg(feature="cube-intake")]
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
+            title:"插件管理\0".as_bytes(),value:"管理插件的启用状态\0".as_bytes()},crate::cube_manager::open);
+        let about_y=if cfg!(any(feature="p2-probe",feature="cube-intake")) {126} else {6};
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
         return;

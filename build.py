@@ -650,7 +650,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     }
     if regen_assets:
         report["assets_regenerated"] = True
-    report["plugin_management_enabled"] = p2_probe
+    report["plugin_management_enabled"] = True
     report["business_module_runtime"] = "legacy-probe" if p2_probe else "cube"
     if probe_report is not None:
         report["module_delivery"] = probe_report

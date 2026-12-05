@@ -35,7 +35,7 @@ class CubeProbe(CoreProbe):
         self.paths = {key: package[key].encode("ascii") for key in
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",
                        "module_stage", "module_path", "load_request", "disable_request", "load_result",
-                       "load_result_stage", "data_directory", "settings_directory")}
+                       "load_result_stage", "data_directory", "settings_directory", "enabled_path", "enabled_stage")}
         self.directories = {b"/data"}
         self.created_directories = []
         root = self.paths["data_directory"]
@@ -153,7 +153,7 @@ class CubeProbe(CoreProbe):
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     def install_app(self, descriptor, pages, count):
-        assert self.ui_phase and pages and count == 4
+        assert self.ui_phase and pages and count == 5
         app_id, = struct.unpack("<H", self.cpu.mem_read(descriptor + 16, 2))
         self.app = (app_id, descriptor)
         return 0
@@ -209,7 +209,7 @@ class CubeProbe(CoreProbe):
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
         assert path in (self.paths["stage"], self.paths["status_stage"], self.paths["module_stage"],
-                        self.paths["load_result_stage"], self.resource_trial + b"-stage",
+                        self.paths["load_result_stage"], self.paths["enabled_stage"], self.resource_trial + b"-stage",
                         CATALOG + b".stage", SNAPSHOT + b".stage", STATUS_REPLY + b".stage") or (
                             path.startswith(self.resource_stage + b"/")
                         )

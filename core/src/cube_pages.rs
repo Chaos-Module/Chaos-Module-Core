@@ -29,6 +29,8 @@ static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
 static mut SELECTED: Option<usize> = None;
+static mut FROM_MANAGER: bool = false;
+static mut OPENING: Option<usize> = None;
 static mut STACK: [u32; PAGE_DEPTH] = [0; PAGE_DEPTH];
 static mut DEPTH: usize = 0;
 static mut EVENT: Option<(u32, u32)> = None;
@@ -72,12 +74,22 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     ROOT = root;
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
-    SELECTED = None;
+    SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
+    FROM_MANAGER = matches!(SELECTED, Some(_));
+    DEPTH = 0;
+    STACK[0] = 0;
     VISIBLE = false;
     DIRTY = true;
 }
 
 pub(crate) unsafe fn resume() {
+    if let Some(index) = ptr::replace(ptr::addr_of_mut!(OPENING), None) {
+        SELECTED = Some(index);
+        FROM_MANAGER = true;
+        DEPTH = 0;
+        STACK[0] = 0;
+        DIRTY = true;
+    }
     VISIBLE = true;
     repaint();
 }
@@ -87,7 +99,13 @@ pub(crate) unsafe fn pause() {
 }
 
 pub(crate) unsafe fn destroy() {
-    create(ptr::null_mut());
+    ROOT = ptr::null_mut();
+    SURFACE = ptr::null_mut();
+    CLOCK = ptr::null_mut();
+    VISIBLE = false;
+    SELECTED = None;
+    FROM_MANAGER = false;
+    DIRTY = true;
 }
 
 pub(crate) unsafe fn mark_changed(index: usize) {
@@ -206,6 +224,12 @@ unsafe extern "C" fn back(event: *mut c_void) {
     }
     if DEPTH == 0 {
         SELECTED = None;
+        DIRTY = true;
+        if FROM_MANAGER {
+            FROM_MANAGER = false;
+            ui::back_clicked(event);
+            return;
+        }
     } else {
         DEPTH -= 1;
     }
@@ -223,6 +247,15 @@ unsafe extern "C" fn click<const INDEX: usize>(event: *mut c_void) {
 fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {
     let (module, owner) = unsafe { cube_runtime::active(index) }?;
     Some((module.pages?, owner))
+}
+
+/// Called by the Core manager on the native UI owner, outside module callbacks.
+pub(crate) unsafe fn open_module(index: usize) {
+    if cube_runtime::is_ui_owner() && active_pages(index).is_some() && crate::app::registered() {
+        OPENING = Some(index);
+        platform::activity_page_goto((u32::from(crate::app::app_id()) << 16)
+            | u32::from(crate::core_pages::TOOLS_ID), 0, 0, 0);
+    }
 }
 
 #[inline(never)]

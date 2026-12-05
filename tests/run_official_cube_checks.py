@@ -18,7 +18,7 @@ class MultiCubeProbe(CubeUiProbe):
         self.managed=set()
         for package in packages:
             self.managed.update(package[key].encode() for key in
-                ('stage','status_stage','module_stage','load_result_stage'))
+                ('stage','status_stage','module_stage','load_result_stage','enabled_stage'))
         self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage'))
     def open(self,pointer,flags):
         path=self.name(pointer)
@@ -29,6 +29,7 @@ class MultiCubeProbe(CubeUiProbe):
             self.handles[fd]=(path,0);return fd
         return super().open(pointer,flags)
     def write(self,fd,source,length):
+        assert not self.ui_phase, 'manager must not write files on the UI owner'
         path,offset=self.handles[fd]
         assert path in self.managed and offset==len(self.files[path]),path
         count=min(length,79)
@@ -39,6 +40,20 @@ class MultiCubeProbe(CubeUiProbe):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
         self.expected_host_size=28 if self.words(descriptor+16)[0]&(1<<30) else 20
         return super().on_activate(cpu,address,size,data)
+
+
+class OfficialN67Machine(IntakeMachine):
+    def __init__(self,ap,module_path):
+        super().__init__(ap,module_path)
+        self.rename_failures=set()
+    def hook(self,uc,address,size,data):
+        name=self.functions.get(address)
+        a,b,*_=self.args()
+        if name=='nuttx_rename' and self.string(b) in self.rename_failures:
+            return self.ret(-5)
+        if name=='nuttx_write':
+            assert self.phase=='worker', 'manager must not write files on the UI owner'
+        return super().hook(uc,address,size,data)
 
 
 def main():
@@ -52,19 +67,46 @@ def main():
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
-    if n67:
-        m=IntakeMachine(ap,packages[0]['module_path'])
-        assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},
-                       (args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
-        m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
-        assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
-        assert m.advance()==1_000_000
-    else:
-        m=MultiCubeProbe(ap,packages);m.boot((args.build/'chaos_core.ko').read_bytes())
-        m.files[b'/data']=struct.pack('<B97s',4,b'photos')
-    m.worker_instruction_budget=60_000_000
+    def boot(saved=None, directories=None):
+        if n67:
+            machine=OfficialN67Machine(ap,packages[0]['module_path'])
+        else:
+            machine=MultiCubeProbe(ap,packages)
+        def path(text):return text if n67 else text.encode()
+        machine.worker_instruction_budget=60_000_000
+        for item in packages:
+            assert item['default_enabled'] is True and item['bundled_asset']
+            machine.files[path(report['core_asset_directory']+'/'+item['bundled_asset'])]=archives[item['id']]
+        if saved:machine.files.update(saved)
+        if directories:machine.directories.update(directories)
+        if n67:
+            assert machine.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},
+                                 (args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
+            machine.phase='ui';machine.owner(True);machine.cpu.mem_write(0x20003000,b'R')
+            assert machine.call(machine.words(machine.driver+12)[0],0,0x20003000,1)==1
+            assert machine.advance()==1_000_000
+        else:
+            machine.files[b'/data']=struct.pack('<B97s',4,b'photos')
+            machine.boot((args.build/'chaos_core.ko').read_bytes())
+        return machine
+    m=boot()
     def key(text):return text if n67 else text.encode()
-    def names():return {node['text'] for node in m.nodes.values() if node['text']}
+    roots={};visible=None
+    def visible_nodes():
+        nodes={roots[visible]}
+        while True:
+            children={p for p,node in m.nodes.items() if node['parent'] in nodes}
+            if children<=nodes:break
+            nodes|=children
+        return {p:node for p,node in m.nodes.items() if p in nodes}
+    def names():return {node['text'].replace('\n','') for node in visible_nodes().values() if node['text']}
+    def mount(ident):
+        nonlocal visible
+        roots[ident]=m.mount(ident);visible=ident
+    def select(text):
+        target,=(p for p,node in visible_nodes().items() if node['text'].replace('\n','')==text)
+        while not m.nodes[target]['events']:target=m.nodes[target]['parent']
+        m.click(target);m.tick(150)
     def put(path,body):m.files[key(path)]=body
     def request(item,operation,expected):
         put(item[operation],b'1')
@@ -77,25 +119,31 @@ def main():
         else:m.ui_phase=True
         m.call(m.words(m.pages[ident]+(88 if n67 else 92))[0],m.pages[ident])
     def resume(ident):
+        nonlocal visible
+        visible=ident
         if n67:m.phase='ui';m.owner(True)
         else:m.ui_phase=True
         m.call(m.words(m.pages[ident]+(76 if n67 else 80))[0],m.pages[ident])
+    def back():
+        header, = (p for p,node in visible_nodes().items() if node['events']
+                   and node.get('size')==(72,72) and node['style'].get(7)==6)
+        m.click(header);m.tick(150)
     for path,body in {'/proc/cpuload':b'67.5%\n','/proc/meminfo':b'Umem: 16384 2048 14336 1024 2 1\n',
                       '/proc/fs/usage':b'littlefs 128M 48M 80M /data\n'}.items():put(path,body)
-    m.mount(0)
-    assert 'CPU占用' not in names()
-    for item in packages:
-        assert item['id'].encode() in m.files[key('/data/chaos/cube.catalog')]
-        put(item['inbox'],archives[item['id']])
-    assert m.advance()==1_000_000
-    for item in packages:assert m.files[key(item['status'])]==b'verified\n'
     files=next(item for item in packages if item['id']=='file_management')
     resources=next(item for item in packages if item['id']=='resource_monitor')
-    request(files,'load_request',b'active\n');request(resources,'load_request',b'active\n')
+    # Fresh installer: archives come from immutable installed assets, with no
+    # simulated phone delivery or .load request. Both activations await UI.
+    for item in packages:
+        assert item['id'].encode() in m.files[key('/data/chaos/cube.catalog')]
+        assert m.files[key(item['load_result'])]==b'waiting_ui\n'
+    m.tick(150);assert m.advance()==1_000_000
+    for item in packages:assert m.files[key(item['load_result'])]==b'active\n'
+    mount(0)
     m.tick(1000)
     assert {'CPU占用','内存占用','存储占用','67.5%'}<=names(),names()
     saved=resources['settings_directory']+'/fixture';put(saved,b'preserve')
-    pause(0);m.mount(3);m.select('文件管理')
+    pause(0);mount(3);select('文件管理')
     assert {'文件管理','当前路径','刷新'}<=names(),names()
     request(resources,'disable_request',b'disabled\n')
     assert '当前路径' in names() # stopping the sampler does not close another module's page
@@ -103,11 +151,57 @@ def main():
     pause(3);resume(0)
     assert 'CPU占用' not in names()
     assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
-    put(resources['inbox'],archives[resources['id']]);assert m.advance()==1_000_000
-    request(resources,'load_request',b'active\n');m.tick(1000)
-    assert '67.5%' in names() and m.files[key(saved)]==b'preserve'
+    # Core More retains management even when a module is inactive or has no page.
+    pause(0);mount(1);select('插件管理')
+    assert m.navigation[-1]&65535==4
+    pause(1);mount(4)
+    assert {'插件管理','文件管理','资源监测','未启用'}<=names(),names()
+    select('资源监测');assert '开启' in names() and '进入插件页面' in names()
+    select('开启')
+    assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000;m.tick(150)
+    assert m.files[key(resources['load_result'])]==b'active\n'
+    assert '此插件没有独立页面' in names()
+    assert m.files[key(resources['enabled_path'])]==b'1'
+    # A preference commit failure must leave the running module and previous
+    # durable state intact, expose an error, and allow a later retry.
+    m.rename_failures.add(key(resources['enabled_path']))
+    select('开启');assert m.advance()==1_000_000;m.tick(150)
+    assert m.files[key(resources['enabled_path'])]==b'1'
+    assert b'resource_monitor active' in m.files[key('/data/chaos/cube.status')]
+    assert '文件读写失败，请重试' in names()
+    m.rename_failures.clear()
+    select('开启')
+    assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000;m.tick(150)
+    assert m.files[key(resources['enabled_path'])]==b'0'
+    assert m.files[key(resources['load_result'])]==b'disabled\n'
+    back();select('文件管理');select('进入插件页面')
+    assert m.navigation[-1]&65535==3
+    pause(4);resume(3);assert '当前路径' in names()
+    back();assert m.navigation[-1]=='back'
+    pause(3);resume(4);assert '开启' in names()
+    pause(4);resume(3);assert '工具' in names() and '当前路径' not in names()
+    # A new Core instance models restart. A manual disable survives, while the
+    # other official module still starts, and user settings remain untouched.
+    saved_files=dict(m.files);saved_files.pop(key('/dev/cube'),None)
+    m=boot(saved_files,set(m.directories))
+    m.tick(150);assert m.advance()==1_000_000
+    assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
+    assert b'resource_monitor disabled' in m.files[key('/data/chaos/cube.status')]
+    assert m.files[key(saved)]==b'preserve'
     assert not m.handles
-    print(report['target_id']+': all-module catalog, independent native loads, home registration, file page, stop isolation and retransmission passed; device validation pending.')
+    # Corrupt bundle and malformed preference fail closed at cold start. The
+    # other independently verified module is still allowed to activate.
+    bundle=key(report['core_asset_directory']+'/'+resources['bundled_asset'])
+    damaged=archives[resources['id']][:-1]+bytes([archives[resources['id']][-1]^1])
+    m=boot({bundle:damaged});m.tick(150);assert m.advance()==1_000_000
+    assert m.files[key(resources['load_result'])]==b'unverified\n'
+    assert key(resources['module_path']) not in m.files
+    assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
+    m=boot({key(resources['enabled_path']):b'1garbage'})
+    m.tick(150);assert m.advance()==1_000_000
+    assert m.files[key(resources['load_result'])]==b'io_error\n'
+    assert key(resources['module_path']) not in m.files and not m.handles
+    print(report['target_id']+': bundled default activation, Core manager, page-less toggle, independent stop, restored enable and persisted disable across restart passed; device validation pending.')
 
 
 if __name__=='__main__':main()

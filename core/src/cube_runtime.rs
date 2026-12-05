@@ -187,6 +187,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         }
     }
     cube_pages::repaint();
+    crate::cube_manager::repaint();
     crate::homepage::repaint();
 }
 

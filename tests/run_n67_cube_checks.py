@@ -211,7 +211,7 @@ class IntakeMachine(ModuleMachine):
         self.cpu.hook_del(self.firmware_hook)
         for address in self.functions:
             self.cpu.hook_add(UC_HOOK_CODE, self.hook, begin=address, end=address)
-        self.page_count = 4
+        self.page_count = 5
         self.task_slot = next(s["address"] for s in self.bindings if s["name"] == "nuttx_running_task")
         self.directories = {"/data", "/data/photos"}
         self.files["/data/photos/note.txt"] = SAMPLE
@@ -306,7 +306,7 @@ def verify_core_intake(ap, profile, directory):
     command = 0x20003000
     machine.cpu.mem_write(command, b"R")
     assert machine.call(machine.words(machine.driver + 12)[0], 0, command, 1) == 1
-    assert machine.worker and set(machine.pages) == {0, 1, 2, 3}
+    assert machine.worker and set(machine.pages) == {0, 1, 2, 3, 4}
     machine.mount(3)
     assert "暂无已启用功能" in machine.titles()
 
