@@ -6,7 +6,7 @@
 
 P1 已有手动注入和系统设置入口的实机反馈，完整开机、恢复和页面回归仍待验收。P2 已进入独立模块验证。下方的 P0 记录和早期验收表保留历史状态。
 
-业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定远端可获取的 `478045f`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
+业务按真实功能拆仓。首个是 [FileManagement](https://github.com/Chaos-Module/Chaos-Module-FileManagement)，Core 固定远端可获取的 `0026dda`。保留 [HelloWorld](https://github.com/Chaos-Module/Chaos-Module-HelloWorld) 的 `84708af` 作为 Cube 开发参考及 P2 测试样例。组织显示名为 **Chaos-Studio**，GitHub 路径为 `Chaos-Module`。DeviceInformation 演示已从 Core 的子模块与验收组合中移除。私有模块源码需要组织授权。
 
 | P2 检查 | 当前证据 |
 | --- | --- |
@@ -36,7 +36,9 @@ python build.py --target p67-3.101.043 --module file_management
 python build.py --target n67-3.1.190 --module file_management
 ```
 
-本轮产生的是目录预览模块。真机需分别确认首次启用时能显示 `/data` 条目、停用后入口消失并清除部署文件、重新投递能再次启用。正式发布、目录导航与文件操作继续按 P3–P9 验收表追踪。
+FileManagement `0026dda` 将预览推进到可操作的只读页面。从「插件管理 → 文件管理」打开 `/data`，每页八项并显示类型，支持上一页、下一页、刷新、空目录及读失败提示。Core 的 ABI 2 可选表尾提供无需激活上下文的读取回调。宿主关闭页面后，迟到的点击不再读取目录。独立模块单元检查 2 项通过，Core 主机检查 36 项 Rust 与 40 项 Python 通过。P67 和 N67 的独立产物均通过目标静态检查。
+
+真机需针对两台手环各验一次：启用后打开文件管理，验证八项以上时能翻页、最后一页不会翻出空白页，刷新回到第一页，退出或停用后入口与部署文件按既定生命周期清理，重新投递后可再打开。Figma 当前需要登录查看，页面沿用已核验的共享标题、按钮及列表样式，详细对照待补。子目录导航、文件详情与写操作尚未完成，P5 以及后续各阶段继续按验收表推进。
 
 ### N67 和独立组件插件（2026-12-05）
 

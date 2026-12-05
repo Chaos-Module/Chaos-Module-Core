@@ -43,7 +43,7 @@ def main():
         module_source = "modules/Chaos-Module-FileManagement/src/lib.rs"
         run(["rustc", "--edition=2021", "--crate-name", "file_management",
              "--crate-type", "rlib", module_source, "--extern", f"chaos_sdk={sdk}",
-             "-o", file_management])
+             "--extern", f"chaos_ui={libraries['chaos_ui']}", "-o", file_management])
         libraries["file_management"] = file_management
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
@@ -57,6 +57,8 @@ def main():
             ("homepage_runtime", "tests/homepage_runtime.rs", list(sources)),
             ("module_lifecycle", "tests/module_lifecycle.rs",
              ["chaos_sdk", "file_management"]),
+            ("file_management_page", "tests/file_management_page.rs",
+             ["chaos_sdk", "chaos_ui", "file_management"]),
         ]
         for name, source, dependencies in tests:
             print(f"[native] {name}", flush=True)
