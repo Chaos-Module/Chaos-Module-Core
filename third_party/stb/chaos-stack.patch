@@ -25,9 +25,3 @@
 -   stbi_uc palette[1024], pal_img_n=0;
 +   static stbi_uc palette[1024]; /* Chaos: serialized scratch. */
 +   stbi_uc pal_img_n=0;
-@@ -5388 +5389 @@
--static int stbi__png_info(stbi__context *s, stbi_info_res *res) 
-+static int stbi__png_info(stbi__context *s, stbi_info_res *res)
-@@ -6769 +6770 @@
--      
-+
