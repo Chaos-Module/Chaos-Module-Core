@@ -264,7 +264,9 @@ class IntakeMachine(ModuleMachine):
         elif name == "nuttx_rmdir":
             path = self.string(a)
             assert self.phase == "worker" and path in self.directories
-            assert not any(child.startswith(path + "/") for child in self.directories | self.files.keys())
+            if any(child.startswith(path + "/") for child in self.directories | self.files.keys()):
+                uc.mem_write(self.errno, struct.pack("<i", 39))
+                return self.ret(-1)
             self.directories.remove(path)
             return self.ret(0)
         elif name == "nuttx_rename":

@@ -41,6 +41,7 @@ struct Render {
     owner: u32,
     content: *mut c_void,
     directory: bool,
+    file_actions: bool,
     count: usize,
     y: i32,
 }
@@ -61,10 +62,19 @@ struct FileUiV1 {
     read_preview: unsafe extern "C" fn(u32, *const u8, u32, *mut u8, u32) -> i32,
 }
 
+#[repr(C)]
+struct FileActionsUiV1 {
+    files: FileUiV1,
+    can_remove: unsafe extern "C" fn(u32, *const u8, u32, u32) -> i32,
+    remove: unsafe extern "C" fn(u32, *const u8, u32, u32) -> i32,
+    remove_result: extern "C" fn(u32) -> i32,
+}
+
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::size_of::<FileUiV1>() == 28);
+    assert!(mem::size_of::<FileActionsUiV1>() == 40);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -106,7 +116,12 @@ pub(crate) unsafe fn clock() {
 }
 
 pub(crate) unsafe fn repaint() {
-    if !VISIBLE || !DIRTY || ROOT.is_null() {
+    if !VISIBLE || ROOT.is_null() {
+        return;
+    }
+    let page = SELECTED.and_then(active_pages);
+    DIRTY |= page.is_some_and(|(_, owner)| crate::cube_file_actions::notify(owner));
+    if !DIRTY {
         return;
     }
     DIRTY = false;
@@ -119,7 +134,6 @@ pub(crate) unsafe fn repaint() {
     if SURFACE.is_null() {
         return;
     }
-    let page = SELECTED.and_then(active_pages);
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
@@ -142,24 +156,32 @@ pub(crate) unsafe fn repaint() {
             owner,
             content,
             directory: resident.directory,
+            file_actions: resident.file_actions,
             count: 0,
             y: 6,
         });
-        let size = if resident.directory {
+        let size = if resident.file_actions {
+            mem::size_of::<FileActionsUiV1>()
+        } else if resident.directory {
             mem::size_of::<FileUiV1>()
         } else {
             mem::size_of::<UiV1>()
         };
-        let api = FileUiV1 {
-            ui: UiV1 {
-                size: size as u32,
-                abi: 1,
-                owner,
-                parent: content as u32,
-                row,
+        let api = FileActionsUiV1 {
+            files: FileUiV1 {
+                ui: UiV1 {
+                    size: size as u32,
+                    abi: 1,
+                    owner,
+                    parent: content as u32,
+                    row,
+                },
+                read_directory,
+                read_preview,
             },
-            read_directory,
-            read_preview,
+            can_remove,
+            remove,
+            remove_result,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -423,6 +445,34 @@ fn file_access(owner: u32) -> bool {
                 .as_ref()
                 .is_some_and(|frame| frame.owner == owner && frame.directory)
         }
+}
+
+fn file_action_access(owner: u32) -> bool {
+    cube_runtime::is_ui_owner()
+        && unsafe {
+            (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|frame| frame.owner == owner && frame.file_actions)
+        }
+}
+
+unsafe extern "C" fn can_remove(owner: u32, path: *const u8, length: u32, kind: u32) -> i32 {
+    if !file_action_access(owner) || path.is_null() || !(1..=DATA_RELATIVE_PATH_BYTES as u32).contains(&length) || kind > u8::MAX as u32 {
+        return 0;
+    }
+    i32::from(platform::directory::can_remove_cube_entry(slice::from_raw_parts(path, length as usize), kind as u8))
+}
+
+unsafe extern "C" fn remove(owner: u32, path: *const u8, length: u32, kind: u32) -> i32 {
+    if can_remove(owner, path, length, kind) != 1 {
+        return -13;
+    }
+    crate::cube_file_actions::submit(owner, slice::from_raw_parts(path, length as usize), kind as u8)
+}
+
+extern "C" fn remove_result(owner: u32) -> i32 {
+    if !file_action_access(owner) {
+        return -13;
+    }
+    crate::cube_file_actions::result(owner)
 }
 
 unsafe extern "C" fn read_directory(

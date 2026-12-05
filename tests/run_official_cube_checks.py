@@ -15,6 +15,9 @@ from run_n67_cube_checks import IntakeMachine
 class MultiCubeProbe(CubeUiProbe):
     def __init__(self,ap,packages):
         super().__init__(ap,packages[0])
+        del self.files[b'/data']
+        self.directory_records = {}
+        self.directories.add(b'/data/photos')
         self.managed=set()
         for package in packages:
             self.managed.update(package[key].encode() for key in
@@ -26,8 +29,26 @@ class MultiCubeProbe(CubeUiProbe):
             if path in self.files:return -20
             if path not in self.directories:return -2
             fd=next(fd for fd in range(3,40) if fd not in self.handles)
+            children = sorted(child for child in self.directories | self.files.keys()
+                              if child.rsplit(b'/', 1)[0] == path)
+            self.directory_records[fd] = b''.join(
+                struct.pack('<B97s', 4 if child in self.directories else 8, child.rsplit(b'/', 1)[1])
+                for child in children)
             self.handles[fd]=(path,0);return fd
         return super().open(pointer,flags)
+    def read(self, fd, target, length):
+        if fd not in self.directory_records:
+            return super().read(fd, target, length)
+        assert length == 98
+        path, offset = self.handles[fd]
+        data = self.directory_records[fd][offset:offset + length]
+        if data:
+            self.cpu.mem_write(target, data)
+        self.handles[fd] = (path, offset + len(data))
+        return len(data)
+    def close(self, fd):
+        self.directory_records.pop(fd, None)
+        return super().close(fd)
     def write(self,fd,source,length):
         path,offset=self.handles[fd]
         assert path in self.managed and offset==len(self.files[path]),path
@@ -62,7 +83,6 @@ def main():
     else:
         verify_connect_pages(ap,packages[0],args.build)
         m=MultiCubeProbe(ap,packages);m.boot((args.build/'chaos_core.ko').read_bytes())
-        m.files[b'/data']=struct.pack('<B97s',4,b'photos')
     m.worker_instruction_budget=60_000_000
     def key(text):return text if n67 else text.encode()
     def names():return {node['text'] for node in m.nodes.values() if node['text']}
@@ -115,12 +135,13 @@ def main():
             node = m.nodes[node]['parent']
         return False
 
-    def tap_label(root, title):
-        target, = (node['parent'] for handle, node in m.nodes.items()
+    def tap_label(root, title, period=250):
+        targets = [node['parent'] for handle, node in m.nodes.items()
                    if node['text'].replace('\n', '') == title and under_root(handle, root)
-                   and m.nodes[node['parent']]['events'])
-        m.click(target)
-        m.tick(250)
+                   and m.nodes[node['parent']]['events']]
+        assert len(targets) == 1, (title, names())
+        m.click(targets[0])
+        m.tick(period)
 
     pause(0)
     settings = m.mount(1)
@@ -191,8 +212,74 @@ def main():
     request(resources, 'load_request', b'active\n')
     m.tick(250)
     assert '已启用' in names() and m.files[key(saved)] == b'preserve'
+
+    m.directories.add(key('/data/chaos'))
+    preview = key('/data/photos/note.txt')
+    m.files[preview] = b'keep until confirmed'
+    pause(7)
+    browser = m.mount(3)
+
+    def browser_tap(title):
+        tap_label(browser, title, 150)
+
+    def browser_back():
+        button, = (handle for handle, node in m.nodes.items()
+                   if node['events'] and node.get('size') == (72, 72) and under_root(handle, browser))
+        m.click(button)
+        m.tick(150)
+
+    def browser_labels():
+        return {node['text'].replace('\n', '') for handle, node in m.nodes.items()
+                if node['text'] and under_root(handle, browser)}
+
+    browser_tap('文件管理')
+    browser_tap('刷新')
+    browser_tap('chaos')
+    assert '删除此目录' not in browser_labels()
+    browser_tap('上一级')
+    browser_tap('photos')
+    browser_tap('删除此目录')
+    assert '确认删除' in browser_labels() and preview in m.files
+    browser_tap('确认删除')
+    assert preview in m.files and '正在删除' in browser_labels(), browser_labels()
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert '目录非空，无法删除' in browser_labels() and preview in m.files, browser_labels()
+    browser_back()
+    browser_tap('note.txt')
+    browser_tap('删除文件')
+    browser_back()
+    assert m.advance() == 1_000_000 and preview in m.files
+    m.tick(150)
+
+    browser_tap('删除文件')
+    browser_tap('确认删除')
+    original = m.files.pop(preview)
+    m.directories.add(preview)
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert '条目已变更，请刷新' in browser_labels() and preview in m.directories, browser_labels()
+    m.directories.remove(preview)
+    m.files[preview] = original
+    browser_back()
+    browser_tap('删除文件')
+    browser_tap('确认删除')
+    assert m.files[preview] == original
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert '已删除' in browser_labels() and preview not in m.files
+    browser_back()
+    browser_back()
+    assert 'note.txt' not in browser_labels() and '空目录' in browser_labels(), browser_labels()
+    browser_tap('删除此目录')
+    browser_tap('确认删除')
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert '已删除' in browser_labels() and key('/data/photos') not in m.directories
+    browser_back()
+    assert '/data' in browser_labels() and 'photos' not in browser_labels()
     assert not m.handles
-    print(report['target_id']+': official modules and watch management passed, including confirmation, cleanup, concurrent phone receipt and redelivery.')
+    print(report['target_id']+': official modules, watch management and worker-owned file removal passed.')
 
 
 if __name__=='__main__':main()

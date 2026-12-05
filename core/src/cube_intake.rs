@@ -233,6 +233,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let mut catalog_published = false;
     let mut published = None;
     loop {
+        crate::cube_file_actions::advance();
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
             process_package(index, package, slot, driver_ready);
             let state = slot.state();

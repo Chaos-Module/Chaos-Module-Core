@@ -111,7 +111,9 @@ class CubeProbe(CoreProbe):
         path = self.name(pointer)
         assert not self.ui_phase
         assert path in self.directories
-        assert not any(child.startswith(path + b"/") for child in self.directories | self.files.keys())
+        if any(child.startswith(path + b"/") for child in self.directories | self.files.keys()):
+            self.cpu.mem_write(SCRATCH + 0x200, struct.pack("<i", 39))
+            return -1
         self.directories.remove(path)
         return 0
 

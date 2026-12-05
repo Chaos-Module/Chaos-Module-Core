@@ -186,16 +186,67 @@ pub(crate) fn read_cube_preview(path: &[u8], bytes: &mut [u8]) -> Result<usize, 
 
 #[cfg(feature = "cube-intake")]
 fn contains_file(fd: i32, name: &[u8]) -> Result<bool, i32> {
+    find_entry(fd, name).map(|entry| entry == Some(ENTRY_FILE))
+}
+
+#[cfg(feature = "cube-intake")]
+fn find_entry(fd: i32, name: &[u8]) -> Result<Option<u8>, i32> {
     let mut entry = DirectoryEntry::EMPTY;
     for _ in 0..4096 {
         if read_entries(fd, 0, core::slice::from_mut(&mut entry))? == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         if entry.name_bytes() == Some(name) {
-            return Ok(entry.kind == ENTRY_FILE);
+            return Ok(Some(entry.kind));
         }
     }
     Err(-28)
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn can_remove_cube_entry(path: &[u8], kind: u8) -> bool {
+    valid_data_relative_path(path)
+        && matches!(kind, ENTRY_FILE | ENTRY_DIRECTORY)
+        && !matches!(path.split(|&byte| byte == b'/').next(), Some(b"chaos" | b"cube" | b"rc.d"))
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn remove_cube_entry(path: &[u8], kind: u8) -> i32 {
+    if !can_remove_cube_entry(path, kind) {
+        return -13;
+    }
+    let (parent, name) = match path.iter().rposition(|&byte| byte == b'/') {
+        Some(index) => (&path[..index], &path[index + 1..]),
+        None => (&[][..], path),
+    };
+    let (directory, mut absolute, end) = match open_data_directory(parent) {
+        Ok(entry) => entry,
+        Err(error) => return error,
+    };
+    let result = match find_entry(directory, name) {
+        Ok(Some(actual)) if actual == kind => {
+            absolute[end] = b'/';
+            absolute[end + 1..end + 1 + name.len()].copy_from_slice(name);
+            let address = if kind == ENTRY_DIRECTORY { SYMBOLS.nuttx_rmdir } else { SYMBOLS.nuttx_unlink };
+            let remove: unsafe extern "C" fn(*const u8) -> i32 = unsafe { mem::transmute(address) };
+            match unsafe { remove(absolute.as_ptr()) } {
+                -1 => {
+                    let errno: unsafe extern "C" fn() -> *const i32 = unsafe { mem::transmute(SYMBOLS.nuttx_errno_location) };
+                    match unsafe { errno().read() } {
+                        error @ 1..=4095 => -error,
+                        _ => IO_ERROR,
+                    }
+                }
+                result => result,
+            }
+        }
+        Ok(Some(_)) => -116, // The selected directory entry changed.
+        Ok(None) => -2,
+        Err(error) => error,
+    };
+    unsafe { fs_close(directory); }
+    // The syscall's success is authoritative even if closing the scan fails.
+    result
 }
 
 fn open_data_directory(
