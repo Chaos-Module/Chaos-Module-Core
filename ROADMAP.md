@@ -23,7 +23,7 @@ Core 只内置 ChaosConnect。其余业务全部迁到 Cube，使用原生 `.cub
 
 - Core `41c204e` 的默认安装包已移除旧插件管理页和投递线程。两目标全量构建、安装包静态检查和 38 项 Rust／42 项 Python 主机检查通过。旧探针通过显式 `--p2-probe` 独立构建。
 - [Cube 目录 SDK](https://github.com/Chaos-Module/Cube/commit/59501b3) 提供渲染回调内的只读目录分页，原 ABI 1 模块使用原表。宿主目录回归及 Cube 主平台 ARM 模拟通过。
-- 文件管理 `221ba1a` 已生成 `file_management.cube`。构建器验证了 ARM ELF 与包结构，业务主机回归覆盖分页、进入子目录、刷新、返回与读失败后保留列表。现有页面调用 Cube 原生列表 API，共享 Chaos UI 组件适配、文件内容预览和写操作待完成。
+- 文件管理 `a6510c9` 已生成 `file_management.cube` 0.4.0。构建器验证了 ARM ELF 与包结构，业务主机回归覆盖分页、进入子目录、刷新、返回与读失败后保留列表。同步接入 [Cube 只读预览接口](https://github.com/Chaos-Module/Cube/commit/b8dfe5245e5c341c900e280e51daf6eeda08e9e1)，支持前 2 KiB UTF-8 文本及前 256 字节 HEX，回归覆盖短读、截断的多字节字符、空文件、读取失败和旧宿主表。两套主机回归与 Cube ARM 宿主模拟通过。现有页面调用 Cube 原生列表 API，共享 Chaos UI 组件适配、图片查看和写操作待完成。
 - 在独立 Mirage P67 实例核对精确 AP 摘要，重启后用系统加载器同时加载本次 Core 与 Cube。Cube 状态节点已可读，原生包已投至 `/data/cube/plugin`。本次读到的应用注册与导入计数为零，端到端 UI、导入、启停及实机仍待验证。
 
 ## 迁移前的进度
