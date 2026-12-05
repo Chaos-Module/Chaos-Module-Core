@@ -10,14 +10,20 @@ import build
 
 
 class BuildCliTests(unittest.TestCase):
-    def test_default_target_core_can_approve_packages_without_a_probe_switch(self):
+    def test_legacy_approvals_require_the_explicit_probe_switch(self):
         target="n67-3.1.190"
         package=Path("reviewed.chaos-module")
         with patch.object(build,"discover_targets",return_value=[target]), \
                 patch.object(build,"build_target") as compile_target, \
                 patch.object(sys,"argv",["build.py","--target",target,"--approve-module",str(package)]):
+            with self.assertRaises(SystemExit):
+                build.main()
+            compile_target.assert_not_called()
+            sys.argv.append("--p2-probe")
             build.main()
-        compile_target.assert_called_once_with(target,False,core_only=False,approved_modules=[package])
+        compile_target.assert_called_once_with(
+            target, False, core_only=False, p2_probe=True, approved_modules=[package]
+        )
 
     def test_target_specific_packages_cannot_be_approved_for_all_targets_or_module_only_builds(self):
         for options in (["--all"],["--target","n67-3.1.190","--module","hello_world"],

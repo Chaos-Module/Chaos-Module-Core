@@ -473,10 +473,12 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
-    # Module management is part of Core. The legacy probe option selects a
-    # separate output directory, never a different set of Core capabilities.
-    probe_specs, probe_report = prepare_p2_probe(target_id, fw_profile, rust_target, dist_target,
-                                               approved_modules)
+    probe_specs = None
+    probe_report = None
+    if p2_probe:
+        probe_specs, probe_report = prepare_p2_probe(
+            target_id, fw_profile, rust_target, dist_target, approved_modules
+        )
     ui_abi = fw_profile["ui_abi"]
     assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target)
     asset_dir = core_asset_directory(target_id, assets_out)
@@ -484,7 +486,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
-    if fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
+    if probe_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
         relocator = probe_specs.parent / "bundle.o"
         clang = "/opt/homebrew/opt/llvm/bin/clang" if Path("/opt/homebrew/opt/llvm/bin/clang").exists() else "clang"
         subprocess.run([clang,"--target=armv8m.main-none-eabi","-mcpu=cortex-m33","-mthumb",
@@ -518,10 +520,11 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     }
     if regen_assets:
         report["assets_regenerated"] = True
-    report["plugin_management_enabled"] = True
-    report["module_delivery"] = probe_report
-    # Keep readers of the existing delivery report working during migration.
-    report["p2_probe"] = probe_report
+    report["plugin_management_enabled"] = p2_probe
+    report["business_module_runtime"] = "legacy-probe" if p2_probe else "cube"
+    if probe_report is not None:
+        report["module_delivery"] = probe_report
+        report["p2_probe"] = probe_report
     report_path = dist_target / "build-report.json"
     if core_only:
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -627,7 +630,7 @@ def main() -> None:
     parser.add_argument("--module-path", type=Path, metavar="REPOSITORY",
                         help="Build and package an external plugin Git repository without adding a submodule")
     parser.add_argument("--p2-probe", action="store_true",
-                        help="Write the same complete Core to a separate p2-probe test directory")
+                        help="Build the legacy Core plug-in probe in an isolated test directory")
     parser.add_argument("--approve-module", type=Path, action="append", default=[], metavar="PACKAGE",
                         help="Pin a reviewed .chaos-module package in the selected target's Core catalog")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
@@ -653,6 +656,8 @@ def main() -> None:
         parser.error("--p2-probe requires one explicit --target")
     if args.approve_module and (args.target is None or args.module or args.module_path or args.clean):
         parser.error("--approve-module requires a Core build with one explicit --target")
+    if args.approve_module and not args.p2_probe:
+        parser.error("--approve-module is only available with the legacy --p2-probe")
     if args.module_path is not None:
         if args.target is None or args.module or args.core or args.clean or args.regen_assets or args.p2_probe:
             parser.error("--module-path requires a separate invocation with one --target")
