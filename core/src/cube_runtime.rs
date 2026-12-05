@@ -6,18 +6,20 @@ use crate::{
     platform::{
         self,
         cube_registration::{calling_task, Resident},
-        native_modules::delay,
     },
 };
 use core::{
+    cell::UnsafeCell,
     ffi::c_void,
     mem, ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering},
+    sync::atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering},
 };
 
 const UI_POLL_MS: u32 = 150;
-const WAIT_US: u32 = 50_000;
-const MAX_WAIT: u32 = 20;
+const IDLE: u8 = 0;
+const QUEUED: u8 = 1;
+const RUNNING: u8 = 2;
+const FINISHED: u8 = 3;
 
 #[repr(C)]
 struct HostV1 {
@@ -60,8 +62,7 @@ extern "C" fn redraw(owner: u32) {
 
 static NEXT_OWNER: AtomicU32 = AtomicU32::new(1);
 static UI_OWNER: AtomicUsize = AtomicUsize::new(0);
-static REQUEST: AtomicPtr<Request> = AtomicPtr::new(ptr::null_mut());
-static DONE: AtomicBool = AtomicBool::new(false);
+static MAILBOXES: [Mailbox; COUNT] = [const { Mailbox::new() }; COUNT];
 
 // Only dispatch_ui accesses these tables. Each host table has a stable address
 // from activation until its module successfully releases callbacks.
@@ -88,13 +89,26 @@ pub(crate) enum Outcome {
     ActivationFailed,
     DeactivationFailed,
     RestartRequired,
-    UiUnavailable,
 }
 
-struct Request {
-    index: usize,
-    action: Action,
-    outcome: Outcome,
+struct Mailbox {
+    state: AtomicU8,
+    action: UnsafeCell<Action>,
+    outcome: UnsafeCell<Outcome>,
+}
+
+// The worker writes action only while idle. The UI thread claims it before
+// reading it, then publishes outcome. The worker reads outcome before reuse.
+unsafe impl Sync for Mailbox {}
+
+impl Mailbox {
+    const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(IDLE),
+            action: UnsafeCell::new(Action::Disable),
+            outcome: UnsafeCell::new(Outcome::Disabled),
+        }
+    }
 }
 
 pub(crate) unsafe fn start() -> *mut c_void {
@@ -120,51 +134,50 @@ pub(crate) unsafe fn active(index: usize) -> Option<(Resident, u32)> {
     None
 }
 
-/// The single Core worker lends the request to the UI owner until completion.
-/// An unclaimed request can be cancelled when the UI timer cannot run.
-pub(crate) fn run_on_ui(index: usize, action: Action) -> Outcome {
-    let mut request = Request {
-        index,
-        action,
-        outcome: Outcome::UiUnavailable,
-    };
-    let request_ptr = ptr::addr_of_mut!(request);
-    DONE.store(false, Ordering::Relaxed);
-    REQUEST.store(request_ptr, Ordering::Release);
-    let mut waits = 0;
-    while !DONE.load(Ordering::Acquire) {
-        if waits == MAX_WAIT
-            && REQUEST
-                .compare_exchange(
-                    request_ptr,
-                    ptr::null_mut(),
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                )
-                .is_ok()
-        {
-            break;
-        }
-        delay(WAIT_US);
-        waits = waits.saturating_add(1);
+/// Only the Core worker submits, cancels, and collects these requests.
+pub(crate) fn submit(index: usize, action: Action) -> bool {
+    let mailbox = &MAILBOXES[index];
+    if mailbox.state.load(Ordering::Acquire) != IDLE {
+        return false;
     }
-    request.outcome
+    unsafe { mailbox.action.get().write(action) };
+    mailbox.state.store(QUEUED, Ordering::Release);
+    true
+}
+
+pub(crate) fn cancel(index: usize) -> bool {
+    MAILBOXES[index]
+        .state
+        .compare_exchange(QUEUED, IDLE, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+}
+
+pub(crate) fn take_result(index: usize) -> Option<Outcome> {
+    let mailbox = &MAILBOXES[index];
+    if mailbox.state.load(Ordering::Acquire) != FINISHED {
+        return None;
+    }
+    let result = unsafe { mailbox.outcome.get().read() };
+    mailbox.state.store(IDLE, Ordering::Release);
+    Some(result)
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
-    let request = REQUEST.swap(ptr::null_mut(), Ordering::AcqRel);
-    if !request.is_null() {
-        let request = &mut *request;
-        request.outcome = transition(request.index, request.action);
-        DONE.store(true, Ordering::Release);
+    for (index, mailbox) in MAILBOXES.iter().enumerate() {
+        if mailbox
+            .state
+            .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let action = mailbox.action.get().read();
+            mailbox.outcome.get().write(transition(index, action));
+            mailbox.state.store(FINISHED, Ordering::Release);
+        }
     }
     cube_pages::repaint();
 }
 
 unsafe fn transition(index: usize, action: Action) -> Outcome {
-    if index >= COUNT {
-        return Outcome::UiUnavailable;
-    }
     let slot = ptr::addr_of_mut!(SLOTS).cast::<Slot>().add(index);
     match (slot.read(), action) {
         (Slot::CleanupFailed, _) => Outcome::RestartRequired,
