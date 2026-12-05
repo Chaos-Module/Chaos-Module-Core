@@ -7,6 +7,18 @@ Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [
 Chaos-UI-Components 是 Core 的强制编译依赖，不是需要启用的业务包。
 主页资源卡片由资源监测模块激活时注册；未启用时没有预留统计卡片，停用成功后自动移除。
 
+编译所有目标及其兼容的官方业务Cube包：
+
+```sh
+python3 build.py --all --approve-cube all
+```
+
+单目标可用 `python3 build.py --target p67-3.101.043 --approve-cube all`；
+`python3 build.py --approve-cube --all` 是全目标的简写。
+输出为 `dist/<target>/cube-intake/chaos-installer.bin` 与同目录业务 `.cube` 包。
+这些包已登记到对应Core的兼容目录，按现有流程投递和启用。
+组件库作为Core强制依赖编译，不生成独立Cube包。
+
 | 机型 | Target | 验证状态 |
 |---|---|---|
 | Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
