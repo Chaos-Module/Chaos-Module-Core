@@ -141,3 +141,57 @@ fn read_entries(fd: i32, mut offset: u32, rows: &mut [DirectoryEntry]) -> Result
         written += 1;
     }
 }
+
+/// Internal bounded directory traversal. SDK scope remains /data; only the
+/// Core plugin manager supplies the fixed plugin root. No allocation or shell.
+pub(crate) fn visit_directory(path:&[u8],limit:usize,
+    mut visit:impl FnMut(&DirectoryEntry)->bool)->Result<(),i32> {
+    type OpenDirectory = unsafe extern "C" fn(*const u8) -> *mut i32;
+    type CloseDirectory = unsafe extern "C" fn(*mut i32) -> i32;
+    let open: OpenDirectory = unsafe { mem::transmute(SYMBOLS.nuttx_opendir) };
+    let close: CloseDirectory = unsafe { mem::transmute(SYMBOLS.nuttx_closedir) };
+    if path.last()!=Some(&0) {return Err(-22);}
+    let directory = unsafe { open(path.as_ptr()) };
+    if directory.is_null() {
+        let errno:unsafe extern "C" fn()->*const i32=unsafe {mem::transmute(SYMBOLS.nuttx_errno_location)};
+        return Err(unsafe {-errno().read().abs()});
+    }
+    let fd = unsafe { directory.read() };
+    let mut seen = 0;
+    let result = loop {
+        // Read the same fixed-size record as the firmware's readdir into
+        // initialized caller storage. A short record cannot yield a name.
+        let mut raw = [0u8; RECORD_BYTES];
+        let count = unsafe { fs_read(fd, raw.as_mut_ptr().cast(), RECORD_BYTES as u32) };
+        if count == 0 {
+            break Ok(());
+        }
+        if count != RECORD_BYTES as i32 {
+            break Err(IO_ERROR);
+        }
+        let mut entry = DirectoryEntry::EMPTY;
+        entry.name.copy_from_slice(&raw[1..1 + DIRECTORY_NAME_BYTES]);
+        let Some(name) = entry.name_bytes() else {
+            break Err(IO_ERROR);
+        };
+        if name == b"." || name == b".." {
+            continue;
+        }
+        if name.contains(&b'/') {
+            break Err(IO_ERROR);
+        }
+        entry.kind = match raw[0] {
+            4 => ENTRY_DIRECTORY,
+            8 => ENTRY_FILE,
+            _ => ENTRY_OTHER,
+        };
+        seen+=1;
+        if seen>limit {break Err(-28);}
+        if !visit(&entry) {break Ok(());}
+    };
+    if unsafe { close(directory) } == 0 {
+        result
+    } else {
+        Err(IO_ERROR)
+    }
+}

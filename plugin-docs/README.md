@@ -2,6 +2,10 @@
 
 这里记录 `--p2-probe` 隔离构建，用于复现迁移前的 Core 插件行为。现行业务开发使用 [Cube SDK](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 并交付 `.cube` 包。
 
+旧版实验目录为 `/data/chaos/plugin/<模块文件夹>/module.elf`，同目录也可放
+`module.chaos-module`；支持模拟器直接导入，进入插件管理页自动重读刷新。
+列表只表示启用状态，点击打开详情，通过“开启”开关启停，再点“进入插件页面”。
+
 ## 阅读顺序
 
 1. [快速开始](getting-started.md)：环境、独立仓库、构建 Demo 和批准安装包。

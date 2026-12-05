@@ -27,18 +27,64 @@ size_bytes（载荷长度）、sha256（载荷摘要）。包名/版本限制见
 P67载荷用 `validate_artifact` 验证 ELF、描述符、ID和重定位。N67构建先验证同一ELF，
 再转换为 descriptor bundle；批准验证其目标、头、fixup、ABI/ID与回调。
 N67 Core bootstrap和插件 descriptor entry分为mode0/1，互不接受。
-N67的 `.ko` 部署路径为现有投递协议名称，**内容是 `.n67b`，不是原厂KO**。
+N67的统一部署文件名同样为 `module.elf`，**内容是本目标 `.n67b` 载荷，不能拿审计ELF代替**。
+构建器在 `plugin/<id>/module.elf` 放置正确内容；P67该文件是真正的ARM ET_REL。
 
 SHA-256固定批准内容；Adler-32只检查bundle/安装器损坏。当前尚无发行签名、
 远程信任根或运行时更新批准目录。原生代码同地址空间，只有经审查的包应获批准。
 
-## 从包提取载荷
+## 模拟器直接导入与进入页面刷新
 
-先按快速开始构建Core，需要额外插件时显式批准。`dist/<target>/build-report.json` 中
-module_delivery.modules（旧p2_probe.modules字段为兼容别名） 给出 artifact、inbox、size_bytes、sha256；它们是本次投递依据。
-同目录已有可直接上传的 `p2-example_module.ko`。上传这个载荷，不上传CHM1外壳。
+设备目录固定为：
 
-也可以在 Core 中用实际校验器提取：
+```text
+/data/chaos/plugin/<模块文件夹>/
+  module.elf              # 可直接加载的目标载荷
+  module.chaos-module     # 可选CHM1分发包，两者可以同时存在
+```
+
+模块文件夹建议使用稳定ID（如 `example_module`），也接受 `example-module`。
+目录名规则为 `[A-Za-z0-9][A-Za-z0-9_-]{0,62}`，拒绝斜杠、点、NUL和路径穿越。
+目录名与SDK模块ID分开；SDK ID仍为 `[a-z][a-z0-9_]{0,30}`。
+非标准目录名只按与当前Core登记载荷完全一致的长度/SHA识别身份，不把连字符机械改为下划线。
+同一身份出现在多个目录时显示“重复插件”，保留一份后重新进入即可。
+构建器直接输出可复制的 `dist/<target>/plugin/<id>/module.elf`。
+独立插件构建还在该目录输出 `module.chaos-module`，方便模拟器直接导入任一种或两种。
+`modules/<id>/<id>.elf` 是审计/链接产物，N67不要直接拿它代替部署文件。
+
+每次进入/重新恢复插件管理页，Core后台重新遍历目录并读取文件，UI显示“正在读取插件…”，
+扫描完成更新列表。读取和摘要计算在工作线程，组件绘制在UI owner，不在绘制回调读取大文件。
+新增、删除、替换文件后重新进入即可刷新；不是每帧轮询。列表最多64项，超限有提示；
+目录缺失显示“暂无插件”，读失败显示错误，之后重新进入可重试。离开后迟到扫描不会重建隐藏页。
+
+同目录有两种文件时优先 `module.elf`；它损坏时显示“校验失败”，不悄悄回退到包。
+只有 `module.chaos-module` 时按CHM1魔数/有界头长跳过说明部分，提取尾部目标载荷。
+设备信任本次Core构建批准的模块ID、版本、载荷长度及SHA，不信任文件自报的JSON元数据。
+包载荷必须与已批准内容完全一致（含EOF），损坏或尾随字节拒绝；host批准包时仍完整校验JSON目标/ABI。
+
+所有发现的插件文件都能点击进入详情；列表显示“已启用 / 未启用”或具体文件错误。
+详情使用Figma130:934布局：开启开关106高，信息112高（长副文换行扩高），进入页面106高，间距8。
+信息显示宿主登记的真实名称/版本/作者；可选`author`为最多64字节无控制字符文本，未提供则显示“未提供”。
+不存在当前Core校验记录的文件保持未启用，详情提示“缺少插件校验信息”，不会执行。
+本次界面变化没有移除构建时固定摘要的加载限制，也不将未知文件自动视为可信包。
+开启后Core复制载荷到所选目录的stage、关闭/回读核对、rename为module.elf，再执行原有目标加载器。
+若只有包文件，包保留、生成的module.elf与它共存。激活后保留在详情页，点击“进入插件页面”打开模块页面；
+插件页返回详情，详情返回列表；进入详情不会自动执行代码。
+未开启/无页面时入口不可点；无页面模块提示“此插件没有独立页面”。
+关闭开关只停用业务并清理页面，保留ELF/包，下次可以重新开启；远程`disable`仍按原投递协议清理部署件。
+停用失败时开关保持开启、显示失败，可重试。已驻留版本不会因为替换文件就热更新，换新版仍需重启。
+进入目录只发现文件，不批量执行代码，不自动停用已经运行但文件被删的模块。
+
+Core `dist/<target>/build-report.json` 的 `module_delivery.modules`（旧p2_probe别名）
+给出 artifact、path、inbox、size_bytes、sha256。模拟器文件导入直接放到 `path`，
+无需另写p2.request；批准额外第三方包的 `--approve-module` 规则不变。
+Android客户端投递路径需同步采用新目录；本次未修改Android仓库或宣称蓝牙联调通过。
+
+## 分发包的用途
+
+`.chaos-module` 是载荷加模块说明，方便分发、host校验、批准和客户端导入。
+`.elf` 是设备加载文件。开发者无需手工解析包，可以直接使用构建器输出的部署树。
+也可用host验证器提取：
 
 ```python
 from pathlib import Path
@@ -46,11 +92,8 @@ import tomllib
 from toolchain.module_package import unpack_package
 firmware = tomllib.loads(Path('firmwares/n67-3.1.190/profile.toml').read_text())
 metadata, payload = unpack_package(Path('/path/example_module.chaos-module'), firmware)
-Path('/tmp/p2-example_module.ko.incoming').write_bytes(payload)
+Path('/tmp/module.elf').write_bytes(payload)
 ```
-
-把载荷通过已有文件传输通道上传到 report 指定的 inbox。N67 Android目标适配/
-蓝牙联调仍待验证；不应把主机文件复制示例当作已连接手环的命令。
 
 ## 单请求邮箱
 
@@ -63,7 +106,7 @@ example_module <批准载荷SHA-256>
 ```
 
 客户端先核对protocol2、目标、AP、模块摘要。每个请求生成全新的16位小写十六进制
-token，以LF结束。先完整上传并关闭incoming，写请求临时文件，最后同目录rename为
+token，以LF结束。先创建 `/data/chaos/plugin/<id>/`，完整上传并关闭 `module.elf.incoming`，写请求临时文件，最后同目录rename为
 `/data/chaos/p2.request`。不能覆盖未完成请求，须等result对应token后再发下一条。
 
 ```text
@@ -73,7 +116,8 @@ token，以LF结束。先完整上传并关闭incoming，写请求临时文件�
 0000000000000004 status *
 ```
 
-后台将incoming复制到自己持有的stage，关闭后回读核对完整长度/SHA，再rename部署。
+enable优先消费incoming；没有incoming时可读取直接导入的module.elf或module.chaos-module。
+后台将载荷复制到自己持有的stage，关闭后回读核对完整长度/SHA，再rename部署。
 由UI owner执行注册/激活，不在传输线程操作UI。结果写临时文件后rename为
 `/data/chaos/p2.result`，形式为：
 
@@ -90,8 +134,8 @@ status * 首行为 `token * statuses`，后续每行 `id status`。发布结果�
 | 状态 | 含义 / 处理 |
 |---|---|
 | active / already_active | 已启用；可能附诊断文本 |
-| disabled | 功能停用，固定部署与stage/inbox已清理，机器码仍驻留 |
-| delivery_required | 需要重新上传；停用后重新启用也须新投递 |
+| disabled | 功能停用，module.elf与stage/inbox已清理，分发包/用户文件保留，机器码仍驻留 |
+| delivery_required | 没有incoming/module.elf/module.chaos-module，需要导入文件 |
 | unverified | 长度/SHA不符；拒绝入口，重新核对批准包 |
 | inactive_with_files | 重启或前次中断留下文件，功能未启用；可停用清理或重新投递 |
 | stop_failed | 停用失败，保留包及活动状态，不能删除仍使用的资源 |

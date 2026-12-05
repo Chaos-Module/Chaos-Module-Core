@@ -44,8 +44,10 @@ class Gallery(CoreProbe):
         return handle
 
     def pause(self,ident):
+        self.ui_phase=True
         self.call(self.words(self.pages[ident]+92)[0],self.pages[ident])
 
+    settle=ModuleMachine.settle
     management=ModuleMachine.management
     node=Machine.node
     def words(self,p,n=1):return struct.unpack('<'+'I'*n,self.cpu.mem_read(p,4*n))
@@ -112,7 +114,7 @@ def main():
     m=Gallery(ap);m.boot((args.probe/'chaos_core.ko').read_bytes())
     if entry is None:
         _,management=m.management()
-        assert any(n['text']=='暂无启用的插件页面' for n in management)
+        assert any(n['text']=='暂无插件' for n in management)
         print('Default P67 Core: management entry under Core More, no Demo required; GUI is modeled.')
         return
     payload=(args.probe/entry['artifact']).read_bytes()

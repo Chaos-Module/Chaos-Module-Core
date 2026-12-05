@@ -281,7 +281,7 @@ def main():
     m.click(plugin['parent']);assert m.navigation[-1]&65535==4
     plugin_root=m.mount(4)
     assert any(n['text']=='插件管理' and n['parent']!=plugin_root for n in m.nodes.values())
-    assert any(n['text']=='暂无启用的插件页面' for n in m.nodes.values())
+    assert any(n['text']=='正在读取插件…' for n in m.nodes.values())
     about=next(n['parent'] for n in m.nodes.values() if n['text']=='关于')
     while not m.nodes[about]['events']:about=m.nodes[about]['parent']
     m.click(about);assert m.navigation[-1]&65535==2
