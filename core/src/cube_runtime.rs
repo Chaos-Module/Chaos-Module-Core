@@ -2,12 +2,17 @@
 
 use crate::{
     cube_intake::COUNT,
-    platform::{self, cube_registration::Resident, native_modules::delay},
+    cube_pages,
+    platform::{
+        self,
+        cube_registration::{calling_task, Resident},
+        native_modules::delay,
+    },
 };
 use core::{
     ffi::c_void,
     mem, ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering},
 };
 
 const UI_POLL_MS: u32 = 150;
@@ -38,14 +43,23 @@ impl HostV1 {
     }
 }
 
-// Navigation is available once a Chaos page owns a foreground module.
-extern "C" fn open_page(_owner: u32, _page: u32) -> i32 {
-    -38
+extern "C" fn open_page(owner: u32, page: u32) -> i32 {
+    if !is_ui_owner() {
+        return -13;
+    }
+    unsafe { cube_pages::request_page(owner, page) }
 }
 
-extern "C" fn redraw(_owner: u32) {}
+extern "C" fn redraw(owner: u32) {
+    if is_ui_owner() {
+        unsafe {
+            cube_pages::request_redraw(owner);
+        }
+    }
+}
 
 static NEXT_OWNER: AtomicU32 = AtomicU32::new(1);
+static UI_OWNER: AtomicUsize = AtomicUsize::new(0);
 static REQUEST: AtomicPtr<Request> = AtomicPtr::new(ptr::null_mut());
 static DONE: AtomicBool = AtomicBool::new(false);
 
@@ -84,7 +98,26 @@ struct Request {
 }
 
 pub(crate) unsafe fn start() -> *mut c_void {
+    UI_OWNER.store(calling_task(), Ordering::Release);
     platform::lv_timer_create(dispatch_ui, UI_POLL_MS, ptr::null_mut())
+}
+
+pub(crate) fn is_ui_owner() -> bool {
+    let owner = UI_OWNER.load(Ordering::Acquire);
+    owner != 0 && calling_task() == owner
+}
+
+/// Only native UI lifecycle callbacks and the Cube UI timer call this.
+pub(crate) unsafe fn active(index: usize) -> Option<(Resident, u32)> {
+    if index >= COUNT {
+        return None;
+    }
+    let slot = ptr::addr_of!(SLOTS).cast::<Slot>().add(index).read();
+    if let Slot::Active(resident) = slot {
+        let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
+        return Some((resident, (*host).owner));
+    }
+    None
 }
 
 /// The single Core worker lends the request to the UI owner until completion.
@@ -120,12 +153,12 @@ pub(crate) fn run_on_ui(index: usize, action: Action) -> Outcome {
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     let request = REQUEST.swap(ptr::null_mut(), Ordering::AcqRel);
-    if request.is_null() {
-        return;
+    if !request.is_null() {
+        let request = &mut *request;
+        request.outcome = transition(request.index, request.action);
+        DONE.store(true, Ordering::Release);
     }
-    let request = &mut *request;
-    request.outcome = transition(request.index, request.action);
-    DONE.store(true, Ordering::Release);
+    cube_pages::repaint();
 }
 
 unsafe fn transition(index: usize, action: Action) -> Outcome {
@@ -142,6 +175,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
                 return Outcome::DeactivationFailed;
             }
             slot.write(Slot::Disabled);
+            cube_pages::mark_changed(index);
             Outcome::Disabled
         }
         (Slot::Disabled, Action::Enable(resident)) => {
@@ -154,6 +188,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             host.write(HostV1::new(owner));
             if (resident.activate)(host.cast()) == 0 {
                 slot.write(Slot::Active(resident));
+                cube_pages::mark_changed(index);
                 return Outcome::Active;
             }
             if (resident.deactivate)() != 0 {

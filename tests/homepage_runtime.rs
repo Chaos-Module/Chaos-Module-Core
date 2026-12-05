@@ -188,7 +188,7 @@ fn homepage_uses_component_clicks_real_samples_and_owner_scoped_timers() {
     for text in ["09:28", "67.5%", "2.0M/8.0M", "48.0M/128.0M", "工具", "更多"] {
         assert!(text_is_visible(text), "missing visible production text: {text}");
     }
-    assert!(!text_is_visible("文件管理"),"file entry belongs to the tools page");
+    assert!(!text_is_visible("文件管理"),"an inactive module must not have a homepage entry");
     let event_callback = {
         let s = STATE.lock().unwrap();
         let hit = s.nodes.iter().find(|n| n.event != 0).expect("back has a callback");
@@ -276,7 +276,7 @@ fn reset() {
 }
 
 #[test]
-fn tools_page_has_its_own_title_file_entry_return_and_clock_lifetime() {
+fn tools_page_hides_missing_features_and_preserves_return_and_clock_lifetime() {
     let _lock=TEST_LOCK.lock().unwrap();
     reset();
     let mut tools=app::FirmwarePageDescriptor {page_id:core_pages::TOOLS_ID};
@@ -288,26 +288,21 @@ fn tools_page_has_its_own_title_file_entry_return_and_clock_lifetime() {
     core_pages::on_resume(tools_ptr);
     assert_eq!(STATE.lock().unwrap().nodes.len(),count,"resume duplicated tool cards");
     assert_eq!(active_timers(),1);
-    assert!(text_is_visible("更多") && text_is_visible("工具") && text_is_visible("文件管理") && text_is_visible("09:28"));
+    assert!(text_is_visible("更多") && text_is_visible("工具") && text_is_visible("暂无已启用功能") && text_is_visible("09:28"));
+    assert!(!text_is_visible("文件管理"));
     assert!(!text_is_visible("关于"));
     let (back,stale,timer)={
         let s=STATE.lock().unwrap();
         let title=s.nodes.iter().find(|n|n.text=="更多").unwrap();
         assert_eq!(title.parent,root as usize);
         assert_eq!(title.position,(2,0,35));
-        let file=s.nodes.iter().find(|n|n.text=="文件管理").unwrap();
-        let card=&s.nodes[file.parent-1];
-        assert_eq!(card.position,(1,6,56));
-        assert_eq!(card.size,(324,106));
-        assert_eq!(card.radius,36);
-        assert_eq!(card.flags & (2|16|0x4000),0);
-        assert_eq!(card.event,0,"file entry still waits for its independent module");
-        assert_eq!(s.nodes[card.parent-1].parent,root as usize);
-        assert_eq!(s.nodes[card.parent-1].scroll_dir,0xc);
+        let empty=s.nodes.iter().find(|n|n.text=="暂无已启用功能").unwrap();
+        assert_eq!(s.nodes[empty.parent-1].parent,root as usize);
+        assert_eq!(s.nodes[empty.parent-1].scroll_dir,0xc);
         let section=s.nodes.iter().find(|n|n.text=="工具").unwrap();
-        assert_eq!(section.parent,card.parent,"section and card must scroll together");
+        assert_eq!(section.parent,empty.parent,"section and message must scroll together");
         assert_eq!(section.position,(1,20,6));
-        assert!(section.position.2+42<=card.position.2,"section overlaps file card");
+        assert!(section.position.2+42<=empty.position.2,"section overlaps empty-state message");
         let back=s.nodes.iter().find(|n|n.parent==root as usize&&n.event!=0&&n.position==(1,6,6)).unwrap().event;
         (back,s.timers[0].callback,1001usize as *mut c_void)
     };

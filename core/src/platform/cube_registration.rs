@@ -47,6 +47,11 @@ pub(crate) enum Registration {
 pub(crate) struct Resident {
     pub activate: unsafe extern "C" fn(*const c_void) -> i32,
     pub deactivate: unsafe extern "C" fn() -> i32,
+    pub title: unsafe extern "C" fn(u32) -> *const u8,
+    pub render: unsafe extern "C" fn(u32, *const c_void) -> i32,
+    pub event: unsafe extern "C" fn(u32, u32) -> i32,
+    pub pages: u32,
+    pub directory: bool,
 }
 
 pub(crate) fn register_device() -> bool {
@@ -56,7 +61,7 @@ pub(crate) fn register_device() -> bool {
     unsafe { register(DEVICE.as_ptr(), &OPERATIONS, 0o600, ptr::null_mut()) == 0 }
 }
 
-fn calling_task() -> usize {
+pub(crate) fn calling_task() -> usize {
     unsafe { ptr::read_volatile(SYMBOLS.nuttx_running_task as *const usize) }
 }
 
@@ -134,5 +139,10 @@ unsafe fn read_descriptor(handle: *const u8, descriptor: usize, id: &[u8]) -> Op
     valid.then(|| Resident {
         activate: mem::transmute(words[5] as usize),
         deactivate: mem::transmute(words[6] as usize),
+        title: mem::transmute(words[7] as usize),
+        render: mem::transmute(words[8] as usize),
+        event: mem::transmute(words[9] as usize),
+        pages: words[4] & !DIRECTORY_FLAG,
+        directory: words[4] & DIRECTORY_FLAG != 0,
     })
 }

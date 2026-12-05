@@ -76,20 +76,101 @@ pub(crate) fn read_data_directory(
 }
 
 fn read_subdirectory(path: &[u8], offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+    let (fd, _, _) = open_data_directory(path)?;
+    let result = read_entries(fd, offset, rows);
+    if unsafe { fs_close(fd) } == 0 {
+        result
+    } else {
+        Err(IO_ERROR)
+    }
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn read_cube_directory(path: &[u8], offset: u32, rows: &mut [DirectoryEntry]) -> i32 {
+    if !path.is_empty() && !valid_data_relative_path(path) {
+        return INVALID;
+    }
+    directory_result(read_subdirectory(path, offset, rows), rows.len())
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn read_cube_preview(path: &[u8], bytes: &mut [u8]) -> Result<usize, i32> {
+    if !valid_data_relative_path(path) {
+        return Err(INVALID);
+    }
+    let (parent, name) = match path.iter().rposition(|&byte| byte == b'/') {
+        Some(index) => (&path[..index], &path[index + 1..]),
+        None => (&[][..], path),
+    };
+    let (directory, mut absolute, end) = open_data_directory(parent)?;
+    let found = contains_file(directory, name);
+    if unsafe { fs_close(directory) } != 0 {
+        return Err(IO_ERROR);
+    }
+    if !found? {
+        return Err(-2);
+    }
+
+    absolute[end] = b'/';
+    absolute[end + 1..end + 1 + name.len()].copy_from_slice(name);
+    let fd = unsafe { fs_open(absolute.as_ptr(), super::O_RDONLY | FS_O_NOFOLLOW, 0) };
+    if fd < 0 {
+        return Err(IO_ERROR);
+    }
+    let mut length = 0;
+    let result = loop {
+        let next = &mut bytes[length..];
+        if next.is_empty() {
+            break Ok(length);
+        }
+        let count = unsafe { fs_read(fd, next.as_mut_ptr().cast(), next.len() as u32) };
+        if count == 0 {
+            break Ok(length);
+        }
+        if count < 0 || count as usize > next.len() {
+            break Err(IO_ERROR);
+        }
+        length += count as usize;
+    };
+    if unsafe { fs_close(fd) } == 0 {
+        result
+    } else {
+        Err(IO_ERROR)
+    }
+}
+
+#[cfg(feature = "cube-intake")]
+fn contains_file(fd: i32, name: &[u8]) -> Result<bool, i32> {
+    let mut entry = DirectoryEntry::EMPTY;
+    for _ in 0..4096 {
+        if read_entries(fd, 0, core::slice::from_mut(&mut entry))? == 0 {
+            return Ok(false);
+        }
+        if entry.name_bytes() == Some(name) {
+            return Ok(entry.kind == ENTRY_FILE);
+        }
+    }
+    Err(-28)
+}
+
+fn open_data_directory(
+    path: &[u8],
+) -> Result<(i32, [u8; DATA_RELATIVE_PATH_BYTES + 7], usize), i32> {
     let mut absolute = [0; DATA_RELATIVE_PATH_BYTES + 7];
     absolute[..DATA_ROOT.len()].copy_from_slice(DATA_ROOT);
     let mut end = DATA_ROOT.len();
     // Each prefix must resolve to a real directory. The audited NuttX
     // O_NOFOLLOW flag checks the last component of each open.
-    let mut components = path.split(|&byte| byte == b'/');
+    let mut components = path
+        .split(|&byte| byte == b'/')
+        .filter(|part| !part.is_empty());
     loop {
         let fd = unsafe { fs_open(absolute.as_ptr(), OPEN_DIRECTORY, 0) };
         if fd < 0 {
             return Err(IO_ERROR);
         }
         let Some(component) = components.next() else {
-            let result = read_entries(fd, offset, rows);
-            return if unsafe { fs_close(fd) } == 0 { result } else { Err(IO_ERROR) };
+            return Ok((fd, absolute, end));
         };
         if unsafe { fs_close(fd) } != 0 {
             return Err(IO_ERROR);

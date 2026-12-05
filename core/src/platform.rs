@@ -14,7 +14,7 @@ pub mod identity;
 pub(crate) mod cube_registration;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod native_modules;
-#[cfg(feature = "p2-probe")]
+#[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod directory;
 
 pub fn runtime_model(value:&mut[u8;256])->bool {
