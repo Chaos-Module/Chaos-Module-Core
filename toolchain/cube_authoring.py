@@ -20,11 +20,15 @@ RUST_TARGET = "thumbv8m.main-none-eabi"
 
 def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict]) -> bytes:
     library = output / "module.a"
+    sdk = output / "libchaos_sdk.rlib"
+    subprocess.run(["rustc","--edition=2021","--crate-type=rlib","--crate-name=chaos_sdk",
+        "--target",RUST_TARGET,"-C","opt-level=z","-C","panic=abort",
+        str(ROOT/"sdk/src/lib.rs"),"-o",str(sdk)],cwd=ROOT,check=True)
     subprocess.run([
         "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=chaos_feature",
         "--target", RUST_TARGET, "--cfg", 'feature="cube"', "-C", "opt-level=z",
         "-C", "panic=abort", "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
-        str(source), "-o", str(library),
+        "--extern",f"chaos_sdk={sdk}",str(source), "-o", str(library),
     ], cwd=ROOT, check=True)
     native = output / "module.ko"
     objects = []
