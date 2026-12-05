@@ -14,6 +14,22 @@ const RECORD_BYTES: usize = 98;
 const OPEN_DIRECTORY: i32 = 0xC01 | FS_O_NOFOLLOW;
 const DATA_ROOT: &[u8] = b"/data";
 
+#[cfg(feature = "cube-intake")]
+pub(crate) fn ensure_directory(path: &[u8]) -> bool {
+    use super::native_modules::missing_file;
+
+    let mut fd = unsafe { fs_open(path.as_ptr(), OPEN_DIRECTORY, 0) };
+    if missing_file(fd) {
+        type Mkdir = unsafe extern "C" fn(*const u8, u32) -> i32;
+        let mkdir: Mkdir = unsafe { mem::transmute(SYMBOLS.nuttx_mkdir) };
+        // Reopen even if mkdir races with another owner. Only a directory at
+        // this exact path can satisfy the postcondition.
+        unsafe { mkdir(path.as_ptr(), 0o700) };
+        fd = unsafe { fs_open(path.as_ptr(), OPEN_DIRECTORY, 0) };
+    }
+    fd >= 0 && unsafe { fs_close(fd) == 0 }
+}
+
 /// Stable read-only adapter for mounted pages. No activation context escapes.
 pub(crate) unsafe extern "C" fn read_page_directory(
     offset: u32,

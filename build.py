@@ -455,6 +455,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             "disable_request": base + ".stop",
             "load_result": base + ".load.state",
             "load_result_stage": base + ".load.state.stage",
+            "data_directory": f"/data/cube/{identifier}",
+            "settings_directory": f"/data/cube/{identifier}/settings",
         }
         rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
         artifact = f"{identifier}.cube"
