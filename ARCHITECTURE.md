@@ -10,6 +10,16 @@ P67 联调版在验证归档和原生映像后，按构建时批准的偏移、�
 
 N67 联调版复用同一接收、资源部署、生命周期与界面。N67 的投递归档额外携带由已验 ELF 生成的 `module.n67b`，构建与产物校验逐字节比对。Core 在将要重定位的内存缓冲内再次核对摘要，再以本固件的装载器验证 CBA1 描述符并发布回调。P67 和 N67 均只接受已批准的整包摘要。N67 的动态加载和内存驻留目前已通过 ARM 模型，整机验收前不作为默认发行能力。
 
+### P4 原生 Cube 投递约定
+
+Core 后台在宿主可用时发布 `/data/chaos/cube.catalog`。首行为 `chaos-cube 1 <Core 目标> <AP SHA-256>`，其后每行记录模块 ID 与允许的整包 SHA-256。后台在状态变化时更新 `cube.status`。安卓同步器按目录筛选待投递的完整 `.cube` 包。
+
+手机批量查询时向 `cube.status.request` 写入 16 位小写十六进制编号及换行。Core 用临时文件和重命名发布 `cube.status.reply`，首行是 `chaos-cube-status 1 <编号>`，其后每个批准模块有一条状态。状态为 `disabled`、`inactive_with_files`、`working`、`active`、`cleanup_pending` 或 `restart_required`。发送方须核对编号和条目完整性。
+
+同步器先将归档上传至临时路径，再重命名为 `cube-<id>.incoming`。同样以临时文件和重命名提交带编号的 `cube-<id>.load` 或 `cube-<id>.stop`。Core 在 `cube-<id>.load.state` 发布对应编号与结果，完成后消费请求。手环本地诊断仍可用空请求文件读取裸状态。文件路径以批准报告为准，连接层完成读写与重命名授权。
+
+停用确认以部署清理完成为准，保留模块设置和用户文件。回传前断连时，重连后主动刷新状态。批量启停按模块顺序处理，每项分别显示传送进度和设备结果。
+
 ## ADR-015：Core 内置 ChaosConnect，Cube 承载业务功能（已确定）
 
 ChaosConnect 保留在 Core，负责连接、会话授权、诊断、包投递与状态反馈。Core 同时维护自身的启动、安装、更新和恢复机制。文件管理、资源监测和其余业务由 Cube 宿主启用、运行和更新。每个业务仍是独立仓库，使用 Cube SDK，分别构建、验证和发布原生 `.cube` 包。
