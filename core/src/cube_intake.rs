@@ -219,8 +219,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     unlink_if_present(STATUS_REPLY);
     for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
         unlink_if_present(package.load_result);
-        slot.deployed = request_state(package.published) == Some(true)
-            && request_state(package.module_path) == Some(true);
+        slot.deployed = deployment_valid(package);
         // Unknown/corrupt preferences fail closed. Missing preferences default
         // to enabled only for packages actually shipped by this installer.
         match desired_enabled(package) {
@@ -281,18 +280,34 @@ fn save_enabled(package: &ApprovedPackage, enabled: bool) -> bool {
     publish_status(package.enabled_stage, package.enabled_path, if enabled { b"1" } else { b"0" })
 }
 
+fn deployment_valid(package: &ApprovedPackage) -> bool {
+    // Presence is not approval: an image left behind by an earlier Core build
+    // keeps its path but no longer matches the approved size/digest.
+    verify_file(package.published, &package.archive, None).is_ok()
+        && verify_file(package.module_path, &package.module, None).is_ok()
+}
+
 fn prepare_enable(package: &ApprovedPackage, slot: &mut WorkerSlot) -> Result<(), &'static [u8]> {
-    // Never replace a present/corrupt deployment with a bundle silently. It
-    // must pass the same archive, image, ABI and registration checks as intake.
-    if request_state(package.published) == Some(false) && request_state(package.module_path) == Some(false) {
+    // Never replace a valid deployment with a bundle silently, and never keep a
+    // stale one. A device that upgraded Core still holds the previous archive
+    // under the same published path; that copy cannot pass verification and
+    // nothing else would replace it, so enabling would fail forever. Re-stage
+    // the bundled copy (the exact package this Core was approved with) through
+    // the same archive/image checks as intake before trusting the deployment.
+    if !deployment_valid(package) {
         if let Some(path) = package.bundled {
             let fd = open(path, READ);
-            if fd < 0 { return Err(b"io_error\n"); }
-            stage_package(package, fd).map_err(|error| match error {
-                IntakeError::Rejected => b"unverified\n".as_slice(),
-                _ => b"io_error\n".as_slice(),
-            })?;
-            slot.deployed = true;
+            if fd >= 0 {
+                stage_package(package, fd).map_err(|error| match error {
+                    IntakeError::Rejected => b"unverified\n".as_slice(),
+                    _ => b"io_error\n".as_slice(),
+                })?;
+                slot.deployed = true;
+            } else if !missing_file(fd) {
+                return Err(b"io_error\n");
+            }
+            // A missing bundled asset is not an IO fault: fall through so the
+            // deployment check reports the actual delivery/verification state.
         }
     }
     if publish_status(package.enabled_stage, package.load_request, b"1") { Ok(()) }

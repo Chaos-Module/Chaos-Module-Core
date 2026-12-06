@@ -26,6 +26,10 @@ CATALOG = b"/data/chaos/cube.catalog"
 SNAPSHOT = b"/data/chaos/cube.status"
 STATUS_REQUEST = SNAPSHOT + b".request"
 STATUS_REPLY = SNAPSHOT + b".reply"
+# The official build approves every supported submodule at once. The probe
+# models one package in detail, but must tolerate the worker touching the
+# state files of the other approved packages.
+PACKAGES = []
 
 
 class CubeProbe(CoreProbe):
@@ -36,6 +40,9 @@ class CubeProbe(CoreProbe):
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",
                        "module_stage", "module_path", "load_request", "disable_request", "load_result",
                        "load_result_stage", "data_directory", "settings_directory", "enabled_path", "enabled_stage")}
+        self.write_paths = {item[key].encode("ascii") for item in (PACKAGES or [package])
+                            for key in ("stage", "status_stage", "module_stage",
+                                        "load_result_stage", "enabled_stage")}
         self.directories = {b"/data"}
         self.created_directories = []
         root = self.paths["data_directory"]
@@ -208,8 +215,8 @@ class CubeProbe(CoreProbe):
 
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
-        assert path in (self.paths["stage"], self.paths["status_stage"], self.paths["module_stage"],
-                        self.paths["load_result_stage"], self.paths["enabled_stage"], self.resource_trial + b"-stage",
+        assert path in self.write_paths or path in (
+                        self.resource_trial + b"-stage",
                         CATALOG + b".stage", SNAPSHOT + b".stage", STATUS_REPLY + b".stage") or (
                             path.startswith(self.resource_stage + b"/")
                         )
@@ -462,9 +469,10 @@ def verify_phone_control(ap, package, core, contents):
     probe.boot(core)
     paths = probe.paths
     begin, stop, refresh = b"1234567890abcdef", b"0123456789abcdef", b"a1234567890bcdef"
+    baseline = probe.files.get(paths["load_result"])
     probe.files[paths["load_request"]] = begin + b"x\n"
     assert probe.advance() == 1_000_000
-    assert paths["load_result"] not in probe.files and not probe.registrations
+    assert probe.files.get(paths["load_result"]) == baseline and not probe.registrations
     probe.files[paths["load_request"]] = begin + b"\n"
     assert probe.advance() == 1_000_000
     assert probe.files[paths["load_result"]] == begin + b" delivery_required\n"
@@ -476,17 +484,17 @@ def verify_phone_control(ap, package, core, contents):
     probe.files[STATUS_REQUEST] = refresh + b"\n"
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == begin + b" active\n"
-    assert probe.files[STATUS_REPLY] == b"chaos-cube-status 1 " + refresh + b"\nfile_management active\n"
+    assert probe.files[STATUS_REPLY].startswith(b"chaos-cube-status 1 " + refresh + b"\nfile_management active\n")
     assert STATUS_REQUEST not in probe.files
     probe.files[paths["disable_request"]] = stop + b"\n"
     probe.unlink_failures.add(paths["module_path"])
     probe.advance_ui()
     assert probe.files[paths["load_result"]] == stop + b" disabled_cleanup_pending\n"
-    assert probe.files[SNAPSHOT].endswith(b"cleanup_pending\n")
+    assert b"file_management cleanup_pending\n" in probe.files[SNAPSHOT]
     probe.unlink_failures.clear()
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == stop + b" disabled\n"
-    assert probe.files[SNAPSHOT].endswith(b"disabled\n")
+    assert b"file_management disabled\n" in probe.files[SNAPSHOT]
     assert paths["disable_request"] not in probe.files
     print("P67 Cube phone control passed: short reads, token replies, fresh batch status and cleanup retry")
 
@@ -556,6 +564,40 @@ def verify_resource_monitor(ap, package, core, contents):
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
 
 
+def verify_stale_deployment(ap, package, core, contents, report):
+    """A deployment left by an earlier Core build must not block enabling.
+
+    The published archive keeps its path across builds but not its digest, and
+    no other step rewrites it, so the bundled copy has to replace it.
+    """
+    bundled_path = (report["core_asset_directory"] + "/" + package["bundled_asset"]).encode()
+    stale = contents[:-1]
+    with ZipFile(BytesIO(contents)) as archive:
+        image = archive.read("module.ko")
+
+    repaired = CubeProbe(ap, package)
+    repaired.files[repaired.paths["published"]] = stale
+    repaired.files[bundled_path] = contents
+    repaired.boot(core)
+    repaired.tick(150)
+    repaired.advance()
+    assert repaired.files[repaired.paths["load_result"]] == b"active\n"
+    assert repaired.files[repaired.paths["published"]] == contents
+    assert repaired.files[repaired.paths["module_path"]] == image
+    assert len(repaired.registrations) == 1
+
+    # Without a bundled copy there is no trusted source: report the stale image
+    # instead of silently accepting or deleting it.
+    orphan = CubeProbe(ap, package)
+    orphan.files[orphan.paths["published"]] = stale
+    orphan.boot(core)
+    assert orphan.files[orphan.paths["load_result"]] == b"unverified\n"
+    assert orphan.files[orphan.paths["published"]] == stale
+    assert orphan.paths["module_path"] not in orphan.files
+    assert not orphan.registrations
+    print("P67 Cube stale deployment passed: bundled repair, orphan rejection")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
@@ -566,7 +608,9 @@ def main():
     report = json.loads((args.build / "build-report.json").read_text(encoding="utf-8"))
     assert report["target_id"] == "p67-3.101.043"
     assert hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
-    package, = report["cube_intake"]["packages"]
+    wanted = "resource_monitor" if args.resource_monitor else "file_management"
+    package = next(p for p in report["cube_intake"]["packages"] if p["id"] == wanted)
+    PACKAGES[:] = report["cube_intake"]["packages"]
     contents = (args.build / package["artifact"]).read_bytes()
     assert hashlib.sha256(contents).hexdigest() == package["package_sha256"]
     with ZipFile(BytesIO(contents)) as archive:
@@ -581,12 +625,14 @@ def main():
     probe.files[CATALOG] = b"previous build"
     probe.files[SNAPSHOT] = b"chaos-cube-status 1\nfile_management active\n"
     probe.boot(core)
-    assert probe.files[CATALOG] == (
+    assert probe.files[CATALOG].startswith(
         f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
-        f"{package['id']} {package['package_sha256']}\n"
-    ).encode()
-    assert probe.files[SNAPSHOT] == b"chaos-cube-status 1\nfile_management disabled\n"
-    assert paths["load_result"] not in probe.files
+        f"{package['id']} {package['package_sha256']}\n".encode()
+    )
+    assert b"file_management disabled\n" in probe.files[SNAPSHOT]
+    # Startup clears the previous run's result; what replaces it depends on the
+    # deployed state, so only the stale value must be gone here.
+    assert probe.files.get(paths["load_result"]) != b"active\n"
     assert paths["status"] not in probe.files and paths["published"] not in probe.files
 
     probe.files[paths["inbox"]] = contents[:-1]
@@ -606,7 +652,7 @@ def main():
     probe.assert_status(b"verified\n")
     assert probe.files[paths["published"]] == contents
     assert probe.files[paths["module_path"]] == image
-    assert probe.files[SNAPSHOT].endswith(b"file_management inactive_with_files\n")
+    assert b"file_management inactive_with_files\n" in probe.files[SNAPSHOT]
     assert paths["inbox"] not in probe.files and paths["claimed"] not in probe.files
 
     probe.files[paths["inbox"]] = bytes([contents[0] ^ 1]) + contents[1:]
@@ -676,7 +722,7 @@ def main():
     probe.request_lifecycle(b"active\n")
     assert probe.registrations == [descriptor]
     assert len(probe.lifecycle) == 1
-    assert probe.files[SNAPSHOT].endswith(b"file_management active\n")
+    assert b"file_management active\n" in probe.files[SNAPSHOT]
     _, host, owner = probe.lifecycle[0]
 
     probe.fail_deactivate = True
@@ -689,13 +735,13 @@ def main():
     probe.files[paths["load_request"]] = b""
     probe.unlink_failures.add(paths["module_path"])
     probe.request_lifecycle(b"disabled_cleanup_pending\n", request="disable_request", pending=True)
-    assert probe.files[SNAPSHOT].endswith(b"file_management cleanup_pending\n")
+    assert b"file_management cleanup_pending\n" in probe.files[SNAPSHOT]
     assert paths["load_request"] not in probe.files and paths["published"] not in probe.files
     assert probe.files[paths["module_path"]] == image
     probe.unlink_failures.clear()
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == b"disabled\n"
-    assert probe.files[SNAPSHOT].endswith(b"file_management disabled\n")
+    assert b"file_management disabled\n" in probe.files[SNAPSHOT]
     assert paths["disable_request"] not in probe.files and paths["module_path"] not in probe.files
     assert paths["status"] not in probe.files and probe.files[saved] == b"example setting"
     assert paths["settings_directory"] in probe.directories
@@ -742,6 +788,7 @@ def main():
     assert not collision.registrations
     verify_tools(ap, package, core, contents)
     verify_phone_control(ap, package, core, contents)
+    verify_stale_deployment(ap, package, core, contents, report)
     if package["resources"]:
         verify_resource_lifecycle(ap, package, core, contents)
     print("P67 Cube intake passed: native lifecycle, cleanup, retransmission, Tools, directory, text and HEX preview")
