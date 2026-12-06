@@ -4,6 +4,8 @@
 //! Callback functions have static lifetime and must forward events to the
 //! owner before touching the session, its files, or the UI.
 
+#[cfg(feature = "cube-intake")]
+use super::p67_proxy::Socket;
 use crate::generated_symbols::SYMBOLS;
 use core::{
     cell::UnsafeCell,
@@ -61,6 +63,9 @@ pub(crate) struct Peer {
     pub address: [u8; 6],
     pub port: u16,
 }
+
+#[repr(C, align(4))]
+struct DeviceAddress([u8; 6]);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProxyState {
@@ -121,7 +126,7 @@ impl ProxyEvents {
         }
         let state = match state {
             0 => {
-                let Some(name) = copy_proxy_name(name) else {
+                let Some(name) = copy_proxy_name(name, port) else {
                     self.lost.store(true, Ordering::Release);
                     return;
                 };
@@ -175,9 +180,20 @@ impl ProxyEvents {
         self.locked.store(false, Ordering::Release);
         event
     }
+
+    pub(crate) fn discard_pending(&self) {
+        if !self.locked.swap(true, Ordering::Acquire) {
+            let pending = unsafe { &mut *self.pending.get() };
+            pending.entries.fill(None);
+            pending.head = 0;
+            pending.len = 0;
+            self.lost.store(false, Ordering::Release);
+            self.locked.store(false, Ordering::Release);
+        }
+    }
 }
 
-unsafe fn copy_proxy_name(source: *const u8) -> Option<[u8; PROXY_NAME_BYTES]> {
+unsafe fn copy_proxy_name(source: *const u8, port: u16) -> Option<[u8; PROXY_NAME_BYTES]> {
     if source.is_null() {
         return None;
     }
@@ -185,9 +201,15 @@ unsafe fn copy_proxy_name(source: *const u8) -> Option<[u8; PROXY_NAME_BYTES]> {
     for (offset, byte) in name.iter_mut().enumerate() {
         *byte = source.add(offset).read();
         if *byte == 0 {
-            let port = name[..offset].strip_prefix(b"btspp-srv")?;
-            let digits = port.strip_prefix(b"-").unwrap_or(port);
-            return (!digits.is_empty() && digits.iter().all(u8::is_ascii_digit)).then_some(name);
+            let digits = name[..offset].strip_prefix(b"btspp-srv-")?;
+            if digits.is_empty() || (digits[0] == b'0' && digits.len() > 1) {
+                return None;
+            }
+            let number = digits.iter().try_fold(0u16, |number, byte| {
+                let digit = byte.checked_sub(b'0').filter(|&digit| digit < 10)?;
+                number.checked_mul(10)?.checked_add(u16::from(digit))
+            })?;
+            return (number == port).then_some(name);
         }
     }
     None
@@ -227,6 +249,47 @@ impl Server {
                     .app
                     .is_some_and(|app| app.as_ptr() as usize == event.app)
         }))
+    }
+
+    /// Run on the owning task after receiving the server's connect event.
+    /// The stack must report a bond and current encryption for Classic Bluetooth.
+    pub(crate) unsafe fn is_secure_peer(&self, peer: Peer) -> bool {
+        let Some(client) = self.client.filter(|_| self.listening) else {
+            return false;
+        };
+        type ReadLink = unsafe extern "C" fn(*mut c_void, *const DeviceAddress, u32) -> bool;
+        const BR_EDR: u32 = 1;
+        let bonded: ReadLink = mem::transmute(SYMBOLS.bt_device_is_bonded);
+        let encrypted: ReadLink = mem::transmute(SYMBOLS.bt_device_is_encrypted);
+        let address = DeviceAddress(peer.address);
+        bonded(client.as_ptr(), &address, BR_EDR) && encrypted(client.as_ptr(), &address, BR_EDR)
+    }
+
+    /// Opening the proxy requires a matching live SPP registration and an
+    /// authenticated Classic Bluetooth link. File access still needs local approval.
+    #[cfg(feature = "cube-intake")]
+    pub(crate) unsafe fn open_peer(&self, event: ProxyEvent) -> Option<Socket> {
+        let ProxyState::Open(name) = event.state else {
+            return None;
+        };
+        let app = self.app?;
+        if app.as_ptr() as usize != event.app || !self.is_secure_peer(event.peer) {
+            return None;
+        }
+        Socket::open(&name).ok()
+    }
+
+    pub(crate) unsafe fn disconnect_peer(&self, peer: Peer) {
+        if let (Some(client), Some(app)) = (self.client, self.app) {
+            let disconnect: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *const DeviceAddress,
+                u16,
+            ) -> i32 = mem::transmute(SYMBOLS.bt_spp_disconnect);
+            let address = DeviceAddress(peer.address);
+            disconnect(client.as_ptr(), app.as_ptr(), &address, peer.port);
+        }
     }
 
     /// The caller must validate the target and serialize these operations on

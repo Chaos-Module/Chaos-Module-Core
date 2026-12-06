@@ -14,9 +14,9 @@ use crate::{
 use platform::cube_registration::{load_verified, register_device};
 use platform::directory::ensure_directory;
 use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
+use core::sync::atomic::{AtomicU8, Ordering};
 use resources::ResourcePlan;
 use sha2::{Digest, Sha256};
-use core::{ptr, sync::atomic::{AtomicU8, Ordering}};
 
 const POLL_US: u32 = 1_000_000;
 const READ: i32 = platform::O_RDONLY | FS_O_NOFOLLOW;
@@ -44,12 +44,8 @@ struct ApprovedPackage {
     load_result_stage: &'static [u8],
     data_directory: &'static [u8],
     settings_directory: &'static [u8],
-    enabled_path: &'static [u8],
-    enabled_stage: &'static [u8],
-    name: &'static [u8],
-    version: &'static [u8],
-    bundled: Option<&'static [u8]>,
     id: &'static [u8],
+    name: &'static [u8],
     #[cfg(not(chaos_lvgl8))]
     load_name: &'static [u8],
     archive: Artifact,
@@ -72,45 +68,7 @@ struct CopySpan {
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
-// UI only exchanges bounded commands/snapshots. All file IO and loading stay
-// on the worker; one outstanding UI command per module prevents lost clicks.
-static COMMANDS: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
-static STATES: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
-static RESULTS: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
-
-pub(crate) fn metadata(index: usize) -> Option<(&'static [u8], &'static [u8])> {
-    APPROVED_PACKAGES.get(index).map(|p| (p.name, p.version))
-}
-
-pub(crate) fn snapshot(index: usize) -> (u8, u8, u8) {
-    (STATES[index].load(Ordering::Acquire), RESULTS[index].load(Ordering::Acquire),
-     COMMANDS[index].load(Ordering::Acquire))
-}
-
-pub(crate) fn set_enabled(index: usize, enabled: bool) -> bool {
-    index < COUNT && COMMANDS[index].compare_exchange(0, if enabled {1} else {2},
-        Ordering::AcqRel, Ordering::Acquire).is_ok()
-}
-
-pub(crate) fn status_text(index: usize) -> &'static [u8] {
-    let (state, result, command) = snapshot(index);
-    if command != 0 || state == ModuleState::Working as u8 { return "处理中\0".as_bytes(); }
-    match result {
-        1 => "文件读写失败，请重试\0".as_bytes(),
-        2 => "缺少安装包，请重新安装\0".as_bytes(),
-        3 => "安装包校验失败\0".as_bytes(),
-        4 => "启用失败，请重试\0".as_bytes(),
-        5 => "停用失败，仍在运行\0".as_bytes(),
-        6 => "需要重启 Core\0".as_bytes(),
-        _ => match state {
-            x if x == ModuleState::Active as u8 => "已启用\0".as_bytes(),
-            x if x == ModuleState::CleanupPending as u8 => "正在清理\0".as_bytes(),
-            x if x == ModuleState::RestartRequired as u8 => "需要重启 Core\0".as_bytes(),
-            _ => "未启用\0".as_bytes(),
-        },
-    }
-}
-
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) fn connect_module(index: usize) -> Option<crate::connect::Module> {
     let package = APPROVED_PACKAGES.get(index)?;
     Some(crate::connect::Module {
@@ -123,6 +81,7 @@ pub(crate) fn connect_mailbox(mailbox: crate::connect::Mailbox) -> Option<&'stat
     use crate::connect::Mailbox::*;
     match mailbox {
         Catalog => Some(CATALOG_PATH),
+        StatusSnapshot => Some(STATUS_PATH),
         StatusRequest => Some(STATUS_REQUEST),
         StatusReply => Some(STATUS_REPLY),
         Incoming(index) => Some(APPROVED_PACKAGES.get(index)?.inbox),
@@ -141,6 +100,8 @@ struct WorkerSlot {
     deployed: bool,
     restart_required: bool,
     request: Request,
+    watch_stop_finished: bool,
+    watch_stop_failed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -163,18 +124,57 @@ enum IntakeError {
 #[derive(Clone, Copy)]
 enum Request {
     Local,
+    Watch,
     Phone([u8; 16]),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-enum ModuleState {
+pub(crate) enum ModuleState {
+    Starting,
+    Unavailable,
     Disabled,
     Installed,
     Working,
     Active,
     CleanupPending,
     RestartRequired,
+    StopFailed,
+}
+
+const WATCH_STOP: u8 = 0x80;
+static WATCH_STATES: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
+
+pub(crate) fn watch_module(index: usize) -> Option<(&'static [u8], ModuleState)> {
+    let package = APPROVED_PACKAGES.get(index)?;
+    let state = WATCH_STATES[index].load(Ordering::Acquire);
+    let view = match state & !WATCH_STOP {
+        x if x == ModuleState::CleanupPending as u8 => ModuleState::CleanupPending,
+        _ if state & WATCH_STOP != 0 => ModuleState::Working,
+        x if x == ModuleState::Disabled as u8 => ModuleState::Disabled,
+        x if x == ModuleState::Installed as u8 => ModuleState::Installed,
+        x if x == ModuleState::Working as u8 => ModuleState::Working,
+        x if x == ModuleState::Active as u8 => ModuleState::Active,
+        x if x == ModuleState::RestartRequired as u8 => ModuleState::RestartRequired,
+        x if x == ModuleState::StopFailed as u8 => ModuleState::StopFailed,
+        x if x == ModuleState::Unavailable as u8 => ModuleState::Unavailable,
+        _ => ModuleState::Starting,
+    };
+    Some((package.name, view))
+}
+
+pub(crate) fn request_watch_stop(index: usize) -> bool {
+    let Some(state) = WATCH_STATES.get(index) else { return false; };
+    state.try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        [ModuleState::Active as u8, ModuleState::Installed as u8, ModuleState::StopFailed as u8]
+            .contains(&value).then_some(value | WATCH_STOP)
+    }).is_ok()
+}
+
+impl ModuleState {
+    pub(crate) fn can_stop(self) -> bool {
+        matches!(self, Self::Active | Self::Installed | Self::StopFailed)
+    }
 }
 
 impl WorkerSlot {
@@ -194,8 +194,14 @@ pub fn start() {
     // This callback runs once on the UI owner. File IO stays on the worker.
     unsafe {
         let timer = cube_runtime::start();
-        if !timer.is_null() && spawn(b"chaos.cube\0", worker) <= 0 {
+        if !timer.is_null() && spawn(b"chaos.cube\0", worker) > 0 {
+            return;
+        }
+        if !timer.is_null() {
             platform::lv_timer_del(timer);
+        }
+        for state in &WATCH_STATES {
+            state.store(ModuleState::Unavailable as u8, Ordering::Release);
         }
     }
 }
@@ -213,34 +219,36 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         deployed: false,
         restart_required: false,
         request: Request::Local,
+        watch_stop_finished: false,
+        watch_stop_failed: false,
     }; COUNT];
     unlink_if_present(CATALOG_PATH);
     unlink_if_present(STATUS_PATH);
     unlink_if_present(STATUS_REPLY);
-    for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
+    for (package, slot) in APPROVED_PACKAGES.iter().zip(&mut slots) {
         unlink_if_present(package.load_result);
-        slot.deployed = deployment_valid(package);
-        // Unknown/corrupt preferences fail closed. Missing preferences default
-        // to enabled only for packages actually shipped by this installer.
-        match desired_enabled(package) {
-            Ok(true) if matches!(read_request(package.disable_request), Ok(None))
-                && matches!(read_request(package.load_request), Ok(None)) => {
-                if let Err(status) = prepare_enable(package, slot) {
-                    publish_result(package, Request::Local, status);
-                }
-            }
-            Err(_) => { publish_result(package, Request::Local, b"io_error\n"); }
-            _ => {}
-        }
-        STATES[index].store(slot.state() as u8, Ordering::Release);
+        slot.deployed = request_state(package.published) == Some(true)
+            && request_state(package.module_path) == Some(true);
     }
     let mut catalog_published = false;
     let mut published = None;
     loop {
+        crate::cube_file_actions::advance();
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
-            process_command(index, package, slot);
             process_package(index, package, slot, driver_ready);
-            STATES[index].store(slot.state() as u8, Ordering::Release);
+            let state = slot.state();
+            if state == ModuleState::Disabled {
+                slot.watch_stop_failed = false;
+            }
+            let view = if slot.watch_stop_failed && matches!(state, ModuleState::Active | ModuleState::Installed) {
+                ModuleState::StopFailed
+            } else {
+                state
+            };
+            let finished = core::mem::take(&mut slot.watch_stop_finished);
+            let _ = WATCH_STATES[index].try_update(Ordering::Release, Ordering::Relaxed, |old| {
+                Some(view as u8 | if finished { 0 } else { old & WATCH_STOP })
+            });
         }
         let states = core::array::from_fn(|index| slots[index].state());
         if published != Some(states) && publish_snapshot(STATUS_STAGE, STATUS_PATH, &states, None) {
@@ -263,73 +271,6 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     }
 }
 
-fn desired_enabled(package: &ApprovedPackage) -> Result<bool, IntakeError> {
-    let fd = open(package.enabled_path, READ);
-    if fd < 0 {
-        return if missing_file(fd) { Ok(package.bundled.is_some()) } else { Err(IntakeError::Io) };
-    }
-    let mut byte = 0u8;
-    let count = unsafe { platform::fs_read(fd, ptr::addr_of_mut!(byte).cast(), 1) };
-    let enabled = byte == b'1';
-    let result = if count == 1 && matches!(byte, b'0' | b'1')
-        && unsafe { platform::fs_read(fd, ptr::addr_of_mut!(byte).cast(), 1) } == 0 {
-        Ok(enabled)
-    } else { Err(IntakeError::Io) };
-    close(fd).and(result)
-}
-
-fn save_enabled(package: &ApprovedPackage, enabled: bool) -> bool {
-    if request_state(package.enabled_path) == Some(true) && desired_enabled(package).ok() == Some(enabled) { return true; }
-    publish_status(package.enabled_stage, package.enabled_path, if enabled { b"1" } else { b"0" })
-}
-
-fn deployment_valid(package: &ApprovedPackage) -> bool {
-    // Presence is not approval: an image left behind by an earlier Core build
-    // keeps its path but no longer matches the approved size/digest.
-    verify_file(package.published, &package.archive, None).is_ok()
-        && verify_file(package.module_path, &package.module, None).is_ok()
-}
-
-fn prepare_enable(package: &ApprovedPackage, slot: &mut WorkerSlot) -> Result<(), &'static [u8]> {
-    // Never replace a valid deployment with a bundle silently, and never keep a
-    // stale one. A device that upgraded Core still holds the previous archive
-    // under the same published path; that copy cannot pass verification and
-    // nothing else would replace it, so enabling would fail forever. Re-stage
-    // the bundled copy (the exact package this Core was approved with) through
-    // the same archive/image checks as intake before trusting the deployment.
-    if !deployment_valid(package) {
-        if let Some(path) = package.bundled {
-            let fd = open(path, READ);
-            if fd >= 0 {
-                stage_package(package, fd).map_err(|error| match error {
-                    IntakeError::Rejected => b"unverified\n".as_slice(),
-                    _ => b"io_error\n".as_slice(),
-                })?;
-                slot.deployed = true;
-            } else if !missing_file(fd) {
-                return Err(b"io_error\n");
-            }
-            // A missing bundled asset is not an IO fault: fall through so the
-            // deployment check reports the actual delivery/verification state.
-        }
-    }
-    if publish_status(package.enabled_stage, package.load_request, b"1") { Ok(()) }
-    else { Err(b"io_error\n") }
-}
-
-fn process_command(index: usize, package: &ApprovedPackage, slot: &mut WorkerSlot) {
-    let command = COMMANDS[index].load(Ordering::Acquire);
-    if command == 0 || !matches!(slot.pending, Pending::Idle)
-        || !matches!(read_request(package.load_request), Ok(None))
-        || !matches!(read_request(package.disable_request), Ok(None)) { return; }
-    let enabled = command == 1;
-    let result = if enabled { prepare_enable(package, slot) }
-        else if publish_status(package.enabled_stage, package.disable_request, b"1") { Ok(()) }
-        else { Err(b"io_error\n".as_slice()) };
-    if let Err(status) = result { publish_result(package, Request::Local, status); }
-    COMMANDS[index].store(0, Ordering::Release);
-}
-
 fn publish_snapshot(stage: &[u8], path: &[u8], states: &[ModuleState; COUNT], token: Option<[u8; 16]>) -> bool {
     let Ok(fd) = create_stage(stage) else { return false; };
     let write = |body: &[u8]| unsafe { io::fs_write_all(fd, body) };
@@ -337,10 +278,10 @@ fn publish_snapshot(stage: &[u8], path: &[u8], states: &[ModuleState; COUNT], to
         && token.is_none_or(|value| write(b" ") && write(&value)) && write(b"\n")
         && APPROVED_PACKAGES.iter().zip(states).all(|(package, state)| {
             let state = match state {
-                ModuleState::Disabled => b" disabled\n".as_slice(),
+                ModuleState::Disabled | ModuleState::Starting | ModuleState::Unavailable => b" disabled\n".as_slice(),
                 ModuleState::Installed => b" inactive_with_files\n",
                 ModuleState::Working => b" working\n",
-                ModuleState::Active => b" active\n",
+                ModuleState::Active | ModuleState::StopFailed => b" active\n",
                 ModuleState::CleanupPending => b" cleanup_pending\n",
                 ModuleState::RestartRequired => b" restart_required\n",
             };
@@ -356,12 +297,12 @@ fn process_package(
     driver_ready: bool,
 ) {
     let stop = read_request(package.disable_request);
-    let stop_requested = stop.as_ref().ok().copied().flatten();
-    if let Some(request) = stop_requested {
-        if !save_enabled(package, false) {
-            publish_result(package, request, b"io_error\n");
-            unlink_if_present(package.disable_request);
-            return;
+    let mut stop_requested = stop.as_ref().ok().copied().flatten();
+    if stop_requested.is_none() && WATCH_STATES[index].load(Ordering::Acquire) & WATCH_STOP != 0 {
+        if slot.state() == ModuleState::Disabled {
+            slot.watch_stop_finished = true;
+        } else {
+            stop_requested = Some(Request::Watch);
         }
     }
     let disabling = stop_requested.is_some();
@@ -406,7 +347,7 @@ fn process_package(
         }
         let cancel = match slot.pending {
             Pending::Enable => disabling || request_state(path) == Some(false),
-            Pending::Disable => matches!(stop, Ok(None)),
+            Pending::Disable => !matches!(slot.request, Request::Watch) && matches!(stop, Ok(None)),
             _ => false,
         };
         if !cancel || !cube_runtime::cancel(index) {
@@ -489,11 +430,6 @@ fn process_load(
     driver_ready: bool,
 ) {
     let Ok(Some(request)) = read_request(package.load_request) else { return; };
-    if !save_enabled(package, true) {
-        publish_result(package, request, b"io_error\n");
-        unlink_if_present(package.load_request);
-        return;
-    }
     if !publish_result(package, request, b"checking\n") {
         return;
     }
@@ -527,7 +463,14 @@ fn verify_deployment(
                 b"delivery_required\n"
             }
             IntakeError::Io => b"io_error\n",
-            IntakeError::Rejected => b"unverified\n",
+            // A deployment left by an earlier Core build keeps the published
+            // path but no longer matches the approved digest. Nothing else
+            // rewrites it, so report it as undelivered and let the next
+            // delivery replace it instead of failing forever.
+            IntakeError::Rejected => {
+                slot.deployed = false;
+                b"delivery_required\n"
+            }
         });
     }
     if !ensure_directory(b"/data/cube\0")
@@ -603,7 +546,7 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     slot.pending = Pending::Cleanup;
     if !remove_deployment(package) {
         publish_result(package, slot.request, b"disabled_cleanup_pending\n");
-    } else if publish_result(package, slot.request, b"disabled\n") && unlink_if_present(package.disable_request) {
+    } else if publish_result(package, slot.request, b"disabled\n") && acknowledge_stop(package, slot) {
         slot.deployed = false;
         slot.pending = Pending::Idle;
     }
@@ -611,8 +554,18 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
 
 fn finish_stop(package: &ApprovedPackage, slot: &mut WorkerSlot, status: &'static [u8]) {
     slot.pending = Pending::FinishStop(status);
-    if publish_result(package, slot.request, status) && unlink_if_present(package.disable_request) {
+    if publish_result(package, slot.request, status) && acknowledge_stop(package, slot) {
+        slot.watch_stop_failed = matches!(slot.request, Request::Watch) && status == b"deactivation_failed\n";
         slot.pending = Pending::Idle;
+    }
+}
+
+fn acknowledge_stop(package: &ApprovedPackage, slot: &mut WorkerSlot) -> bool {
+    if matches!(slot.request, Request::Watch) {
+        slot.watch_stop_finished = true;
+        true
+    } else {
+        unlink_if_present(package.disable_request)
     }
 }
 
@@ -672,22 +625,9 @@ fn read_request(path: &[u8]) -> Result<Option<Request>, IntakeError> {
 }
 
 fn publish_result(package: &ApprovedPackage, request: Request, status: &[u8]) -> bool {
-    // The generated catalog is const and can have distinct promotions at
-    // different call sites. Match its unique stable ID, not storage identity.
-    if let Some(index) = APPROVED_PACKAGES.iter().position(|p| p.id == package.id) {
-        let code = match status {
-            b"io_error\n" => 1,
-            b"delivery_required\n" => 2,
-            b"unverified\n" => 3,
-            b"driver_unavailable\n" | b"load_failed\n" | b"registration_failed\n" | b"activation_failed\n" => 4,
-            b"deactivation_failed\n" => 5,
-            b"restart_required\n" => 6,
-            _ => 0,
-        };
-        RESULTS[index].store(code, Ordering::Release);
-    }
     match request {
         Request::Local => publish_status(package.load_result_stage, package.load_result, status),
+        Request::Watch => true,
         Request::Phone(token) => {
             let mut reply = [0u8; 64];
             let end = 17 + status.len();

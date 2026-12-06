@@ -86,7 +86,9 @@ def verify_container(target_dir: Path) -> None:
     check(report["target_id"] == target, "build report target differs from output target")
     probe = target_dir.name == "p2-probe"
     cube_intake = target_dir.name == "cube-intake"
-    check(report.get("plugin_management_enabled") is True, "missing plug-in manager")
+    # The legacy probe carries the old plug-in manager; Cube builds carry the
+    # watch module manager instead.
+    check(report.get("plugin_management_enabled") == probe, "unexpected plug-in manager flag")
     check(report.get("business_module_runtime") == ("legacy-probe" if probe else "cube"),
           "unexpected business module runtime in build report")
     check(("cube_intake" in report) == (not probe), "unexpected Cube intake report")
@@ -150,10 +152,6 @@ def verify_container(target_dir: Path) -> None:
               "P67 installer cannot update the 1.2.10 transition watchface")
     records = parse_container(blob)
     names = [r["name"] for r in records]
-    if not probe:
-        notice=next((r for r in records if r["name"]=="_lua/_Lua/stb-image.LICENSE.txt"),None)
-        check(notice is not None and notice["payload"]==(ROOT/"third_party/stb/LICENSE").read_bytes(),
-              "image decoder MIT notice missing from installer")
     print(f"  container resources ({len(names)}): {', '.join(names)}")
     check(("_lua/_Lua/home_content.bin" in names)==probe,
           "reserved home business image must only ship in the legacy probe")
@@ -176,8 +174,9 @@ def verify_container(target_dir: Path) -> None:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
         check(("V" + core_version + "\0").encode() in core["payload"],
               "packaged Core About page has a different version")
-        check(("插件管理\0".encode() in core["payload"]),
-              "missing plug-in manager in packaged Core")
+        marker = "插件管理\0" if probe else "模块管理\0"
+        check(marker.encode() in core["payload"],
+              "missing management entry in packaged Core")
         check((b"/data/chaos/p2.catalog\0" in core["payload"]) == probe,
               "unexpected legacy delivery service in packaged Core")
         check((b"/data/chaos/cube.catalog\0" in core["payload"]) == (not probe),

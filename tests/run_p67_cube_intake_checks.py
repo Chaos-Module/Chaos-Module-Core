@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 from zipfile import ZipFile
 
+from elftools.elf.elffile import ELFFile
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP,
@@ -26,6 +27,8 @@ CATALOG = b"/data/chaos/cube.catalog"
 SNAPSHOT = b"/data/chaos/cube.status"
 STATUS_REQUEST = SNAPSHOT + b".request"
 STATUS_REPLY = SNAPSHOT + b".reply"
+
+
 # The official build approves every supported submodule at once. The probe
 # models one package in detail, but must tolerate the worker touching the
 # state files of the other approved packages.
@@ -39,10 +42,11 @@ class CubeProbe(CoreProbe):
         self.paths = {key: package[key].encode("ascii") for key in
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",
                        "module_stage", "module_path", "load_request", "disable_request", "load_result",
-                       "load_result_stage", "data_directory", "settings_directory", "enabled_path", "enabled_stage")}
+                       "load_result_stage", "data_directory", "settings_directory")}
         self.write_paths = {item[key].encode("ascii") for item in (PACKAGES or [package])
                             for key in ("stage", "status_stage", "module_stage",
-                                        "load_result_stage", "enabled_stage")}
+                                        "load_result_stage")}
+        self.write_paths.add(b"/data/chaos/disable-touch-palm.cfg.tmp")
         self.directories = {b"/data"}
         self.created_directories = []
         root = self.paths["data_directory"]
@@ -108,7 +112,9 @@ class CubeProbe(CoreProbe):
         path = self.name(pointer)
         assert not self.ui_phase and mode == 0o700
         assert path.rsplit(b"/", 1)[0] in self.directories
-        assert path not in self.files and path not in self.directories
+        if path in self.files or path in self.directories:
+            self.cpu.mem_write(SCRATCH + 0x200, struct.pack("<i", 17))
+            return -1
         self.directories.add(path)
         self.created_directories.append(path)
         return 0
@@ -117,7 +123,9 @@ class CubeProbe(CoreProbe):
         path = self.name(pointer)
         assert not self.ui_phase
         assert path in self.directories
-        assert not any(child.startswith(path + b"/") for child in self.directories | self.files.keys())
+        if any(child.startswith(path + b"/") for child in self.directories | self.files.keys()):
+            self.cpu.mem_write(SCRATCH + 0x200, struct.pack("<i", 39))
+            return -1
         self.directories.remove(path)
         return 0
 
@@ -160,7 +168,7 @@ class CubeProbe(CoreProbe):
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     def install_app(self, descriptor, pages, count):
-        assert self.ui_phase and pages and count == 5
+        assert self.ui_phase and pages and count == 7
         app_id, = struct.unpack("<H", self.cpu.mem_read(descriptor + 16, 2))
         self.app = (app_id, descriptor)
         return 0
@@ -274,7 +282,7 @@ class CubeUiProbe(CubeProbe):
         return 0
 
     def create_timer(self, callback, period, context):
-        if period != 1000:
+        if period not in (250, 1000):
             return super().create_timer(callback, period, context)
         assert self.ui_phase and context == 0
         handle = self.alloc(4)
@@ -320,6 +328,122 @@ class CubeUiProbe(CubeProbe):
         self.tick(150)
 
 
+class ConnectUiProbe(CubeUiProbe):
+    connect_workers = 0
+
+    def spawn(self, name, entry, actions, attributes):
+        if self.name(name) != b"chaos.connect":
+            return super().spawn(name, entry, actions, attributes)
+        assert self.ui_phase and entry & 1 and actions == 0
+        assert self.words(attributes + 12) == (8192,)
+        self.connect_workers += 1
+        return 5
+
+    def unmount(self, ident, root):
+        self.ui_phase = True
+        page = self.pages[ident]
+        for offset in (92, 100):
+            assert self.call(self.words(page + offset)[0], page) == 0
+        self.gui("lvx_object_delete", root, 0, 0, 0)
+        assert not any(rate == 250 for _, rate in self.timers.values())
+
+
+def verify_connect_pages(ap, package, build):
+    probe = ConnectUiProbe(ap, package)
+    handle = probe.load((build / "chaos_core.ko").read_bytes(), b"chaos_connect_ui")
+    assert handle in probe.allocations
+    probe.tick(50)
+    _, data, _, _, data_size = probe.words(handle + 0x74, 5)
+    with (build / "chaos_core.elf").open("rb") as stream:
+        elf = ELFFile(stream)
+        bss = elf.get_section_by_name(".bss")
+        data_end = data + data_size
+        assert data_size == elf.get_section_by_name(".data")["sh_size"] + bss["sh_size"]
+        symbols = {}
+        for name in ("PENDING", "DECISION", "RESOLVED"):
+            suffix = f"chaos_core7connect3p67{len(name)}{name}"
+            symbol, = [symbol for symbol in elf.get_section_by_name(".symtab").iter_symbols()
+                       if symbol.name.split(".", 1)[0].endswith(suffix)]
+            assert elf.get_section(symbol["st_shndx"]).name == ".bss" and symbol["st_size"] == 4
+            symbols[name] = data_end - bss["sh_size"] + symbol["st_value"]
+
+    def set_state(name, value):
+        probe.cpu.mem_write(symbols[name], struct.pack("<I", value))
+
+    settings = probe.mount(1)
+    page_prefix = probe.app[0] << 16
+    probe.select("ChaosConnect")
+    assert probe.navigation[-1] == page_prefix | 5
+    connect = probe.mount(5)
+    assert probe.visible("Connect", "启用", "未连接", "App 权限")
+    toggle = probe.label("启用")["parent"]
+    assert probe.nodes[toggle]["size"] == (324, 74)
+    track, = [node for node in probe.nodes.values()
+              if node["parent"] == toggle and node.get("size") == (76, 46)]
+    assert (track["style"][7], track["style"][8]) == (228, 14)
+    probe.click(toggle)
+    probe.tick(250)
+    assert probe.connect_workers == 1 and probe.visible("正在开启")
+    probe.select("App 权限")
+    assert probe.navigation[-1] == page_prefix | 6
+    probe.unmount(5, connect)
+    approval = probe.mount(6)
+    assert probe.visible("暂无连接请求") and not probe.visible("允许投递模块")
+    back, = [address for address, node in probe.nodes.items()
+             if node["parent"] == approval and node.get("size") == (72, 72) and node["events"]]
+    probe.click(back)
+    assert probe.navigation[-1] == "back"
+    probe.unmount(6, approval)
+
+    set_state("PENDING", 31)
+    connect = probe.mount(5)
+    assert probe.visible("等待确认", "确认连接")
+    probe.select("确认连接")
+    assert probe.navigation[-1] == page_prefix | 6
+    probe.unmount(5, connect)
+    approval = probe.mount(6)
+    choices = ("允许投递模块", "仅查看模块状态", "拒绝连接")
+    assert probe.visible("仅本次连接", *choices)
+    for choice in choices:
+        assert probe.nodes[probe.label(choice)["parent"]]["size"] == (324, 70)
+    set_state("PENDING", 32)
+    probe.select("允许投递模块")
+    assert probe.words(symbols["DECISION"]) == (0,)
+    probe.tick(250)
+    assert probe.visible("连接请求已结束") and not any(probe.visible(choice) for choice in choices)
+    probe.unmount(6, approval)
+
+    for epoch, permission, title, feedback in (
+        (32, 3, "允许投递模块", "已允许投递"),
+        (33, 2, "仅查看模块状态", "已允许查看"),
+        (34, 1, "拒绝连接", "已拒绝连接"),
+    ):
+        set_state("PENDING", epoch)
+        approval = probe.mount(6)
+        probe.select(title)
+        decision = (epoch << 2) | permission
+        assert probe.words(symbols["DECISION"]) == (decision,)
+        probe.tick(250)
+        assert probe.visible("正在确认")
+        set_state("DECISION", 0)
+        set_state("PENDING", 0)
+        set_state("RESOLVED", decision)
+        probe.tick(250)
+        assert probe.visible(feedback)
+        probe.unmount(6, approval)
+
+    connect = probe.mount(5)
+    probe.select("启用")
+    probe.tick(250)
+    assert probe.visible("未连接")
+    probe.select("启用")
+    probe.tick(250)
+    assert probe.connect_workers == 1 and probe.visible("正在开启")
+    probe.unmount(5, connect)
+    probe.gui("lvx_object_delete", settings, 0, 0, 0)
+    print("P67 ChaosConnect settings, task opt-in, session-bound approval and navigation passed.")
+
+
 def verify_tools(ap, package, core, contents):
     probe = CubeUiProbe(ap, package)
     probe.boot(core)
@@ -346,35 +470,35 @@ def verify_tools(ap, package, core, contents):
     assert row["size"][1] > 112 and row["events"]
     assert probe.label("文件")["style"][8] > 61
     probe.select(PREVIEW_NAME)
-    assert probe.visible("文件管理", "查看文件(文本)", "查看文件(HEX)", PREVIEW_PATH)
-    wrapped_path = next(node for node in probe.nodes.values() if node["parent"] == probe.label("路径")["parent"] and node["text"].replace("\n", "") == PREVIEW_PATH)
+    assert probe.visible("文件信息", "查看内容", "查看 HEX", PREVIEW_PATH)
+    wrapped_path = probe.label(PREVIEW_PATH)
     assert "\n" in wrapped_path["text"]
     path_card = probe.nodes[wrapped_path["parent"]]
-    preview_card = probe.nodes[probe.label("查看文件(文本)")["parent"]]
+    preview_card = probe.nodes[probe.label("查看内容")["parent"]]
     assert preview_card["style"][8] >= path_card["style"][8] + path_card["size"][1]
-    probe.select("查看文件(文本)")
-    assert probe.visible("文本查看", "Chaos preview")
+    probe.select("查看内容")
+    assert probe.visible("文件预览", "Chaos preview")
     back, = [node for node, model in probe.nodes.items()
-             if model["events"] and model.get("size") == (72,72) and model["style"].get(7) == 6 and model["style"].get(8) == 6]
+             if model["events"] and model["style"].get(7) == 6 and model["style"].get(8) == 6]
     probe.click(back)
     probe.tick(150)
-    assert probe.visible("文件管理", "查看文件(HEX)")
-    probe.select("查看文件(HEX)")
-    assert probe.visible("HEX查看")
-    assert any(node["text"].startswith("00000000\n43 68 61 6F") for node in probe.nodes.values())
+    assert probe.visible("文件信息", "查看 HEX")
+    probe.select("查看 HEX")
+    assert probe.visible("文件预览", "HEX")
+    assert any(node["text"].startswith("43 68 61 6F 73") for node in probe.nodes.values())
     back, = [node for node, model in probe.nodes.items()
-             if model["events"] and model.get("size") == (72,72) and model["style"].get(7) == 6 and model["style"].get(8) == 6]
+             if model["events"] and model["style"].get(7) == 6 and model["style"].get(8) == 6]
     probe.click(back)
     probe.tick(150)
     # The selected entry was replaced after the information page opened.
     probe.files[b"/data/photos"] = struct.pack("<B97s", 10, PREVIEW_NAME.encode())
     opens = len(probe.opened)
-    probe.select("查看文件(文本)")
+    probe.select("查看内容")
     assert probe.visible("读取文件失败")
     assert all(path != BROWSED_FILE for path, _ in probe.opened[opens:])
     probe.request_lifecycle(b"disabled\n", request="disable_request")
     assert probe.visible("工具", "暂无已启用功能")
-    assert not probe.visible("文件管理") and not probe.visible("文本查看")
+    assert not probe.visible("文件管理") and not probe.visible("文件预览")
     assert not probe.handles
 
 
@@ -469,10 +593,9 @@ def verify_phone_control(ap, package, core, contents):
     probe.boot(core)
     paths = probe.paths
     begin, stop, refresh = b"1234567890abcdef", b"0123456789abcdef", b"a1234567890bcdef"
-    baseline = probe.files.get(paths["load_result"])
     probe.files[paths["load_request"]] = begin + b"x\n"
     assert probe.advance() == 1_000_000
-    assert probe.files.get(paths["load_result"]) == baseline and not probe.registrations
+    assert paths["load_result"] not in probe.files and not probe.registrations
     probe.files[paths["load_request"]] = begin + b"\n"
     assert probe.advance() == 1_000_000
     assert probe.files[paths["load_result"]] == begin + b" delivery_required\n"
@@ -563,40 +686,6 @@ def verify_resource_monitor(ap, package, core, contents):
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
 
 
-def verify_stale_deployment(ap, package, core, contents, report):
-    """A deployment left by an earlier Core build must not block enabling.
-
-    The published archive keeps its path across builds but not its digest, and
-    no other step rewrites it, so the bundled copy has to replace it.
-    """
-    bundled_path = (report["core_asset_directory"] + "/" + package["bundled_asset"]).encode()
-    stale = contents[:-1]
-    with ZipFile(BytesIO(contents)) as archive:
-        image = archive.read("module.ko")
-
-    repaired = CubeProbe(ap, package)
-    repaired.files[repaired.paths["published"]] = stale
-    repaired.files[bundled_path] = contents
-    repaired.boot(core)
-    repaired.tick(150)
-    repaired.advance()
-    assert repaired.files[repaired.paths["load_result"]] == b"active\n"
-    assert repaired.files[repaired.paths["published"]] == contents
-    assert repaired.files[repaired.paths["module_path"]] == image
-    assert len(repaired.registrations) == 1
-
-    # Without a bundled copy there is no trusted source: report the stale image
-    # instead of silently accepting or deleting it.
-    orphan = CubeProbe(ap, package)
-    orphan.files[orphan.paths["published"]] = stale
-    orphan.boot(core)
-    assert orphan.files[orphan.paths["load_result"]] == b"unverified\n"
-    assert orphan.files[orphan.paths["published"]] == stale
-    assert orphan.paths["module_path"] not in orphan.files
-    assert not orphan.registrations
-    print("P67 Cube stale deployment passed: bundled repair, orphan rejection")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
@@ -610,6 +699,7 @@ def main():
     wanted = "resource_monitor" if args.resource_monitor else "file_management"
     package = next(p for p in report["cube_intake"]["packages"] if p["id"] == wanted)
     PACKAGES[:] = report["cube_intake"]["packages"]
+    verify_connect_pages(ap, package, args.build)
     contents = (args.build / package["artifact"]).read_bytes()
     assert hashlib.sha256(contents).hexdigest() == package["package_sha256"]
     with ZipFile(BytesIO(contents)) as archive:
@@ -629,9 +719,7 @@ def main():
         f"{package['id']} {package['package_sha256']}\n".encode()
     )
     assert b"file_management disabled\n" in probe.files[SNAPSHOT]
-    # Startup clears the previous run's result; what replaces it depends on the
-    # deployed state, so only the stale value must be gone here.
-    assert probe.files.get(paths["load_result"]) != b"active\n"
+    assert paths["load_result"] not in probe.files
     assert paths["status"] not in probe.files and paths["published"] not in probe.files
 
     probe.files[paths["inbox"]] = contents[:-1]
@@ -695,7 +783,9 @@ def main():
     assert probe.files[paths["module_path"]] == image
     assert not probe.registrations
     probe.files[paths["module_path"]] = bytes([image[0] ^ 1]) + image[1:]
-    probe.request_lifecycle(b"unverified\n")
+    # A deployed image that no longer matches the approved digest is treated as
+    # undelivered so a new delivery can replace it.
+    probe.request_lifecycle(b"delivery_required\n")
     assert not probe.registrations and not probe.created_directories
     probe.files[paths["module_path"]] = image
     probe.files[paths["settings_directory"]] = b"directory path occupied"
@@ -706,7 +796,7 @@ def main():
     assert probe.created_directories[:3] == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
-    assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 6
+    assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 5
     probe.files.pop(paths["load_request"])
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == b"cancelled\n"
@@ -787,7 +877,6 @@ def main():
     assert not collision.registrations
     verify_tools(ap, package, core, contents)
     verify_phone_control(ap, package, core, contents)
-    verify_stale_deployment(ap, package, core, contents, report)
     if package["resources"]:
         verify_resource_lifecycle(ap, package, core, contents)
     print("P67 Cube intake passed: native lifecycle, cleanup, retransmission, Tools, directory, text and HEX preview")

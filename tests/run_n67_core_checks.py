@@ -166,7 +166,7 @@ class Machine:
             self.cpu.reg_write(reg,value)
         self.cpu.reg_write(UC_ARM_REG_SP,0x2015e000);self.cpu.reg_write(UC_ARM_REG_LR,self.stop|1)
         self.cpu.reg_write(UC_ARM_REG_XPSR,0x1000000)
-        self.cpu.emu_start(address|1,self.stop,count=30000000)
+        self.cpu.emu_start(address|1,self.stop,count=3000000)
         assert self.cpu.reg_read(UC_ARM_REG_PC)==self.stop,'native operation did not return'
         return self.cpu.reg_read(UC_ARM_REG_R0)
     def stage(self,resources,bundle):
@@ -241,7 +241,7 @@ def main():
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
     assert len(m.cache)==4,'both stage and resident cache publication must run'
     m.phase='ui';command=0x20003000;m.cpu.mem_write(command,b'R')
-    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,4}
+    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,7}
     status=0x20004000;assert m.call(m.words(m.driver+8)[0],0,status,12)==12
     assert bytes(m.cpu.mem_read(status,9))==b'CHN1'+bytes(4)+b'\1'
     timers=len(m.timers);assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert len(m.timers)==timers
@@ -291,10 +291,14 @@ def main():
     m.click(more);assert m.navigation[-1]&65535==1
     checks+=1
     m.mount(1)
-    assert any(n['text']=='插件管理' for n in m.nodes.values())
+    assert not any(n['text']=='插件管理' for n in m.nodes.values())
     about=next(n['parent'] for n in m.nodes.values() if n['text']=='关于')
     while not m.nodes[about]['events']:about=m.nodes[about]['parent']
     m.click(about);assert m.navigation[-1]&65535==2
+    manager=next(n['parent'] for n in m.nodes.values() if n['text']=='模块管理')
+    m.click(manager);assert m.navigation[-1]&65535==7
+    m.mount(7)
+    assert any(n['text']=='暂无可管理模块' for n in m.nodes.values())
     m.mount(2)
     assert any(n['text'].replace('\n',' ')=='Xiaomi Smart Band 9 Pro' for n in m.nodes.values())
     assert any(n['text']=='3.1.190' for n in m.nodes.values())

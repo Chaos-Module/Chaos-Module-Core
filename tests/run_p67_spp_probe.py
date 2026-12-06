@@ -28,6 +28,7 @@ class Radio(StockLoader):
         super().__init__(ap)
         self.events = []
         self.responses = {}
+        self.link_state = {}
         self.client = None
         self.proxy_callback = None
         stubs = {
@@ -103,6 +104,13 @@ class Radio(StockLoader):
             if status == 0:
                 self.cpu.mem_write(message + 16, struct.pack("<I", 1))
             return status
+        elif opcode in (0x5A, 0x5D):
+            assert bytes(self.cpu.mem_read(payload - 4, 7)) == bytes([1, 2, 3, 4, 5, 6, 1])
+            self.cpu.mem_write(message + 12, bytes([self.link_state.get(opcode, 0)]))
+            self.events.append(opcode)
+            return status
+        elif opcode == 0xF7:
+            assert bytes(self.cpu.mem_read(payload, 8)) == bytes([1, 2, 3, 4, 5, 6, 4, 0])
         else:
             assert opcode == 0xF3
         self.cpu.mem_write(message + 12, struct.pack("<I", status))
@@ -160,7 +168,8 @@ def build_probe(device, profile, symbols, mirage_module):
             mirage_library = work / "mirage.a"
             mirage_obj = work / "mirage.o"
             mirage_elf = work / "mirage.elf"
-            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "-o", mirage_library], cwd=ROOT,
+            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "--cfg=chaos_target_generated",
+                            '--cfg=feature="cube-intake"', "-o", mirage_library], cwd=ROOT,
                            env={**rust, "CHAOS_SPP_IDENTITY": str(identity)}, check=True)
             subprocess.run([linker, "-r", "--undefined=spp_probe", "-o", mirage_obj, mirage_library], check=True)
             link_module(mirage_obj, mirage_elf)
@@ -197,6 +206,16 @@ def main():
     assert radio.call(entry, 0) == 0
     assert radio.call(entry, 0) == 0 and radio.events == [0xF4]
 
+    assert radio.call(entry, 3) == 0 and radio.events[-1] == 0x5D
+    radio.link_state[0x5D] = 1
+    assert radio.call(entry, 3) == 0 and radio.events[-2:] == [0x5D, 0x5A]
+    radio.link_state[0x5A] = 1
+    assert radio.call(entry, 3) == 1
+    radio.responses[0x5A] = 6
+    assert radio.call(entry, 3) == 0
+    radio.responses.clear()
+    assert radio.call(entry, 4) == 0 and radio.events[-1] == 0xF7
+
     radio.notify_proxy(0, b"btspp-srv-4", app=APP + 4)
     radio.notify_proxy(0, b"btspp-srv-4", channel=PORT + 1)
     radio.notify_proxy(2)
@@ -207,9 +226,13 @@ def main():
     assert [radio.call(entry, 2) for _ in range(4)] == [0x404, 0x504, 0x504, 0]
     radio.notify_proxy(0, b"btspp-srv-4/other")
     assert radio.call(entry, 2) == 4
+    radio.notify_proxy(0, b"btspp-srv-5")
+    assert radio.call(entry, 2) == 4
     for _ in range(5):
         radio.notify_proxy(1)
     assert radio.call(entry, 2) == 4 and radio.call(entry, 2) == 0
+    radio.notify_proxy(1)
+    assert radio.call(entry, 5) == 0 and radio.call(entry, 2) == 0
 
     radio.responses[0xF5] = 6
     assert radio.call(entry, 1) == 0x206 and radio.events[-1] == 0xF5
@@ -226,7 +249,7 @@ def main():
     count = len(radio.events)
     assert radio.call(entry, 0) == 3 and radio.call(entry, 1) == 3
     assert len(radio.events) == count
-    print("P67 SPP ARM passed: dedicated client, private listener, callback ABI, stop and failed cleanup")
+    print("P67 SPP ARM passed: private listener, callback ABI, link security, stop and failed cleanup")
 
 
 if __name__ == "__main__":

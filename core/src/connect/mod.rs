@@ -5,6 +5,8 @@
 
 #[cfg(feature = "cube-intake")]
 pub(crate) mod device;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) mod p67;
 pub(crate) mod serial;
 mod wire;
 
@@ -35,6 +37,7 @@ pub(crate) enum Error {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mailbox {
     Catalog,
+    StatusSnapshot,
     StatusRequest,
     StatusReply,
     Incoming(usize),
@@ -355,7 +358,10 @@ impl<F: Mailboxes> State<'_, F> {
                 let mailbox = self.exact_mailbox(data)?;
                 if !matches!(
                     mailbox,
-                    Mailbox::Catalog | Mailbox::StatusReply | Mailbox::Result(_)
+                    Mailbox::Catalog
+                        | Mailbox::StatusSnapshot
+                        | Mailbox::StatusReply
+                        | Mailbox::Result(_)
                 ) {
                     return Err(Error::Access);
                 }
@@ -494,6 +500,7 @@ impl<F: Mailboxes> State<'_, F> {
         let path = path.strip_prefix(b"/data/chaos/").ok_or(Error::Access)?;
         match path {
             b"cube.catalog" => Ok(Mailbox::Catalog),
+            b"cube.status" => Ok(Mailbox::StatusSnapshot),
             b"cube.status.request" => Ok(Mailbox::StatusRequest),
             b"cube.status.reply" => Ok(Mailbox::StatusReply),
             _ => {

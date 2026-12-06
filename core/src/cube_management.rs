@@ -1,0 +1,352 @@
+//! Wearable management for approved Cube deployments. The intake task owns I/O.
+
+use crate::{
+    components, core_pages,
+    cube_intake::{self, ModuleState, COUNT},
+    platform, ui,
+};
+use chaos_ui::{Backend, InfoCardSpec};
+use core::{ffi::c_void, ptr};
+
+pub(crate) const PAGE_ID: u16 = 7;
+const ROWS: usize = 3;
+const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    List(usize),
+    Details { offset: usize, index: usize },
+    Confirm { offset: usize, index: usize },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct View {
+    screen: Screen,
+    states: [Option<ModuleState>; ROWS],
+}
+
+struct Page {
+    root: *mut c_void,
+    body: *mut c_void,
+    clock: *mut c_void,
+    timer: *mut c_void,
+    visible: bool,
+    screen: Screen,
+    view: Option<View>,
+}
+
+impl Page {
+    const fn new() -> Self {
+        Self {
+            root: ptr::null_mut(),
+            body: ptr::null_mut(),
+            clock: ptr::null_mut(),
+            timer: ptr::null_mut(),
+            visible: false,
+            screen: Screen::List(0),
+            view: None,
+        }
+    }
+
+    unsafe fn pause(&mut self) {
+        self.visible = false;
+        if let Screen::Confirm { offset, index } = self.screen {
+            self.screen = Screen::Details { offset, index };
+        }
+        if !self.timer.is_null() {
+            platform::lv_timer_del(self.timer);
+            self.timer = ptr::null_mut();
+        }
+    }
+}
+
+// The native page, timer and click callbacks run on the UI owner.
+static mut PAGE: Page = Page::new();
+
+pub(crate) unsafe extern "C" fn open(event: *mut c_void) {
+    if core_pages::clicked(event) {
+        core_pages::open(PAGE_ID);
+    }
+}
+
+pub(crate) extern "C" fn on_create(_: *mut c_void, root: *mut c_void, _: *mut c_void) -> i32 {
+    unsafe {
+        let page = &mut *ptr::addr_of_mut!(PAGE);
+        page.pause();
+        *page = Page::new();
+        page.root = root;
+        if !root.is_null() {
+            ui::add_image(root, BACK_ICON, 6, 6);
+            page.clock = chaos_ui::titled_header(
+                &components::backend(),
+                &ui::overlay_backend(),
+                root,
+                "模块管理\0".as_bytes(),
+                back,
+            )
+            .clock;
+        }
+    }
+    0
+}
+
+pub(crate) extern "C" fn on_resume(_: *mut c_void) -> i32 {
+    unsafe {
+        let page = &mut *ptr::addr_of_mut!(PAGE);
+        if !page.root.is_null() {
+            page.visible = true;
+            if page.timer.is_null() {
+                page.timer = platform::lv_timer_create(tick, 250, ptr::null_mut());
+            }
+            refresh(page);
+        }
+    }
+    0
+}
+
+pub(crate) extern "C" fn on_pause(_: *mut c_void) -> i32 {
+    unsafe {
+        (*ptr::addr_of_mut!(PAGE)).pause();
+    }
+    0
+}
+
+pub(crate) extern "C" fn on_destroy(page: *mut c_void) -> i32 {
+    on_pause(page);
+    unsafe {
+        ptr::addr_of_mut!(PAGE).write(Page::new());
+    }
+    0
+}
+
+unsafe extern "C" fn tick(timer: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if page.visible && page.timer == timer {
+        refresh(page);
+    }
+}
+
+unsafe fn refresh(page: &mut Page) {
+    if !page.clock.is_null() {
+        let mut clock = *b"--:--\0";
+        ui::format_clock(&mut clock);
+        platform::lvx_label_set_text(page.clock, clock.as_ptr());
+    }
+    let states = match page.screen {
+        Screen::List(offset) => core::array::from_fn(|row| {
+            cube_intake::watch_module(offset + row).map(|(_, state)| state)
+        }),
+        Screen::Details { index, .. } | Screen::Confirm { index, .. } => [
+            cube_intake::watch_module(index).map(|(_, state)| state),
+            None,
+            None,
+        ],
+    };
+    let view = View {
+        screen: page.screen,
+        states,
+    };
+    if page.view == Some(view) {
+        return;
+    }
+    if !page.body.is_null() {
+        platform::lvx_object_delete(page.body);
+    }
+    page.body = core_pages::body(page.root);
+    if page.body.is_null() {
+        page.view = None;
+        return;
+    }
+    let b = components::backend();
+    match view.screen {
+        Screen::List(offset) => render_list(&b, page.body, offset, view.states),
+        Screen::Details { index, .. } | Screen::Confirm { index, .. } => {
+            if let Some(((name, _), state)) = cube_intake::watch_module(index).zip(view.states[0]) {
+                render_details(
+                    &b,
+                    page.body,
+                    name,
+                    state,
+                    matches!(view.screen, Screen::Confirm { .. }),
+                );
+            }
+        }
+    }
+    page.view = Some(view);
+}
+
+unsafe fn render_list(
+    b: &Backend,
+    body: *mut c_void,
+    offset: usize,
+    states: [Option<ModuleState>; ROWS],
+) {
+    let actions = [
+        choose::<0> as unsafe extern "C" fn(*mut c_void),
+        choose::<1>,
+        choose::<2>,
+    ];
+    let mut y = 6;
+    if COUNT == 0 {
+        chaos_ui::section_heading(b, body, y, "暂无可管理模块\0".as_bytes());
+        return;
+    }
+    for (row, state) in states.into_iter().enumerate() {
+        if let Some(((name, _), state)) = cube_intake::watch_module(offset + row).zip(state) {
+            let item = InfoCardSpec {
+                y,
+                title: name,
+                value: status(state),
+            };
+            if let Some((_, height)) =
+                chaos_ui::wrapping_info_card(b, body, item, Some(actions[row]))
+            {
+                y += height + 8;
+            }
+        }
+    }
+    for (available, title, action) in [
+        (
+            offset > 0,
+            "上一页\0",
+            previous as unsafe extern "C" fn(*mut c_void),
+        ),
+        (COUNT > offset + ROWS, "下一页\0", next),
+    ] {
+        if available {
+            chaos_ui::action_card_with_height(b, body, y, 70, title.as_bytes(), Some(action));
+            y += 78;
+        }
+    }
+    chaos_ui::list_spacer(b, body, y, 12);
+}
+
+unsafe fn render_details(
+    b: &Backend,
+    body: *mut c_void,
+    name: &[u8],
+    state: ModuleState,
+    confirming: bool,
+) {
+    let spec = InfoCardSpec {
+        y: 6,
+        title: name,
+        value: if confirming && state.can_stop() {
+            "移除部署文件，保留设置\0".as_bytes()
+        } else {
+            status(state)
+        },
+    };
+    let Some((_, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
+        return;
+    };
+    let y = 14 + height;
+    if !state.can_stop() {
+        return;
+    }
+    if confirming {
+        chaos_ui::action_card_with_height(b, body, y, 70, "确认停用\0".as_bytes(), Some(stop));
+        chaos_ui::action_card_with_height(b, body, y + 78, 70, "取消\0".as_bytes(), Some(cancel));
+    } else {
+        chaos_ui::action_card_with_height(
+            b,
+            body,
+            y,
+            70,
+            "停用并释放空间\0".as_bytes(),
+            Some(confirm),
+        );
+    }
+}
+
+fn status(state: ModuleState) -> &'static [u8] {
+    match state {
+        ModuleState::Starting => "正在读取\0",
+        ModuleState::Unavailable => "模块服务启动失败\0",
+        ModuleState::Disabled => "未部署，可由手机投递\0",
+        ModuleState::Installed => "已投递，未启用\0",
+        ModuleState::Working => "正在处理\0",
+        ModuleState::Active => "已启用\0",
+        ModuleState::CleanupPending => "正在回收部署空间\0",
+        ModuleState::RestartRequired => "需重启恢复\0",
+        ModuleState::StopFailed => "停用失败，可重试\0",
+    }
+    .as_bytes()
+}
+
+fn active(event: *mut c_void, page: &Page) -> bool {
+    page.visible
+        && page.view.is_some_and(|view| view.screen == page.screen)
+        && core_pages::clicked(event)
+}
+
+unsafe extern "C" fn choose<const ROW: usize>(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::List(offset) = page.screen {
+        let index = offset + ROW;
+        if index < COUNT && active(event, page) {
+            page.screen = Screen::Details { offset, index };
+        }
+    }
+}
+
+unsafe extern "C" fn previous(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::List(offset) = page.screen {
+        if offset >= ROWS && active(event, page) {
+            page.screen = Screen::List(offset - ROWS);
+        }
+    }
+}
+
+unsafe extern "C" fn next(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::List(offset) = page.screen {
+        if offset + ROWS < COUNT && active(event, page) {
+            page.screen = Screen::List(offset + ROWS);
+        }
+    }
+}
+
+unsafe extern "C" fn confirm(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Details { offset, index } = page.screen {
+        if active(event, page)
+            && cube_intake::watch_module(index).is_some_and(|(_, state)| state.can_stop())
+        {
+            page.screen = Screen::Confirm { offset, index };
+        }
+    }
+}
+
+unsafe extern "C" fn stop(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Confirm { offset, index } = page.screen {
+        if active(event, page) {
+            cube_intake::request_watch_stop(index);
+            page.screen = Screen::Details { offset, index };
+        }
+    }
+}
+
+unsafe extern "C" fn back(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if page.visible && core_pages::clicked(event) {
+        match page.screen {
+            Screen::List(_) => {
+                platform::activity_page_back();
+            }
+            Screen::Details { offset, .. } => page.screen = Screen::List(offset),
+            Screen::Confirm { offset, index } => page.screen = Screen::Details { offset, index },
+        }
+    }
+}
+
+unsafe extern "C" fn cancel(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Confirm { offset, index } = page.screen {
+        if active(event, page) {
+            page.screen = Screen::Details { offset, index };
+        }
+    }
+}

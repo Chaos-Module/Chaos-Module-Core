@@ -92,7 +92,9 @@ def validate_cube_bundle(data: bytes, module_id: str) -> dict:
 
 
 def _cube_callbacks(pages: int, callbacks: tuple | list) -> tuple | list:
-    count = pages & 0x3FFFFFFF
+    count = pages & 0x1FFFFFFF
+    if pages & (1 << 29) and not pages & (1 << 31):
+        raise ValueError("N67 Cube file actions require the directory extension")
     if count == 0:
         if pages != 1 << 30 or any(callbacks[2:]):
             raise ValueError("Invalid N67 Cube descriptor without pages")

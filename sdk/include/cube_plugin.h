@@ -9,6 +9,7 @@
 #define CUBE_ABI_V1 1u
 #define CUBE_DESCRIPTOR_MAGIC 0x31414243u
 #define CUBE_PLUGIN_DIRECTORY (1u << 31)
+#define CUBE_PLUGIN_FILE_ACTIONS (1u << 29)
 #define CUBE_DIRECTORY_PAGE_ROWS 9u
 #define CUBE_DIRECTORY_NAME_BYTES 97u
 #define CUBE_DATA_RELATIVE_PATH_BYTES 249u
@@ -23,12 +24,14 @@
 #define CUBE_ROW_TEXT 32u
 #define CUBE_ROW_WRAP 64u
 #define CUBE_ROW_MARQUEE 128u
-#define CUBE_ROW_HEADING 256u
-#define CUBE_ROW_PANEL 512u
-/* INFO|GAP: action is 0..=64 pixels of vertical space, never a click ID. */
-#define CUBE_ROW_GAP 1024u
-#define CUBE_FILE_VIEW_PAGE_BYTES 256u
-#define CUBE_FILE_LIMIT (1024u * 1024u)
+#define CUBE_KEYS_LOWER 0u
+#define CUBE_KEYS_UPPER 1u
+#define CUBE_KEYS_SYMBOLS 2u
+#define CUBE_KEY_SHIFT 128u
+#define CUBE_KEY_MODE 129u
+#define CUBE_KEY_BACKSPACE 130u
+#define CUBE_KEY_CLEAR 131u
+#define CUBE_KEY_SUBMIT 132u
 
 typedef struct {
     uint32_t size, abi, owner;
@@ -61,20 +64,32 @@ typedef struct {
     int32_t (*read_preview)(uint32_t owner, const uint8_t *path, uint32_t length,
                            uint8_t *output, uint32_t capacity);
 } cube_file_ui_v1;
-/* Optional Chaos tail; old Cube prefixes remain unchanged. Check ui.size.
- * All callbacks are scoped to the current native render invocation.
- * remove_file requires the host's one-shot on-screen confirmation first.
- */
+/* Opt in with both DIRECTORY and FILE_ACTIONS. Check ui.size before use.
+ * These functions are available during render for the active page owner.
+ * remove_entry copies the path and queues work; it is not a success receipt.
+ * remove_result returns 1 while pending, 0 on success, or a negative status.
+ * Consuming the result releases the single file-operation slot. */
 typedef struct {
-    cube_file_ui_v1 file;
-    int32_t (*read_at)(uint32_t owner, const uint8_t *path, uint32_t length,
-                       uint32_t offset, uint8_t *output, uint32_t capacity);
-    int32_t (*show_image)(uint32_t owner, const uint8_t *path, uint32_t length);
-    int32_t (*confirm_delete)(uint32_t owner, const uint8_t *path, uint32_t length, uint32_t action);
-    int32_t (*remove_file)(uint32_t owner, const uint8_t *path, uint32_t length);
-    /* mode 1 = back one module page; mode 2 = return to module root. */
-    int32_t (*navigate)(uint32_t owner, uint32_t mode);
-} cube_file_tools_ui_v1;
+    cube_file_ui_v1 files;
+    int32_t (*can_remove)(uint32_t owner, const uint8_t *path, uint32_t length, uint32_t kind);
+    int32_t (*remove_entry)(uint32_t owner, const uint8_t *path, uint32_t length, uint32_t kind);
+    int32_t (*remove_result)(uint32_t owner);
+} cube_file_actions_ui_v1;
+/* Appends directory creation to the same file-operation slot. The parent for
+ * can_create_in may be empty (/data). create_directory takes the complete
+ * /data-relative path including the new name. Poll actions.remove_result. */
+typedef struct {
+    cube_file_actions_ui_v1 actions;
+    int32_t (*can_create_in)(uint32_t owner, const uint8_t *parent, uint32_t length);
+    int32_t (*create_directory)(uint32_t owner, const uint8_t *path, uint32_t length);
+} cube_create_directory_ui_v1;
+/* Draws the shared keyboard inside the current page. The module owns the
+ * draft and receives action_base + ASCII byte or CUBE_KEY_* in event(). */
+typedef struct {
+    cube_create_directory_ui_v1 directory;
+    int32_t (*keyboard)(uint32_t owner, uint32_t parent, uint32_t layout,
+                        uint32_t action_base, uint32_t submit_enabled);
+} cube_name_input_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -87,11 +102,13 @@ typedef struct {
 } cube_plugin_v1;
 extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
-_Static_assert(sizeof(cube_host_v1)==36,"Cube host ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");
-_Static_assert(sizeof(cube_file_tools_ui_v1)==48,"Chaos file tools ABI");
+_Static_assert(sizeof(cube_host_v1)==36,"Cube host ABI");
+_Static_assert(sizeof(cube_file_actions_ui_v1)==40,"Chaos file actions ABI");
+_Static_assert(sizeof(cube_create_directory_ui_v1)==48,"Chaos create directory ABI");
+_Static_assert(sizeof(cube_name_input_ui_v1)==52,"Chaos name input ABI");
 _Static_assert(sizeof(cube_directory_entry_v1)==98,"Cube directory record ABI");
 _Static_assert(sizeof(cube_plugin_v1)==40,"Cube descriptor ABI");
 #endif

@@ -15,10 +15,6 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, Ordering};
 
 use crate::homepage;
 use crate::platform;
-#[cfg(feature="cube-intake")]
-use crate::cube_manager as plugin_pages;
-#[cfg(feature="p2-probe")]
-use crate::plugin_pages;
 
 /// Registry key candidates, in preference order.
 ///
@@ -284,12 +280,44 @@ static mut TOOLS_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
     on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
 };
-#[cfg(any(feature="p2-probe",feature="cube-intake"))]
+#[cfg(feature = "cube-intake")]
+static mut CUBE_MANAGEMENT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name: b"chaos_cube_management\0".as_ptr(),
+    page_id: crate::cube_management::PAGE_ID,
+    on_create: Some(crate::cube_management::on_create),
+    on_resume: Some(crate::cube_management::on_resume),
+    on_pause: Some(crate::cube_management::on_pause),
+    on_stop: Some(crate::cube_management::on_pause),
+    on_ui_destroy: Some(crate::cube_management::on_destroy),
+    ..PAGE_TEMPLATE
+};
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+const CONNECT_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    on_create: Some(crate::connect_ui::on_create),
+    on_resume: Some(crate::connect_ui::on_resume),
+    on_pause: Some(crate::connect_ui::on_pause),
+    on_stop: Some(crate::connect_ui::on_pause),
+    on_ui_destroy: Some(crate::connect_ui::on_destroy),
+    ..PAGE_TEMPLATE
+};
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+static mut CONNECT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name: b"chaos_connect\0".as_ptr(),
+    page_id: crate::connect_ui::CONNECT_ID,
+    ..CONNECT_TEMPLATE
+};
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+static mut CONNECT_APPROVAL_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name: b"chaos_connect_approval\0".as_ptr(),
+    page_id: crate::connect_ui::APPROVAL_ID,
+    ..CONNECT_TEMPLATE
+};
+#[cfg(feature="p2-probe")]
 static mut PLUGINS_DESC:FirmwarePageDescriptor=FirmwarePageDescriptor {
-    page_name:b"chaos_plugins\0".as_ptr(),page_id:plugin_pages::PAGE_ID,
-    on_create:Some(plugin_pages::on_create),on_resume:Some(plugin_pages::on_resume),
-    on_pause:Some(plugin_pages::on_pause),on_stop:Some(plugin_pages::on_pause),
-    on_ui_destroy:Some(plugin_pages::on_destroy),..PAGE_TEMPLATE
+    page_name:b"chaos_plugins\0".as_ptr(),page_id:crate::plugin_pages::PAGE_ID,
+    on_create:Some(crate::plugin_pages::on_create),on_resume:Some(crate::plugin_pages::on_resume),
+    on_pause:Some(crate::plugin_pages::on_pause),on_stop:Some(crate::plugin_pages::on_pause),
+    on_ui_destroy:Some(crate::plugin_pages::on_destroy),..PAGE_TEMPLATE
 };
 
 pub fn register() -> i32 {
@@ -325,14 +353,27 @@ pub fn register() -> i32 {
         (*core::ptr::addr_of_mut!(SETTINGS_DESC)).app_id=chosen;
         (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id=chosen;
         (*core::ptr::addr_of_mut!(TOOLS_DESC)).app_id=chosen;
-        #[cfg(any(feature="p2-probe",feature="cube-intake"))]
+        #[cfg(feature = "cube-intake")]
+        { (*core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC)).app_id = chosen; }
+        #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+        {
+            (*core::ptr::addr_of_mut!(CONNECT_DESC)).app_id = chosen;
+            (*core::ptr::addr_of_mut!(CONNECT_APPROVAL_DESC)).app_id = chosen;
+        }
+        #[cfg(feature="p2-probe")]
         { (*core::ptr::addr_of_mut!(PLUGINS_DESC)).app_id=chosen; }
 
         let pages = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
             core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>(),
             core::ptr::addr_of!(TOOLS_DESC).cast::<c_void>(),
-            #[cfg(any(feature="p2-probe",feature="cube-intake"))]
-            core::ptr::addr_of!(PLUGINS_DESC).cast::<c_void>()];
+            #[cfg(feature="p2-probe")]
+            core::ptr::addr_of!(PLUGINS_DESC).cast::<c_void>(),
+            #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+            core::ptr::addr_of!(CONNECT_DESC).cast::<c_void>(),
+            #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+            core::ptr::addr_of!(CONNECT_APPROVAL_DESC).cast::<c_void>(),
+            #[cfg(feature = "cube-intake")]
+            core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>()];
         // This firmware's installer has no status return. R0 after the call
         // can be a logging result or the input pointer; neither is an errno.
         // The registry lookup below is the installation acknowledgement.

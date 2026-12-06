@@ -218,16 +218,102 @@ pub(crate) fn remove_cube_file(path:&[u8])->Result<(),i32> {
 
 #[cfg(feature = "cube-intake")]
 fn contains_file(fd: i32, name: &[u8]) -> Result<bool, i32> {
+    find_entry(fd, name).map(|entry| entry == Some(ENTRY_FILE))
+}
+
+#[cfg(feature = "cube-intake")]
+fn find_entry(fd: i32, name: &[u8]) -> Result<Option<u8>, i32> {
     let mut entry = DirectoryEntry::EMPTY;
     for _ in 0..4096 {
         if read_entries(fd, 0, core::slice::from_mut(&mut entry))? == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         if entry.name_bytes() == Some(name) {
-            return Ok(entry.kind == ENTRY_FILE);
+            return Ok(Some(entry.kind));
         }
     }
     Err(-28)
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn can_remove_cube_entry(path: &[u8], kind: u8) -> bool {
+    matches!(kind, ENTRY_FILE | ENTRY_DIRECTORY) && mutable_cube_path(path)
+}
+
+#[cfg(feature = "cube-intake")]
+fn mutable_cube_path(path: &[u8]) -> bool {
+    valid_data_relative_path(path)
+        && !matches!(path.split(|&byte| byte == b'/').next(), Some(b"chaos" | b"cube" | b"rc.d"))
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn can_create_cube_directory(parent: &[u8]) -> bool {
+    parent.is_empty() || (parent.len() + 2 <= DATA_RELATIVE_PATH_BYTES && mutable_cube_path(parent))
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn create_cube_directory(path: &[u8]) -> i32 {
+    if !mutable_cube_path(path) {
+        return -13;
+    }
+    let (parent, name) = parent_and_name(path);
+    let (directory, mut absolute, end) = match open_data_directory(parent) {
+        Ok(entry) => entry,
+        Err(error) => return error,
+    };
+    absolute[end] = b'/';
+    absolute[end + 1..end + 1 + name.len()].copy_from_slice(name);
+    let mkdir: unsafe extern "C" fn(*const u8, u32) -> i32 = unsafe { mem::transmute(SYMBOLS.nuttx_mkdir) };
+    let result = operation_status(unsafe { mkdir(absolute.as_ptr(), 0o700) });
+    unsafe { fs_close(directory); }
+    result
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn remove_cube_entry(path: &[u8], kind: u8) -> i32 {
+    if !can_remove_cube_entry(path, kind) {
+        return -13;
+    }
+    let (parent, name) = parent_and_name(path);
+    let (directory, mut absolute, end) = match open_data_directory(parent) {
+        Ok(entry) => entry,
+        Err(error) => return error,
+    };
+    let result = match find_entry(directory, name) {
+        Ok(Some(actual)) if actual == kind => {
+            absolute[end] = b'/';
+            absolute[end + 1..end + 1 + name.len()].copy_from_slice(name);
+            let address = if kind == ENTRY_DIRECTORY { SYMBOLS.nuttx_rmdir } else { SYMBOLS.nuttx_unlink };
+            let remove: unsafe extern "C" fn(*const u8) -> i32 = unsafe { mem::transmute(address) };
+            operation_status(unsafe { remove(absolute.as_ptr()) })
+        }
+        Ok(Some(_)) => -116, // The selected directory entry changed.
+        Ok(None) => -2,
+        Err(error) => error,
+    };
+    unsafe { fs_close(directory); }
+    // The syscall's success is authoritative even if closing the scan fails.
+    result
+}
+
+#[cfg(feature = "cube-intake")]
+fn parent_and_name(path: &[u8]) -> (&[u8], &[u8]) {
+    match path.iter().rposition(|&byte| byte == b'/') {
+        Some(index) => (&path[..index], &path[index + 1..]),
+        None => (&[], path),
+    }
+}
+
+#[cfg(feature = "cube-intake")]
+fn operation_status(result: i32) -> i32 {
+    if result != -1 {
+        return result;
+    }
+    let errno: unsafe extern "C" fn() -> *const i32 = unsafe { mem::transmute(SYMBOLS.nuttx_errno_location) };
+    match unsafe { errno().read() } {
+        error @ 1..=4095 => -error,
+        _ => IO_ERROR,
+    }
 }
 
 fn open_data_directory(

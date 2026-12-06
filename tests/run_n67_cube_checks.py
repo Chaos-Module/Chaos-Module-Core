@@ -60,13 +60,13 @@ class CubeMachine(Machine):
         self.pages_requested = []
         self.reads = []
         super().__init__(ap)
-        functions = (self.open_page, self.redraw, self.row, self.directory, self.preview, self.read_at, self.show_image, self.confirm_delete, self.remove_file, self.navigate)
+        functions = (self.open_page, self.redraw, self.row, self.directory, self.preview)
         addresses = tuple(TRAPS + 4 * index for index in range(len(functions)))
         self.callbacks = dict(zip(addresses, functions))
-        open_page, redraw, row, directory, preview = (address | 1 for address in addresses[:5])
+        open_page, redraw, row, directory, preview = (address | 1 for address in addresses)
         # Full host table: the palm tail raised it from 20 to 36 bytes.
         self.cpu.mem_write(HOST, struct.pack("<9I", 36, 1, OWNER, open_page, redraw, 0, 0, 0, 0))
-        self.cpu.mem_write(UI, struct.pack("<12I", 48, 1, OWNER, PARENT, row, directory, preview, *(address | 1 for address in addresses[5:])))
+        self.cpu.mem_write(UI, struct.pack("<7I", 28, 1, OWNER, PARENT, row, directory, preview))
 
     def hook(self, uc, address, size, data):
         callback = self.callbacks.get(address)
@@ -75,7 +75,7 @@ class CubeMachine(Machine):
         self.ret(callback(*self.args()))
 
     def open_page(self, owner, page, *_):
-        assert owner == OWNER and page in (1, 2, 3, 4, 5)
+        assert owner == OWNER and page in (1, 2)
         self.pages_requested.append(page)
         return 0
 
@@ -105,17 +105,6 @@ class CubeMachine(Machine):
         assert limit == 2049
         self.cpu.mem_write(output, SAMPLE)
         return len(SAMPLE)
-
-    def read_at(self, owner, path, length, offset):
-        assert owner == OWNER and bytes(self.cpu.mem_read(path,length)) == b"photos/note.txt"
-        output,limit=self.words(self.cpu.reg_read(UC_ARM_REG_SP),2)
-        body=SAMPLE[offset:offset+limit]
-        if body:self.cpu.mem_write(output,body)
-        return len(body)
-    def show_image(self,*_):return -22
-    def confirm_delete(self,*_):return 0
-    def remove_file(self,*_):raise AssertionError('unexpected deletion')
-    def navigate(self,*_):return 0
 
     def action(self, title):
         action, = (action for text, _, action in self.rows if text == title)
@@ -151,7 +140,7 @@ def main():
         pointer, = machine.words(DESCRIPTOR)
         assert pointer == base + plan["entry_offset"]
         size, magic, abi, identifier, pages, activate, deactivate, title, render, event = machine.words(pointer, 10)
-        assert (size, magic, abi, pages) == (40, 0x31414243, 1, 0x80000006)
+        assert (size, magic, abi, pages) == (40, 0x31414243, 1, 0xA0000005)
         assert machine.string(identifier) == "file_management"
 
         assert machine.call(activate, HOST) == 0
@@ -162,7 +151,7 @@ def main():
         assert machine.call(event, 0, machine.action("note.txt")) == 0
         assert machine.call(render, 1, UI) == 0
         assert ("路径", "/data/photos/note.txt", 0) in machine.rows
-        assert machine.call(event, 1, machine.action("查看文件(文本)")) == 0
+        assert machine.call(event, 1, machine.action("查看内容")) == 0
         assert machine.call(render, 2, UI) == 0 and machine.pages_requested == [1, 2]
         assert (SAMPLE.decode(), "", 0) in machine.rows
         assert machine.call(deactivate) == 0 and machine.call(render, 0, UI) == 0xFFFFFFFF
@@ -271,12 +260,17 @@ class IntakeMachine(ModuleMachine):
         elif name == "nuttx_mkdir":
             path = self.string(a)
             assert self.phase == "worker" and b == 0o700 and path.rsplit("/", 1)[0] in self.directories
+            if path in self.files or path in self.directories:
+                uc.mem_write(self.errno, struct.pack("<i", 17))
+                return self.ret(-1)
             self.directories.add(path)
             return self.ret(0)
         elif name == "nuttx_rmdir":
             path = self.string(a)
             assert self.phase == "worker" and path in self.directories
-            assert not any(child.startswith(path + "/") for child in self.directories | self.files.keys())
+            if any(child.startswith(path + "/") for child in self.directories | self.files.keys()):
+                uc.mem_write(self.errno, struct.pack("<i", 39))
+                return self.ret(-1)
             self.directories.remove(path)
             return self.ret(0)
         elif name == "nuttx_rename":
@@ -318,7 +312,7 @@ def verify_core_intake(ap, profile, directory):
     command = 0x20003000
     machine.cpu.mem_write(command, b"R")
     assert machine.call(machine.words(machine.driver + 12)[0], 0, command, 1) == 1
-    assert machine.worker and set(machine.pages) == {0, 1, 2, 3, 4}
+    assert machine.worker and set(machine.pages) == {0, 1, 2, 3, 7}
     machine.mount(3)
     assert "暂无已启用功能" in machine.titles()
 
@@ -361,10 +355,10 @@ def verify_core_intake(ap, profile, directory):
     machine.select("文件管理")
     machine.select("photos")
     machine.select("note.txt")
-    machine.select("查看文件(文本)")
-    assert "文本查看" in machine.titles() and any("N67 Cube text preview" in text.replace("\n", "") for text in machine.titles())
+    machine.select("查看内容")
+    assert "文件预览" in machine.titles() and any("N67 Cube text preview" in text for text in machine.titles())
     request("disable_request", b"disabled\n")
-    assert "文本查看" not in machine.titles() and "暂无已启用功能" in machine.titles()
+    assert "文件预览" not in machine.titles() and "暂无已启用功能" in machine.titles()
     assert machine.files[settings] == b"preserve"
     assert not any(p.startswith(package["data_directory"] + "/resources") for p in machine.directories)
     assert module_path not in machine.files and package["published"] not in machine.files
