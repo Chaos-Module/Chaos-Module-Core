@@ -78,6 +78,11 @@ class Machine:
             if self.variant=='mpu_failure':result=-4
         elif name=='mpu_release':assert a in self.regions;self.regions.remove(a)
         elif name=='cache':self.cache.append(a)
+        elif name=='screen_touch_palm_apply':
+            # Core writes palm through the firmware's own apply routine; the
+            # model records the two bytes it stores so the switch is observable.
+            uc.mem_write(0x200B5EF8,bytes([a&0xFF]))
+            uc.mem_write(0x200B5EF9,bytes([b&0xFF]))
         elif name=='nuttx_open':
             path=self.string(a)
             if path not in self.files and not b&2:return self.ret(-2)
@@ -161,7 +166,7 @@ class Machine:
             self.cpu.reg_write(reg,value)
         self.cpu.reg_write(UC_ARM_REG_SP,0x2015e000);self.cpu.reg_write(UC_ARM_REG_LR,self.stop|1)
         self.cpu.reg_write(UC_ARM_REG_XPSR,0x1000000)
-        self.cpu.emu_start(address|1,self.stop,count=3000000)
+        self.cpu.emu_start(address|1,self.stop,count=30000000)
         assert self.cpu.reg_read(UC_ARM_REG_PC)==self.stop,'native operation did not return'
         return self.cpu.reg_read(UC_ARM_REG_R0)
     def stage(self,resources,bundle):

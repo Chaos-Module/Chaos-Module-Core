@@ -30,6 +30,7 @@ extern "C" fn write(_file:*mut c_void,input:*const u8,length:u32)->i32 {
     // watchface's Lua/UI callback after the staged NSH operation has returned.
     let result=app::register();
     if result==0 {unsafe{crate::schedule_settings_entry();}
+        crate::touch_palm::restore();
         #[cfg(feature="p2-probe")] unsafe{crate::p2_probe::start();}
         #[cfg(feature="cube-intake")] crate::cube_intake::start();
     }

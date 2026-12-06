@@ -346,3 +346,33 @@ address = 0x0C441FF3
 isa = "thumb"
 status = "static_recovered"
 evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
+
+# Screen touch-palm (遮盖熄屏) state, verified against the exact 3.1.190 AP.
+# 0x0C44B8EC is the firmware's final palm apply: it compares the global byte at
+# screen state +0x328, stores the new value, notifies display clients through
+# 0x0C43466C and, when a client exists, broadcasts +0x328/+0x329 over IPC. It
+# does not write a persist property; Core owns the durable preference.
+[[symbol]]
+name = "screen_touch_palm"
+address = 0x200B5EF8
+isa = "data"
+prototype = "volatile uint8 touch_palm (screen state 0x200B5BD0 +0x328)"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f: 0x0C44B8EC loads the 0x200B5BD0 state base, compares and stores +0x328 (palm) and +0x329 (touch_attr). 0x0C44BD10 (screen_session_set_touch_palm) writes session +0x11 then calls 0x0C44B98C, which feeds global +0xD0/+0xD1 into the same 0x0C44B8EC."
+
+[[symbol]]
+name = "screen_touch_attr"
+address = 0x200B5EF9
+isa = "data"
+prototype = "volatile uint8 touch_attr (screen state 0x200B5BD0 +0x329)"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f: second byte handled by 0x0C44B8EC, applied through 0x0C43466C(0x14,3,0) and broadcast together with palm."
+
+[[symbol]]
+name = "screen_touch_palm_apply"
+address = 0x0C44B8ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint8 touch_palm, uint8 touch_attr)"
+status = "static_recovered"
+evidence = "Exact AP 3e264bc2...f82f: 0x0C44B8EC body (Thumb 0x0C44B8ED); reads 0x200B5BD0+0x328/0x329, stores changed values, notifies via 0x0C43466C and 0x0C37E1B4. Called by screen_session_set_touch_palm's apply path 0x0C44B9EA."

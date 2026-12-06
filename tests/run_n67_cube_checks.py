@@ -64,7 +64,8 @@ class CubeMachine(Machine):
         addresses = tuple(TRAPS + 4 * index for index in range(len(functions)))
         self.callbacks = dict(zip(addresses, functions))
         open_page, redraw, row, directory, preview = (address | 1 for address in addresses[:5])
-        self.cpu.mem_write(HOST, struct.pack("<5I", 20, 1, OWNER, open_page, redraw))
+        # Full host table: the palm tail raised it from 20 to 36 bytes.
+        self.cpu.mem_write(HOST, struct.pack("<9I", 36, 1, OWNER, open_page, redraw, 0, 0, 0, 0))
         self.cpu.mem_write(UI, struct.pack("<12I", 48, 1, OWNER, PARENT, row, directory, preview, *(address | 1 for address in addresses[5:])))
 
     def hook(self, uc, address, size, data):
@@ -304,7 +305,7 @@ class IntakeMachine(ModuleMachine):
 
 def verify_core_intake(ap, profile, directory):
     report = json.loads((directory / "build-report.json").read_text(encoding="utf-8"))
-    package, = report["cube_intake"]["packages"]
+    package = next(p for p in report["cube_intake"]["packages"] if p["id"] == "file_management")
     verified, archive = read_verified_package(directory / package["artifact"], profile)
     assert verified["deployment"] == package["deployment"]
     module_path = package["module_path"]

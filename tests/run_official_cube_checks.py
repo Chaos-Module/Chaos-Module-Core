@@ -84,11 +84,13 @@ def main():
         if n67:
             assert machine.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},
                                  (args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
+            machine.cpu.mem_write(0x200B5EF8, b'\x01')  # firmware default: palm on
             machine.phase='ui';machine.owner(True);machine.cpu.mem_write(0x20003000,b'R')
             assert machine.call(machine.words(machine.driver+12)[0],0,0x20003000,1)==1
             assert machine.advance()==1_000_000
         else:
             machine.files[b'/data']=struct.pack('<B97s',4,b'photos')
+            machine.cpu.mem_write(0x2013F43A, b'\x01')  # firmware default: palm on
             machine.boot((args.build/'chaos_core.ko').read_bytes())
         return machine
     m=boot()
@@ -151,7 +153,12 @@ def main():
     select('遮盖熄屏')
     assert '关闭遮盖熄屏' in names(), names()
     if n67:
-        assert '当前固件不支持' in names(), names()
+        palm=0x200B5EF8
+        assert m.cpu.mem_read(palm,1)==b'\x01'
+        select('关闭遮盖熄屏')
+        assert m.cpu.mem_read(palm,1)==b'\x00'
+        assert m.advance()==1_000_000
+        assert m.files['/data/chaos/disable-touch-palm.cfg']==b'\x01'
     else:
         palm=0x2013F43A
         assert m.cpu.mem_read(palm,1)==b'\x01'
@@ -203,9 +210,8 @@ def main():
     saved_files=dict(m.files);saved_files.pop(key('/dev/cube'),None)
     m=boot(saved_files,set(m.directories))
     m.tick(150);assert m.advance()==1_000_000
-    if not n67:
-        # The saved switch value is applied once at startup.
-        assert m.cpu.mem_read(0x2013F43A,1)==b'\x00'
+    # The saved switch value is applied once at startup on both targets.
+    assert m.cpu.mem_read(0x200B5EF8 if n67 else 0x2013F43A,1)==b'\x00'
     assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
     assert b'resource_monitor disabled' in m.files[key('/data/chaos/cube.status')]
     assert m.files[key(saved)]==b'preserve'

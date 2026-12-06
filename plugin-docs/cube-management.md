@@ -32,9 +32,14 @@ python3 build.py --all --approve-cube all
 具体目录和包摘要见 `build-report.json` 的 `core_asset_directory` 与 `cube_intake.packages`。
 
 遮盖熄屏只有一页开关，入口与文件管理同处「工具」页。开关值由 Core 的 host 扩展
-`get_touch_palm / set_touch_palm` 读写：p67 直接写屏幕服务的 RAM 字节并调用刷新函数，
-不写 persist 属性；配置保存在 `/data/chaos/disable-touch-palm.cfg`，由 worker 落盘，
-启动时恢复一次。n67 没有经过验证的 palm 字段，模块显示「当前固件不支持」，不借用 p67 地址。
+`get_touch_palm / set_touch_palm` 读写，两个目标都只改 RAM、不写 persist 属性：
+
+- p67 3.101.043：写屏幕服务 `0x2013_F43A`（+0xD2）后调 `0x0CA7_14B4`。
+- n67 3.1.190：读屏幕状态 `0x200B5BD0`+0x328，交给固件的 `0x0C44B8EC` 与 touch_attr
+  一起应用；这是 `screen_session_set_touch_palm` 最终到达的同一个函数，不创建屏幕会话。
+
+配置保存在 `/data/chaos/disable-touch-palm.cfg`，由 worker 落盘，启动时恢复一次；
+没有配置文件时不碰固件默认值。
 
 成功停用清理活动部署与资源，保留设置和业务数据。随包模块重新开启时从安装器已部署的包恢复，
 仍经过完整归档、映像、目标及 ABI 检查。运行中的机器码保留到重启，同版本重新启用可复用驻留记录。
@@ -57,7 +62,7 @@ ARM 指令，验证默认加载、模块卡片、管理路由、无独立页面�
 重启后保留关闭选择、保存偏好失败、损坏包和无效偏好拒绝。VFS、GUI、调度为模型。
 `tests/run_p67_cube_intake_checks.py <AP> dist/<target>/cube-intake` 另验证上一版部署残留时
 从随包副本重建，以及随包副本缺失时保留原文件并报告校验失败。遮盖熄屏在
-`run_official_cube_checks.py` 中验证工具页入口、开关翻转、palm 字节与配置写入、重启恢复；
-n67 验证不可用提示。安装器载荷通过
+`run_official_cube_checks.py` 中验证两个目标的工具页入口、开关翻转、palm 字节与配置写入、
+重启恢复（n67 走真实 `0x0C44B8EC` 应用路径的模型）。安装器载荷通过
 `tests/verify_artifacts.py <target> --cube-intake` 与
 `lua tests/loader_updates.lua dist/<target>/cube-intake` 检查。真机、断电恢复和长期运行待验收。
