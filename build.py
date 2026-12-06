@@ -603,6 +603,14 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
+    if cube_approvals is not None:
+        # The file manager's image viewer links this freestanding decoder.
+        decoder = cube_approvals.parent / "image_decode.o"
+        subprocess.run(["clang", "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
+            "-mfloat-abi=soft", "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections",
+            "-fdata-sections", "-I", str(ROOT/"core/native/freestanding"), "-c",
+            str(ROOT/"core/native/image_decode.c"), "-o", str(decoder)], check=True)
+        extra_objects.append(decoder)
     module_specs = probe_specs or cube_approvals
     if module_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
         relocator = module_specs.parent / "bundle.o"
@@ -678,6 +686,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     package_resources = [(n, b) for n, b in resource_bytes if n in LOADER_RESOURCES]
     package_resources += [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
     package_resources.append(("chaos_core.bin", ko_out.read_bytes()))
+    if cube_approvals is not None:
+        # The linked image decoder ships under its own MIT notice.
+        package_resources.append(("stb-image.LICENSE.txt", (ROOT/"third_party/stb/LICENSE").read_bytes()))
 
     from installer.package import build_installer_package
     from toolchain.preview import write_preview

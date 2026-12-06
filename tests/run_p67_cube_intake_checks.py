@@ -470,30 +470,30 @@ def verify_tools(ap, package, core, contents):
     assert row["size"][1] > 112 and row["events"]
     assert probe.label("文件")["style"][8] > 61
     probe.select(PREVIEW_NAME)
-    assert probe.visible("文件信息", "查看内容", "查看 HEX", PREVIEW_PATH)
-    wrapped_path = probe.label(PREVIEW_PATH)
+    assert probe.visible("文件管理", "查看文件(文本)", "查看文件(HEX)", PREVIEW_PATH)
+    wrapped_path = next(node for node in probe.nodes.values() if node["parent"] == probe.label("路径")["parent"] and node["text"].replace("\n", "") == PREVIEW_PATH)
     assert "\n" in wrapped_path["text"]
     path_card = probe.nodes[wrapped_path["parent"]]
-    preview_card = probe.nodes[probe.label("查看内容")["parent"]]
+    preview_card = probe.nodes[probe.label("查看文件(文本)")["parent"]]
     assert preview_card["style"][8] >= path_card["style"][8] + path_card["size"][1]
-    probe.select("查看内容")
-    assert probe.visible("文件预览", "Chaos preview")
+    probe.select("查看文件(文本)")
+    assert probe.visible("文本查看", "Chaos preview")
     back, = [node for node, model in probe.nodes.items()
-             if model["events"] and model["style"].get(7) == 6 and model["style"].get(8) == 6]
+             if model["events"] and model.get("size") == (72,72) and model["style"].get(7) == 6 and model["style"].get(8) == 6]
     probe.click(back)
     probe.tick(150)
-    assert probe.visible("文件信息", "查看 HEX")
-    probe.select("查看 HEX")
-    assert probe.visible("文件预览", "HEX")
-    assert any(node["text"].startswith("43 68 61 6F 73") for node in probe.nodes.values())
+    assert probe.visible("文件管理", "查看文件(HEX)")
+    probe.select("查看文件(HEX)")
+    assert probe.visible("HEX查看")
+    assert any(node["text"].startswith("00000000\n43 68 61 6F") for node in probe.nodes.values())
     back, = [node for node, model in probe.nodes.items()
-             if model["events"] and model["style"].get(7) == 6 and model["style"].get(8) == 6]
+             if model["events"] and model.get("size") == (72,72) and model["style"].get(7) == 6 and model["style"].get(8) == 6]
     probe.click(back)
     probe.tick(150)
     # The selected entry was replaced after the information page opened.
     probe.files[b"/data/photos"] = struct.pack("<B97s", 10, PREVIEW_NAME.encode())
     opens = len(probe.opened)
-    probe.select("查看内容")
+    probe.select("查看文件(文本)")
     assert probe.visible("读取文件失败")
     assert all(path != BROWSED_FILE for path, _ in probe.opened[opens:])
     probe.request_lifecycle(b"disabled\n", request="disable_request")
@@ -796,7 +796,7 @@ def main():
     assert probe.created_directories[:3] == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
-    assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 5
+    assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 6
     probe.files.pop(paths["load_request"])
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == b"cancelled\n"

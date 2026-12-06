@@ -27,7 +27,6 @@ mod connect_ui;
 #[cfg(feature = "cube-intake")]
 mod cube_intake;
 #[cfg(feature = "cube-intake")]
-mod cube_file_actions;
 #[cfg(feature = "cube-intake")]
 mod cube_management;
 #[cfg(feature = "cube-intake")]

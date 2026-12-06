@@ -5,7 +5,6 @@ use core::{ffi::c_void, mem, slice};
 
 const DESCRIPTOR_SIZE: usize = 40;
 const DIRECTORY_FLAG: u32 = 1 << 31;
-const FILE_ACTIONS_FLAG: u32 = 1 << 29;
 
 pub(crate) fn calling_task() -> usize {
     use crate::generated_symbols::SYMBOLS;
@@ -34,7 +33,6 @@ pub(crate) struct Resident {
 pub(crate) struct Pages {
     pub count: u32,
     pub directory: bool,
-    pub file_actions: bool,
     pub title: unsafe extern "C" fn(u32) -> *const u8,
     pub render: unsafe extern "C" fn(u32, *const c_void) -> i32,
     pub event: unsafe extern "C" fn(u32, u32) -> i32,
@@ -68,13 +66,9 @@ pub(crate) unsafe fn read_descriptor(
     }
     let words = (descriptor as *const [u32; 10]).read();
     let module_id = words[3] as usize;
-    let page_count = words[4] & !(DIRECTORY_FLAG | RESOURCE_SAMPLER_FLAG | FILE_ACTIONS_FLAG);
+    let page_count = words[4] & !(DIRECTORY_FLAG | RESOURCE_SAMPLER_FLAG);
     let directory = words[4] & DIRECTORY_FLAG != 0;
-    let file_actions = words[4] & FILE_ACTIONS_FLAG != 0;
     let resource_sampler = words[4] & RESOURCE_SAMPLER_FLAG != 0;
-    if file_actions && !directory {
-        return None;
-    }
     let callback = |&address: &u32| address & 1 == 1 && contains((address & !1) as usize, 2);
     let pages = if page_count == 0 {
         if !resource_sampler || directory || words[7..] != [0; 3] {
@@ -88,7 +82,6 @@ pub(crate) unsafe fn read_descriptor(
         Some(Pages {
             count: page_count,
             directory,
-            file_actions,
             title: mem::transmute(words[7] as usize),
             render: mem::transmute(words[8] as usize),
             event: mem::transmute(words[9] as usize),

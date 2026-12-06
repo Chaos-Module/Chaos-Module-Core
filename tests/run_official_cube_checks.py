@@ -252,83 +252,14 @@ def main():
 
     browser_tap('文件管理')
     browser_tap('刷新')
-    browser_tap('chaos')
-    assert not {'删除此目录', '新建目录'} & browser_labels()
-    browser_tap('上一级')
     browser_tap('photos')
-    browser_tap('删除此目录')
-    assert '确认删除' in browser_labels() and preview in m.files
-    browser_tap('确认删除')
-    assert preview in m.files and '正在删除' in browser_labels(), browser_labels()
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert '目录非空，无法删除' in browser_labels() and preview in m.files, browser_labels()
-    browser_back()
     browser_tap('note.txt')
-    browser_tap('删除文件')
-    browser_back()
-    assert m.advance() == 1_000_000 and preview in m.files
-    m.tick(150)
-
-    browser_tap('删除文件')
-    browser_tap('确认删除')
-    original = m.files.pop(preview)
-    m.directories.add(preview)
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert '条目已变更，请刷新' in browser_labels() and preview in m.directories, browser_labels()
-    m.directories.remove(preview)
-    m.files[preview] = original
-    browser_back()
-    browser_tap('删除文件')
-    browser_tap('确认删除')
-    assert m.files[preview] == original
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert '已删除' in browser_labels() and preview not in m.files
+    browser_tap('查看文件(文本)')
+    assert any(label.startswith('偏移 0x') for label in browser_labels()), browser_labels()
     browser_back()
     browser_back()
-    assert 'note.txt' not in browser_labels() and '空目录' in browser_labels(), browser_labels()
-    browser_tap('删除此目录')
-    browser_tap('确认删除')
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert '已删除' in browser_labels() and key('/data/photos') not in m.directories
-    browser_back()
-    assert '/data' in browser_labels() and 'photos' not in browser_labels()
-
-    browser_tap('新建目录')
-    assert not any(node['text'] == '确定' and under_root(handle, browser)
-                   and m.nodes[node['parent']]['events'] for handle, node in m.nodes.items())
-    browser_tap('q')
-    browser_back()
-    assert m.advance() == 1_000_000 and key('/data/q') not in m.directories
-    m.tick(150)
-
-    existing = key('/data/A-2')
-    m.files[existing] = b'keep existing file'
-    browser_tap('新建目录')
-    for value in ('大写', 'A', '123', '-', '2', '确定'):
-        browser_tap(value)
-    assert '正在创建' in browser_labels() and m.files[existing] == b'keep existing file'
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert '同名条目已存在' in browser_labels() and existing not in m.directories
-    assert m.files[existing] == b'keep existing file'
-
-    browser_tap('修改名称')
-    for value in ('退格', '3', '确定'):
-        browser_tap(value)
-    created = key('/data/A-3')
-    assert created not in m.directories
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert '目录已创建' in browser_labels() and created in m.directories
-    browser_back()
-    browser_tap('A-3')
-    assert '/data/A-3' in browser_labels() and '空目录' in browser_labels()
     assert not m.handles
-    print(report['target_id']+': official modules, watch management, file removal and named directory creation passed.')
+    print(report['target_id']+': official modules, watch management and file viewers passed.')
 
 
 if __name__=='__main__':main()

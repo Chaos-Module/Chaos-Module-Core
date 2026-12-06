@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import struct
 from PIL import Image
-from run_official_cube_checks import MultiCubeProbe,OfficialN67Machine
+from run_official_cube_checks import MultiCubeProbe
+from run_n67_cube_checks import IntakeMachine as OfficialN67Machine
 
 class P67Files(MultiCubeProbe):
     def __init__(self,ap,packages):
@@ -89,7 +90,7 @@ def main():
     m=N67Files(ap,packages[0]['module_path']) if n67 else P67Files(ap,packages)
     m.symlinks=set();m.invalidated=set();m.unlink_failures=set()
     m.worker_instruction_budget=60_000_000
-    for item in packages:m.files[key(report['core_asset_directory']+'/'+item['bundled_asset'])]=(args.build/item['artifact']).read_bytes()
+    for item in packages:m.files[key(item['inbox'])]=(args.build/item['artifact']).read_bytes()
     if n67:
         assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},(args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
         m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
@@ -97,6 +98,10 @@ def main():
         assert m.advance()==1_000_000
     else:
         m.files[b'/data']=struct.pack('<B97s',4,b'photos');m.boot((args.build/'chaos_core.ko').read_bytes())
+    assert m.advance()==1_000_000
+    for item in packages:assert m.files[key(item['status'])]==b'verified\n'
+    for item in packages:m.files[key(item['load_request'])]=b'1'
+    assert m.advance()==1_000_000
     m.tick(150);assert m.advance()==1_000_000
     m.directories.add(key('/data/photos'))
     text=('a'*254+'测试'+'z'*440).encode()

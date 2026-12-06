@@ -219,7 +219,6 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
                 return Outcome::DeactivationFailed;
             }
             let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
-            crate::cube_file_actions::revoke((*host).owner);
             cube_readouts::remove(index);
             slot.write(Slot::Disabled);
             cube_pages::mark_changed(index);

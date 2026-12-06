@@ -6,7 +6,7 @@ use core::{ffi::c_void, mem, ptr, slice, str};
 
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const PAGE_DEPTH: usize = 8;
-const ROWS: usize = 64;
+const ROWS: usize = 32;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
 const PREVIEW_BYTES: u32 = 2049;
@@ -18,8 +18,11 @@ const ROW_RADIO: u32 = 16;
 const ROW_TEXT: u32 = 32;
 const ROW_WRAP: u32 = 64;
 const ROW_MARQUEE: u32 = 128;
+const ROW_HEADING:u32=256;
+const ROW_PANEL:u32=512;
+const ROW_GAP:u32=1024;
 const ROW_FLAGS: u32 =
-    ROW_INFO | ROW_LINK | ROW_SWITCH | ROW_CHECKED | ROW_RADIO | ROW_TEXT | ROW_WRAP | ROW_MARQUEE;
+    ROW_INFO | ROW_LINK | ROW_SWITCH | ROW_CHECKED | ROW_RADIO | ROW_TEXT | ROW_WRAP | ROW_MARQUEE | ROW_HEADING | ROW_PANEL | ROW_GAP;
 
 // These values belong to the firmware's UI owner. Host callbacks check the
 // calling task before accessing them and are accepted only during an event.
@@ -29,6 +32,8 @@ static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
 static mut SELECTED: Option<usize> = None;
+static mut FROM_MANAGER: bool = false;
+static mut OPENING: Option<usize> = None;
 static mut STACK: [u32; PAGE_DEPTH] = [0; PAGE_DEPTH];
 static mut DEPTH: usize = 0;
 static mut EVENT: Option<(u32, u32)> = None;
@@ -36,13 +41,18 @@ static mut NEXT_PAGE: Option<u32> = None;
 static mut REDRAW: bool = false;
 static mut RENDER: Option<Render> = None;
 static mut ACTIONS: [Option<u16>; ROWS] = [None; ROWS];
+static mut IMAGE:Option<platform::file_image::Image>=None;
+static mut CONFIRMATION:Option<Confirmation>=None;
+static mut DELETE_PERMIT:Option<Confirmation>=None;
+static mut NAVIGATE:Option<u32>=None;
+
+#[derive(Clone,Copy)]
+struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,action:u16,button:usize}
 
 struct Render {
     owner: u32,
     content: *mut c_void,
     directory: bool,
-    file_actions: bool,
-    keyboard_shown: bool,
     count: usize,
     y: i32,
 }
@@ -61,59 +71,66 @@ struct FileUiV1 {
     ui: UiV1,
     read_directory: unsafe extern "C" fn(u32, *const u8, u32, u32, *mut DirectoryEntry, u32) -> i32,
     read_preview: unsafe extern "C" fn(u32, *const u8, u32, *mut u8, u32) -> i32,
-}
-
-#[repr(C)]
-struct FileActionsUiV1 {
-    files: FileUiV1,
-    can_remove: unsafe extern "C" fn(u32, *const u8, u32, u32) -> i32,
-    remove: unsafe extern "C" fn(u32, *const u8, u32, u32) -> i32,
-    remove_result: extern "C" fn(u32) -> i32,
-}
-
-#[repr(C)]
-struct CreateDirectoryUiV1 {
-    actions: FileActionsUiV1,
-    can_create_in: unsafe extern "C" fn(u32, *const u8, u32) -> i32,
-    create_directory: unsafe extern "C" fn(u32, *const u8, u32) -> i32,
-}
-
-#[repr(C)]
-struct NameInputUiV1 {
-    directory: CreateDirectoryUiV1,
-    keyboard: unsafe extern "C" fn(u32, u32, u32, u32, u32) -> i32,
+    read_at:unsafe extern "C" fn(u32,*const u8,u32,u32,*mut u8,u32)->i32,
+    show_image:unsafe extern "C" fn(u32,*const u8,u32)->i32,
+    confirm_delete:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
+    remove_file:unsafe extern "C" fn(u32,*const u8,u32)->i32,
+    navigate:unsafe extern "C" fn(u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
-    assert!(mem::size_of::<FileUiV1>() == 28);
-    assert!(mem::size_of::<FileActionsUiV1>() == 40);
-    assert!(mem::size_of::<CreateDirectoryUiV1>() == 48);
-    assert!(mem::size_of::<NameInputUiV1>() == 52);
+    assert!(mem::offset_of!(FileUiV1,read_at)==28);
+    assert!(mem::size_of::<FileUiV1>() == 48);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
+    release_image();
+    CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
-    SELECTED = None;
+    SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
+    FROM_MANAGER = matches!(SELECTED, Some(_));
+    DEPTH = 0;
+    STACK[0] = 0;
     VISIBLE = false;
     DIRTY = true;
 }
 
 pub(crate) unsafe fn resume() {
+    if let Some(index) = ptr::replace(ptr::addr_of_mut!(OPENING), None) {
+        SELECTED = Some(index);
+        FROM_MANAGER = true;
+        DEPTH = 0;
+        STACK[0] = 0;
+        DIRTY = true;
+    }
     VISIBLE = true;
     repaint();
 }
 
 pub(crate) unsafe fn pause() {
     VISIBLE = false;
+    DELETE_PERMIT=None;
 }
 
 pub(crate) unsafe fn destroy() {
-    create(ptr::null_mut());
+    // Firmware deletes the root after this callback. Remove our child first
+    // so no native image widget can reference a freed descriptor or pixels.
+    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
+    release_image();
+    CONFIRMATION=None;DELETE_PERMIT=None;
+    ROOT = ptr::null_mut();
+    SURFACE = ptr::null_mut();
+    CLOCK = ptr::null_mut();
+    VISIBLE = false;
+    SELECTED = None;
+    FROM_MANAGER = false;
+    DIRTY = true;
 }
 
 pub(crate) unsafe fn mark_changed(index: usize) {
@@ -132,12 +149,7 @@ pub(crate) unsafe fn clock() {
 }
 
 pub(crate) unsafe fn repaint() {
-    if !VISIBLE || ROOT.is_null() {
-        return;
-    }
-    let page = SELECTED.and_then(active_pages);
-    DIRTY |= page.is_some_and(|(_, owner)| crate::cube_file_actions::notify(owner));
-    if !DIRTY {
+    if !VISIBLE || !DIRTY || ROOT.is_null() {
         return;
     }
     DIRTY = false;
@@ -145,11 +157,15 @@ pub(crate) unsafe fn repaint() {
     if !SURFACE.is_null() {
         platform::lvx_object_delete(SURFACE);
     }
+    release_image();
+    CONFIRMATION=None;
+    NAVIGATE=None;
     let b = components::backend();
     SURFACE = chaos_ui::page_surface(&b, ROOT);
     if SURFACE.is_null() {
         return;
     }
+    let page = SELECTED.and_then(active_pages);
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
@@ -172,43 +188,33 @@ pub(crate) unsafe fn repaint() {
             owner,
             content,
             directory: resident.directory,
-            file_actions: resident.file_actions,
-            keyboard_shown: false,
             count: 0,
             y: 6,
         });
-        let size = if resident.file_actions {
-            mem::size_of::<NameInputUiV1>()
-        } else if resident.directory {
+        let size = if resident.directory {
             mem::size_of::<FileUiV1>()
         } else {
             mem::size_of::<UiV1>()
         };
-        let api = NameInputUiV1 {
-            directory: CreateDirectoryUiV1 {
-                actions: FileActionsUiV1 {
-                    files: FileUiV1 {
-                        ui: UiV1 {
-                            size: size as u32,
-                            abi: 1,
-                            owner,
-                            parent: content as u32,
-                            row,
-                        },
-                        read_directory,
-                        read_preview,
-                    },
-                    can_remove,
-                    remove,
-                    remove_result,
-                },
-                can_create_in,
-                create_directory,
+        let api = FileUiV1 {
+            ui: UiV1 {
+                size: size as u32,
+                abi: 1,
+                owner,
+                parent: content as u32,
+                row,
             },
-            keyboard: name_keyboard,
+            read_directory,
+            read_preview,
+            read_at,show_image,confirm_delete,remove_file,navigate,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
+        DELETE_PERMIT=None;
+        if let Some(mode)=NAVIGATE {
+            if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
+            DIRTY=true;
+        }
         let mut y = frame.y;
         if status != 0 {
             chaos_ui::section_heading(&b, content, y, "页面读取失败\0".as_bytes());
@@ -246,12 +252,19 @@ unsafe extern "C" fn back(event: *mut c_void) {
     if !clicked(event) {
         return;
     }
+    DELETE_PERMIT=None;
     if matches!(SELECTED, None) {
         ui::back_clicked(event);
         return;
     }
     if DEPTH == 0 {
         SELECTED = None;
+        DIRTY = true;
+        if FROM_MANAGER {
+            FROM_MANAGER = false;
+            ui::back_clicked(event);
+            return;
+        }
     } else {
         DEPTH -= 1;
     }
@@ -269,6 +282,15 @@ unsafe extern "C" fn click<const INDEX: usize>(event: *mut c_void) {
 fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {
     let (module, owner) = unsafe { cube_runtime::active(index) }?;
     Some((module.pages?, owner))
+}
+
+/// Called by the Core manager on the native UI owner, outside module callbacks.
+pub(crate) unsafe fn open_module(index: usize) {
+    if cube_runtime::is_ui_owner() && active_pages(index).is_some() && crate::app::registered() {
+        OPENING = Some(index);
+        platform::activity_page_goto((u32::from(crate::app::app_id()) << 16)
+            | u32::from(crate::core_pages::TOOLS_ID), 0, 0, 0);
+    }
 }
 
 #[inline(never)]
@@ -292,6 +314,10 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         (active_pages(index), ACTIONS[action_index])
     {
         EVENT = Some((owner, module.count));
+        DELETE_PERMIT=match CONFIRMATION {
+            Some(confirmation) if confirmation.owner==owner && confirmation.action==action && confirmation.button==action_index=>Some(confirmation),
+            _=>None,
+        };
         NEXT_PAGE = None;
         REDRAW = false;
         let result = (module.event)(STACK[DEPTH], u32::from(action));
@@ -365,6 +391,12 @@ unsafe extern "C" fn row(
     if frame.content as u32 != parent || frame.count == ROWS || flags & !ROW_FLAGS != 0 {
         return 0;
     }
+    if flags==ROW_INFO|ROW_GAP {
+        if action>64 {return 0;}
+        let space=chaos_ui::list_spacer(&components::backend(),frame.content,frame.y,action as i32);
+        frame.y+=action as i32;
+        return space as u32;
+    }
     let Some(title) = text(title, TEXT_LIMIT) else {
         return 0;
     };
@@ -374,7 +406,15 @@ unsafe extern "C" fn row(
     } else {
         None
     };
-    let surface = if flags & ROW_TEXT != 0 {
+    let surface = if flags & ROW_HEADING != 0 {
+        let heading=chaos_ui::section_heading(&b,frame.content,frame.y,title);
+        frame.y+=50;
+        heading
+    } else if flags & ROW_PANEL != 0 {
+        let (panel,height)=chaos_ui::viewer_text(&b,frame.content,frame.y,title);
+        frame.y+=height+10;
+        panel
+    } else if flags & ROW_TEXT != 0 {
         draw_text(&b, frame, title)
     } else if flags & ROW_RADIO != 0 {
         let surface = chaos_ui::radio_card(
@@ -419,45 +459,6 @@ unsafe extern "C" fn row(
     ACTIONS[frame.count] = button.map(|_| action as u16);
     frame.count += 1;
     surface as u32
-}
-
-unsafe extern "C" fn name_keyboard(
-    owner: u32, parent: u32, layout: u32, action_base: u32, submit_enabled: u32,
-) -> i32 {
-    if !file_action_access(owner) {
-        return -13;
-    }
-    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else {
-        return -13;
-    };
-    let layout = match layout {
-        0 => chaos_ui::KeyLayout::Lower,
-        1 => chaos_ui::KeyLayout::Upper,
-        2 => chaos_ui::KeyLayout::Symbols,
-        _ => return -22,
-    };
-    if frame.content as u32 != parent
-        || action_base == 0
-        || action_base > u32::from(u16::MAX - chaos_ui::KEYBOARD_SUBMIT)
-        || submit_enabled > 1
-    {
-        return -22;
-    }
-    if frame.keyboard_shown || frame.count > ROWS - 31 {
-        return -28;
-    }
-    frame.keyboard_shown = true;
-    let height = chaos_ui::keyboard(&components::backend(), frame.content, frame.y, layout, |key| {
-        if frame.count == ROWS || (key == chaos_ui::KEYBOARD_SUBMIT && submit_enabled == 0) {
-            return None;
-        }
-        let index = frame.count;
-        ACTIONS[index] = Some(action_base as u16 + key);
-        frame.count += 1;
-        Some(CLICK[index])
-    });
-    frame.y += height;
-    0
 }
 
 unsafe fn draw_text(b: &chaos_ui::Backend, frame: &mut Render, title: &[u8]) -> *mut c_void {
@@ -510,63 +511,6 @@ fn file_access(owner: u32) -> bool {
         }
 }
 
-fn file_action_access(owner: u32) -> bool {
-    cube_runtime::is_ui_owner()
-        && unsafe {
-            (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|frame| frame.owner == owner && frame.file_actions)
-        }
-}
-
-unsafe extern "C" fn can_remove(owner: u32, path: *const u8, length: u32, kind: u32) -> i32 {
-    if !file_action_access(owner) || path.is_null() || !(1..=DATA_RELATIVE_PATH_BYTES as u32).contains(&length) || kind > u8::MAX as u32 {
-        return 0;
-    }
-    i32::from(platform::directory::can_remove_cube_entry(slice::from_raw_parts(path, length as usize), kind as u8))
-}
-
-unsafe extern "C" fn remove(owner: u32, path: *const u8, length: u32, kind: u32) -> i32 {
-    if can_remove(owner, path, length, kind) != 1 {
-        return -13;
-    }
-    crate::cube_file_actions::submit(
-        owner,
-        slice::from_raw_parts(path, length as usize),
-        crate::cube_file_actions::Operation::Remove(kind as u8),
-    )
-}
-
-unsafe extern "C" fn can_create_in(owner: u32, parent: *const u8, length: u32) -> i32 {
-    if !file_action_access(owner) || length > DATA_RELATIVE_PATH_BYTES as u32 {
-        return 0;
-    }
-    let parent = if length == 0 {
-        &[]
-    } else if parent.is_null() {
-        return 0;
-    } else {
-        slice::from_raw_parts(parent, length as usize)
-    };
-    i32::from(platform::directory::can_create_cube_directory(parent))
-}
-
-unsafe extern "C" fn create_directory(owner: u32, path: *const u8, length: u32) -> i32 {
-    if !file_action_access(owner) || path.is_null() || !(1..=DATA_RELATIVE_PATH_BYTES as u32).contains(&length) {
-        return -13;
-    }
-    crate::cube_file_actions::submit(
-        owner,
-        slice::from_raw_parts(path, length as usize),
-        crate::cube_file_actions::Operation::CreateDirectory,
-    )
-}
-
-extern "C" fn remove_result(owner: u32) -> i32 {
-    if !file_action_access(owner) {
-        return -13;
-    }
-    crate::cube_file_actions::result(owner)
-}
-
 unsafe extern "C" fn read_directory(
     owner: u32,
     path: *const u8,
@@ -616,4 +560,72 @@ unsafe extern "C" fn read_preview(
         Ok(length) => length as i32,
         Err(error) => error,
     }
+}
+
+unsafe fn release_image() {
+    drop(ptr::replace(ptr::addr_of_mut!(IMAGE),None));
+}
+
+unsafe fn file_path<'a>(owner:u32,path:*const u8,length:u32)->Result<&'a [u8],i32> {
+    if !file_access(owner) || path.is_null() || !(1..=DATA_RELATIVE_PATH_BYTES as u32).contains(&length) {return Err(-22);}
+    let bytes=slice::from_raw_parts(path,length as usize);
+    if !chaos_sdk::valid_data_relative_path(bytes) {return Err(-22);}
+    Ok(bytes)
+}
+
+unsafe extern "C" fn read_at(owner:u32,path:*const u8,length:u32,offset:u32,output:*mut u8,count:u32)->i32 {
+    let Ok(path)=file_path(owner,path,length) else {return -22;};
+    if output.is_null() || !(1..=PREVIEW_BYTES).contains(&count) {return -22;}
+    let bytes=slice::from_raw_parts_mut(output,count as usize);
+    bytes.fill(0);
+    match platform::directory::read_cube_at(path,offset,bytes) {Ok(length)=>length as i32,Err(error)=>error}
+}
+
+unsafe extern "C" fn show_image(owner:u32,path:*const u8,length:u32)->i32 {
+    let Ok(path)=file_path(owner,path,length) else {return -22;};
+    if matches!(IMAGE,Some(_)) {return -16;}
+    let image=match platform::file_image::Image::read(path) {Ok(image)=>image,Err(error)=>return error};
+    let frame=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().unwrap();
+    let panel=chaos_ui::viewer_image(&components::backend(),&components::image_backend(),frame.content,
+        frame.y,image.descriptor,image.width as i32,image.height as i32);
+    if panel.is_null() {return -12;}
+    frame.y+=490;
+    IMAGE=Some(image);
+    0
+}
+
+unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u32)->i32 {
+    let Ok(path)=file_path(owner,path,length) else {return -22;};
+    let frame=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().unwrap();
+    if action>u16::MAX as u32 || frame.count>=ROWS || matches!(CONFIRMATION,Some(_)) {return -22;}
+    let mut value=Confirmation {owner,path:[0;DATA_RELATIVE_PATH_BYTES],length:path.len(),action:action as u16,button:frame.count};
+    value.path[..path.len()].copy_from_slice(path);
+    CONFIRMATION=Some(value);
+    chaos_ui::delete_confirmation(&components::backend(),&components::image_backend(),SURFACE,
+        concat!(env!("CHAOS_ASSET_DIR"),"/delete_confirm.bin\0").as_ptr().cast(),
+        concat!(env!("CHAOS_ASSET_DIR"),"/delete_symbol.bin\0").as_ptr().cast(),Some(CLICK[frame.count]));
+    ACTIONS[frame.count]=Some(action as u16);frame.count+=1;
+    // Filename/path is live content below the Figma prompt, making the exact
+    // target reviewable even when multiple files have similar names.
+    let mut absolute=[0;DATA_RELATIVE_PATH_BYTES+7];
+    absolute[..6].copy_from_slice(b"/data/");absolute[6..6+path.len()].copy_from_slice(path);
+    if let Some(text)=chaos_ui::wrap_text(&absolute,12) {
+        chaos_ui::label(&components::backend(),SURFACE,chaos_ui::LabelSpec {text:text.as_bytes(),size:24,x:20,y:354,..Default::default()});
+        frame.y=274+i32::from(text.lines)*32+20;
+    }
+    0
+}
+
+unsafe extern "C" fn remove_file(owner:u32,path:*const u8,length:u32)->i32 {
+    let Ok(path)=file_path(owner,path,length) else {return -22;};
+    let Some(permit)=ptr::replace(ptr::addr_of_mut!(DELETE_PERMIT),None) else {return -13;};
+    if permit.owner!=owner || &permit.path[..permit.length]!=path {return -13;}
+    match platform::directory::remove_cube_file(path) {Ok(())=>0,Err(error)=>error}
+}
+
+unsafe extern "C" fn navigate(owner:u32,mode:u32)->i32 {
+    if !file_access(owner) || !matches!(mode,1|2) || matches!(NAVIGATE,Some(_)) {return -22;}
+    DELETE_PERMIT=None;
+    NAVIGATE=Some(mode);
+    0
 }

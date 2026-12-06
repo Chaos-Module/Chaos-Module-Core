@@ -60,13 +60,19 @@ class CubeMachine(Machine):
         self.pages_requested = []
         self.reads = []
         super().__init__(ap)
-        functions = (self.open_page, self.redraw, self.row, self.directory, self.preview)
+        functions = (self.open_page, self.redraw, self.row, self.directory, self.preview,
+                     self.read_at, self.show_image, self.confirm_delete, self.remove_file,
+                     self.navigate)
         addresses = tuple(TRAPS + 4 * index for index in range(len(functions)))
         self.callbacks = dict(zip(addresses, functions))
-        open_page, redraw, row, directory, preview = (address | 1 for address in addresses)
+        open_page, redraw, row, directory, preview, read_at, show_image, confirm_delete, \
+            remove_file, navigate = (address | 1 for address in addresses)
         # Full host table: the palm tail raised it from 20 to 36 bytes.
         self.cpu.mem_write(HOST, struct.pack("<9I", 36, 1, OWNER, open_page, redraw, 0, 0, 0, 0))
-        self.cpu.mem_write(UI, struct.pack("<7I", 28, 1, OWNER, PARENT, row, directory, preview))
+        # The local file manager extends the UI table with the viewer callbacks.
+        self.cpu.mem_write(UI, struct.pack("<12I", 48, 1, OWNER, PARENT, row, directory, preview,
+                                           read_at, show_image, confirm_delete, remove_file,
+                                           navigate))
 
     def hook(self, uc, address, size, data):
         callback = self.callbacks.get(address)
@@ -98,6 +104,30 @@ class CubeMachine(Machine):
         self.reads.append(relative)
         self.cpu.mem_write(rows, struct.pack("<B97s", kind, name))
         return 1
+
+    def read_at(self, owner, path, length, offset, *_):
+        output, count = self.words(self.cpu.reg_read(UC_ARM_REG_SP), 2)
+        assert owner == OWNER and bytes(self.cpu.mem_read(path, length)) == b"photos/note.txt"
+        assert offset == 0 and 0 < count <= 2049
+        body = SAMPLE[:count]
+        self.cpu.mem_write(output, body)
+        return len(body)
+
+    def show_image(self, owner, path, length):
+        assert owner == OWNER
+        return 0
+
+    def confirm_delete(self, owner, path, length, action):
+        assert owner == OWNER
+        return 0
+
+    def remove_file(self, owner, path, length):
+        assert owner == OWNER
+        return 0
+
+    def navigate(self, owner, mode):
+        assert owner == OWNER
+        return 0
 
     def preview(self, owner, path, length, output):
         assert owner == OWNER and bytes(self.cpu.mem_read(path, length)) == b"photos/note.txt"
@@ -140,7 +170,7 @@ def main():
         pointer, = machine.words(DESCRIPTOR)
         assert pointer == base + plan["entry_offset"]
         size, magic, abi, identifier, pages, activate, deactivate, title, render, event = machine.words(pointer, 10)
-        assert (size, magic, abi, pages) == (40, 0x31414243, 1, 0xA0000005)
+        assert (size, magic, abi, pages) == (40, 0x31414243, 1, 0x80000006)
         assert machine.string(identifier) == "file_management"
 
         assert machine.call(activate, HOST) == 0
@@ -151,7 +181,7 @@ def main():
         assert machine.call(event, 0, machine.action("note.txt")) == 0
         assert machine.call(render, 1, UI) == 0
         assert ("路径", "/data/photos/note.txt", 0) in machine.rows
-        assert machine.call(event, 1, machine.action("查看内容")) == 0
+        assert machine.call(event, 1, machine.action("查看文件(文本)")) == 0
         assert machine.call(render, 2, UI) == 0 and machine.pages_requested == [1, 2]
         assert (SAMPLE.decode(), "", 0) in machine.rows
         assert machine.call(deactivate) == 0 and machine.call(render, 0, UI) == 0xFFFFFFFF
@@ -355,10 +385,11 @@ def verify_core_intake(ap, profile, directory):
     machine.select("文件管理")
     machine.select("photos")
     machine.select("note.txt")
-    machine.select("查看内容")
-    assert "文件预览" in machine.titles() and any("N67 Cube text preview" in text for text in machine.titles())
+    machine.select("查看文件(文本)")
+    assert "文本查看" in machine.titles() and any(
+        "N67 Cube text preview" in text.replace("\n", "") for text in machine.titles())
     request("disable_request", b"disabled\n")
-    assert "文件预览" not in machine.titles() and "暂无已启用功能" in machine.titles()
+    assert "文本查看" not in machine.titles() and "暂无已启用功能" in machine.titles()
     assert machine.files[settings] == b"preserve"
     assert not any(p.startswith(package["data_directory"] + "/resources") for p in machine.directories)
     assert module_path not in machine.files and package["published"] not in machine.files

@@ -152,6 +152,14 @@ def verify_container(target_dir: Path) -> None:
               "P67 installer cannot update the 1.2.10 transition watchface")
     records = parse_container(blob)
     names = [r["name"] for r in records]
+    if not probe and "stb-image.LICENSE.txt" in " ".join(names):
+        notice=next((r for r in records if r["name"]=="_lua/_Lua/stb-image.LICENSE.txt"),None)
+        check(notice is not None and notice["payload"]==(ROOT/"third_party/stb/LICENSE").read_bytes(),
+              "image decoder MIT notice missing from installer")
+    if not probe and "stb-image.LICENSE.txt" in " ".join(names):
+        notice=next((r for r in records if r["name"]=="_lua/_Lua/stb-image.LICENSE.txt"),None)
+        check(notice is not None and notice["payload"]==(ROOT/"third_party/stb/LICENSE").read_bytes(),
+              "image decoder MIT notice missing from installer")
     print(f"  container resources ({len(names)}): {', '.join(names)}")
     check(("_lua/_Lua/home_content.bin" in names)==probe,
           "reserved home business image must only ship in the legacy probe")
