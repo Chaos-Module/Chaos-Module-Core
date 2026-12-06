@@ -56,6 +56,10 @@ class CoreProbe(StockLoader):
             0x0C205E0C: lambda: 0,
             0x0C209770: self.spawn,
             0x0C1F5D0C: self.sleep,
+            # Screen palm refresh: Core's Cube host extension writes the RAM
+            # byte at 0x2013F43A and calls this firmware routine. The model
+            # returns immediately; the byte itself stays observable.
+            0x0CA714B4: lambda: 0,
         }
         self.services.update(services)
         for address in services:

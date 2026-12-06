@@ -145,7 +145,7 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase
         host = cpu.reg_read(UC_ARM_REG_R0)
         size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
-        expected_size = getattr(self, "expected_host_size", 20)
+        expected_size = getattr(self, "expected_host_size", 36)
         assert (size, abi) == (expected_size, 1) and owner > 0 and open_page & redraw & 1
         self.lifecycle.append(("activate", host, owner))
         if self.fail_activate:
@@ -501,7 +501,6 @@ def verify_phone_control(ap, package, core, contents):
 
 def verify_resource_monitor(ap, package, core, contents):
     probe = CubeUiProbe(ap, package)
-    probe.expected_host_size = 28
     probe.files.update({
         b"/proc/cpuload": b"67.5%\n",
         b"/proc/meminfo": b"16384 2048 14336 0 0 1 1 Umem\n",

@@ -19,7 +19,8 @@ class MultiCubeProbe(CubeUiProbe):
         for package in packages:
             self.managed.update(package[key].encode() for key in
                 ('stage','status_stage','module_stage','load_result_stage','enabled_stage'))
-        self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage'))
+        self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage',
+                             b'/data/chaos/disable-touch-palm.cfg.tmp'))
     def open(self,pointer,flags):
         path=self.name(pointer)
         if flags==0x1c01:
@@ -38,7 +39,8 @@ class MultiCubeProbe(CubeUiProbe):
         return count
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
-        self.expected_host_size=28 if self.words(descriptor+16)[0]&(1<<30) else 20
+        # Core now always publishes the palm tail, so every module sees 36.
+        self.expected_host_size=36
         return super().on_activate(cpu,address,size,data)
 
 
@@ -63,7 +65,7 @@ def main():
     report=json.loads((args.build/'build-report.json').read_text())
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
-    assert {item['id'] for item in packages}=={'file_management','resource_monitor'}
+    assert {item['id'] for item in packages}=={'file_management','resource_monitor','screen_cover'}
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
@@ -143,7 +145,23 @@ def main():
     m.tick(1000)
     assert {'CPU占用','内存占用','存储占用','67.5%'}<=names(),names()
     saved=resources['settings_directory']+'/fixture';put(saved,b'preserve')
-    pause(0);mount(3);select('文件管理')
+    pause(0);mount(3)
+    # Screen cover shares the Tools page; its one switch drives the host palm
+    # capability, which n67 must report as unavailable rather than guess.
+    select('遮盖熄屏')
+    assert '关闭遮盖熄屏' in names(), names()
+    if n67:
+        assert '当前固件不支持' in names(), names()
+    else:
+        palm=0x2013F43A
+        assert m.cpu.mem_read(palm,1)==b'\x01'
+        select('关闭遮盖熄屏')
+        assert m.cpu.mem_read(palm,1)==b'\x00'
+        assert m.advance()==1_000_000
+        assert m.files[key('/data/chaos/disable-touch-palm.cfg')]==b'\x01'
+    back()
+    assert '遮盖熄屏' in names()
+    select('文件管理')
     assert {'文件管理','当前路径','刷新'}<=names(),names()
     request(resources,'disable_request',b'disabled\n')
     assert '当前路径' in names() # stopping the sampler does not close another module's page
@@ -155,7 +173,7 @@ def main():
     pause(0);mount(1);select('插件管理')
     assert m.navigation[-1]&65535==4
     pause(1);mount(4)
-    assert {'插件管理','文件管理','资源监测','未启用'}<=names(),names()
+    assert {'插件管理','文件管理','资源监测','遮盖熄屏','未启用'}<=names(),names()
     select('资源监测');assert '开启' in names() and '进入插件页面' in names()
     select('开启')
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000;m.tick(150)
@@ -185,6 +203,9 @@ def main():
     saved_files=dict(m.files);saved_files.pop(key('/dev/cube'),None)
     m=boot(saved_files,set(m.directories))
     m.tick(150);assert m.advance()==1_000_000
+    if not n67:
+        # The saved switch value is applied once at startup.
+        assert m.cpu.mem_read(0x2013F43A,1)==b'\x00'
     assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
     assert b'resource_monitor disabled' in m.files[key('/data/chaos/cube.status')]
     assert m.files[key(saved)]==b'preserve'

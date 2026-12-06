@@ -7,3 +7,7 @@
 [submodule "modules/Chaos-Module-FileManagement"]
 	path = modules/Chaos-Module-FileManagement
 	url = https://github.com/Chaos-Module/Chaos-Module-FileManagement.git
+# Remote not created yet; local repository only until it is published.
+[submodule "modules/Chaos-Module-ScreenCover"]
+	path = modules/Chaos-Module-ScreenCover
+	url = https://github.com/Chaos-Module/Chaos-Module-ScreenCover.git

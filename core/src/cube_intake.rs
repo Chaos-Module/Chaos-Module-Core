@@ -256,6 +256,10 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                 }
             }
         }
+        // Module switches apply on the UI owner; their preference file is
+        // written here so no UI callback ever opens a file.
+        #[cfg(not(chaos_lvgl8))]
+        crate::touch_palm::flush();
         delay(POLL_US);
     }
 }

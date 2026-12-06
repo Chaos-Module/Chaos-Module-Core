@@ -58,6 +58,7 @@ pub mod platform;
 #[path="platform_lvgl8.rs"]
 pub mod platform;
 pub mod settings_entry;
+pub mod touch_palm;
 pub mod ui;
 #[cfg(feature = "p2-probe")]
 mod p2_probe;
@@ -93,6 +94,8 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
     REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
     if app::register() == 0 {
         unsafe { schedule_settings_entry() };
+        #[cfg(not(chaos_lvgl8))]
+        touch_palm::restore();
         #[cfg(feature = "p2-probe")]
         unsafe { p2_probe::start() };
         #[cfg(feature = "cube-intake")]

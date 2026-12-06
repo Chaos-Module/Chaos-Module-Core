@@ -30,31 +30,49 @@ struct HostV1 {
     redraw: extern "C" fn(u32),
     register_resource_sampler: Option<RegisterResourceSampler>,
     register_home_cards:Option<RegisterHomeCards>,
+    // Chaos tail after the resource sampler: system switches that a module
+    // renders but Core owns. Callbacks report unavailable on targets without a
+    // verified firmware path instead of borrowing another target's address.
+    get_touch_palm: extern "C" fn(u32) -> i32,
+    set_touch_palm: extern "C" fn(u32, u32) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::offset_of!(HostV1, register_resource_sampler) == 20);
     assert!(mem::offset_of!(HostV1,register_home_cards)==24);
-    assert!(mem::size_of::<HostV1>() == 28);
+    assert!(mem::offset_of!(HostV1,get_touch_palm)==28);
+    assert!(mem::size_of::<HostV1>() == 36);
 };
 
 impl HostV1 {
     const fn new(owner: u32, resource_sampler: bool) -> Self {
         Self {
-            size: if resource_sampler {
-                mem::size_of::<Self>() as u32
-            } else {
-                mem::offset_of!(Self, register_resource_sampler) as u32
-            },
+            size: mem::size_of::<Self>() as u32,
             abi: 1,
             owner,
             open_page,
             redraw,
             register_resource_sampler: if resource_sampler { Some(cube_readouts::register) } else { None },
             register_home_cards:if resource_sampler {Some(cube_readouts::register_cards)}else{None},
+            get_touch_palm,
+            set_touch_palm,
         }
     }
+}
+
+extern "C" fn get_touch_palm(_owner: u32) -> i32 {
+    if !is_ui_owner() {
+        return -13;
+    }
+    crate::touch_palm::get()
+}
+
+extern "C" fn set_touch_palm(_owner: u32, value: u32) -> i32 {
+    if !is_ui_owner() {
+        return -13;
+    }
+    crate::touch_palm::set(value)
 }
 
 extern "C" fn open_page(owner: u32, page: u32) -> i32 {

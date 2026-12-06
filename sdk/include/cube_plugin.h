@@ -34,6 +34,16 @@ typedef struct {
     uint32_t size, abi, owner;
     int32_t (*open_page)(uint32_t owner, uint32_t page);
     void (*redraw)(uint32_t owner);
+    /* Chaos tail after the resource sampler. Read only when size reaches the
+     * field; every earlier offset keeps the original Cube meaning.
+     * register_* are opaque 32-bit slots here because C modules that only
+     * toggle a system switch never call the sampler. */
+    uint32_t register_resource_sampler;
+    uint32_t register_home_cards;
+    /* 1 = palm rejection disabled (关闭遮盖熄屏), 0 = firmware default.
+     * Negative = unavailable on this target or wrong calling task. */
+    int32_t (*get_touch_palm)(uint32_t owner);
+    int32_t (*set_touch_palm)(uint32_t owner, uint32_t value);
 } cube_host_v1;
 typedef struct {
     uint32_t size, abi, owner, parent;
@@ -77,7 +87,7 @@ typedef struct {
 } cube_plugin_v1;
 extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
-_Static_assert(sizeof(cube_host_v1)==20,"Cube host ABI");
+_Static_assert(sizeof(cube_host_v1)==36,"Cube host ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");
