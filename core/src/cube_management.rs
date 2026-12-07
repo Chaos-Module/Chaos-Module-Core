@@ -2,7 +2,7 @@
 
 use crate::{
     components, core_pages,
-    cube_intake::{self, ModuleState, COUNT},
+    cube_intake::{self, ModuleState, Switch, COUNT},
     platform, ui,
 };
 use chaos_ui::{Backend, InfoCardSpec};
@@ -23,6 +23,7 @@ enum Screen {
 struct View {
     screen: Screen,
     states: [Option<ModuleState>; ROWS],
+    switch: Option<Switch>,
 }
 
 struct Page {
@@ -142,9 +143,16 @@ unsafe fn refresh(page: &mut Page) {
             None,
         ],
     };
+    let switch = match page.screen {
+        Screen::List(_) => None,
+        Screen::Details { index, .. } | Screen::Confirm { index, .. } => {
+            cube_intake::watch_switch(index)
+        }
+    };
     let view = View {
         screen: page.screen,
         states,
+        switch,
     };
     if page.view == Some(view) {
         return;
@@ -167,6 +175,7 @@ unsafe fn refresh(page: &mut Page) {
                     page.body,
                     name,
                     state,
+                    view.switch,
                     matches!(view.screen, Screen::Confirm { .. }),
                 );
             }
@@ -226,12 +235,27 @@ unsafe fn render_details(
     body: *mut c_void,
     name: &[u8],
     state: ModuleState,
+    switch: Option<Switch>,
     confirming: bool,
 ) {
+    let top = if confirming || switch.is_none() { 6 } else { 120 };
+    if !confirming {
+        if let Some(switch) = switch {
+            // The switch is the whole enable/disable control. A pending request
+            // shows its target position but cannot be tapped again.
+            let (on, callback) = match switch {
+                Switch::On => (true, Some(stop_switch as unsafe extern "C" fn(*mut c_void))),
+                Switch::Off => (false, Some(start_switch as unsafe extern "C" fn(*mut c_void))),
+                Switch::Enabling => (true, None),
+                Switch::Disabling => (false, None),
+            };
+            chaos_ui::toggle_card(b, body, 6, "开启\0".as_bytes(), on, callback);
+        }
+    }
     let spec = InfoCardSpec {
-        y: 6,
+        y: top,
         title: name,
-        value: if confirming && state.can_stop() {
+        value: if confirming {
             "移除部署文件，保留设置\0".as_bytes()
         } else {
             status(state)
@@ -240,20 +264,17 @@ unsafe fn render_details(
     let Some((_, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
         return;
     };
-    let y = 14 + height;
-    if !state.can_stop() {
-        return;
-    }
+    let y = top + height + 8;
     if confirming {
-        chaos_ui::action_card_with_height(b, body, y, 70, "确认停用\0".as_bytes(), Some(stop));
+        chaos_ui::action_card_with_height(b, body, y, 70, "确认删除\0".as_bytes(), Some(remove));
         chaos_ui::action_card_with_height(b, body, y + 78, 70, "取消\0".as_bytes(), Some(cancel));
-    } else {
+    } else if state.can_remove() && switch.is_some() {
         chaos_ui::action_card_with_height(
             b,
             body,
             y,
             70,
-            "停用并释放空间\0".as_bytes(),
+            "删除部署文件，释放空间\0".as_bytes(),
             Some(confirm),
         );
     }
@@ -308,22 +329,40 @@ unsafe extern "C" fn next(event: *mut c_void) {
     }
 }
 
+unsafe extern "C" fn start_switch(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Details { index, .. } = page.screen {
+        if active(event, page) {
+            cube_intake::request_watch_start(index);
+        }
+    }
+}
+
+unsafe extern "C" fn stop_switch(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Details { index, .. } = page.screen {
+        if active(event, page) {
+            cube_intake::request_watch_stop(index);
+        }
+    }
+}
+
 unsafe extern "C" fn confirm(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Details { offset, index } = page.screen {
         if active(event, page)
-            && cube_intake::watch_module(index).is_some_and(|(_, state)| state.can_stop())
+            && cube_intake::watch_module(index).is_some_and(|(_, state)| state.can_remove())
         {
             page.screen = Screen::Confirm { offset, index };
         }
     }
 }
 
-unsafe extern "C" fn stop(event: *mut c_void) {
+unsafe extern "C" fn remove(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Confirm { offset, index } = page.screen {
         if active(event, page) {
-            cube_intake::request_watch_stop(index);
+            cube_intake::request_watch_remove(index);
             page.screen = Screen::Details { offset, index };
         }
     }
