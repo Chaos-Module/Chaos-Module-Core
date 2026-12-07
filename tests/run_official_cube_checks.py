@@ -170,22 +170,50 @@ def main():
     assert {'模块管理', '已启用'} <= names()
     resource_label = resources['name']
     tap_label(management, resource_label)
-    tap_label(management, '停用并释放空间')
-    assert '确认停用' in names()
+    # Closing from the watch keeps the verified deployment so the same switch
+    # can turn the module back on without a phone delivery.
+    tap_label(management, '开启')
+    assert '正在处理' in names()
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert m.advance() == 1_000_000
+    m.tick(250)
+    assert '已投递，未启用' in names(), names()
+    assert key(resources['published']) in m.files
+    assert key(resources['module_path']) in m.files
+    assert b'resource_monitor inactive_with_files' in m.files[key('/data/chaos/cube.status')]
+    assert m.files[key(saved)] == b'preserve'
+
+    tap_label(management, '开启')
+    assert '正在处理' in names()
+    assert m.advance() == 1_000_000
+    # A worker tick may arrive before the UI owner applies the queued activation.
+    # The switch must not treat its own request as cancelled.
+    assert m.advance() == 1_000_000
+    assert '正在处理' in names(), names()
+    m.tick(150)
+    assert m.advance() == 1_000_000
+    m.tick(250)
+    assert '已启用' in names(), names()
+    assert b'resource_monitor active' in m.files[key('/data/chaos/cube.status')]
+
+    # Releasing the space is a separate, confirmed action.
+    tap_label(management, '删除部署文件，释放空间')
+    assert '确认删除' in names()
     tap_label(management, '取消')
-    assert '确认停用' not in names()
+    assert '确认删除' not in names()
     assert m.advance() == 1_000_000 and key(resources['published']) in m.files
 
-    tap_label(management, '停用并释放空间')
+    tap_label(management, '删除部署文件，释放空间')
     pause(7)
     assert not any(timer[1] == 250 for timer in m.timers.values())
     resume(7)
-    assert '确认停用' not in names()
+    assert '确认删除' not in names()
 
     if not n67:
         m.fail_deactivate = True
-        tap_label(management, '停用并释放空间')
-        tap_label(management, '确认停用')
+        tap_label(management, '删除部署文件，释放空间')
+        tap_label(management, '确认删除')
         assert m.advance() == 1_000_000
         m.tick(150)
         assert m.advance() == 1_000_000
@@ -195,8 +223,8 @@ def main():
         assert m.files[key(saved)] == b'preserve'
         m.fail_deactivate = False
 
-    tap_label(management, '停用并释放空间')
-    tap_label(management, '确认停用')
+    tap_label(management, '删除部署文件，释放空间')
+    tap_label(management, '确认删除')
     assert '正在处理' in names()
     assert m.advance() == 1_000_000
     assert key(resources['disable_request']) not in m.files
