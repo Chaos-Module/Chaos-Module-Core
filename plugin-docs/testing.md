@@ -55,7 +55,7 @@ GUI/VFS/线程调度/MPU/cache由模型提供，像素渲染、触控、蓝牙�
 | 插件目录为空 | 文件是否位于plugin/<模块文件夹>/module.elf或module.chaos-module？重新进入自动刷新；只有incoming不会列出 |
 | 缺少插件校验信息 / 校验失败 | 核对当前Core批准目录及目标载荷；两格式共存优先ELF，不会用包掩盖损坏ELF |
 | 新Demo仍显示旧内容 | 同版本驻留代码会复用；新代码需要更新批准Core并重启 |
-| unverified | 上传的是包内目标载荷还是CHM1整包？catalog/report是否与当前Core一致？升级Core后旧部署会按内容判定并从随包副本重建，仍报错则核对资产目录是否部署成功 |
+| unverified | 上传的是包内目标载荷还是CHM1整包？catalog/report是否与当前Core一致？升级Core后旧部署摘要会与批准目录不符，此时显示「未部署，可由手机投递」，需要按当前构建重新投递 |
 | build报--locked | 提交正确Cargo.lock，用相同SDK/UI patch生成；不要静默去掉正式构建锁 |
 | N67 load_failed | 检查MPU/内存余量、bundle目标/头、cache/固件日志；不要尝试P67 insmod |
 | 页面创建失败 | PluginUi版本/表长、root、内存和render返回值；close须处理部分初始化 |
