@@ -161,7 +161,7 @@ def build_project(
     manifest, uid map, editor config and container cannot drift apart.
     """
     if [n for n, _ in assets if n.endswith(".lua")]:
-        raise SystemExit("Error: only the entry script may be .lua; assets must be .bin")
+        raise SystemExit("Error: only the entry script may be .lua; assets must be .bin, .cube or other payloads")
     if not lua_name.endswith(".lua"):
         raise SystemExit("Error: entry script must be a .lua file")
 

@@ -235,27 +235,28 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         output.write_text(content)
 
 
-def core_resources(legacy_home: bool = False) -> list[str]:
-    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else [])
+def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> list[str]:
+    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else []) + list(bundled)
 
 
-def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False) -> str:
+def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False,
+                         bundled: tuple[str, ...] = ()) -> str:
     """Immutable resource namespace, shared verbatim by the KO and installer."""
     digest = hashlib.sha256(target_id.encode() + b"\0")
-    for name in sorted(core_resources(legacy_home)):
+    for name in sorted(core_resources(legacy_home, bundled)):
         body = (source / name).read_bytes()
         digest.update(name.encode() + b"\0" + len(body).to_bytes(8, "little") + body)
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
-    required = set(core_resources(legacy_home) + ["chaos_core.bin"])
+    required = set(core_resources(legacy_home, bundled) + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
     if set(payloads) != required:
@@ -270,7 +271,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         raise ValueError("invalid loader target identity")
     replacements = {'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
-                    'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home))+'}',
+                    'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home, bundled))+'}',
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
@@ -429,7 +430,8 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     return output, report
 
 
-def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tuple[Path, dict]:
+def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
+                        bundled: bool = False) -> tuple[Path, dict, list[tuple[str, bytes]]]:
     from toolchain.cube_package import prepare_device_package
 
     if len(approved) > 64:
@@ -444,7 +446,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
     variant = "cube-intake" if approved else "cube-base"
     specs = BUILD_DIR / firmware["target_id"] / variant / "approved.rs"
     specs.parent.mkdir(parents=True, exist_ok=True)
-    entries, packages = [], []
+    entries, packages, bundle_assets = [], [], []
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
@@ -468,6 +470,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
             "load_result_stage": base + ".load.state.stage",
             "data_directory": module_data,
             "settings_directory": module_data + "/settings",
+            "enabled_path": base + ".enabled",
+            "enabled_stage": base + ".enabled.stage",
         }
         rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
         artifact = f"{identifier}.cube"
@@ -476,15 +480,26 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
         module_digest = list(bytes.fromhex(deployment["sha256"]))
         load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
         display_name = "".join(f"\\x{byte:02x}" for byte in metadata["name"].encode("utf-8"))
+        # A bundled package ships inside the installer as an immutable asset, so
+        # a fresh install can deploy and start it without a phone delivery.
+        bundled_asset = f"cube-{identifier}.cube" if bundled else None
+        if bundled_asset:
+            bundle_assets.append((bundled_asset, contents))
+        # `nul` renders the two characters `\0` into the generated literal, so
+        # the approved path ends with a real terminator on the device.
+        nul = "\\0"
+        bundle_field = (f'Some(concat!(env!("CHAOS_ASSET_DIR"), "/{bundled_asset}{nul}").as_bytes())'
+                        if bundled_asset else "None")
         entries.append(
-            f"    ApprovedPackage {{ {rust_paths}, "
+            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '
             f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
             f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0" }},\n'
         )
-        packages.append({**metadata, **paths, "artifact": artifact})
+        packages.append({**metadata, **paths, "artifact": artifact,
+                         "bundled_asset": bundled_asset, "default_enabled": bool(bundled_asset)})
     catalog = f"chaos-cube 1 {firmware['target_id']} {firmware['ap_sha256']}\n"
     catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages)
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
@@ -494,7 +509,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path]) -> tup
                    "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
                    "status_request": "/data/chaos/cube.status.request",
                    "status_reply": "/data/chaos/cube.status.reply",
-                   "packages": packages}
+                   "packages": packages}, bundle_assets
 
 
 def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:
@@ -528,7 +543,8 @@ def loader_resources(device_id: str) -> list[str]:
 
 
 def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
-                          *, dist: Path | None = None, legacy_home: bool = False) -> Path:
+                          *, dist: Path | None = None, legacy_home: bool = False,
+                          bundled: tuple[tuple[str, bytes], ...] = ()) -> Path:
     if ui_abi not in ("lvgl8", "lvgl9"):
         raise ValueError("unsupported UI ABI")
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
@@ -550,12 +566,15 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
             assert decode_for_verify(raw) == (rgba, width, height)
         (output / name).write_bytes(raw)
+    # Approved packages travel verbatim; they are already device-ready archives.
+    for name, body in bundled:
+        (output / name).write_bytes(body)
     return output
 
 
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
                  p2_probe: bool = False, approved_modules: list[Path] | None = None,
-                 approved_cubes: list[Path] | None = None) -> None:
+                 approved_cubes: list[Path] | None = None, bundle_cubes: bool = False) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
 
@@ -590,15 +609,20 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     probe_report = None
     cube_approvals = None
     cube_report = None
+    bundle_assets = []
     if p2_probe:
         probe_specs, probe_report = prepare_p2_probe(
             target_id, fw_profile, rust_target, dist_target, approved_modules
         )
     else:
-        cube_approvals, cube_report = prepare_cube_intake(fw_profile, dist_target, approved_cubes or [])
+        cube_approvals, cube_report, bundle_assets = prepare_cube_intake(
+            fw_profile, dist_target, approved_cubes or [], bundled=bundle_cubes
+        )
     ui_abi = fw_profile["ui_abi"]
-    assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target, legacy_home=p2_probe)
-    asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe)
+    bundled_names = tuple(name for name, _ in bundle_assets)
+    assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target,
+                                       legacy_home=p2_probe, bundled=tuple(bundle_assets))
+    asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe, bundled=bundled_names)
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals)
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
@@ -661,7 +685,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     # Copy the resources the loader ships and the core reads.
     resource_bytes = [(name, (assets_out / name).read_bytes())
-                      for name in loader_resources(dev_profile["device_id"]) + core_resources(p2_probe)]
+                      for name in loader_resources(dev_profile["device_id"])
+                      + core_resources(p2_probe, bundled_names)]
 
     native_loader = fw_profile["loader"]["type"] == "n67-staged-owned-buffer"
     if native_loader:
@@ -679,7 +704,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
         {name:{"size":len(body),"adler32":zlib.adler32(body)}
         for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
-        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe),encoding="utf-8")
+        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.
@@ -860,6 +885,7 @@ def main() -> None:
                 from toolchain.cube_modules import build_all
                 _, firmware, symbols = load_target_config(target)
                 options["approved_cubes"] = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols) + cube_paths
+                options["bundle_cubes"] = True
             elif cube_paths:
                 options["approved_cubes"] = cube_paths
             build_target(target, args.regen_assets, core_only=args.core, **options)
