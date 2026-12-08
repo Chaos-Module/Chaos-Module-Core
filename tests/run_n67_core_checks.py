@@ -161,12 +161,12 @@ class Machine:
         elif name.startswith('settings_'):pass
         else:raise AssertionError('unhandled native service '+name)
         self.ret(result)
-    def call(self,address,*args):
+    def call(self,address,*args,count=3000000):
         for reg,value in zip([UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3],(*args,0,0,0,0)):
             self.cpu.reg_write(reg,value)
         self.cpu.reg_write(UC_ARM_REG_SP,0x2015e000);self.cpu.reg_write(UC_ARM_REG_LR,self.stop|1)
         self.cpu.reg_write(UC_ARM_REG_XPSR,0x1000000)
-        self.cpu.emu_start(address|1,self.stop,count=3000000)
+        self.cpu.emu_start(address|1,self.stop,count=count)
         assert self.cpu.reg_read(UC_ARM_REG_PC)==self.stop,'native operation did not return'
         return self.cpu.reg_read(UC_ARM_REG_R0)
     def stage(self,resources,bundle):
@@ -181,7 +181,9 @@ class Machine:
         if self.variant=='changed_build':self.cpu.mem_write(0x0c080850,b'OTHER_BUILD\0')
         if self.variant=='corrupt_file':self.files['/data/chaos/chaos_core.n67b']=bundle[:-1]+bytes([bundle[-1]^1])
         if self.variant=='short_file':self.files['/data/chaos/n67-stage1.bin']=resources['n67-stage1.bin'][:-1]
-        self.call(base)
+        # The stage verifies the whole bundle with a per-byte Adler loop, so the
+        # instruction budget scales with the resident image size.
+        self.call(base, count=12000000)
         return self.words(base+28,4)
     def click(self,p):
         callback=self.nodes[p]['events'][0][0];event=0x20002000

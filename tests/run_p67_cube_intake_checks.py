@@ -42,10 +42,11 @@ class CubeProbe(CoreProbe):
         self.paths = {key: package[key].encode("ascii") for key in
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",
                        "module_stage", "module_path", "load_request", "disable_request", "load_result",
-                       "load_result_stage", "data_directory", "settings_directory")}
+                       "load_result_stage", "data_directory", "settings_directory",
+                       "enabled_path", "enabled_stage")}
         self.write_paths = {item[key].encode("ascii") for item in (PACKAGES or [package])
                             for key in ("stage", "status_stage", "module_stage",
-                                        "load_result_stage")}
+                                        "load_result_stage", "enabled_stage")}
         self.write_paths.add(b"/data/chaos/disable-touch-palm.cfg.tmp")
         self.directories = {b"/data"}
         self.created_directories = []

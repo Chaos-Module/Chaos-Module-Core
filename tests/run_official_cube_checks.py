@@ -21,7 +21,7 @@ class MultiCubeProbe(CubeUiProbe):
         self.managed=set()
         for package in packages:
             self.managed.update(package[key].encode() for key in
-                ('stage','status_stage','module_stage','load_result_stage'))
+                ('stage','status_stage','module_stage','load_result_stage','enabled_stage'))
         self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage',
                              b'/data/chaos/disable-touch-palm.cfg.tmp'))
     def open(self,pointer,flags):
@@ -243,7 +243,10 @@ def main():
         m.unlink_failures.remove(key(resources['published']))
         assert m.advance() == 1_000_000
         m.tick(250)
-    assert '未部署，可由手机投递' in {name.replace('\n', '') for name in names()}
+    # The approved archive ships inside the installer, so the detail page keeps
+    # its switch and offers to deploy from the bundled copy.
+    assert resources['bundled_asset'] and resources['default_enabled'] is True
+    assert '随包就绪，开启即部署' in {name.replace('\n', '') for name in names()}
     assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
     assert m.files[key(saved)] == b'preserve'
     assert m.files[key(resources['disable_request'])] == token + b'\n'
@@ -253,6 +256,21 @@ def main():
     assert m.advance() == 1_000_000
     assert m.files[key(resources['load_result'])] == token + b' disabled\n'
     assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
+
+    # With the installer asset deployed, the switch redeploys without a phone.
+    asset = resources['bundled_asset']
+    put(report['core_asset_directory'] + '/' + asset, (args.build / 'assets' / asset).read_bytes())
+    tap_label(management, '开启')
+    assert '正在处理' in names()
+    assert m.advance() == 1_000_000
+    m.tick(150)
+    assert m.advance() == 1_000_000
+    m.tick(250)
+    assert '已启用' in names(), names()
+    assert key(resources['published']) in m.files and key(resources['module_path']) in m.files
+    assert m.files[key(resources['enabled_path'])] == b'1'
+    assert m.files[key(saved)] == b'preserve'
+
     put(resources['inbox'], archives[resources['id']])
     assert m.advance() == 1_000_000
     request(resources, 'load_request', b'active\n')
