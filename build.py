@@ -52,6 +52,9 @@ CORE_RESOURCES = [
     "chaos_icon.bin",
     # 设置页行图标：系统设置列表的行高比应用列表小，112 的图标会被裁。
     "settings_chaos_icon.bin",
+    # 文件与模块共用的删除页图标（Figma 40:423）由 Core 渲染，必须随包部署。
+    "delete_confirm.bin",
+    "delete_symbol.bin",
 ]
 
 
