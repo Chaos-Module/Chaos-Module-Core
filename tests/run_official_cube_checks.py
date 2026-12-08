@@ -199,6 +199,11 @@ def main():
 
     # Releasing the space uses the shared Figma 40:423 delete page: the trash
     # button confirms, the header back cancels.
+    def boxes():
+        return {node['style'].get(7): node['style'].get(8) for handle, node in m.nodes.items()
+                if node['events'] and node.get('size') == (72, 72)
+                and under_root(handle, management)}
+
     def tap_box(x):
         pointer, = (handle for handle, node in m.nodes.items()
                     if node['events'] and node.get('size') == (72, 72)
@@ -208,6 +213,14 @@ def main():
 
     tap_label(management, '删除部署文件，释放空间')
     assert '确认删除吗' in names() and resource_label in names(), names()
+    # The delete frame keeps its full-page coordinates: the trash button shares
+    # the header row with the back button instead of being pushed down.
+    row = boxes()
+    assert row[6] == row[258] and row[258] < 100, row
+    name_y, = (node['style'].get(8) for handle, node in m.nodes.items()
+               if node['text'].replace('\n', '') == resource_label
+               and under_root(handle, management))
+    assert 300 < name_y < 420, name_y
     tap_box(6)
     assert '确认删除吗' not in names() and '开启' in names(), names()
     assert m.advance() == 1_000_000 and key(resources['published']) in m.files
