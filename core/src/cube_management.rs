@@ -338,6 +338,11 @@ unsafe fn confirm_layer(b: &Backend, root: *mut c_void) -> *mut c_void {
     if layer.is_null() {
         return layer;
     }
+    // A bare object keeps the firmware theme's card surface, which would cover
+    // the page header. Flattening removes that style so the header, clock and
+    // back button stay visible while the shared delete frame keeps the page
+    // coordinates it was measured in.
+    (b.object_flatten)(layer);
     (b.object_set_size)(layer, chaos_ui::THEME.screen_w, chaos_ui::THEME.screen_h);
     (b.object_align)(layer, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
     (b.object_clear_flag)(
