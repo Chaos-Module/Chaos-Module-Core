@@ -217,15 +217,25 @@ def verify_container(target_dir: Path) -> None:
                     [struct.unpack_from("<I", blob, SCRIPT_OFF + i * DEF_SIZE + 8)[0]
                      for i in range(len(records))])
     prev = blob[preview_off:first_off]
-    check(len(prev) >= 16, "preview slot is empty or truncated")
-    if len(prev) >= 16:
+    check(len(prev) >= 20, "preview slot is empty or truncated")
+    if len(prev) >= 20:
         pmagic, _z, pw, ph, total = struct.unpack_from("<HHHHI", prev, 0)
         check(pmagic == 0x0410, f"preview magic 0x{pmagic:04X} != 0x0410")
         check((pw, ph) == (336, 480), f"preview size {pw}x{ph} != 336x480")
         check(prev[12:16] == bytes.fromhex("e021a55a"), "preview missing RLE marker")
         check(12 + total == len(prev),
               f"preview length field {total} does not match slot {len(prev) - 12}")
-        print(f"  preview              {pw}x{ph} {len(prev)} bytes (RLE)")
+        # The record only decodes when the +16 size word and the RLE stream agree;
+        # the device reads the slot with the same rule, so decode it here.
+        from toolchain.preview import decode_preview
+        try:
+            dw, dh, indices = decode_preview(blob, preview_off)
+        except ValueError as error:
+            check(False, f"preview record does not decode: {error}")
+        else:
+            check((dw, dh) == (pw, ph), "preview record decoded another size")
+            check(len(indices) == 4 * 256 + pw * ph, "preview record decoded short")
+        print(f"  preview              {pw}x{ph} {len(prev)} bytes (RLE, decoded)")
 
     script = next((r for r in records if r["name"] == "_lua/_Lua/loader.lua"), None)
     if script:

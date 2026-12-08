@@ -91,10 +91,17 @@ def build_installer_package(
 
     if fw_profile.get("target_id") != target_id:
         raise ValueError("Installer profile does not match the selected target")
-    if (len(preview_blob) < 16 or preview_blob[:2] != b"\x10\x04"
+    if (len(preview_blob) < 20 or preview_blob[:2] != b"\x10\x04"
             or preview_blob[12:16] != bytes.fromhex("e021a55a")
             or struct.unpack_from("<I", preview_blob, 8)[0] != len(preview_blob) - 12):
         raise ValueError("Installer preview must be an encoded watchface image")
+    # The +16 size word declares the decoded size ((palette + pixels) << 4 | RLE).
+    # Without it the decoder reads the first RLE control bytes as a length and the
+    # preview never renders, which is the fault this packer shipped before.
+    width, height = struct.unpack_from("<HH", preview_blob, 4)
+    size_word, = struct.unpack_from("<I", preview_blob, 16)
+    if size_word & 0x0F != 1 or size_word >> 4 != 4 * 256 + width * height:
+        raise ValueError("Installer preview record has a wrong size word")
 
     n = len(files)
     props_off = SCRIPT_OFF + n * DEF_SIZE
