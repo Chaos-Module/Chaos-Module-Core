@@ -7,6 +7,8 @@ use crate::generated_symbols::*;
 #[path="platform/n67_modules.rs"] pub(crate) mod native_modules;
 #[cfg(any(feature="p2-probe", feature="cube-intake"))]
 #[path="platform/directory.rs"] pub(crate) mod directory;
+#[cfg(feature="cube-intake")]
+#[path="platform/n67_l2.rs"] pub(crate) mod l2;
 
 pub const LV_ALIGN_TOP_LEFT:u32=1;
 pub const LV_ALIGN_TOP_MID:u32=2;

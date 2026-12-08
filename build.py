@@ -188,6 +188,25 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         *[f"pub const FS_{key.upper()}: i32 = 0x{io_abi[key]:X};" for key in io_keys],
         "",
     ]
+
+    connect_path = FIRMWARES_DIR / target_id / "abi" / "connect.toml"
+    if connect_path.exists():
+        with connect_path.open("rb") as f:
+            connect_abi = tomllib.load(f)
+        if connect_abi.get("schema") != 1 or connect_abi.get("target_id") != target_id:
+            raise SystemExit(f"Error: L2 connect ABI target/schema mismatch for {target_id}")
+        connect_keys = ("connections", "rx_callback_offset", "mtu_offset", "owner_loop",
+                        "bt_loop", "timer_size", "l2_channel", "l2_opcode", "packet_size")
+        if any(type(connect_abi.get(key)) is not int or not 0 <= connect_abi[key] <= 0xffffffff
+               for key in connect_keys):
+            raise SystemExit("Error: L2 connect ABI fields must be u32 integers")
+        lines += [
+            "pub mod connect {",
+            *[f"    pub const {key.upper()}: usize = 0x{connect_abi[key]:X};"
+              for key in connect_keys],
+            "}",
+            "",
+        ]
     content = "\n".join(lines)
     # Cargo watches source mtimes. Rewriting an identical generated table on
     # every invocation needlessly recompiles Core, including installer-only work.
