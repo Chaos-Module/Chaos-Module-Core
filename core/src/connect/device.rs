@@ -23,6 +23,14 @@ pub(crate) struct DeviceMailboxes {
 }
 
 impl DeviceMailboxes {
+    /// Plain constructor for carriers that build their own session.
+    pub(crate) const fn new() -> Self {
+        Self {
+            snapshot: [0; SNAPSHOT_LIMIT + 1],
+            length: 0,
+        }
+    }
+
     // One authenticated connection owns STAGE and this snapshot. The carrier
     // allocates the session off the stack of the firmware Bluetooth callback.
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]

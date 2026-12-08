@@ -72,7 +72,8 @@ struct CopySpan {
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+/// The approved catalog entry a ChaosConnect peer may ask for. The pack carries
+/// the target-neutral archive length; nothing here is UI-specific.
 pub(crate) fn connect_module(index: usize) -> Option<crate::connect::Module> {
     let package = APPROVED_PACKAGES.get(index)?;
     Some(crate::connect::Module {

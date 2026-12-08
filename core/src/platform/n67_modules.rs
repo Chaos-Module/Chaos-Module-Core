@@ -23,6 +23,31 @@ pub(crate) fn delay(us: u32) {
     let call: unsafe extern "C" fn(u32) -> i32 = unsafe { mem::transmute(SYMBOLS.nuttx_usleep) };
     unsafe { call(us); }
 }
+/// Monotonic milliseconds from the target's own clock; `None` on a bad read.
+pub(crate) fn monotonic_ms() -> Option<u64> {
+    #[repr(C)]
+    struct Timespec {
+        seconds: i64,
+        nanoseconds: i32,
+    }
+    let read: unsafe extern "C" fn(u32, *mut Timespec) -> i32 =
+        unsafe { mem::transmute(SYMBOLS.nuttx_clock_gettime) };
+    let mut time = Timespec {
+        seconds: 0,
+        nanoseconds: 0,
+    };
+    const CLOCK_MONOTONIC: u32 = 1;
+    if unsafe { read(CLOCK_MONOTONIC, &mut time) } != 0
+        || !(0..1_000_000_000).contains(&time.nanoseconds)
+    {
+        return None;
+    }
+    u64::try_from(time.seconds)
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(time.nanoseconds as u64 / 1_000_000)
+}
+
 pub(crate) fn unlink_if_present(path: &[u8]) -> bool {
     let unlink: unsafe extern "C" fn(*const u8) -> i32 = unsafe { mem::transmute(SYMBOLS.nuttx_unlink) };
     let errno: unsafe extern "C" fn() -> *const i32 = unsafe { mem::transmute(SYMBOLS.nuttx_errno_location) };

@@ -7,6 +7,9 @@
 pub(crate) mod device;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67;
+/// N67 rides the system L2 transport; it never opens its own SPP socket.
+#[cfg(chaos_lvgl8)]
+pub(crate) mod n67;
 pub(crate) mod serial;
 mod wire;
 
@@ -195,6 +198,60 @@ impl<'a, F: Mailboxes> Session<'a, F> {
             }
         });
         if !framed || state.closed {
+            self.disconnect();
+            return false;
+        }
+        true
+    }
+
+    /// Frame-oriented attach for carriers that deliver whole envelopes.
+    ///
+    /// The transport owns authentication; the session only needs a fresh epoch
+    /// and cleared approval state per connection.
+    pub(crate) fn attach(&mut self, epoch: u32) {
+        assert_ne!(epoch, 0);
+        self.stream.reset();
+        let state = &mut self.state;
+        state.epoch = epoch;
+        state.prefix = None;
+        state.auth = Authorization::NoRequest;
+        state.mask = 0;
+        state.reader = None;
+        state.upload = None;
+        state.approval_deadline = 0;
+        state.idle_deadline = 0;
+        state.closed = false;
+    }
+
+    /// Handle one complete WearPacket envelope and emit at most one reply.
+    ///
+    /// Frame carriers never see partial records, so this skips the stream
+    /// reassembly that `serial::Carrier` needs.
+    pub(crate) fn receive_frame(
+        &mut self,
+        now_ms: u64,
+        packet: &[u8],
+        mut send: impl FnMut(&[u8]),
+    ) -> bool {
+        self.state.expire(now_ms);
+        if self.state.closed {
+            self.disconnect();
+            return false;
+        }
+        let (reply, closed) = {
+            let Self {
+                state,
+                response,
+                payload,
+                ..
+            } = self;
+            let reply = state.reply(packet, now_ms, payload, response);
+            (reply, state.closed)
+        };
+        if let Some(size) = reply {
+            send(&self.response[..size]);
+        }
+        if closed {
             self.disconnect();
             return false;
         }
