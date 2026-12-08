@@ -44,6 +44,10 @@ struct ApprovedPackage {
     load_result_stage: &'static [u8],
     data_directory: &'static [u8],
     settings_directory: &'static [u8],
+    enabled_path: &'static [u8],
+    enabled_stage: &'static [u8],
+    /// Installer asset carrying this exact approved archive, when bundled.
+    bundled: Option<&'static [u8]>,
     id: &'static [u8],
     name: &'static [u8],
     #[cfg(not(chaos_lvgl8))]
@@ -102,6 +106,10 @@ struct WorkerSlot {
     request: Request,
     finished: u8,
     watch_failed: bool,
+    /// Persisted switch preference. `None` keeps an unreadable file untouched.
+    enabled: Option<bool>,
+    /// One-shot default enable of a bundled package at this boot.
+    auto: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -193,6 +201,13 @@ pub(crate) fn watch_switch(index: usize) -> Option<Switch> {
     match value {
         x if x == ModuleState::Active as u8 || x == ModuleState::StopFailed as u8 => Some(Switch::On),
         x if x == ModuleState::Installed as u8 => Some(Switch::Off),
+        // A bundled package can be deployed from the installer asset, so its
+        // switch stays available after an explicit delete.
+        x if x == ModuleState::Disabled as u8
+            && APPROVED_PACKAGES.get(index).is_some_and(|package| package.bundled.is_some()) =>
+        {
+            Some(Switch::Off)
+        }
         _ => None,
     }
 }
@@ -207,8 +222,11 @@ fn update_watch(index: usize, change: impl Fn(u8) -> Option<u8>) -> bool {
 }
 
 pub(crate) fn request_watch_start(index: usize) -> bool {
+    let bundled = APPROVED_PACKAGES.get(index).is_some_and(|package| package.bundled.is_some());
     update_watch(index, |value| {
-        (value == ModuleState::Installed as u8).then_some(value | WATCH_START)
+        (value == ModuleState::Installed as u8
+            || (bundled && value == ModuleState::Disabled as u8))
+            .then_some(value | WATCH_START)
     })
 }
 
@@ -231,6 +249,40 @@ pub(crate) fn request_watch_remove(index: usize) -> bool {
 impl ModuleState {
     pub(crate) fn can_remove(self) -> bool {
         matches!(self, Self::Active | Self::Installed | Self::StopFailed)
+    }
+}
+
+/// Whether a bundled deployment may start by itself on this boot.
+fn desired_enabled(package: &ApprovedPackage) -> Option<bool> {
+    let fd = open(package.enabled_path, READ);
+    if fd < 0 {
+        // Without a preference a bundled package starts on; anything else waits
+        // for a delivery.
+        return missing_file(fd).then_some(package.bundled.is_some());
+    }
+    let mut value = [0u8; 2];
+    let count = unsafe { platform::fs_read(fd, value.as_mut_ptr().cast(), 2) };
+    let closed = close(fd).is_ok();
+    if !closed || count <= 0 {
+        return None;
+    }
+    match &value[..count as usize] {
+        [b'1'] => Some(true),
+        [b'0'] => Some(false),
+        // Unreadable content blocks automatic enabling; the switch still works.
+        _ => None,
+    }
+}
+
+fn save_enabled(package: &ApprovedPackage, slot: &mut WorkerSlot, enabled: bool) -> bool {
+    if slot.enabled == Some(enabled) {
+        return true; // Never rewrite an unchanged preference.
+    }
+    if publish_status(package.enabled_stage, package.enabled_path, if enabled { b"1" } else { b"0" }) {
+        slot.enabled = Some(enabled);
+        true
+    } else {
+        false
     }
 }
 
@@ -278,6 +330,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         request: Request::Local,
         finished: 0,
         watch_failed: false,
+        enabled: None,
+        auto: false,
     }; COUNT];
     unlink_if_present(CATALOG_PATH);
     unlink_if_present(STATUS_PATH);
@@ -286,6 +340,11 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         unlink_if_present(package.load_result);
         slot.deployed = request_state(package.published) == Some(true)
             && request_state(package.module_path) == Some(true);
+        slot.enabled = desired_enabled(package);
+        // A bundled package self-deploys once per boot, but only when this
+        // installer actually deployed its asset and the user left it on.
+        slot.auto = slot.enabled.unwrap_or(false)
+            && package.bundled.is_some_and(|path| request_state(path) == Some(true));
     }
     let mut catalog_published = false;
     let mut published = None;
@@ -461,11 +520,17 @@ fn process_package(
         return;
     }
     process_inbox(package, slot);
-    if start_requested {
-        // The switch only writes a bit. Enabling from the watch uses the same
-        // verified deployment path as a delivered request.
+    if start_requested || slot.auto {
+        // The switch only writes a bit. Enabling from the watch or from the
+        // bundled default uses the same verified deployment path as delivery.
         if matches!(slot.pending, Pending::Idle) {
-            start_enable(package, index, slot, Request::WatchStart, driver_ready);
+            if slot.auto && matches!(slot.state(), ModuleState::Active) {
+                slot.auto = false;
+            } else {
+                let request = if start_requested { Request::WatchStart } else { Request::Local };
+                slot.auto = false;
+                start_enable(package, index, slot, request, driver_ready);
+            }
         }
         return;
     }
@@ -553,7 +618,13 @@ fn start_enable(
     let ready = if !driver_ready {
         Err(b"driver_unavailable\n".as_slice())
     } else {
+        // A bundled package that is missing or stale is re-staged from the exact
+        // archive this Core was approved with, through the same intake checks.
         verify_deployment(package, slot)
+            .or_else(|status| match status {
+                b"delivery_required\n" => stage_bundle(package, slot).and_then(|()| verify_deployment(package, slot)),
+                _ => Err(status),
+            })
     };
     match ready {
         Ok(resident) => {
@@ -619,6 +690,26 @@ fn verify_deployment(
     }
 }
 
+/// Deploy the installer's copy of an approved package. The archive, image and
+/// target checks in `stage_package` are the ones delivery uses as well.
+fn stage_bundle(package: &ApprovedPackage, slot: &mut WorkerSlot) -> Result<(), &'static [u8]> {
+    let Some(path) = package.bundled else {
+        return Err(b"delivery_required\n");
+    };
+    let fd = open(path, READ);
+    if fd < 0 {
+        return Err(if missing_file(fd) { b"delivery_required\n" } else { b"io_error\n" });
+    }
+    match stage_package(package, fd) {
+        Ok(()) => {
+            slot.deployed = true;
+            Ok(())
+        }
+        Err(IntakeError::Rejected) => Err(b"unverified\n"),
+        Err(_) => Err(b"io_error\n"),
+    }
+}
+
 fn finish_load(
     package: &ApprovedPackage,
     slot: &mut WorkerSlot,
@@ -642,6 +733,10 @@ fn finish_load(
     {
         if matches!(slot.request, Request::WatchStart) {
             slot.finished |= WATCH_START;
+        }
+        if keep {
+            // A successful start keeps the switch on across Core restarts.
+            save_enabled(package, slot, true);
         }
         slot.pending = Pending::Idle;
     }
@@ -667,6 +762,9 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
         publish_result(package, slot.request, b"disabled_cleanup_pending\n");
     } else if publish_result(package, slot.request, b"disabled\n") && acknowledge_stop(package, slot) {
         slot.deployed = false;
+        // An explicit delete stays off; the installer copy is not re-applied
+        // until the user switches it on again.
+        save_enabled(package, slot, false);
         slot.pending = Pending::Idle;
     }
 }
@@ -676,6 +774,11 @@ fn finish_stop(package: &ApprovedPackage, slot: &mut WorkerSlot, status: &'stati
     if publish_result(package, slot.request, status) && acknowledge_stop(package, slot) {
         slot.watch_failed = matches!(slot.request, Request::WatchClose | Request::WatchRemove)
             && status == b"deactivation_failed\n";
+        if status == b"inactive\n" {
+            // The user closed the module: keep the deployment, start it off
+            // after a restart.
+            save_enabled(package, slot, false);
+        }
         slot.pending = Pending::Idle;
     }
 }

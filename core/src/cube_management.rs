@@ -257,6 +257,9 @@ unsafe fn render_details(
         title: name,
         value: if confirming {
             "移除部署文件，保留设置\0".as_bytes()
+        } else if matches!(state, ModuleState::Disabled) && switch.is_some() {
+            // Bundled but not deployed yet: the switch deploys from the installer.
+            "随包就绪，开启即部署\0".as_bytes()
         } else {
             status(state)
         },
