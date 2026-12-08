@@ -1,0 +1,68 @@
+# Exact AP 3e264bc2...f82f. Every entry below was matched byte-for-byte against
+# the local vela_ap.bin (32 entry bytes at the even address) before it was added.
+# Device approval for these bindings is still PENDING; see ADR-015.
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "l2_rx"
+address = 0x0C54C5F5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t handle, uint8_t channel, uint8_t opcode, void *payload, uint16_t len)"
+status = "static_recovered"
+evidence = "Exact AP entry 2de9f04186b0... (32 bytes match). SAR V2 TRANS receive callback: looks the session up, opcode 2 decrypts before dispatch. The carrier replaces the per-connection callback slot instead of this pointer."
+
+[[symbol]]
+name = "l2_send"
+address = 0x0C54C845
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *session, const struct l2_packet *)"
+status = "static_recovered"
+evidence = "Exact AP entry f0b500230c46... (32 bytes match). Sends a 28-byte packet (channel +0, opcode +1, payload +4, len +8, callbacks +12/+16/+20/+24); opcode 2 encrypts with the session crypto before submit."
+
+[[symbol]]
+name = "l2_session"
+address = 0x0C54D4AD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint16_t handle)"
+status = "static_recovered"
+evidence = "Exact AP entry 07494b68... (32 bytes match). Walks the connection list at 0x200AEF40 and returns the session for a connection handle."
+
+[[symbol]]
+name = "l2_crypto"
+address = 0x0C54A165
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *session, int encrypt, uint16_t len, const void *in, void *out)"
+status = "static_recovered"
+evidence = "Exact AP entry f0b583b00f46... (32 bytes match). AES-128-CTR over one frame; encrypt=0 decrypts in place into the caller buffer."
+
+[[symbol]]
+name = "uv_timer_init"
+address = 0x0C11993D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *loop, void *timer)"
+status = "static_recovered"
+evidence = "Exact AP entry 0d230b72... (32 bytes match). uv_timer_init(timer): type 13 at +8, loop at +4, cb/timeout/repeat cleared; 88-byte handle, 8-byte aligned."
+
+[[symbol]]
+name = "uv_timer_start"
+address = 0x0C119A75
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *timer, void (*cb)(void *), uint64_t timeout, uint64_t repeat)"
+status = "static_recovered"
+evidence = "Exact AP entry 2de9f0479946... (32 bytes match). uv_timer_start: cb +48, timeout +64, repeat +72; must run on the owning loop's thread."
+
+[[symbol]]
+name = "uv_close"
+address = 0x0C1161E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *handle, void (*cb)(void *))"
+status = "static_recovered"
+evidence = "Exact AP entry 98b50446c06a... (32 bytes match). Closes a uv handle and defers the completion callback on its loop."

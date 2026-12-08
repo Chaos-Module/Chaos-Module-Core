@@ -1,0 +1,27 @@
+# N67 L2 transport facts for ChaosConnect. Same exact AP 3e264bc2...f82f; the
+# values below were re-derived from the image (connection list head, RX callback
+# slot, MTU slot, owner/BT loops) and cross-checked against the timetable
+# project's exact-target records. Device approval is still PENDING: the carrier
+# must be proven in Mirage and on the watch before it is enabled.
+schema = 1
+target_id = "n67-3.1.190"
+status = "static_recovered"
+device_status = "NOT_PROBED"
+
+# Connection list head: node+0 is the next link, node+12 points at the
+# connection object, connection+12 holds the RX callback we replace.
+connections = 0x200AEF40
+rx_callback_offset = 12
+mtu_offset = 0x4A
+
+# uv loops: the owner loop runs UI/UVFS work, the BT loop owns SAR sends.
+owner_loop = 0x200C8D8C
+bt_loop = 0x200D548C
+timer_size = 0x58
+
+# WearPacket L2 framing used by the phone: channel 1 (the system PB channel) with
+# opcode 2 (WriteEnc) carries our private CCN1 frame inside a MessageContent
+# protobuf envelope, so the CCN1 identity never leaks into the host protobuf.
+l2_channel = 1
+l2_opcode = 2
+packet_size = 28
