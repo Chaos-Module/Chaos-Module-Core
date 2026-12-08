@@ -197,23 +197,31 @@ def main():
     assert '已启用' in names(), names()
     assert b'resource_monitor active' in m.files[key('/data/chaos/cube.status')]
 
-    # Releasing the space is a separate, confirmed action.
+    # Releasing the space uses the shared Figma 40:423 delete page: the trash
+    # button confirms, the header back cancels.
+    def tap_box(x):
+        pointer, = (handle for handle, node in m.nodes.items()
+                    if node['events'] and node.get('size') == (72, 72)
+                    and node['style'].get(7) == x and under_root(handle, management))
+        m.click(pointer)
+        m.tick(250)
+
     tap_label(management, '删除部署文件，释放空间')
-    assert '确认删除' in names()
-    tap_label(management, '取消')
-    assert '确认删除' not in names()
+    assert '确认删除吗' in names() and resource_label in names(), names()
+    tap_box(6)
+    assert '确认删除吗' not in names() and '开启' in names(), names()
     assert m.advance() == 1_000_000 and key(resources['published']) in m.files
 
     tap_label(management, '删除部署文件，释放空间')
     pause(7)
     assert not any(timer[1] == 250 for timer in m.timers.values())
     resume(7)
-    assert '确认删除' not in names()
+    assert '确认删除吗' not in names()
 
     if not n67:
         m.fail_deactivate = True
         tap_label(management, '删除部署文件，释放空间')
-        tap_label(management, '确认删除')
+        tap_box(258)
         assert m.advance() == 1_000_000
         m.tick(150)
         assert m.advance() == 1_000_000
@@ -224,58 +232,49 @@ def main():
         m.fail_deactivate = False
 
     tap_label(management, '删除部署文件，释放空间')
-    tap_label(management, '确认删除')
+    tap_box(258)
     assert '正在处理' in names()
     assert m.advance() == 1_000_000
+    m.tick(150)
+    assert m.advance() == 1_000_000
+    m.tick(250)
+    # The deleted module leaves the list; no placeholder row or page remains.
+    assert resource_label not in names(), names()
+    assert '开启' not in names() and '模块管理' in names()
+    assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
     assert key(resources['disable_request']) not in m.files
     assert m.files[key(resources['load_result'])] == b'active\n'
+    assert m.files[key(resources['enabled_path'])] == b'0'
+    assert m.files[key(saved)] == b'preserve'
 
     token = b'0123456789abcdef'
     put(resources['disable_request'], token + b'\n')
+    assert m.files[key(resources['load_result'])] == b'active\n'
     if not n67:
         m.unlink_failures.add(key(resources['published']))
+    assert m.advance() == 1_000_000
     m.tick(150)
     assert m.advance() == 1_000_000
     m.tick(250)
     if not n67:
-        assert '正在回收部署空间' in names()
-        assert key(resources['published']) in m.files and m.files[key(saved)] == b'preserve'
+        assert '正在回收部署空间' in names(), names()
+        assert m.files[key(resources['load_result'])].startswith(token + b' '), m.files[key(resources['load_result'])]
+        assert m.files[key(saved)] == b'preserve'
         m.unlink_failures.remove(key(resources['published']))
         assert m.advance() == 1_000_000
         m.tick(250)
-    # The approved archive ships inside the installer, so the detail page keeps
-    # its switch and offers to deploy from the bundled copy.
-    assert resources['bundled_asset'] and resources['default_enabled'] is True
-    assert '随包就绪，开启即部署' in {name.replace('\n', '') for name in names()}
-    assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
-    assert m.files[key(saved)] == b'preserve'
-    assert m.files[key(resources['disable_request'])] == token + b'\n'
-    assert m.files[key(resources['load_result'])] == b'active\n'
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert m.advance() == 1_000_000
+    assert resource_label not in names(), names()
+    assert key(resources['disable_request']) not in m.files
     assert m.files[key(resources['load_result'])] == token + b' disabled\n'
     assert b'file_management active' in m.files[key('/data/chaos/cube.status')]
 
-    # With the installer asset deployed, the switch redeploys without a phone.
-    asset = resources['bundled_asset']
-    put(report['core_asset_directory'] + '/' + asset, (args.build / 'assets' / asset).read_bytes())
-    tap_label(management, '开启')
-    assert '正在处理' in names()
-    assert m.advance() == 1_000_000
-    m.tick(150)
-    assert m.advance() == 1_000_000
-    m.tick(250)
-    assert '已启用' in names(), names()
-    assert key(resources['published']) in m.files and key(resources['module_path']) in m.files
-    assert m.files[key(resources['enabled_path'])] == b'1'
-    assert m.files[key(saved)] == b'preserve'
-
+    # A delivery returns the module to the list and the switch starts it again.
     put(resources['inbox'], archives[resources['id']])
     assert m.advance() == 1_000_000
     request(resources, 'load_request', b'active\n')
     m.tick(250)
-    assert '已启用' in names() and m.files[key(saved)] == b'preserve'
+    assert resource_label in names() and '已启用' in names(), names()
+    assert m.files[key(saved)] == b'preserve'
 
     m.directories.add(key('/data/chaos'))
     preview = key('/data/photos/note.txt')
