@@ -201,15 +201,15 @@ pub(crate) fn watch_switch(index: usize) -> Option<Switch> {
     match value {
         x if x == ModuleState::Active as u8 || x == ModuleState::StopFailed as u8 => Some(Switch::On),
         x if x == ModuleState::Installed as u8 => Some(Switch::Off),
-        // A bundled package can be deployed from the installer asset, so its
-        // switch stays available after an explicit delete.
-        x if x == ModuleState::Disabled as u8
-            && APPROVED_PACKAGES.get(index).is_some_and(|package| package.bundled.is_some()) =>
-        {
-            Some(Switch::Off)
-        }
         _ => None,
     }
+}
+
+/// True while the module has a deployment, i.e. it belongs in the watch list.
+/// Deleting a deployment removes the module from the list instead of leaving a
+/// placeholder row that cannot be used.
+pub(crate) fn deployed_module(index: usize) -> bool {
+    watch_module(index).is_some_and(|(_, state)| state != ModuleState::Disabled)
 }
 
 fn update_watch(index: usize, change: impl Fn(u8) -> Option<u8>) -> bool {
@@ -222,11 +222,8 @@ fn update_watch(index: usize, change: impl Fn(u8) -> Option<u8>) -> bool {
 }
 
 pub(crate) fn request_watch_start(index: usize) -> bool {
-    let bundled = APPROVED_PACKAGES.get(index).is_some_and(|package| package.bundled.is_some());
     update_watch(index, |value| {
-        (value == ModuleState::Installed as u8
-            || (bundled && value == ModuleState::Disabled as u8))
-            .then_some(value | WATCH_START)
+        (value == ModuleState::Installed as u8).then_some(value | WATCH_START)
     })
 }
 

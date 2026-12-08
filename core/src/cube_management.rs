@@ -133,9 +133,32 @@ unsafe fn refresh(page: &mut Page) {
         ui::format_clock(&mut clock);
         platform::lvx_label_set_text(page.clock, clock.as_ptr());
     }
+    let (listed, count) = listed_modules();
+    // A module without a deployment is not part of the list. A detail page for
+    // one that just lost it (delete, phone stop) returns to the list instead of
+    // showing a placeholder that cannot be used.
+    page.screen = match page.screen {
+        Screen::List(offset) => Screen::List(clamp_offset(offset, count)),
+        Screen::Details { offset, index } if listed[..count].contains(&index) => {
+            Screen::Details {
+                offset: clamp_offset(offset, count),
+                index,
+            }
+        }
+        Screen::Confirm { offset, index } if listed[..count].contains(&index) => {
+            Screen::Confirm {
+                offset: clamp_offset(offset, count),
+                index,
+            }
+        }
+        _ => Screen::List(0),
+    };
     let states = match page.screen {
         Screen::List(offset) => core::array::from_fn(|row| {
-            cube_intake::watch_module(offset + row).map(|(_, state)| state)
+            listed[..count]
+                .get(offset + row)
+                .and_then(|&index| cube_intake::watch_module(index))
+                .map(|(_, state)| state)
         }),
         Screen::Details { index, .. } | Screen::Confirm { index, .. } => [
             cube_intake::watch_module(index).map(|(_, state)| state),
@@ -168,20 +191,37 @@ unsafe fn refresh(page: &mut Page) {
     let b = components::backend();
     match view.screen {
         Screen::List(offset) => render_list(&b, page.body, offset, view.states),
-        Screen::Details { index, .. } | Screen::Confirm { index, .. } => {
+        Screen::Details { index, .. } => {
             if let Some(((name, _), state)) = cube_intake::watch_module(index).zip(view.states[0]) {
-                render_details(
-                    &b,
-                    page.body,
-                    name,
-                    state,
-                    view.switch,
-                    matches!(view.screen, Screen::Confirm { .. }),
-                );
+                render_details(&b, page.body, name, state, view.switch);
+            }
+        }
+        Screen::Confirm { index, .. } => {
+            if let Some(((name, _), _)) = cube_intake::watch_module(index).zip(view.states[0]) {
+                render_confirm(&b, page.body, name);
             }
         }
     }
     page.view = Some(view);
+}
+
+/// Modules with a deployment, in approved order. Deleted modules drop out of
+/// the list entirely.
+fn listed_modules() -> ([usize; COUNT], usize) {
+    let mut listed = [0; COUNT];
+    let mut count = 0;
+    for index in 0..COUNT {
+        if cube_intake::deployed_module(index) {
+            listed[count] = index;
+            count += 1;
+        }
+    }
+    (listed, count)
+}
+
+fn clamp_offset(offset: usize, count: usize) -> usize {
+    let last = count.saturating_sub(1) / ROWS * ROWS;
+    offset.min(last) / ROWS * ROWS
 }
 
 unsafe fn render_list(
@@ -196,12 +236,16 @@ unsafe fn render_list(
         choose::<2>,
     ];
     let mut y = 6;
-    if COUNT == 0 {
+    let (listed, count) = listed_modules();
+    if count == 0 {
         chaos_ui::section_heading(b, body, y, "暂无可管理模块\0".as_bytes());
         return;
     }
     for (row, state) in states.into_iter().enumerate() {
-        if let Some(((name, _), state)) = cube_intake::watch_module(offset + row).zip(state) {
+        let Some(&index) = listed[..count].get(offset + row) else {
+            continue;
+        };
+        if let Some(((name, _), state)) = cube_intake::watch_module(index).zip(state) {
             let item = InfoCardSpec {
                 y,
                 title: name,
@@ -220,7 +264,7 @@ unsafe fn render_list(
             "上一页\0",
             previous as unsafe extern "C" fn(*mut c_void),
         ),
-        (COUNT > offset + ROWS, "下一页\0", next),
+        (offset + ROWS < count, "下一页\0", next),
     ] {
         if available {
             chaos_ui::action_card_with_height(b, body, y, 70, title.as_bytes(), Some(action));
@@ -236,42 +280,29 @@ unsafe fn render_details(
     name: &[u8],
     state: ModuleState,
     switch: Option<Switch>,
-    confirming: bool,
 ) {
-    let top = if confirming || switch.is_none() { 6 } else { 120 };
-    if !confirming {
-        if let Some(switch) = switch {
-            // The switch is the whole enable/disable control. A pending request
-            // shows its target position but cannot be tapped again.
-            let (on, callback) = match switch {
-                Switch::On => (true, Some(stop_switch as unsafe extern "C" fn(*mut c_void))),
-                Switch::Off => (false, Some(start_switch as unsafe extern "C" fn(*mut c_void))),
-                Switch::Enabling => (true, None),
-                Switch::Disabling => (false, None),
-            };
-            chaos_ui::toggle_card(b, body, 6, "开启\0".as_bytes(), on, callback);
-        }
+    let top = if switch.is_none() { 6 } else { 120 };
+    if let Some(switch) = switch {
+        // The switch is the whole enable/disable control. A pending request
+        // shows its target position but cannot be tapped again.
+        let (on, callback) = match switch {
+            Switch::On => (true, Some(stop_switch as unsafe extern "C" fn(*mut c_void))),
+            Switch::Off => (false, Some(start_switch as unsafe extern "C" fn(*mut c_void))),
+            Switch::Enabling => (true, None),
+            Switch::Disabling => (false, None),
+        };
+        chaos_ui::toggle_card(b, body, 6, "开启\0".as_bytes(), on, callback);
     }
     let spec = InfoCardSpec {
         y: top,
         title: name,
-        value: if confirming {
-            "移除部署文件，保留设置\0".as_bytes()
-        } else if matches!(state, ModuleState::Disabled) && switch.is_some() {
-            // Bundled but not deployed yet: the switch deploys from the installer.
-            "随包就绪，开启即部署\0".as_bytes()
-        } else {
-            status(state)
-        },
+        value: status(state),
     };
     let Some((_, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
         return;
     };
     let y = top + height + 8;
-    if confirming {
-        chaos_ui::action_card_with_height(b, body, y, 70, "确认删除\0".as_bytes(), Some(remove));
-        chaos_ui::action_card_with_height(b, body, y + 78, 70, "取消\0".as_bytes(), Some(cancel));
-    } else if state.can_remove() && switch.is_some() {
+    if state.can_remove() && switch.is_some() {
         chaos_ui::action_card_with_height(
             b,
             body,
@@ -281,6 +312,37 @@ unsafe fn render_details(
             Some(confirm),
         );
     }
+}
+
+/// Figma 40:423's delete page through the shared component: the trash button
+/// confirms, the header back cancels. The module name is live content below the
+/// prompt, matching the file manager's target line.
+unsafe fn render_confirm(b: &Backend, body: *mut c_void, name: &[u8]) {
+    chaos_ui::delete_confirmation(
+        b,
+        &components::image_backend(),
+        body,
+        concat!(env!("CHAOS_ASSET_DIR"), "/delete_confirm.bin\0")
+            .as_bytes()
+            .as_ptr()
+            .cast(),
+        concat!(env!("CHAOS_ASSET_DIR"), "/delete_symbol.bin\0")
+            .as_bytes()
+            .as_ptr()
+            .cast(),
+        Some(remove),
+    );
+    chaos_ui::label(
+        b,
+        body,
+        chaos_ui::LabelSpec {
+            text: name,
+            size: 24,
+            x: 20,
+            y: 354,
+            ..Default::default()
+        },
+    );
 }
 
 fn status(state: ModuleState) -> &'static [u8] {
@@ -307,9 +369,12 @@ fn active(event: *mut c_void, page: &Page) -> bool {
 unsafe extern "C" fn choose<const ROW: usize>(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::List(offset) = page.screen {
-        let index = offset + ROW;
-        if index < COUNT && active(event, page) {
-            page.screen = Screen::Details { offset, index };
+        let (listed, count) = listed_modules();
+        if offset + ROW < count && active(event, page) {
+            page.screen = Screen::Details {
+                offset,
+                index: listed[offset + ROW],
+            };
         }
     }
 }
@@ -326,7 +391,8 @@ unsafe extern "C" fn previous(event: *mut c_void) {
 unsafe extern "C" fn next(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::List(offset) = page.screen {
-        if offset + ROWS < COUNT && active(event, page) {
+        let (_, count) = listed_modules();
+        if offset + ROWS < count && active(event, page) {
             page.screen = Screen::List(offset + ROWS);
         }
     }
@@ -380,15 +446,6 @@ unsafe extern "C" fn back(event: *mut c_void) {
             }
             Screen::Details { offset, .. } => page.screen = Screen::List(offset),
             Screen::Confirm { offset, index } => page.screen = Screen::Details { offset, index },
-        }
-    }
-}
-
-unsafe extern "C" fn cancel(event: *mut c_void) {
-    let page = &mut *ptr::addr_of_mut!(PAGE);
-    if let Screen::Confirm { offset, index } = page.screen {
-        if active(event, page) {
-            page.screen = Screen::Details { offset, index };
         }
     }
 }
