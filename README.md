@@ -87,10 +87,11 @@ python3 build.py --target p67-3.101.043 --check-cube file_management.cube
 Core 重新校验并激活模块。P67 使用原厂 `insmod`，N67 使用本目标的重定位器。在 `disable_request` 创建空文件可停用。
 `waiting_ui` 表示请求已排队，界面线程恢复后会接着处理。发送端可保留请求并继续读取状态。
 `load_result` 中的 `active` 表示激活完成。`disabled` 表示停用完成且部署文件已清除，设置和
-用户数据会保留。缺少有效部署时启用返回 `delivery_required`。
+用户数据会保留。外部包缺少有效部署时启用返回 `delivery_required`。
 手环「更多 → 模块管理」的详情页用共享开关启停，关闭只停用回调并保留已校验部署，
-同一开关可再次开启而不需要手机重投；「删除部署文件，释放空间」是独立确认动作，
-删除后才需要重新投递 `.cube`。启用后可从
+同一开关可再次开启而不需要手机重投；「删除部署文件，释放空间」是独立确认动作。
+`--approve-cube all` 的包随安装器部署为 `cube-<id>.cube` 资产，首次加载默认启用，
+删除后开关也能从该副本重新部署；外部包删除后需要重新投递 `.cube`。启用后可从
 手环 Chaos 首页的「更多 → 工具」打开文件管理，浏览目录并查看文本、HEX、PNG/JPEG/BMP图片，或确认删除普通文件。0.5.0两目标ARM验证和功能边界见 [文件查看与删除](plugin-docs/file-tools.md)。此前P67目录与预览已在Mirage验证，
 N67 已通过 ARM 模拟。整机 N67、手机投递和实机继续按 [路线图](ROADMAP.md) 验收。
 
