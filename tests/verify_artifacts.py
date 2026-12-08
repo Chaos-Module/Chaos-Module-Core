@@ -147,6 +147,12 @@ def verify_container(target_dir: Path) -> None:
     check(version == installer["container_version"], "container version differs from the target profile")
     check(reported["watchface_id"] == installer["watchface_id"]
           and reported["container_version"] == version, "installer identity differs from the build report")
+    # The theme name lives at +0x100 in the same 0xA8-byte header block. Stock
+    # Lua faces and the editor export both carry it; an empty field is not a theme.
+    theme = installer.get("watchface_style", "样式1").encode("utf-8")
+    end = 0x100 + len(theme)
+    check(blob[0x100:end] == theme and blob[end:0x148] == bytes(0x148 - end),
+          "installer theme name missing from the container header")
     if target == "p67-3.101.043":
         check(blob[0x28:0x34] == b"979820260926" and version > 0x0001020A,
               "P67 installer cannot update the 1.2.10 transition watchface")

@@ -15,6 +15,7 @@ ui_abi = "lvgl9"
 container_version = 0x00020000
 container_flags = 0x00000800
 watchface_id = "979820260926"
+watchface_style = "样式1"
 watchface_title = "Chaos 安装器 10p 3.101.043"
 
 [loader]

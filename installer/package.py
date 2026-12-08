@@ -26,6 +26,12 @@ DEF_SIZE = 16
 RES_TYPE_SCRIPT = 5
 MAX_NAME = 0xFF
 MAX_PAYLOAD = 0xFFFFFF
+# Theme/style name: the Lua faces this container imitates (stock
+# /system/watchface/120917385439 and the editor export) both carry `样式1`
+# here. An empty field is not a valid theme, so it is never left blank.
+THEME_OFF = 0x100
+THEME_MAX = BASE_OFF - THEME_OFF
+DEFAULT_THEME = "样式1"
 
 
 def _make_def(index: int, res_type: int, offset: int, length: int) -> bytes:
@@ -40,15 +46,19 @@ def _header(profile: dict, preview_off: int) -> bytes:
     values = profile["installer"]
     identifier = values["watchface_id"].encode("ascii")
     title = values["watchface_title"].encode("utf-8")
+    theme = values.get("watchface_style", DEFAULT_THEME).encode("utf-8")
     if len(identifier) != 12 or not identifier.isdigit() or not 0 < len(title) < HDR_SIZE - 0x68:
         raise ValueError("Invalid watchface ID or title")
-    header = bytearray(HDR_SIZE)
+    if not 0 < len(theme) < THEME_MAX:
+        raise ValueError("Invalid watchface theme name")
+    header = bytearray(BASE_OFF)
     struct.pack_into("<II", header, 0x00, WF_MAGIC, values["container_version"])
     for offset, value in ((0x10, values["container_flags"]), (0x14, 0x10000),
                           (0x1C, 1), (0x20, preview_off)):
         struct.pack_into("<I", header, offset, value)
     header[0x28:0x28 + len(identifier)] = identifier
     header[0x68:0x68 + len(title)] = title
+    header[THEME_OFF:THEME_OFF + len(theme)] = theme
     return bytes(header)
 
 
@@ -103,7 +113,9 @@ def build_installer_package(
         cursor += len(header) + len(data)
 
     buf = bytearray(cursor)
-    buf[:HDR_SIZE] = _header(fw_profile, preview_off)
+    # The header block runs to the base record at 0x148: the theme name lives at
+    # 0x100, inside it, so it cannot be written into the 0xA8 byte main header.
+    buf[:BASE_OFF] = _header(fw_profile, preview_off)
 
     pairs = [
         (0x80000000, preview_off),
