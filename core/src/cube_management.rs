@@ -182,23 +182,39 @@ unsafe fn refresh(page: &mut Page) {
     }
     if !page.body.is_null() {
         platform::lvx_object_delete(page.body);
+        page.body = ptr::null_mut();
+    }
+    let b = components::backend();
+    if let Screen::Confirm { index, .. } = view.screen {
+        // The Figma 40:423 frame is a full-page layout whose trash button sits on
+        // the same row as the page header. Drawing it into the content container
+        // would push it below the back button by the header height.
+        let Some(((name, _), _)) = cube_intake::watch_module(index).zip(view.states[0]) else {
+            return;
+        };
+        page.body = confirm_layer(&b, page.root);
+        if page.body.is_null() {
+            page.view = None;
+            return;
+        }
+        render_confirm(&b, page.body, name);
+        page.view = Some(view);
+        return;
     }
     page.body = core_pages::body(page.root);
     if page.body.is_null() {
         page.view = None;
         return;
     }
-    let b = components::backend();
     match view.screen {
         Screen::List(offset) => render_list(&b, page.body, offset, view.states),
-        Screen::Details { index, .. } => {
-            if let Some(((name, _), state)) = cube_intake::watch_module(index).zip(view.states[0]) {
-                render_details(&b, page.body, name, state, view.switch);
-            }
-        }
-        Screen::Confirm { index, .. } => {
-            if let Some(((name, _), _)) = cube_intake::watch_module(index).zip(view.states[0]) {
-                render_confirm(&b, page.body, name);
+        _ => {
+            if let Screen::Details { index, .. } = view.screen {
+                if let Some(((name, _), state)) =
+                    cube_intake::watch_module(index).zip(view.states[0])
+                {
+                    render_details(&b, page.body, name, state, view.switch);
+                }
             }
         }
     }
@@ -312,6 +328,23 @@ unsafe fn render_details(
             Some(confirm),
         );
     }
+}
+
+/// Full-page layer starting at the page header origin, so the shared delete
+/// frame keeps its absolute Figma coordinates and its trash button stays on the
+/// same row as the back button.
+unsafe fn confirm_layer(b: &Backend, root: *mut c_void) -> *mut c_void {
+    let layer = (b.object_create)(root);
+    if layer.is_null() {
+        return layer;
+    }
+    (b.object_set_size)(layer, chaos_ui::THEME.screen_w, chaos_ui::THEME.screen_h);
+    (b.object_align)(layer, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
+    (b.object_clear_flag)(
+        layer,
+        chaos_ui::FLAG_CLICKABLE | chaos_ui::FLAG_SCROLLABLE | chaos_ui::FLAG_EVENT_BUBBLE,
+    );
+    layer
 }
 
 /// Figma 40:423's delete page through the shared component: the trash button
