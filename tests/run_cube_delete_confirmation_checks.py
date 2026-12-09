@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Exercise Core's delete page with the P67 ARM image and modeled firmware/VFS.
+
+Usage: .venv-test/bin/python tests/run_cube_delete_confirmation_checks.py AP BUILD
+No physical device or user deployment files are touched.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+from run_p67_cube_intake_checks import CubeUiProbe, PACKAGES
+
+
+def verify(ap, build):
+    report = json.loads((build / "build-report.json").read_text())
+    assert hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
+    PACKAGES[:] = report["cube_intake"]["packages"]
+    package = next(p for p in PACKAGES if p["id"] == "file_management")
+    probe = CubeUiProbe(ap, package)
+    probe.boot((build / "chaos_core.ko").read_bytes())
+    probe.transfer((build / package["artifact"]).read_bytes())
+    probe.mount(7)
+
+    def select(text):
+        probe.click(probe.label(text)["parent"])
+        probe.tick(250)
+
+    def button(x):
+        handle, = [handle for handle, node in probe.nodes.items()
+                   if node["events"] and node.get("size") == (72, 72)
+                   and node["style"].get(7) == x and node["style"].get(8) == 6]
+        return handle
+
+    select("文件管理")
+    before = dict(probe.files)
+    select("删除部署文件，释放空间")
+    assert probe.visible("删除模块", "确认删除吗", "文件管理")
+    assert not probe.visible("模块管理")
+    # Both controls share the full-page coordinates, outside scrolling content.
+    back, trash = button(6), button(258)
+    assert probe.nodes[back]["parent"] == probe.nodes[trash]["parent"]
+    assert probe.nodes[trash]["style"][32] == 0xFFF52427
+    probe.click(back)
+    probe.tick(250)
+    assert probe.visible("模块管理", "删除部署文件，释放空间")
+    assert probe.files == before
+    select("删除部署文件，释放空间")
+    trash = button(258)
+    probe.click(trash)
+    # A second event before the timer redraw must not submit another request.
+    probe.click(trash)
+    probe.tick(250)
+    assert probe.visible("模块管理") and not probe.visible("确认删除吗")
+    probe.advance_ui()
+    probe.tick(250)
+    assert probe.paths["published"] not in probe.files
+    assert probe.paths["module_path"] not in probe.files
+    assert probe.visible("暂无可管理模块")
+    # Timer updates after deleting the old header must reference a live clock.
+    probe.tick(250)
+    print("Cube delete confirmation passed: full-page header, cancel, confirm, duplicate event, list refresh, live clock")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ap", type=Path)
+    parser.add_argument("build", type=Path)
+    args = parser.parse_args()
+    verify(args.ap.read_bytes(), args.build)

@@ -76,17 +76,6 @@ pub(crate) extern "C" fn on_create(_: *mut c_void, root: *mut c_void, _: *mut c_
         page.pause();
         *page = Page::new();
         page.root = root;
-        if !root.is_null() {
-            ui::add_image(root, BACK_ICON, 6, 6);
-            page.clock = chaos_ui::titled_header(
-                &components::backend(),
-                &ui::overlay_backend(),
-                root,
-                "模块管理\0".as_bytes(),
-                back,
-            )
-            .clock;
-        }
     }
     0
 }
@@ -128,11 +117,7 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
 }
 
 unsafe fn refresh(page: &mut Page) {
-    if !page.clock.is_null() {
-        let mut clock = *b"--:--\0";
-        ui::format_clock(&mut clock);
-        platform::lvx_label_set_text(page.clock, clock.as_ptr());
-    }
+    update_clock(page);
     let (listed, count) = listed_modules();
     // A module without a deployment is not part of the list. A detail page for
     // one that just lost it (delete, phone stop) returns to the list instead of
@@ -181,40 +166,51 @@ unsafe fn refresh(page: &mut Page) {
         return;
     }
     if !page.body.is_null() {
+        // The header belongs to this screen tree as well. Forget its clock
+        // before deleting the tree so the timer never writes to a stale label.
+        page.clock = ptr::null_mut();
         platform::lvx_object_delete(page.body);
         page.body = ptr::null_mut();
     }
     let b = components::backend();
-    if let Screen::Confirm { index, .. } = view.screen {
-        // The Figma 40:423 frame is a full-page layout whose trash button sits on
-        // the same row as the page header. Drawing it into the content container
-        // would push it below the back button by the header height.
-        let Some(((name, _), _)) = cube_intake::watch_module(index).zip(view.states[0]) else {
-            return;
-        };
-        page.body = confirm_layer(&b, page.root);
-        if page.body.is_null() {
-            page.view = None;
-            return;
-        }
-        render_confirm(&b, page.body, name);
-        page.view = Some(view);
-        return;
-    }
-    page.body = core_pages::body(page.root);
+    // Each screen owns a complete shared surface, including its header. The
+    // confirmation must replace the management header, not overlay it.
+    page.body = chaos_ui::page_surface(&b, page.root);
     if page.body.is_null() {
         page.view = None;
         return;
     }
+    let title = match view.screen {
+        Screen::Confirm { .. } => "删除模块\0",
+        _ => "模块管理\0",
+    };
+    ui::add_image(page.body, BACK_ICON, 6, 6);
+    page.clock = chaos_ui::titled_header(
+        &b, &ui::overlay_backend(), page.body, title.as_bytes(), back,
+    ).clock;
+    update_clock(page);
     match view.screen {
-        Screen::List(offset) => render_list(&b, page.body, offset, view.states),
-        _ => {
-            if let Screen::Details { index, .. } = view.screen {
-                if let Some(((name, _), state)) =
-                    cube_intake::watch_module(index).zip(view.states[0])
-                {
-                    render_details(&b, page.body, name, state, view.switch);
+        Screen::Confirm { index, .. } => {
+            if let Some((name, state)) = cube_intake::watch_module(index) {
+                render_confirm(&b, page.body, name, state.can_remove());
+            }
+        }
+        screen => {
+            let content = core_pages::body(page.body);
+            if content.is_null() {
+                page.view = None;
+                return;
+            }
+            match screen {
+                Screen::List(offset) => render_list(&b, content, offset, view.states),
+                Screen::Details { index, .. } => {
+                    if let Some(((name, _), state)) =
+                        cube_intake::watch_module(index).zip(view.states[0])
+                    {
+                        render_details(&b, content, name, state, view.switch);
+                    }
                 }
+                Screen::Confirm { .. } => unreachable!(),
             }
         }
     }
@@ -330,32 +326,17 @@ unsafe fn render_details(
     }
 }
 
-/// Full-page layer starting at the page header origin, so the shared delete
-/// frame keeps its absolute Figma coordinates and its trash button stays on the
-/// same row as the back button.
-unsafe fn confirm_layer(b: &Backend, root: *mut c_void) -> *mut c_void {
-    let layer = (b.object_create)(root);
-    if layer.is_null() {
-        return layer;
+unsafe fn update_clock(page: &Page) {
+    if !page.clock.is_null() {
+        let mut clock = *b"--:--\0";
+        ui::format_clock(&mut clock);
+        platform::lvx_label_set_text(page.clock, clock.as_ptr());
     }
-    // A bare object keeps the firmware theme's card surface, which would cover
-    // the page header. Flattening removes that style so the header, clock and
-    // back button stay visible while the shared delete frame keeps the page
-    // coordinates it was measured in.
-    (b.object_flatten)(layer);
-    (b.object_set_size)(layer, chaos_ui::THEME.screen_w, chaos_ui::THEME.screen_h);
-    (b.object_align)(layer, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
-    (b.object_clear_flag)(
-        layer,
-        chaos_ui::FLAG_CLICKABLE | chaos_ui::FLAG_SCROLLABLE | chaos_ui::FLAG_EVENT_BUBBLE,
-    );
-    layer
 }
 
-/// Figma 40:423's delete page through the shared component: the trash button
-/// confirms, the header back cancels. The module name is live content below the
-/// prompt, matching the file manager's target line.
-unsafe fn render_confirm(b: &Backend, body: *mut c_void, name: &[u8]) {
+/// Figma 37:395 / 40:423 through the shared components. Back cancels; only the
+/// red trash button confirms. The centered target identifies the module.
+unsafe fn render_confirm(b: &Backend, body: *mut c_void, name: &[u8], can_remove: bool) {
     chaos_ui::delete_confirmation(
         b,
         &components::image_backend(),
@@ -368,7 +349,7 @@ unsafe fn render_confirm(b: &Backend, body: *mut c_void, name: &[u8]) {
             .as_bytes()
             .as_ptr()
             .cast(),
-        Some(remove),
+        can_remove.then_some(remove),
     );
     chaos_ui::label(
         b,
@@ -376,8 +357,9 @@ unsafe fn render_confirm(b: &Backend, body: *mut c_void, name: &[u8]) {
         chaos_ui::LabelSpec {
             text: name,
             size: 24,
-            x: 20,
             y: 354,
+            color: chaos_ui::THEME.text_dim,
+            centered: true,
             ..Default::default()
         },
     );
@@ -469,8 +451,10 @@ unsafe extern "C" fn remove(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Confirm { offset, index } = page.screen {
         if active(event, page) {
-            cube_intake::request_watch_remove(index);
-            page.screen = Screen::Details { offset, index };
+            // Stay on confirmation if a concurrent request made it ineligible.
+            if cube_intake::request_watch_remove(index) {
+                page.screen = Screen::Details { offset, index };
+            }
         }
     }
 }
