@@ -1,0 +1,26 @@
+# Exact target AP evidence: ../abi/brightness.md. No cross-target fallback.
+[[symbol]]
+name = "brightness_state"
+address = 0x200CA360
+isa = "data"
+prototype = "brightness state: auto u8 +4, target u32 +16, driver i32 +28"
+status = "static_recovered"
+evidence = "Exact AP literal loaded by brightness_apply and effective auto state consumed by the firmware brightness engine; see abi/brightness.md."
+
+[[symbol]]
+name = "brightness_apply"
+address = 0x0C44C1CD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t nit)"
+status = "static_recovered"
+evidence = "Exact AP one-u32 R0 entry writes target at state+16, guards driver>=0, and schedules the firmware brightness transition. ARM probe verifies 600/1200 and invalid driver."
+
+[[symbol]]
+name = "brightness_auto_set"
+address = 0x0C44CCA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t enabled)"
+status = "static_recovered"
+evidence = "Exact AP bool in R0; p67 writes effective auto byte then applies brightness policy, n67 writes screen setting byte then calls apply_brightness_settings. See abi/brightness.md."
