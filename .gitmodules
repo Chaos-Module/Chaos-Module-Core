@@ -17,3 +17,6 @@
 [submodule "modules/Chaos-Module-ScreenTimeout"]
 	path = modules/Chaos-Module-ScreenTimeout
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-ScreenTimeout
+[submodule "modules/Chaos-Module-Keyboard"]
+	path = modules/Chaos-Module-Keyboard
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-Keyboard

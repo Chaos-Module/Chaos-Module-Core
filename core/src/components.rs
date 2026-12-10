@@ -27,7 +27,7 @@ unsafe extern "C" fn font(object:*mut c_void,size:i32) {
     #[cfg(not(chaos_lvgl8))]
     {
         let style=match size {
-            24=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
+            24|26=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
             32=>SYMBOLS.style_misans_medium_32,40=>SYMBOLS.style_misans_medium_40,
             _=>return,
         };
@@ -56,3 +56,11 @@ unsafe extern "C" fn image(parent:*mut c_void,source:*const c_void)->*mut c_void
     object
 }
 pub const fn image_backend()->chaos_ui::ImageBackend {chaos_ui::ImageBackend {create:image}}
+
+unsafe extern "C" fn horizontal_scroll(object:*mut c_void) {
+    platform::lv_obj_set_scroll_dir(object,3); // LV_DIR_HOR, verified LVGL enum.
+    platform::lv_obj_set_scrollbar_mode(object,platform::LV_SCROLLBAR_MODE_OFF);
+}
+pub const fn keyboard_backend()->chaos_ui::KeyboardBackend {
+    chaos_ui::KeyboardBackend {horizontal_scroll}
+}

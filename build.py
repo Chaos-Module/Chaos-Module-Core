@@ -55,6 +55,13 @@ CORE_RESOURCES = [
     # 文件与模块共用的删除页图标（Figma 40:423）由 Core 渲染，必须随包部署。
     "delete_confirm.bin",
     "delete_symbol.bin",
+    "keyboard_hide.bin",
+    "keyboard_shift.bin",
+    "keyboard_caps.bin",
+    "keyboard_backspace.bin",
+    "keyboard_space.bin",
+    "keyboard_english.bin",
+
 ]
 
 
@@ -908,8 +915,12 @@ def main() -> None:
                 _, firmware, symbols = load_target_config(target)
                 options["approved_cubes"] = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols) + cube_paths
                 options["bundle_cubes"] = True
-            elif cube_paths:
-                options["approved_cubes"] = cube_paths
+            elif not args.p2_probe:
+                from toolchain.cube_modules import build_all
+                _, firmware, symbols = load_target_config(target)
+                required = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols, only={"keyboard"})
+                options["approved_cubes"] = required + cube_paths
+                options["bundle_cubes"] = True
             build_target(target, args.regen_assets, core_only=args.core, **options)
         except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
             parser.error(str(exc))
