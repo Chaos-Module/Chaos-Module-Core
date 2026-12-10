@@ -93,11 +93,16 @@ def shared_icon(root: Path) -> bytes:
     return bytes(icon)
 
 
-def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list[dict]) -> list[Path]:
+def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list[dict], *, only: set[str] | None = None) -> list[Path]:
     target = firmware["target_id"]
     modules, skipped = discover(root, target)
     for item in skipped:
         print(f'[cube] Skip {item["repository"]}: {item["reason"]}')
+    if only is not None:
+        missing = only - {module["metadata"]["id"] for module in modules}
+        if missing:
+            raise ValueError(f"Required Core Cube modules unavailable for {target}: {sorted(missing)}")
+        modules = [module for module in modules if module["metadata"]["id"] in only]
     outputs, reports = [], []
     for module in modules:
         repository, metadata = module["repository"], module["metadata"]
