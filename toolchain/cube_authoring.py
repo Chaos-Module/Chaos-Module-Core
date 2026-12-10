@@ -61,7 +61,7 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
     return native.read_bytes()
 
 
-def package(destination: Path, metadata: dict, firmware: dict, native: bytes, icon: bytes) -> None:
+def package(destination: Path, metadata: dict, firmware: dict, native: bytes, icon: bytes, *, resources: dict[str, bytes] | None = None) -> None:
     target = firmware["cube_target"]
     manifest = bytearray(256)
     struct.pack_into("<4sHHII", manifest, 0, b"CBM1", 1, 1, metadata["version_code"], 1)
@@ -76,6 +76,17 @@ def package(destination: Path, metadata: dict, firmware: dict, native: bytes, ic
         manifest[offset:offset + len(data)] = data
     manifest[192:224] = sha256(native).digest()
     manifest[224:256] = sha256(icon).digest()
+    resource_entries=sorted((resources or {}).items())
+    if resource_entries:
+        digest=sha256()
+        for name,body in resource_entries:
+            parts=Path(name).parts
+            if (not name.startswith("resources/") or ".." in parts or "\\" in name
+                    or any(char.isspace() for char in name) or len(name.encode())>128):
+                raise ValueError("Invalid Cube authoring resource path")
+            encoded=name.encode();digest.update(struct.pack("<H",len(encoded)));digest.update(encoded)
+            digest.update(struct.pack("<I",len(body)));digest.update(body)
+        manifest.extend(digest.digest())
     readable = {"schema": 1, **metadata, "abi": 1, "target": target, "permissions": "full",
                 "icon": "icon.bin", "module": "module.ko"}
     with ZipFile(destination, "w", allowZip64=False) as archive:
@@ -87,6 +98,9 @@ def package(destination: Path, metadata: dict, firmware: dict, native: bytes, ic
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, data)
+        for name,data in resource_entries:
+            entry=ZipInfo(name,date_time=(2025,1,1,0,0,0));entry.create_system=3
+            entry.external_attr=0o100644<<16;archive.writestr(entry,data)
 
 
 def main() -> None:

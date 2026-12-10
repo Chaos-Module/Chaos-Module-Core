@@ -46,10 +46,15 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
             skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
             continue
         recipe = tomllib.loads((repository / "cube/build.toml").read_text(encoding="utf-8"))
-        if set(recipe) - {"schema", "source", "targets", "icon"}:
+        if set(recipe) - {"schema", "source", "targets", "icon", "licenses"}:
             raise ValueError(f"Unsupported fields in Cube build recipe: {relative}")
         if (repository / "cube/resources").exists():
             raise ValueError(f"Cube resources need an explicit packaging recipe: {relative}")
+        licenses=recipe.get("licenses",[])
+        if (not isinstance(licenses,list) or any(not isinstance(name,str) for name in licenses)
+                or len(set(licenses))!=len(licenses)):
+            raise ValueError(f"Invalid Cube license files: {relative}")
+        for name in licenses:source_file(repository,name)
         targets = recipe.get("targets")
         if (recipe.get("schema") != 1 or not isinstance(targets, list) or not targets
                 or any(not isinstance(item, str) for item in targets) or len(set(targets)) != len(targets)):
@@ -77,7 +82,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
         else:
             source_file(repository, value)
         selected.append({"repository": repository, "relative": relative, "revision": revision,
-                         "metadata": metadata, "source": source, "icon": icon})
+                         "metadata": metadata, "source": source, "icon": icon,"licenses":licenses})
     return sorted(selected, key=lambda item: item["metadata"]["id"]), skipped
 
 
@@ -122,7 +127,9 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
                 icon = shared_icon(root) if kind == "shared" else source_file(repository, value).read_bytes()
             native = native_archive(module["source"], work, firmware, symbols)
             staged = work / (identifier + ".cube")
-            package(staged, metadata, firmware, native, icon)
+            resources={"resources/licenses/"+name:source_file(repository,name).read_bytes() for name in module["licenses"]}
+            if resources:package(staged, metadata, firmware, native, icon,resources=resources)
+            else:package(staged, metadata, firmware, native, icon)
             report = inspect_package(staged, firmware)
             pinned(repository, module["revision"])
             output.write_bytes(staged.read_bytes())
