@@ -22,6 +22,10 @@ class MultiCubeProbe(CubeUiProbe):
         for package in packages:
             self.managed.update(package[key].encode() for key in
                 ('stage','status_stage','module_stage','load_result_stage','enabled_stage'))
+            base=package['data_directory']
+            self.managed.update((base+suffix).encode() for suffix in ("/.resources-trial-stage","/.resources-trial"))
+            self.managed.update((base+"/.resources-stage"+entry['path'].removeprefix('resources')).encode()
+                for entry in package['resources'] if 'size_bytes' in entry)
         self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage',
                              b'/data/chaos/disable-touch-palm.cfg.tmp'))
     def open(self,pointer,flags):

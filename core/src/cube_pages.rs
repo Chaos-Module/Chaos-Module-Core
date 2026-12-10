@@ -97,6 +97,7 @@ const _: () = {
 };
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
     release_image();
     CONFIRMATION=None;DELETE_PERMIT=None;
