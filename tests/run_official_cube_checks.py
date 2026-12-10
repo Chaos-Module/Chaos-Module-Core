@@ -169,6 +169,8 @@ def main():
     management = m.mount(7)
     assert {'模块管理', '已启用'} <= names()
     resource_label = resources['name']
+    if not any(node['text']==resource_label and under_root(handle,management) for handle,node in m.nodes.items()):
+        tap_label(management,'下一页')
     tap_label(management, resource_label)
     # Closing from the watch keeps the verified deployment so the same switch
     # can turn the module back on without a phone delivery.
@@ -270,6 +272,7 @@ def main():
     assert m.advance() == 1_000_000
     m.tick(250)
     if not n67:
+        if '正在回收部署空间' not in names():tap_label(management,'下一页')
         assert '正在回收部署空间' in names(), names()
         assert m.files[key(resources['load_result'])].startswith(token + b' '), m.files[key(resources['load_result'])]
         assert m.files[key(saved)] == b'preserve'
@@ -286,6 +289,8 @@ def main():
     assert m.advance() == 1_000_000
     request(resources, 'load_request', b'active\n')
     m.tick(250)
+    if not any(node['text']==resource_label and under_root(handle,management) for handle,node in m.nodes.items()):
+        tap_label(management,'下一页')
     assert resource_label in names() and '已启用' in names(), names()
     assert m.files[key(saved)] == b'preserve'
 
