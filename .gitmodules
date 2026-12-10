@@ -13,4 +13,7 @@
 	url = https://github.com/Chaos-Module/Chaos-Module-ScreenCover.git
 [submodule "modules/Chaos-Module-Brightness"]
 	path = modules/Chaos-Module-Brightness
-	url = /Users/ikun_cxkpro/Projects/Chaos-Module-Brightness
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-Brightness
+[submodule "modules/Chaos-Module-ScreenTimeout"]
+	path = modules/Chaos-Module-ScreenTimeout
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-ScreenTimeout

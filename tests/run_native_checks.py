@@ -59,6 +59,11 @@ def main():
              "modules/Chaos-Module-Brightness/src/main.c",
              "modules/Chaos-Module-Brightness/tests/module.c","-o",brightness])
         run([brightness])
+        timeout=out/"cube_screen_timeout"
+        run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
+             "modules/Chaos-Module-ScreenTimeout/src/main.c",
+             "modules/Chaos-Module-ScreenTimeout/tests/module.c","-o",timeout])
+        run([timeout])
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
