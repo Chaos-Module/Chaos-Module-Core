@@ -92,7 +92,10 @@ def main():
         m=MultiCubeProbe(ap,packages)
         m.cpu.mem_write(0x2013F43A, b'\x01')  # firmware default: palm on
         m.boot((args.build/'chaos_core.ko').read_bytes())
-    m.worker_instruction_budget=60_000_000
+    # The official keyboard now carries a complete offline dictionary. Scale the
+    # emulator's instruction ceiling with the verified archives, without changing
+    # production timeouts or package/ABI validation.
+    m.worker_instruction_budget=max(60_000_000,sum(p['size_bytes'] for p in packages)*200)
     def key(text):return text if n67 else text.encode()
     def names():return {node['text'] for node in m.nodes.values() if node['text']}
     def put(path,body):m.files[key(path)]=body
