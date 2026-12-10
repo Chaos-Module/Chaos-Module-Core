@@ -1,0 +1,8 @@
+# Read-only user timeout; separate from effective session keep-awake leases.
+[[symbol]]
+name = "screen_dimmer_timeout_ms"
+address = 0x2013F43C
+isa = "data"
+prototype = "volatile int32_t user dimmer timeout in milliseconds"
+status = "static_recovered"
+evidence = "Exact AP 51930767...: native getter CA722DC loads screen base 2013F368 + D4. Native setter CA72288 writes +D4 at CA722AA; refresh CA70360 reads that base field then folds session overrides into separate +1B8."
