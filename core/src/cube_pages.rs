@@ -122,6 +122,7 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
 }

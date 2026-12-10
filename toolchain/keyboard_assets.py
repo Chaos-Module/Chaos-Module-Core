@@ -25,8 +25,12 @@ def generate(root: Path):
     data,w,h=decode_for_verify((out/'nav_back.bin').read_bytes())
     image=Image.frombytes('RGBA',(w,h),data)
     # nav_back is a complete 72px hit artwork; trim to its actual alpha glyph.
-    box=image.getbbox()
-    image=image.crop(box);image.thumbnail((28,28),Image.Resampling.LANCZOS)
+    # Remove the dark circular button, retaining only exported white-chevron
+    # pixels and their antialias coverage. No glyph geometry is synthesized.
+    mask=Image.new('L',(w,h))
+    mask.putdata([max(0,min(255,(min(r,g,b)-64)*255//191)) for r,g,b,a in image.getdata()])
+    image=Image.new('RGBA',(w,h),'white');image.putalpha(mask)
+    image=image.crop(mask.getbbox());image.thumbnail((18,28),Image.Resampling.LANCZOS)
     canvas=Image.new('RGBA',(28,28));canvas.alpha_composite(image,((28-image.width)//2,(28-image.height)//2))
     (out/'keyboard_english.bin').write_bytes(encode_i8(canvas.tobytes(),28,28)[0])
 
