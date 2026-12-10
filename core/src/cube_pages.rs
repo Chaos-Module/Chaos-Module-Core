@@ -40,7 +40,10 @@ static mut EVENT: Option<(u32, u32)> = None;
 static mut NEXT_PAGE: Option<u32> = None;
 static mut REDRAW: bool = false;
 static mut RENDER: Option<Render> = None;
-static mut ACTIONS: [Option<u16>; ROWS] = [None; ROWS];
+static mut ACTIONS: [Option<u16>; 96] = [None; 96];
+#[derive(Clone,Copy)]
+struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
+static mut INPUT_RETURN:Option<InputReturn>=None;
 static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
 static mut DELETE_PERMIT:Option<Confirmation>=None;
@@ -56,6 +59,7 @@ struct Render {
     directory: bool,
     count: usize,
     y: i32,
+    keyboard:bool,
 }
 
 #[repr(C)]
@@ -78,6 +82,7 @@ struct FileUiV1 {
     remove_file:unsafe extern "C" fn(u32,*const u8,u32)->i32,
     navigate:unsafe extern "C" fn(u32,u32)->i32,
     configure_page:unsafe extern "C" fn(u32,i32,u32)->i32,
+    keyboard:unsafe extern "C" fn(u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -85,7 +90,7 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 52);
+    assert!(mem::size_of::<FileUiV1>() == 56);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -122,6 +127,7 @@ pub(crate) unsafe fn pause() {
 }
 
 pub(crate) unsafe fn destroy() {
+    crate::cube_input::abandon();INPUT_RETURN=None;
     // Firmware deletes the root after this callback. Remove our child first
     // so no native image widget can reference a freed descriptor or pixels.
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
@@ -152,6 +158,7 @@ pub(crate) unsafe fn clock() {
 }
 
 pub(crate) unsafe fn repaint() {
+    input_routes();
     if !VISIBLE || !DIRTY || ROOT.is_null() {
         return;
     }
@@ -187,7 +194,7 @@ pub(crate) unsafe fn repaint() {
     platform::lv_obj_set_scrollbar_mode(content, platform::LV_SCROLLBAR_MODE_OFF);
 
     if let Some((resident, owner)) = page {
-        ACTIONS = [None; ROWS];
+        ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
             content,
@@ -195,6 +202,7 @@ pub(crate) unsafe fn repaint() {
             directory: resident.directory,
             count: 0,
             y: 6,
+            keyboard:false,
         });
         // Optional common layout tail follows the existing file-tools prefix;
         // earlier callbacks and all offsets retain their original contracts.
@@ -209,7 +217,7 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -228,6 +236,7 @@ pub(crate) unsafe fn repaint() {
         chaos_ui::section_heading(&b, content, 6, "工具\0".as_bytes());
         let mut y = 56;
         for (index, callback) in CLICK.iter().copied().take(COUNT).enumerate() {
+            if crate::cube_input::managed_only(index) {continue;}
             if let Some((module, _)) = active_pages(index) {
                 let title = text((module.title)(0), 128).unwrap_or("功能\0".as_bytes());
                 chaos_ui::action_card(&b, content, y, title, Some(callback));
@@ -256,6 +265,7 @@ unsafe extern "C" fn back(event: *mut c_void) {
         return;
     }
     DELETE_PERMIT=None;
+    if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();return;}
     if matches!(SELECTED, None) {
         ui::back_clicked(event);
         return;
@@ -310,7 +320,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         }
         return;
     };
-    if action_index >= ROWS {
+    if action_index >= 96 {
         return;
     }
     if let (Some((module, owner)), Some(action)) =
@@ -333,6 +343,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
             }
             DIRTY |= REDRAW;
         }
+        input_routes();
     }
 }
 
@@ -340,10 +351,11 @@ macro_rules! callbacks {
     ($($index:literal),+ $(,)?) => { [$(click::<$index>),+] };
 }
 
-const CLICK: [unsafe extern "C" fn(*mut c_void); 64] = callbacks!(
+const CLICK: [unsafe extern "C" fn(*mut c_void); 96] = callbacks!(
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
     26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+    64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
 );
 
 /// Privileged settings writes are accepted only from the selected module's
@@ -650,4 +662,42 @@ unsafe extern "C" fn navigate(owner:u32,mode:u32)->i32 {
     DELETE_PERMIT=None;
     NAVIGATE=Some(mode);
     0
+}
+
+/// Current callback scope, used by copied public input buffers.
+pub(crate) unsafe fn callback_owner(owner:u32)->bool {
+    event_owner(owner) || (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r|r.owner==owner)
+}
+unsafe fn input_routes() {
+    if crate::cube_input::take_return() {
+        if let Some(saved)=ptr::replace(ptr::addr_of_mut!(INPUT_RETURN),None) {
+            SELECTED=saved.selected.filter(|i|active_pages(*i).is_some());
+            STACK=saved.stack;DEPTH=saved.depth;DIRTY=true;
+        }
+    }
+    if let Some((index,page))=crate::cube_input::take_route() {
+        if matches!(INPUT_RETURN,None) && active_pages(index).is_some() {
+            INPUT_RETURN=Some(InputReturn {selected:SELECTED,stack:STACK,depth:DEPTH});
+            SELECTED=Some(index);DEPTH=0;STACK[0]=page;DIRTY=true;
+        } else {crate::cube_input::abandon();}
+    }
+}
+unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    let Some(index)=SELECTED else{return -22;};
+    if !crate::cube_input::managed_only(index) || matches!(INPUT_RETURN,None) || mode>2 {return -22;}
+    let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut() else{return -22;};
+    if frame.owner!=owner || frame.keyboard {return -22;}
+    frame.keyboard=true;
+    let b=components::backend();
+    // Fixed 196px input panel below 204px scrollable content and 80px header.
+    (b.object_set_size)(frame.content,336,204);
+    macro_rules! icon {($name:literal)=>{concat!(env!("CHAOS_ASSET_DIR"),"/keyboard_",$name,".bin\0").as_ptr().cast()};}
+    let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
+        backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
+    let mut slot=ROWS;
+    let root=chaos_ui::keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),
+        SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,_=>chaos_ui::KeyLayout::Symbols},icons,
+        |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)});
+    if root.is_null() {-12}else{0}
 }

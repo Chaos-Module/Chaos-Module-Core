@@ -58,7 +58,26 @@ typedef struct {
      * positive configured timeout in milliseconds, excluding temporary
      * keep-awake/session overrides, or a negative status if unavailable. */
     int32_t (*get_screen_timeout_ms)(uint32_t owner);
+    /* Optional 76-byte input-service tail. All calls run on the UI owner.
+     * register_input_provider is activation-only, exclusive, page < count.
+     * request_input is event-only, copies <=512 UTF-8 bytes (no NUL).
+     * read_input is render/event-only; returns byte length, state below.
+     * Provider may read/edit a live session; caller reads its own result.
+     * Reading a finished result consumes it. Buffers are never retained.
+     * edit_input: Unicode scalar insertion; 0x110000 = UTF-8 backspace.
+     * finish_input: 1 accepts, 0 cancels. Provider event only.
+     */
+    int32_t (*register_input_provider)(uint32_t owner, uint32_t page);
+    int32_t (*request_input)(uint32_t owner, const uint8_t *initial, uint32_t length);
+    int32_t (*read_input)(uint32_t owner, uint8_t *output, uint32_t capacity, uint32_t *state);
+    int32_t (*edit_input)(uint32_t owner, uint32_t scalar);
+    int32_t (*finish_input)(uint32_t owner, uint32_t accept);
 } cube_host_v1;
+#define CUBE_INPUT_BYTES 512u
+#define CUBE_INPUT_EDITING 1u
+#define CUBE_INPUT_ACCEPTED 2u
+#define CUBE_INPUT_CANCELLED 3u
+#define CUBE_INPUT_BACKSPACE 0x110000u
 typedef struct {
     uint32_t size, abi, owner, parent;
     uint32_t (*row)(uint32_t parent, const char *title, const char *value,
@@ -99,6 +118,15 @@ typedef struct {
     cube_file_tools_ui_v1 file;
     int32_t (*configure_page)(uint32_t owner, int32_t title_x, uint32_t top_gap);
 } cube_page_layout_ui_v1;
+/* Optional shared keyboard renderer after the unchanged 52-byte UI prefix.
+ * mode 0 lower, 1 upper, 2 symbols; emits Unicode scalar actions, plus
+ * SHIFT=128, MODE=129, BACKSPACE=130, HIDE=133. Exactly one panel per render.
+ * Keyboard is fixed to the bottom of the screen, independent of content scroll.
+ */
+typedef struct {
+    cube_page_layout_ui_v1 layout;
+    int32_t (*keyboard)(uint32_t owner, uint32_t mode);
+} cube_keyboard_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -113,7 +141,9 @@ extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
 _Static_assert(offsetof(cube_host_v1, get_brightness)==36,"Cube brightness tail offset");
 _Static_assert(offsetof(cube_host_v1, get_screen_timeout_ms)==52,"Cube timeout tail offset");
-_Static_assert(sizeof(cube_host_v1)==56,"Cube host ABI");
+_Static_assert(sizeof(cube_host_v1)==76,"Cube host ABI");
+_Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
+_Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");

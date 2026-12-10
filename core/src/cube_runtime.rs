@@ -40,6 +40,11 @@ struct HostV1 {
     get_auto_brightness: extern "C" fn(u32) -> i32,
     set_auto_brightness: extern "C" fn(u32, u32) -> i32,
     get_screen_timeout_ms: extern "C" fn(u32) -> i32,
+    register_input_provider:extern "C" fn(u32,u32)->i32,
+    request_input:unsafe extern "C" fn(u32,*const u8,u32)->i32,
+    read_input:unsafe extern "C" fn(u32,*mut u8,u32,*mut u32)->i32,
+    edit_input:unsafe extern "C" fn(u32,u32)->i32,
+    finish_input:unsafe extern "C" fn(u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -49,7 +54,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,get_touch_palm)==28);
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
-    assert!(mem::size_of::<HostV1>() == 56);
+    assert!(mem::size_of::<HostV1>() == 76);
 };
 
 impl HostV1 {
@@ -69,6 +74,11 @@ impl HostV1 {
             get_auto_brightness,
             set_auto_brightness,
             get_screen_timeout_ms,
+            register_input_provider:crate::cube_input::register,
+            request_input:crate::cube_input::request,
+            read_input:crate::cube_input::read,
+            edit_input:crate::cube_input::edit,
+            finish_input:crate::cube_input::finish,
         }
     }
 }
@@ -256,6 +266,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
                 return Outcome::DeactivationFailed;
             }
             let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
+            crate::cube_input::remove(index,(*host).owner);
             cube_readouts::remove(index);
             slot.write(Slot::Disabled);
             cube_pages::mark_changed(index);
@@ -269,7 +280,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             };
             let host = ptr::addr_of_mut!(HOSTS).cast::<HostV1>().add(index);
             host.write(HostV1::new(owner, resident.resource_sampler));
-            if cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast())) == 0 {
+            if crate::cube_input::activate(index,owner,resident,|| cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast()))) == 0 {
                 slot.write(Slot::Active(resident));
                 cube_pages::mark_changed(index);
                 return Outcome::Active;

@@ -203,7 +203,7 @@ unsafe fn refresh(page: &mut Page) {
                     if let Some(((name, _), state)) =
                         cube_intake::watch_module(index).zip(view.states[0])
                     {
-                        render_details(&b, content, name, state, view.switch);
+                        render_details(&b, content, index, name, state, view.switch);
                     }
                 }
                 Screen::Confirm { .. } => unreachable!(),
@@ -285,6 +285,7 @@ unsafe fn render_list(
 unsafe fn render_details(
     b: &Backend,
     body: *mut c_void,
+    index: usize,
     name: &[u8],
     state: ModuleState,
     switch: Option<Switch>,
@@ -309,7 +310,11 @@ unsafe fn render_details(
     let Some((_, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
         return;
     };
-    let y = top + height + 8;
+    let mut y = top + height + 8;
+    if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
+        chaos_ui::action_card_with_height(b,body,y,70,"进入模块\0".as_bytes(),Some(enter));
+        y+=78;
+    }
     if state.can_remove() && switch.is_some() {
         chaos_ui::action_card_with_height(
             b,
@@ -465,5 +470,12 @@ unsafe extern "C" fn back(event: *mut c_void) {
             Screen::Details { offset, .. } => page.screen = Screen::List(offset),
             Screen::Confirm { offset, index } => page.screen = Screen::Details { offset, index },
         }
+    }
+}
+
+unsafe extern "C" fn enter(event:*mut c_void) {
+    let page=&mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::Details {index,..}=page.screen {
+        if active(event,page) {crate::cube_pages::open_module(index);}
     }
 }
