@@ -2,6 +2,8 @@
 
 这里记录 `--p2-probe` 隔离构建，用于复现迁移前的 Core 插件行为。现行业务开发使用 [Cube SDK](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 并交付 `.cube` 包。
 
+默认内置键盘、模块管理专属测试入口与公共输入接口见[键盘 Cube](keyboard.md)。
+
 标准 Core 的管理入口、全量安装与默认启用见 [Cube 插件管理](cube-management.md)。
 文件管理0.5.0的图片/文本/HEX查看、删除确认与可选SDK尾表见 [文件查看与删除](file-tools.md)。
 

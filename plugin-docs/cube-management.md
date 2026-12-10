@@ -90,3 +90,6 @@ ARM 指令，验证投递接收、模块卡片、管理路由、详情开关关�
 重启恢复（n67 走真实 `0x0C44B8EC` 应用路径的模型）。安装器载荷通过
 `tests/verify_artifacts.py <target> --cube-intake` 与
 `lua tests/loader_updates.lua dist/<target>/cube-intake` 检查。真机、断电恢复和长期运行待验收。
+
+
+2026-12-10：标准Core默认打包并启用键盘Cube（普通`--all`亦包含）；完整命令和宿主76字节输入尾表见[键盘](keyboard.md)。有页面且已启用的模块详情新增通用“进入模块”卡片。输入Provider的页面只从管理页进入，不出现在主页/工具更多。
