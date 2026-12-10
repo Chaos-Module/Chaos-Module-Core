@@ -22,6 +22,7 @@ enum Screen {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct View {
     screen: Screen,
+    indices: [Option<usize>; ROWS],
     states: [Option<ModuleState>; ROWS],
     switch: Option<Switch>,
 }
@@ -138,19 +139,13 @@ unsafe fn refresh(page: &mut Page) {
         }
         _ => Screen::List(0),
     };
-    let states = match page.screen {
-        Screen::List(offset) => core::array::from_fn(|row| {
-            listed[..count]
-                .get(offset + row)
-                .and_then(|&index| cube_intake::watch_module(index))
-                .map(|(_, state)| state)
-        }),
-        Screen::Details { index, .. } | Screen::Confirm { index, .. } => [
-            cube_intake::watch_module(index).map(|(_, state)| state),
-            None,
-            None,
-        ],
+    // Identity matters even if newly inserted/replaced rows have the same
+    // states as the old rows. Otherwise a restored module stays invisible.
+    let indices = match page.screen {
+        Screen::List(offset) => core::array::from_fn(|row| listed[..count].get(offset + row).copied()),
+        Screen::Details { index, .. } | Screen::Confirm { index, .. } => [Some(index), None, None],
     };
+    let states = indices.map(|index| index.and_then(cube_intake::watch_module).map(|(_, state)| state));
     let switch = match page.screen {
         Screen::List(_) => None,
         Screen::Details { index, .. } | Screen::Confirm { index, .. } => {
@@ -159,6 +154,7 @@ unsafe fn refresh(page: &mut Page) {
     };
     let view = View {
         screen: page.screen,
+        indices,
         states,
         switch,
     };
@@ -389,12 +385,12 @@ fn active(event: *mut c_void, page: &Page) -> bool {
 unsafe extern "C" fn choose<const ROW: usize>(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::List(offset) = page.screen {
-        let (listed, count) = listed_modules();
-        if offset + ROW < count && active(event, page) {
-            page.screen = Screen::Details {
-                offset,
-                index: listed[offset + ROW],
-            };
+        // Bind to the row the user actually saw, even if the worker changed
+        // the deployment list since the last timer repaint.
+        if let Some(index) = page.view.and_then(|view| view.indices[ROW]) {
+            if active(event, page) && cube_intake::deployed_module(index) {
+                page.screen = Screen::Details { offset, index };
+            }
         }
     }
 }
