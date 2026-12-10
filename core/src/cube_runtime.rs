@@ -39,6 +39,7 @@ struct HostV1 {
     set_brightness: extern "C" fn(u32, u32) -> i32,
     get_auto_brightness: extern "C" fn(u32) -> i32,
     set_auto_brightness: extern "C" fn(u32, u32) -> i32,
+    get_screen_timeout_ms: extern "C" fn(u32) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -47,7 +48,8 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,register_home_cards)==24);
     assert!(mem::offset_of!(HostV1,get_touch_palm)==28);
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
-    assert!(mem::size_of::<HostV1>() == 52);
+    assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
+    assert!(mem::size_of::<HostV1>() == 56);
 };
 
 impl HostV1 {
@@ -66,6 +68,7 @@ impl HostV1 {
             set_brightness,
             get_auto_brightness,
             set_auto_brightness,
+            get_screen_timeout_ms,
         }
     }
 }
@@ -102,6 +105,11 @@ extern "C" fn set_brightness(owner: u32, nit: u32) -> i32 {
 extern "C" fn set_auto_brightness(owner: u32, enabled: u32) -> i32 {
     if !is_ui_owner() || !unsafe { cube_pages::event_owner(owner) } { return -13; }
     crate::brightness::set_auto(enabled)
+}
+
+extern "C" fn get_screen_timeout_ms(_owner: u32) -> i32 {
+    if !is_ui_owner() { return -13; }
+    crate::screen_timeout::get_ms()
 }
 
 extern "C" fn open_page(owner: u32, page: u32) -> i32 {

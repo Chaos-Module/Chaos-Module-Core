@@ -16,6 +16,8 @@ pub mod app;
 pub mod about_data;
 #[cfg(feature = "cube-intake")]
 mod brightness;
+#[cfg(feature = "cube-intake")]
+mod screen_timeout;
 pub mod components;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]

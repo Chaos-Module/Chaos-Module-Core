@@ -52,6 +52,7 @@ struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,a
 struct Render {
     owner: u32,
     content: *mut c_void,
+    title: *mut c_void,
     directory: bool,
     count: usize,
     y: i32,
@@ -76,13 +77,15 @@ struct FileUiV1 {
     confirm_delete:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
     remove_file:unsafe extern "C" fn(u32,*const u8,u32)->i32,
     navigate:unsafe extern "C" fn(u32,u32)->i32,
+    configure_page:unsafe extern "C" fn(u32,i32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
-    assert!(mem::size_of::<FileUiV1>() == 48);
+    assert!(mem::offset_of!(FileUiV1,configure_page)==48);
+    assert!(mem::size_of::<FileUiV1>() == 52);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -173,7 +176,8 @@ pub(crate) unsafe fn repaint() {
     };
     // Keep the same fixed header and scrolling surface as the core pages.
     ui::add_image(SURFACE, BACK_ICON, 6, 6);
-    CLOCK = chaos_ui::titled_header(&b, &ui::overlay_backend(), SURFACE, title, back).clock;
+    let header = chaos_ui::titled_header(&b, &ui::overlay_backend(), SURFACE, title, back);
+    CLOCK = header.clock;
     clock();
     let content = chaos_ui::page_content(&b, SURFACE);
     if content.is_null() {
@@ -187,15 +191,14 @@ pub(crate) unsafe fn repaint() {
         RENDER = Some(Render {
             owner,
             content,
+            title: header.title,
             directory: resident.directory,
             count: 0,
             y: 6,
         });
-        let size = if resident.directory {
-            mem::size_of::<FileUiV1>()
-        } else {
-            mem::size_of::<UiV1>()
-        };
+        // Optional common layout tail follows the existing file-tools prefix;
+        // earlier callbacks and all offsets retain their original contracts.
+        let size = mem::size_of::<FileUiV1>();
         let api = FileUiV1 {
             ui: UiV1 {
                 size: size as u32,
@@ -206,7 +209,7 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -465,6 +468,19 @@ unsafe extern "C" fn row(
     ACTIONS[frame.count] = button.map(|_| action as u16);
     frame.count += 1;
     surface as u32
+}
+
+/// Layout belongs to the page composition. Accept it at the beginning
+/// of this owner's render, before any row exists; never retain an API borrow.
+unsafe extern "C" fn configure_page(owner: u32, title_x: i32, top_gap: u32) -> i32 {
+    if !cube_runtime::is_ui_owner() { return -13; }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -22; };
+    if frame.owner != owner || frame.count != 0 || !(-24..=24).contains(&title_x) || top_gap > 64 {
+        return -22;
+    }
+    chaos_ui::header_title_offset(&components::backend(), frame.title, title_x);
+    frame.y = 6 + top_gap as i32;
+    0
 }
 
 unsafe fn draw_text(b: &chaos_ui::Backend, frame: &mut Render, title: &[u8]) -> *mut c_void {

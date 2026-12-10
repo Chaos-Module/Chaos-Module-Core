@@ -54,6 +54,10 @@ typedef struct {
     int32_t (*set_brightness)(uint32_t owner, uint32_t nit);
     int32_t (*get_auto_brightness)(uint32_t owner);
     int32_t (*set_auto_brightness)(uint32_t owner, uint32_t enabled);
+    /* Optional 56-byte tail. UI owner only, strictly read-only. Returns the
+     * positive configured timeout in milliseconds, excluding temporary
+     * keep-awake/session overrides, or a negative status if unavailable. */
+    int32_t (*get_screen_timeout_ms)(uint32_t owner);
 } cube_host_v1;
 typedef struct {
     uint32_t size, abi, owner, parent;
@@ -85,6 +89,16 @@ typedef struct {
     /* mode 1 = back one module page; mode 2 = return to module root. */
     int32_t (*navigate)(uint32_t owner, uint32_t mode);
 } cube_file_tools_ui_v1;
+/* Common optional UI tail after the unchanged 48-byte file-tools prefix.
+ * Check ui.size >= sizeof(cube_page_layout_ui_v1). configure_page is valid
+ * only at the beginning of this owner's render, before submitting rows.
+ * title_x = -24..24 pixels relative to header center; top_gap = 0..64
+ * extra pixels before the first row. This only composes shared components.
+ */
+typedef struct {
+    cube_file_tools_ui_v1 file;
+    int32_t (*configure_page)(uint32_t owner, int32_t title_x, uint32_t top_gap);
+} cube_page_layout_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -98,11 +112,14 @@ typedef struct {
 extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
 _Static_assert(offsetof(cube_host_v1, get_brightness)==36,"Cube brightness tail offset");
-_Static_assert(sizeof(cube_host_v1)==52,"Cube host ABI");
+_Static_assert(offsetof(cube_host_v1, get_screen_timeout_ms)==52,"Cube timeout tail offset");
+_Static_assert(sizeof(cube_host_v1)==56,"Cube host ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");
 _Static_assert(sizeof(cube_file_tools_ui_v1)==48,"Chaos file tools ABI");
+_Static_assert(offsetof(cube_page_layout_ui_v1, configure_page)==48,"Cube page layout tail offset");
+_Static_assert(sizeof(cube_page_layout_ui_v1)==52,"Cube page layout ABI");
 _Static_assert(sizeof(cube_directory_entry_v1)==98,"Cube directory record ABI");
 _Static_assert(sizeof(cube_plugin_v1)==40,"Cube descriptor ABI");
 #endif
