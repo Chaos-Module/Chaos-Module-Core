@@ -96,5 +96,19 @@ class OfficialCubeModules(unittest.TestCase):
         self.assertEqual(report['source_commit'],revision);self.assertFalse(report['source_dirty'])
         self.assertEqual(self.command(module,'status','--porcelain'),'')
 
+    def test_required_subset_builds_only_keyboard_and_rejects_missing_target(self):
+        self.module('Keyboard','keyboard',('p67',))
+        self.module('Business','business',('p67','n67'))
+        def pack(destination,*args):destination.write_bytes(b'checked package')
+        with patch.object(cube_modules,'native_archive',return_value=b'ARM') as compile_source, \
+                patch.object(cube_modules,'package',side_effect=pack), \
+                patch.object(cube_modules,'inspect_package',return_value={'id':'keyboard'}):
+            outputs=cube_modules.build_all(self.root,self.root/'build',self.root/'dist',{'target_id':'p67'},[],only={'keyboard'})
+            self.assertEqual(len(outputs),1)
+            self.assertEqual(outputs[0].name,'keyboard.cube')
+            self.assertEqual(compile_source.call_count,1)
+            with self.assertRaisesRegex(ValueError,'Required Core Cube modules unavailable'):
+                cube_modules.build_all(self.root,self.root/'build',self.root/'dist',{'target_id':'n67'},[],only={'keyboard'})
+
 
 if __name__=='__main__':unittest.main()

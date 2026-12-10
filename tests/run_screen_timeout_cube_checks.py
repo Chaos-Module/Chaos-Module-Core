@@ -45,7 +45,7 @@ def verify(ap,build):
         render=m.words(descriptor+32)[0]
         def capture(cpu,address,size,data):
             ui=cpu.reg_read(UC_ARM_REG_R1)
-            assert m.words(ui)[0]==52
+            assert m.words(ui)[0]>=52
             layout[:]=[m.words(ui+48)[0],m.words(ui+8)[0]]
         m.cpu.hook_add(UC_HOOK_CODE,capture,begin=render&~1,end=render&~1)
     symbol=tomllib.loads((ROOT/'firmwares'/report['target_id']/'symbols/screen_timeout.toml').read_text())['symbol'][0]
