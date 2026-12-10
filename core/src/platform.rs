@@ -365,3 +365,13 @@ pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x4000;
 #[cfg(feature="cube-intake")]
 #[path="platform/file_image.rs"]
 pub(crate) mod file_image;
+
+/// Exact-target public LVGL coordinate ABI, no private layout exposed to pages.
+pub unsafe fn keyboard_scroll_x(object:*mut c_void)->i32 {
+    let call:unsafe extern "C" fn(*mut c_void)->i32=core::mem::transmute(SYMBOLS.lv_obj_get_scroll_x);
+    call(object)
+}
+pub unsafe fn keyboard_scroll_to_x(object:*mut c_void,x:i32) {
+    let call:unsafe extern "C" fn(*mut c_void,i32,u32)=core::mem::transmute(SYMBOLS.lv_obj_scroll_to_x);
+    call(object,x,0);
+}

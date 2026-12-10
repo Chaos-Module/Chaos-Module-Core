@@ -86,6 +86,10 @@ class Gallery(CoreProbe):
         elif name=='lv_obj_set_style_radius':self.nodes[a]['style'][11]=b
         elif name=='lvx_style_apply':self.nodes[a]['style'][87]=b
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d))
+        elif name=='lv_obj_get_scroll_x':return self.nodes[a].get('scroll_x',0)
+        elif name=='lv_obj_scroll_to_x':
+            assert c==0
+            self.nodes[a]['scroll_x']=b
         elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
         elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range'):pass
         elif name=='lv_bar_set_value':self.nodes[a]['value']=b

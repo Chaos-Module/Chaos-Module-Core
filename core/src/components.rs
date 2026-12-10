@@ -61,6 +61,8 @@ unsafe extern "C" fn horizontal_scroll(object:*mut c_void) {
     platform::lv_obj_set_scroll_dir(object,3); // LV_DIR_HOR, verified LVGL enum.
     platform::lv_obj_set_scrollbar_mode(object,platform::LV_SCROLLBAR_MODE_OFF);
 }
+unsafe extern "C" fn get_x(object:*mut c_void)->i32 {platform::keyboard_scroll_x(object)}
+unsafe extern "C" fn set_x(object:*mut c_void,x:i32) {platform::keyboard_scroll_to_x(object,x)}
 pub const fn keyboard_backend()->chaos_ui::KeyboardBackend {
-    chaos_ui::KeyboardBackend {horizontal_scroll}
+    chaos_ui::KeyboardBackend {horizontal_scroll,get_x,set_x}
 }

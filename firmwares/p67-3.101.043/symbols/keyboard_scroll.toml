@@ -1,0 +1,18 @@
+# Exact-target native scrolling; independently checked against the original AP.
+[[symbol]]
+name = "lv_obj_get_scroll_x"
+address = 0x1C02CCE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP native getter: object+8 -> specific attrs, negates 32-bit coord at spec+0x20; null attrs returns zero. See abi/keyboard_scroll.md and tests/run_keyboard_scroll_abi_checks.py."
+
+[[symbol]]
+name = "lv_obj_scroll_to_x"
+address = 0x1C02DFED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t x, uint32_t animation)"
+status = "static_recovered"
+evidence = "Exact AP native absolute-X setter; cancels X animation and uses bounded native scroll. UI owner, live page object only, animation=0. See abi/keyboard_scroll.md."
