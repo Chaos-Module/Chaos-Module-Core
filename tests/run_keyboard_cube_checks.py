@@ -44,6 +44,8 @@ def verify(ap,build):
     assert '测试' in labels(root) and '请输入' not in labels(root)
     m.select('测试');m.tick(150)
     assert '请输入' in labels(root),labels(root)
+    if n67:
+        assert 0x3c600000+26*64 in {n['style'].get(87) for h,n in m.nodes.items() if under(h,root)}
     def keycap(x,y,viewport=False):
         candidates=[h for h,n in m.nodes.items() if under(h,root) and n['events'] and n.get('size')==(47,47)
                     and n['style'].get(7)==x and n['style'].get(8)==y]
