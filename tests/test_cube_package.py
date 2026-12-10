@@ -45,6 +45,20 @@ class CubePackageTests(unittest.TestCase):
             (ROOT / "firmwares" / P67 / "profile.toml").read_text(encoding="utf-8")
         )
 
+    def test_authoring_embeds_license_resources_with_manifest_digest(self):
+        from toolchain.cube_authoring import package
+        output=self.root/'licenses.cube'
+        icon=struct.pack('<IHHI',0x1019,90,90,360)+bytes(90*90*4)
+        metadata={'id':'licenses','name':'License fixture','version':'1.0.0','version_code':1}
+        sources={'resources/licenses/NOTICE':b'Copyright fixture\n','resources/licenses/LICENSE':b'License fixture\n'}
+        package(output,metadata,self.firmware,self.elf_path.read_bytes(),icon,resources=sources)
+        report=inspect_package(output,self.firmware)
+        self.assertEqual(report['resource_entries'],2)
+        with zipfile.ZipFile(output) as archive:
+            for name,body in sources.items():self.assertEqual(archive.read(name),body)
+        with self.assertRaises(ValueError):
+            package(output,metadata,self.firmware,self.elf_path.read_bytes(),icon,resources={'../NOTICE':b'bad'})
+
     def package(self, *, resources=(), bad_digest=False, ap=None,
                 compression=zipfile.ZIP_STORED, module=None):
         if module is None:

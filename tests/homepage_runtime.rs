@@ -24,7 +24,7 @@ struct Node {
     kind: &'static str, text: String, opacity: u8, style: usize,
     position: (u32,i32,i32), size: (i32,i32), flags: u32,
     event: usize, value: i32, scroll_dir: u32, dead: bool, parent:usize,
-    color:u32, radius:i32,flat:bool,
+    color:u32, radius:i32,flat:bool,scroll_x:i32,
 }
 struct Timer { callback: unsafe extern "C" fn(*mut c_void), active: bool }
 struct File { body: Vec<u8>, position: usize, flags: i32, closed: bool }
@@ -138,6 +138,9 @@ mod platform {
         mutate(obj, |n| n.scroll_dir = dir);
     }
     pub unsafe fn lv_obj_set_scrollbar_mode(_: *mut c_void, _: u32) {}
+    pub unsafe fn keyboard_scroll_x(obj:*mut c_void)->i32 {STATE.lock().unwrap().nodes[obj as usize-1].scroll_x}
+    pub unsafe fn keyboard_scroll_to_x(obj:*mut c_void,x:i32) {mutate(obj,|n|n.scroll_x=x);}
+
     pub unsafe fn realtime_seconds() -> Option<i64> { Some(TIME.load(Ordering::SeqCst)) }
     pub unsafe fn lv_timer_create(callback: unsafe extern "C" fn(*mut c_void), period: u32, _: *mut c_void) -> *mut c_void {
         assert_eq!(period, 1000);
