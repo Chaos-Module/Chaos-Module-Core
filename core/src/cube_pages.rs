@@ -44,6 +44,7 @@ static mut ACTIONS: [Option<u16>; 96] = [None; 96];
 #[derive(Clone,Copy)]
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
+static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
 static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
 static mut DELETE_PERMIT:Option<Confirmation>=None;
@@ -83,6 +84,7 @@ struct FileUiV1 {
     navigate:unsafe extern "C" fn(u32,u32)->i32,
     configure_page:unsafe extern "C" fn(u32,i32,u32)->i32,
     keyboard:unsafe extern "C" fn(u32,u32)->i32,
+    chinese_keyboard:unsafe extern "C" fn(u32,*const CandidateBar)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -90,7 +92,7 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 56);
+    assert!(mem::size_of::<FileUiV1>() == 60);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -129,6 +131,7 @@ pub(crate) unsafe fn pause() {
 
 pub(crate) unsafe fn destroy() {
     crate::cube_input::abandon();INPUT_RETURN=None;
+    KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
     // so no native image widget can reference a freed descriptor or pixels.
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
@@ -164,6 +167,7 @@ pub(crate) unsafe fn repaint() {
         return;
     }
     DIRTY = false;
+    KEYBOARD_SCROLL.capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
     if !SURFACE.is_null() {
         platform::lvx_object_delete(SURFACE);
@@ -218,7 +222,7 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -678,15 +682,32 @@ unsafe fn input_routes() {
     }
     if let Some((index,page))=crate::cube_input::take_route() {
         if matches!(INPUT_RETURN,None) && active_pages(index).is_some() {
+            KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
             INPUT_RETURN=Some(InputReturn {selected:SELECTED,stack:STACK,depth:DEPTH});
             SELECTED=Some(index);DEPTH=0;STACK[0]=page;DIRTY=true;
         } else {crate::cube_input::abandon();}
     }
 }
-unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {
+unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {draw_keyboard(owner,mode,&[])}
+#[repr(C)]
+struct CandidateBar {size:u32,count:u32,words:[[u8;49];12]}
+unsafe extern "C" fn chinese_keyboard(owner:u32,candidates:*const CandidateBar)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    if candidates.is_null() || !candidates.is_aligned() {return -22;}
+    let bar=&*candidates;
+    if bar.size!=mem::size_of::<CandidateBar>() as u32 || bar.count>12 {return -22;}
+    let mut values:[&[u8];12]=[b"\0";12];
+    for (index,word) in bar.words.iter().take(bar.count as usize).enumerate() {
+        let Some(end)=word.iter().position(|byte|*byte==0) else{return -22;};
+        if end==0 || str::from_utf8(&word[..end]).is_err() || word[..end].iter().any(u8::is_ascii_control) {return -22;}
+        values[index]=&word[..=end];
+    }
+    draw_keyboard(owner,3,&values[..bar.count as usize])
+}
+unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     if !cube_runtime::is_ui_owner() {return -13;}
     let Some(index)=SELECTED else{return -22;};
-    if !crate::cube_input::managed_only(index) || matches!(INPUT_RETURN,None) || mode>2 {return -22;}
+    if !crate::cube_input::managed_only(index) || matches!(INPUT_RETURN,None) || mode>3 {return -22;}
     let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut() else{return -22;};
     if frame.owner!=owner || frame.keyboard {return -22;}
     frame.keyboard=true;
@@ -697,8 +718,9 @@ unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {
     let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
         backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
     let mut slot=ROWS;
-    let root=chaos_ui::keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),
-        SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,_=>chaos_ui::KeyLayout::Symbols},icons,
+    let root=chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
+        SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
+        candidates,&mut *ptr::addr_of_mut!(KEYBOARD_SCROLL),
         |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)});
     if root.is_null() {-12}else{0}
 }

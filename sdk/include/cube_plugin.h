@@ -72,6 +72,10 @@ typedef struct {
     int32_t (*read_input)(uint32_t owner, uint8_t *output, uint32_t capacity, uint32_t *state);
     int32_t (*edit_input)(uint32_t owner, uint32_t scalar);
     int32_t (*finish_input)(uint32_t owner, uint32_t accept);
+    /* Optional 80-byte tail: nonzero generation of the current input session,
+     * scoped to caller/provider render or event. Changes on every request,
+     * including a new session after header-back cancellation. Zero unavailable. */
+    uint32_t (*input_session)(uint32_t owner);
 } cube_host_v1;
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
@@ -127,6 +131,22 @@ typedef struct {
     cube_page_layout_ui_v1 layout;
     int32_t (*keyboard)(uint32_t owner, uint32_t mode);
 } cube_keyboard_ui_v1;
+/* Chinese candidate renderer: optional 60-byte UI tail. Fixed inline UTF-8
+ * values are borrowed only for the synchronous render, copied into native UI.
+ * Count<=12, each value nonempty and NUL terminated within 49 bytes.
+ * Candidate actions 256..267; page owner controls spelling and candidate pages.
+ */
+#define CUBE_KEYBOARD_CANDIDATES 12u
+#define CUBE_KEYBOARD_CANDIDATE_BYTES 49u
+#define CUBE_KEYBOARD_CANDIDATE_ACTION 256u
+typedef struct {
+    uint32_t size, count;
+    uint8_t words[CUBE_KEYBOARD_CANDIDATES][CUBE_KEYBOARD_CANDIDATE_BYTES];
+} cube_candidates_v1;
+typedef struct {
+    cube_keyboard_ui_v1 keyboard;
+    int32_t (*chinese_keyboard)(uint32_t owner, const cube_candidates_v1 *candidates);
+} cube_chinese_ui_v1;
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -141,9 +161,11 @@ extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
 _Static_assert(offsetof(cube_host_v1, get_brightness)==36,"Cube brightness tail offset");
 _Static_assert(offsetof(cube_host_v1, get_screen_timeout_ms)==52,"Cube timeout tail offset");
-_Static_assert(sizeof(cube_host_v1)==76,"Cube host ABI");
+_Static_assert(sizeof(cube_host_v1)==80,"Cube host ABI");
 _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
+_Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
+_Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");

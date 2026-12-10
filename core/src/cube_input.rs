@@ -5,12 +5,13 @@ const LIMIT:usize=512;
 #[derive(Clone,Copy)]
 struct Provider {index:usize,owner:u32,page:u32}
 struct Candidate {index:usize,owner:u32,count:u32,page:Option<u32>}
-struct Session {caller:u32,bytes:[u8;LIMIT],length:usize,state:u32}
+struct Session {caller:u32,bytes:[u8;LIMIT],length:usize,state:u32,generation:u32}
 static mut PROVIDER:Option<Provider>=None;
 static mut ACTIVATING:Option<Candidate>=None;
 static mut SESSION:Option<Session>=None;
 static mut ROUTE:Option<(usize,u32)>=None;
 static mut RETURN:bool=false;
+static mut GENERATION:u32=0;
 
 pub(crate) unsafe fn activate(index:usize,owner:u32,resident:Resident,invoke:impl FnOnce()->i32)->i32 {
     ACTIVATING=Some(Candidate {index,owner,count:resident.pages.map_or(0,|p|p.count),page:None});
@@ -48,7 +49,9 @@ pub(crate) unsafe extern "C" fn request(owner:u32,initial:*const u8,length:u32)-
     let bytes=if length==0 {&[]}else{slice::from_raw_parts(initial,length as usize)};
     let Ok(text)=str::from_utf8(bytes) else{return -22;};
     if text.chars().any(|c|c=='\0' || c.is_control()) {return -22;}
-    let mut session=Session {caller:owner,bytes:[0;LIMIT],length:bytes.len(),state:1};
+    let Some(generation)=GENERATION.checked_add(1) else{return -75;};
+    GENERATION=generation;
+    let mut session=Session {caller:owner,bytes:[0;LIMIT],length:bytes.len(),state:1,generation};
     session.bytes[..bytes.len()].copy_from_slice(bytes);
     SESSION=Some(session);ROUTE=Some((provider.index,provider.page));0
 }
@@ -105,3 +108,9 @@ pub(crate) unsafe fn cancel() {
     ROUTE=None;RETURN=true;
 }
 pub(crate) unsafe fn abandon() {SESSION=None;ROUTE=None;RETURN=false;}
+
+pub(crate) unsafe extern "C" fn generation(owner:u32)->u32 {
+    if !cube_runtime::is_ui_owner() || !cube_pages::callback_owner(owner) {return 0;}
+    let Some(session)=(&*ptr::addr_of!(SESSION)).as_ref() else{return 0;};
+    if session.caller==owner || PROVIDER.is_some_and(|p|p.owner==owner) && session.state==1 {session.generation}else{0}
+}

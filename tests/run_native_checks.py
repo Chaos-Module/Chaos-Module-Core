@@ -64,6 +64,13 @@ def main():
              "modules/Chaos-Module-ScreenTimeout/src/main.c",
              "modules/Chaos-Module-ScreenTimeout/tests/module.c","-o",timeout])
         run([timeout])
+        keyboard=out/"cube_keyboard"
+        run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
+             "modules/Chaos-Module-Keyboard/src/main.c","modules/Chaos-Module-Keyboard/tests/module.c","-o",keyboard])
+        run([keyboard])
+        dictionary=out/"cube_pinyin"
+        run(["clang","-Wall","-Wextra","-Werror","modules/Chaos-Module-Keyboard/tests/pinyin.c","-o",dictionary])
+        run([dictionary])
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("cube_input","tests/cube_input.rs",[]),

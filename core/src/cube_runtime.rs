@@ -45,6 +45,7 @@ struct HostV1 {
     read_input:unsafe extern "C" fn(u32,*mut u8,u32,*mut u32)->i32,
     edit_input:unsafe extern "C" fn(u32,u32)->i32,
     finish_input:unsafe extern "C" fn(u32,u32)->i32,
+    input_session:unsafe extern "C" fn(u32)->u32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -54,7 +55,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,get_touch_palm)==28);
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
-    assert!(mem::size_of::<HostV1>() == 76);
+    assert!(mem::size_of::<HostV1>() == 80);
 };
 
 impl HostV1 {
@@ -79,6 +80,7 @@ impl HostV1 {
             read_input:crate::cube_input::read,
             edit_input:crate::cube_input::edit,
             finish_input:crate::cube_input::finish,
+            input_session:crate::cube_input::generation,
         }
     }
 }

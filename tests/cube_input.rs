@@ -39,6 +39,8 @@ fn copied_scoped_utf8_session_and_provider_lifecycle() {unsafe {
     EVENT=0;RENDER=9;
     assert_eq!(input::read(9,output.as_mut_ptr(),513,&mut state),5);
     assert_eq!(&output[..6],b"hello\0");assert_eq!(state,1);
+    let generation=input::generation(9);assert!(generation>0);
+    assert_eq!(input::generation(8),0);
     assert_eq!(input::edit(9,0x1f600),-13); // render cannot mutate.
     EVENT=9;RENDER=0;
     assert_eq!(input::edit(9,0x1f600),0);
@@ -56,7 +58,7 @@ fn copied_scoped_utf8_session_and_provider_lifecycle() {unsafe {
     assert_eq!(state,2);assert_eq!(&output[..8],"hello“".as_bytes());
     assert_eq!(input::read(7,output.as_mut_ptr(),513,&mut state),-2);
     EVENT=7;assert_eq!(input::request(7,[b'a';512].as_ptr(),512),0);
-    EVENT=9;assert_eq!(input::edit(9,b'b' as u32),-28);
+    EVENT=9;assert!(input::generation(9)>generation);assert_eq!(input::edit(9,b'b' as u32),-28);
     input::cancel();assert!(input::take_return());RENDER=7;EVENT=0;
     assert_eq!(input::read(7,output.as_mut_ptr(),513,&mut state),0);assert_eq!(state,3);
     EVENT=7;assert_eq!(input::request(7,b"private".as_ptr(),7),0);
