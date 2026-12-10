@@ -54,6 +54,11 @@ def main():
              "modules/Chaos-Module-FileManagement/cube/main.c",
              "modules/Chaos-Module-FileManagement/tests/cube_browser.c","-o",c_browser])
         run([c_browser])
+        brightness=out/"cube_brightness"
+        run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
+             "modules/Chaos-Module-Brightness/src/main.c",
+             "modules/Chaos-Module-Brightness/tests/module.c","-o",brightness])
+        run([brightness])
         tests = [
             ("device_identity","tests/device_identity.rs",[]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),

@@ -11,3 +11,6 @@
 [submodule "modules/Chaos-Module-ScreenCover"]
 	path = modules/Chaos-Module-ScreenCover
 	url = https://github.com/Chaos-Module/Chaos-Module-ScreenCover.git
+[submodule "modules/Chaos-Module-Brightness"]
+	path = modules/Chaos-Module-Brightness
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module-Brightness
