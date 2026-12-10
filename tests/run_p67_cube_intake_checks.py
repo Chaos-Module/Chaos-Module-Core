@@ -154,7 +154,7 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase
         host = cpu.reg_read(UC_ARM_REG_R0)
         size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
-        expected_size = getattr(self, "expected_host_size", 36)
+        expected_size = getattr(self, "expected_host_size", 52)
         assert (size, abi) == (expected_size, 1) and owner > 0 and open_page & redraw & 1
         self.lifecycle.append(("activate", host, owner))
         if self.fail_activate:

@@ -343,6 +343,12 @@ const CLICK: [unsafe extern "C" fn(*mut c_void); 64] = callbacks!(
     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
 );
 
+/// Privileged settings writes are accepted only from the selected module's
+/// synchronous event callback, never from rendering or a retained table.
+pub(crate) unsafe fn event_owner(owner: u32) -> bool {
+    matches!(EVENT, Some((current, _)) if current == owner)
+}
+
 pub(crate) unsafe fn request_page(owner: u32, page: u32) -> i32 {
     if !matches!(EVENT, Some((current, count)) if current == owner && page < count)
         || DEPTH + 1 >= PAGE_DEPTH

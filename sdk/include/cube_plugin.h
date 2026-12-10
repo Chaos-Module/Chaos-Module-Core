@@ -44,6 +44,16 @@ typedef struct {
      * Negative = unavailable on this target or wrong calling task. */
     int32_t (*get_touch_palm)(uint32_t owner);
     int32_t (*set_touch_palm)(uint32_t owner, uint32_t value);
+    /* Optional 52-byte host tail. Read only after checking size >= sizeof.
+     * UI owner only; setters require this owner's current UI event.
+     * Nit is the firmware target scale (1..1200), not a panel measurement.
+     * Setting nit preserves auto mode. Auto-off preserves the current target.
+     * Negative status = invalid, unavailable, or wrong event/task context.
+     */
+    int32_t (*get_brightness)(uint32_t owner);
+    int32_t (*set_brightness)(uint32_t owner, uint32_t nit);
+    int32_t (*get_auto_brightness)(uint32_t owner);
+    int32_t (*set_auto_brightness)(uint32_t owner, uint32_t enabled);
 } cube_host_v1;
 typedef struct {
     uint32_t size, abi, owner, parent;
@@ -87,7 +97,8 @@ typedef struct {
 } cube_plugin_v1;
 extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
-_Static_assert(sizeof(cube_host_v1)==36,"Cube host ABI");
+_Static_assert(offsetof(cube_host_v1, get_brightness)==36,"Cube brightness tail offset");
+_Static_assert(sizeof(cube_host_v1)==52,"Cube host ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
 _Static_assert(sizeof(cube_file_ui_v1)==28,"Cube preview ABI");

@@ -14,6 +14,8 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub mod app;
 pub mod about_data;
+#[cfg(feature = "cube-intake")]
+mod brightness;
 pub mod components;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
