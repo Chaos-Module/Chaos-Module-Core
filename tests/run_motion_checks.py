@@ -145,44 +145,47 @@ def check_navigation(probe, n67):
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
-    home, destination = [handle for handle, node in probe.nodes.items()
-                         if node['parent'] == root and node['events']]
-    scrim, = [handle for handle, node in probe.nodes.items()
-              if node['parent'] == root and node.get('size') == (336, 480)
-              and not node['events'] and not node['flags'] & (1 | 2)
-              and node['style'].get(33) == 0]
-    assert shown(home) and not shown(destination)
+    home, settings = [handle for handle, node in probe.nodes.items()
+                      if node['parent'] == root and node['events']]
+
+    def shade_of(page):
+        scrim, = [handle for handle, node in probe.nodes.items()
+                  if node['parent'] == page and node.get('size') == (336, 480)
+                  and not node['events'] and not node['flags'] & (1 | 2)]
+        return scrim
+
+    scrim = shade_of(home)
+    assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
-    assert shown(home) and 0 < probe.nodes[scrim]['style'][33] < 110
+    before = probe.nodes[settings]['style'][7]
+    assert -112 < probe.nodes[home]['style'][7] < 0 < before < 336
+    assert 0 < probe.nodes[scrim]['style'][33] < 148
     probe.frame(64)
-    assert shown(destination) and rows('关于') and probe.nodes[scrim]['style'][33] <= 110
+    assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
     probe.frame(4_000)
     assert scrim not in probe.nodes and not shown(home)
-    assert probe.nodes[destination]['style'][8] == 0
+    assert probe.nodes[settings]['style'][7] == 0
     about, = rows('关于')
     assert probe.navigation == baseline
     swipe(4)
     assert probe.consumed_swipes == 0
     container = probe.nodes[about]['parent']
     probe.nodes[container]['scroll_y'] = 24
-    source_y = probe.nodes[about]['style'][8] - 24
     probe.event(about, 7)
     probe.frame()
-    overlay, = [handle for handle, node in probe.nodes.items()
-                if node['parent'] == root and node.get('size') == (336, 400)]
-    card, = [handle for handle, node in probe.nodes.items() if node['parent'] == overlay]
-    assert probe.nodes[card]['style'][8] == source_y
-    assert probe.nodes[card]['size'] == probe.nodes[about]['size']
-    assert probe.nodes[about]['style'][33] == 0
+    scrim = shade_of(settings)
+    detail, = [handle for handle, node in probe.nodes.items()
+               if node['parent'] == root and handle not in (home, settings)]
     probe.frame(128)
-    assert rows('Core版本号') and not shown(about)
-    assert 6 < probe.nodes[card]['style'][8] < source_y
-    swipe(2)
-    probe.frame(48)
-    assert overlay in probe.nodes
+    assert rows('Core版本号') and shown(about)
+    in_progress = probe.nodes[detail]['style'][7]
+    swipe(2, detail)
+    assert probe.nodes[detail]['style'][7] == in_progress
+    probe.frame(80)
+    assert in_progress < probe.nodes[detail]['style'][7] < 336
     probe.frame(4_000)
     assert shown(about) and probe.consumed_swipes == 1
-    assert overlay not in probe.nodes and probe.nodes[about]['style'][33] == 255
+    assert detail not in probe.nodes and scrim not in probe.nodes
     assert probe.nodes[container]['scroll_y'] == 24
     management, = rows('模块管理')
     probe.event(management, 7)

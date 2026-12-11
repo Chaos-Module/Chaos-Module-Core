@@ -1,44 +1,20 @@
 //! Chaos-owned navigation within the launcher activity.
 use crate::{app, components, homepage, platform};
-use chaos_ui::{motion::{mix_color, Mode, Preset, Spring, ONE},
-    CardAnchor, CardTransition, InfoCard, PageHandoff, FLAG_HIDDEN, THEME};
+use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, FLAG_HIDDEN};
 use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
 const GESTURE_BUBBLE: u32 = 0x8000;
-const ROUTE_COUNT: usize = crate::motion_gallery::PAGE_ID as usize + 1;
-
-#[derive(Clone, Copy)]
-pub(crate) struct CardSource {
-    pub content: *mut c_void,
-    pub card: InfoCard,
-    pub rect: CardAnchor,
-    pub title: &'static [u8],
-    pub value: Option<&'static [u8]>,
-}
-
-#[derive(Clone, Copy)]
-struct RegisteredSource {
-    source: CardSource,
-    generation: u32,
-}
-
-impl RegisteredSource {
-    unsafe fn live(self) -> bool {
-        crate::motion::object_generation(self.source.card.surface) == Some(self.generation)
-    }
-}
 
 #[derive(Clone, Copy)]
 struct Page {
     surface: *mut c_void,
     descriptor: *mut app::FirmwarePageDescriptor,
-    source: Option<RegisteredSource>,
 }
 
 impl Page {
     const EMPTY: Self = Self {
-        surface: ptr::null_mut(), descriptor: ptr::null_mut(), source: None,
+        surface: ptr::null_mut(), descriptor: ptr::null_mut(),
     };
 
     unsafe fn pause(self) {
@@ -67,7 +43,7 @@ impl Page {
 
 #[derive(Clone, Copy)]
 enum Request {
-    Open(*mut app::FirmwarePageDescriptor, Option<RegisteredSource>),
+    Open(*mut app::FirmwarePageDescriptor),
     Back,
 }
 
@@ -76,8 +52,6 @@ struct Transition {
     scrim: *mut c_void,
     spring: Spring,
     last_ms: Option<u32>,
-    upper_visible: bool,
-    card: Option<(CardTransition, RegisteredSource, CardAnchor)>,
 }
 
 // Only the UI owner can schedule a route or update this stack.
@@ -87,14 +61,6 @@ static mut DEPTH: usize = 0;
 static mut PENDING: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut TRANSITION: Option<Transition> = None;
-static mut SOURCES: [Option<RegisteredSource>; ROUTE_COUNT] = [None; ROUTE_COUNT];
-
-pub(crate) unsafe fn register_card(id: u16, source: CardSource) {
-    if let Some(slot) = (&mut *ptr::addr_of_mut!(SOURCES)).get_mut(usize::from(id)) {
-        *slot = crate::motion::object_generation(source.card.surface)
-            .map(|generation| RegisteredSource { source, generation });
-    }
-}
 
 pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if root.is_null() { return root; }
@@ -106,7 +72,7 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     home
 }
 
-pub(crate) unsafe fn open(id: u16, event: *mut c_void) -> bool {
+pub(crate) unsafe fn open(id: u16) -> bool {
     if ROOT.is_null() { return false; }
     if let Some(page) = app::internal_page(id) {
         if let Some(transition) = (&*ptr::addr_of!(TRANSITION)).as_ref() {
@@ -115,10 +81,7 @@ pub(crate) unsafe fn open(id: u16, event: *mut c_void) -> bool {
         // Page owners are singletons. An already stacked page keeps its state.
         let stack = &*ptr::addr_of!(STACK);
         if DEPTH + 1 < STACK_CAPACITY && stack[..=DEPTH].iter().all(|entry| entry.descriptor != page) {
-            let object = platform::motion_event_object(event);
-            let source = (&*ptr::addr_of!(SOURCES)).get(usize::from(id)).copied().flatten()
-                .filter(|entry| entry.source.card.surface == object && entry.live());
-            enqueue(Request::Open(page, source));
+            enqueue(Request::Open(page));
         }
         true
     } else {
@@ -128,7 +91,7 @@ pub(crate) unsafe fn open(id: u16, event: *mut c_void) -> bool {
 
 pub(crate) unsafe fn back() -> bool {
     if ROOT.is_null() { return false; }
-    if matches!(PENDING, Some(Request::Open(..))) {
+    if matches!(PENDING, Some(Request::Open(_))) {
         cancel();
         return true;
     }
@@ -176,10 +139,7 @@ unsafe extern "C" fn gesture(event: *mut c_void) {
     if event.is_null() || DEPTH == 0 || !platform::consume_right_gesture(event) {
         return;
     }
-    if matches!(PENDING, Some(_)) { return; }
-    if (&*ptr::addr_of!(TRANSITION)).as_ref().is_some_and(|transition|
-        transition.spring.value() < ONE / 2 || transition.spring.target() == 0)
-    {
+    if (&*ptr::addr_of!(TRANSITION)).is_some() || matches!(PENDING, Some(_)) {
         back();
         return;
     }
@@ -199,10 +159,10 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     if ROOT.is_null() { return; }
     finish_transition();
     match request {
-        Some(Request::Open(descriptor, source)) => {
+        Some(Request::Open(descriptor)) => {
             let surface = chaos_ui::page_surface(&components::backend(), ROOT);
             if surface.is_null() { return; }
-            let next = Page { surface, descriptor, source };
+            let next = Page { surface, descriptor };
             if let Some(create) = (*descriptor).on_create {
                 if create(descriptor.cast(), surface, ptr::null_mut()) != 0 {
                     next.destroy();
@@ -227,24 +187,8 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 
 unsafe fn start_transition(forward: bool) -> bool {
     if crate::motion::reduced_motion() { return false; }
-    let b = components::backend();
-    let card = STACK[DEPTH].source.and_then(|entry| {
-        if !entry.live() { return None; }
-        let source = entry.source;
-        let rect = CardAnchor { y: source.rect.y.saturating_sub(platform::list_scroll_y(source.content)),
-            height: source.rect.height };
-        if !rect.title_visible() { return None; }
-        let visual = match source.value {
-            Some(value) => CardTransition::create(&b, ROOT, source.title, value),
-            None => CardTransition::action(&b, ROOT, source.title, rect.height),
-        };
-        if visual.card.is_null() {
-            if !visual.overlay.is_null() { platform::lvx_object_delete(visual.overlay); }
-            return None;
-        }
-        Some((visual, entry, rect))
-    });
-    let scrim = card.as_ref().map_or_else(|| chaos_ui::page_scrim(&b, ROOT), |(visual, _, _)| visual.overlay);
+    let lower = STACK[DEPTH - 1];
+    let scrim = chaos_ui::page_scrim(&components::backend(), lower.surface);
     if scrim.is_null() { return false; }
     let timer = platform::lv_timer_create(animate_transition, 16, ptr::null_mut());
     if timer.is_null() {
@@ -253,14 +197,12 @@ unsafe fn start_transition(forward: bool) -> bool {
     }
     let mut spring = Spring::new(if forward { 0 } else { ONE });
     spring.retarget(if forward { ONE } else { 0 }, Preset::Navigation, Mode::Full);
-    let mut transition = Transition { timer, scrim, spring,
-        last_ms: platform::motion_milliseconds(), upper_visible: !forward, card };
+    let transition = Transition { timer, scrim, spring,
+        last_ms: platform::motion_milliseconds() };
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
-    if let Some((_, entry, _)) = transition.card.as_ref() {
-        set_card_opacity(entry.source.card, 0);
-    }
-    show_layers(!forward);
-    paint(&mut transition);
+    paint(&transition);
+    set_visible(lower.surface, true);
+    set_visible(STACK[DEPTH].surface, true);
     TRANSITION = Some(transition);
     true
 }
@@ -282,32 +224,12 @@ unsafe extern "C" fn animate_transition(timer: *mut c_void) {
     }
 }
 
-unsafe fn paint(transition: &mut Transition) {
-    let t = transition.spring.value().clamp(0, ONE);
-    let upper_visible = t >= ONE / 2;
-    if upper_visible != transition.upper_visible {
-        show_layers(upper_visible);
-        transition.upper_visible = upper_visible;
-    }
-    let b = components::backend();
-    let accent = 2 * t.min(ONE - t);
-    if let Some((visual, _, from)) = transition.card.as_ref() {
-        let to = CardAnchor { y: 6, height: from.height };
-        visual.draw(&b, *from, to, t);
-        let opacity = ((3 * (ONE - t)).min(ONE) * 255 / ONE) as u8;
-        platform::lv_obj_set_style_bg_color(visual.card, mix_color(THEME.surface, 0x444444, accent), 0);
-        set_card_opacity(InfoCard { surface: visual.card, title: visual.title, value: visual.value }, opacity);
-    } else {
-        PageHandoff::at(t).draw(&b, STACK[DEPTH - usize::from(!upper_visible)].surface);
-    }
-    platform::lv_obj_set_style_bg_opa(transition.scrim, (110 * accent / ONE) as u8, 0);
-}
-
-unsafe fn set_card_opacity(card: InfoCard, opacity: u8) {
-    platform::lv_obj_set_style_bg_opa(card.surface, opacity, 0);
-    for label in [card.title, card.value] {
-        if !label.is_null() { platform::text_opacity(label, opacity); }
-    }
+unsafe fn paint(transition: &Transition) {
+    let frame = PagePush::at(transition.spring.value());
+    let backend = components::backend();
+    PagePush::place(&backend, STACK[DEPTH - 1].surface, frame.background_x);
+    PagePush::place(&backend, STACK[DEPTH].surface, frame.foreground_x);
+    platform::lv_obj_set_style_bg_opa(transition.scrim, frame.shade, 0);
 }
 
 unsafe fn set_visible(surface: *mut c_void, visible: bool) {
@@ -337,8 +259,8 @@ unsafe fn finish_transition() {
     let Some(transition) = take_transition() else { return; };
     let target = transition.spring.target();
     let b = components::backend();
-    PageHandoff::at(ONE).draw(&b, STACK[DEPTH].surface);
-    PageHandoff::at(0).draw(&b, STACK[DEPTH - 1].surface);
+    PagePush::place(&b, STACK[DEPTH].surface, 0);
+    PagePush::place(&b, STACK[DEPTH - 1].surface, 0);
     show_layers(target == ONE);
     if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
     if target == 0 { pop(); }
@@ -347,9 +269,6 @@ unsafe fn finish_transition() {
 unsafe fn take_transition() -> Option<Transition> {
     let transition = (*ptr::addr_of_mut!(TRANSITION)).take()?;
     platform::lv_timer_del(transition.timer);
-    if let Some((_, source, _)) = transition.card.as_ref().filter(|(_, source, _)| source.live()) {
-        set_card_opacity(source.source.card, 255);
-    }
     platform::lvx_object_delete(transition.scrim);
     Some(transition)
 }
@@ -377,6 +296,5 @@ pub(crate) unsafe fn destroy() {
         DEPTH -= 1;
     }
     STACK[0] = Page::EMPTY;
-    SOURCES = [None; ROUTE_COUNT];
     ROOT = ptr::null_mut();
 }

@@ -198,7 +198,7 @@ static mut PAGE: Page = Page::new();
 
 pub(crate) unsafe extern "C" fn open(event: *mut c_void) {
     if core_pages::clicked(event) {
-        core_pages::open_from(PAGE_ID, event);
+        core_pages::open(PAGE_ID);
     }
 }
 

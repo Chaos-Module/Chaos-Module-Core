@@ -56,35 +56,6 @@ pub const fn backend()->chaos_ui::Backend {
         label_set_color:color,label_set_font_size:font,object_on_click:click }
 }
 
-pub(crate) unsafe fn route_card(
-    parent: *mut c_void, spec: chaos_ui::InfoCardSpec<'static>, route: u16,
-    click: unsafe extern "C" fn(*mut c_void),
-) {
-    let card = chaos_ui::navigation_card(&backend(), parent,
-        chaos_ui::InfoCardSpec { y: spec.y, title: spec.title, value: spec.value }, click);
-    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-    crate::navigation::register_card(route, crate::navigation::CardSource {
-        content: parent, card,
-        rect: chaos_ui::CardAnchor { y: spec.y, height: chaos_ui::info_card_height(1) },
-        title: spec.title, value: Some(spec.value),
-    });
-    #[cfg(not(all(feature = "cube-intake", chaos_target_generated)))]
-    let _ = (card, route);
-}
-
-pub(crate) unsafe fn route_action(
-    parent: *mut c_void, y: i32, height: i32, title: &'static [u8], route: u16,
-    click: unsafe extern "C" fn(*mut c_void),
-) {
-    let card = chaos_ui::action_card_parts(&backend(), parent, y, height, title, Some(click));
-    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-    crate::navigation::register_card(route, crate::navigation::CardSource {
-        content: parent, card, rect: chaos_ui::CardAnchor { y, height }, title, value: None,
-    });
-    #[cfg(not(all(feature = "cube-intake", chaos_target_generated)))]
-    let _ = (card, route);
-}
-
 pub(crate) unsafe fn switch_to(switch: &mut chaos_ui::Switch, on: bool) {
     #[cfg(chaos_target_generated)]
     crate::motion::switch_to(switch, on, draw_switch);

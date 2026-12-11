@@ -72,7 +72,7 @@ impl Gallery {
 static mut GALLERY: Gallery = Gallery::new(ptr::null_mut());
 
 pub(crate) unsafe extern "C" fn open(event: *mut c_void) {
-    if core_pages::clicked(event) { core_pages::open_from(PAGE_ID, event); }
+    if core_pages::clicked(event) { core_pages::open(PAGE_ID); }
 }
 
 pub(crate) extern "C" fn on_create(_: *mut c_void, root: *mut c_void, _: *mut c_void) -> i32 {
