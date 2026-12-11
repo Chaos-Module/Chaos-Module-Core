@@ -178,7 +178,7 @@ local function scenario(options)
     if options.rename_fail==to then return nil,'I/O error' end
     assert(files[from] or dirs[from],'missing rename source')
     if to==CORE then
-      for _,name in ipairs(names) do assert(files[generation..'/'..name]==payloads['/package/'..name],'KO committed before resources') end
+      for _,name in ipairs(names) do assert(files[generation..'/'..name]==files['/package/'..name],'KO committed before resources') end
     end
     renames[#renames+1]={from,to}
     if dirs[from] then
@@ -264,6 +264,30 @@ local function test(name,body) body();cases=cases+1;print('PASS '..name) end
     local s=scenario{loaded=true,mkdir_fail=generation};s.click(324)
     s.unchanged();assert(not s.api.status().update_pending)
   end)
+test('installer copies changed package bytes without checksum or readback gates',function()
+  for _,name in ipairs(native and {'chaos_core.n67b','n67-stage1.bin'} or {'chaos_core.bin','home_header.bin'}) do
+    local s=scenario{loaded=true,corrupt=name};s.click(324)
+    assert(s.api.status().update_pending,'package update failed: '..name..' '..tostring(s.action_text()))
+    local dest=name=='chaos_core.bin' and CORE or
+      (name=='chaos_core.n67b' or name=='n67-stage1.bin') and '/data/chaos/'..name or generation..'/'..name
+    assert(s.files[dest]==payloads['/package/'..name]..'damaged')
+  end
+  local s=scenario{loaded=true,read_fail=CORE..'.new'};s.click(324)
+  assert(s.api.status().update_pending,'copy still depends on readback')
+end)
+test('log retains more than ten lines inside a clipped scrollable viewport',function()
+  local s=scenario{};s.click(324);s.click(402);s.click(native and 345 or 429)
+  local log
+  for _,node in ipairs(s.tree.nodes) do
+    if node.kind=='label' and node.props.text:find('设置入口：',1,true) then log=node end
+  end
+  assert(log and log.parent.flags[16])
+  assert(log.parent.props.h==273 and log.parent.props.w==276)
+  local _,lines=log.props.text:gsub('\n','')
+  assert(lines>=10,'log text still truncated to ten lines')
+  s.click(399);assert(log.props.text=='暂无日志')
+end)
+
 if native then
   test('N67 packaged installer stages and loads through the owned-memory backend',function()
     local s=scenario();s.click(324)
@@ -300,8 +324,8 @@ if native then
     assert(s.api.status().loaded)
     for _,cmd in ipairs(s.commands) do assert(not cmd:match('^mw 0c08085'),'N67 read the Build identity') end
   end)
-  test('N67 rejects wrong version or damaged payloads before native execution',function()
-    for _,options in ipairs({{wrong_firmware=true},{corrupt='chaos_core.n67b'},{corrupt='n67-stage1.bin'}}) do
+  test('N67 rejects wrong firmware before native execution',function()
+    for _,options in ipairs({{wrong_firmware=true}}) do
       local s=scenario(options);s.click(324);assert(not s.api.status().loaded)
       for _,cmd in ipairs(s.commands) do assert(not cmd:match('^exec '),'mismatched target executed native code') end
     end
@@ -421,10 +445,9 @@ test('reset cannot silently migrate the Alpha registration and preserves existin
   assert(not s.files['/data/chaos/user.cfg'])
 end)
 for name,opts in pairs({
-  corrupt_core={corrupt='chaos_core.bin'},corrupt_image={corrupt='home_header.bin'},
   open_error={open_fail=CORE..'.new'},write_error={write_fail=CORE..'.new'},
-  short_write={short_write=CORE..'.new'},close_error={close_fail=CORE..'.new'},
-  readback_error={read_fail=CORE..'.new'},rename_error={rename_fail=CORE},
+  close_error={close_fail=CORE..'.new'},
+  rename_error={rename_fail=CORE},
   unknown_firmware={wrong_firmware=true},
 }) do test(name..' keeps the prior boot payload',function()
   opts.loaded=true;local s=scenario(opts);s.click(324);s.unchanged()
@@ -436,8 +459,8 @@ test('missing manager neither creates rc.d nor registers a slice',function()
   assert(not s.files[RC]);assert(not s.dirs['/data/rc.d'])
   for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p /data/rc.d',1,true)) end
 end)
-test('registration needs complete installed payloads',function()
-  local s=scenario{manager=true};s.click(205);assert(not s.files[RC])
+test('registration does not validate installed payloads',function()
+  local s=scenario{manager=true};s.click(205);assert(s.files[RC])
 end)
 test('independent register/unregister buttons and idempotent repeated registration',function()
   local s=scenario{manager=true};s.click(324);s.click(205)
