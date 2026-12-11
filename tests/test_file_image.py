@@ -1,5 +1,6 @@
 """Execute the production image decoder with a tracked host allocator."""
 import ctypes
+import os
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -14,15 +15,19 @@ class FileImageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.directory=tempfile.TemporaryDirectory(prefix='chaos-image-')
         cls.addClassCleanup(cls.directory.cleanup)
-        output=Path(cls.directory.name)/'decode.dylib'
-        subprocess.run(['clang','-shared','-fPIC','-O1',str(ROOT/'core/native/image_decode.c'),'-o',str(output)],check=True)
+        output=Path(cls.directory.name)/('decode.dll' if os.name=='nt' else 'decode.dylib')
+        flags=['-Wl,/EXPORT:chaos_decode_image'] if os.name=='nt' else ['-fPIC']
+        subprocess.run(['clang','-shared',*flags,'-O1',str(ROOT/'core/native/image_decode.c'),'-o',str(output)],check=True)
         cls.library=ctypes.CDLL(str(output))
+        if os.name=='nt':
+            from _ctypes import FreeLibrary
+            cls.addClassCleanup(FreeLibrary,cls.library._handle)
         cls.allocate_type=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_uint32)
         cls.release_type=ctypes.CFUNCTYPE(None,ctypes.c_void_p)
         cls.decode=cls.library.chaos_decode_image
         cls.decode.restype=ctypes.c_void_p
         cls.decode.argtypes=[ctypes.c_void_p,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint32),cls.allocate_type,cls.release_type,ctypes.POINTER(ctypes.c_int32)]
-        cls.libc=ctypes.CDLL(None)
+        cls.libc=ctypes.CDLL('ucrtbase.dll' if os.name=='nt' else None)
         cls.libc.malloc.argtypes=[ctypes.c_size_t];cls.libc.malloc.restype=ctypes.c_void_p
         cls.libc.free.argtypes=[ctypes.c_void_p]
 

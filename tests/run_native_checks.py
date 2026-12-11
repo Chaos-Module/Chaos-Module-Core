@@ -17,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(args, env=None):
-    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True,env=env)
+    command=[str(arg) for arg in args]
+    if os.name=='nt' and Path(command[0]).stem=='clang':
+        command.insert(1,'-D_CRT_SECURE_NO_WARNINGS')
+    subprocess.run(command, cwd=ROOT, check=True,env=env)
 
 
 def main():

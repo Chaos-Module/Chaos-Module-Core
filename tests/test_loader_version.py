@@ -59,7 +59,7 @@ class CoreVersionTests(unittest.TestCase):
                 build.render_loader(source,'1.0.0',invalid,PAYLOADS)
 
     def test_bundled_packages_are_required_checksummed_installer_assets(self):
-        source=(build.ROOT/'loader/watchface/loader.lua').read_text()
+        source=(build.ROOT/'loader/watchface/loader.lua').read_text(encoding='utf-8')
         name='cube-fixture-module.cube'
         payloads={**PAYLOADS,name:{'size':77,'adler32':123}}
         script=build.render_loader(source,'2.0.0','/data/chaos/assets/'+'a'*64,payloads,bundled=(name,))
