@@ -71,6 +71,20 @@ def verify(ap,target):
         expected=[(obj,0,delta&0xffffffff,0)] if n67 or delta else []
         assert movements==expected,movements
         m.mem_write(obj+8,bytes(4));assert call(getter,obj)==0;assert call(get_y,obj)==0
+        if n67 and current==0 and requested==0:
+            guard = 0x200bf396
+            m.mem_map(0x200bf000,0x1000)
+            calls.clear()
+            lower[0xc2406cc]=lambda *a:attrs
+            lower[0xc23c808]=lambda *a:0
+            m.mem_write(attrs+0x22,b'\x02')
+            call(0xc23c881,obj)
+            assert [(addr,args[0]) for addr,args in calls]==[(0xc2406cc,obj),(0xc23c808,attrs)]
+            assert m.mem_read(attrs+0x22,1)==m.mem_read(guard,1)==b'\x00'
+            m.mem_write(guard,b'\x01')
+            calls.clear()
+            call(0xc23c881,obj)
+            assert not calls
     print(target+': original AP signed X/Y getters and absolute setters passed')
 
 if __name__=='__main__':

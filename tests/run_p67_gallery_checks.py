@@ -91,6 +91,9 @@ class Gallery(CoreProbe):
         elif name=='lv_obj_scroll_to_x':
             assert c==0
             self.nodes[a]['scroll_x']=b
+        elif name=='lv_obj_scroll_to_y':
+            assert c==0
+            self.nodes[a]['scroll_y']=b
         elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
         elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range'):pass
         elif name=='lv_bar_set_value':self.nodes[a]['value']=b

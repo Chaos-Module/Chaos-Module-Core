@@ -147,6 +147,10 @@ class Machine:
         elif name=='lv_obj_scroll_to_x':
             assert c==0
             self.nodes[a]['scroll_x']=b
+        elif name=='lv_obj_scroll_to_y':
+            assert c==0
+            self.nodes[a]['scroll_y']=b
+        elif name=='lv_obj_update_layout':assert a in self.nodes
         elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
         elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d));result=0x3c500000

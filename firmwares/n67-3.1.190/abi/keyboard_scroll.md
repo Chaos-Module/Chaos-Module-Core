@@ -9,6 +9,10 @@ signed16(current-target), Y=0 and animation to bounded native scroll `0x0c2425d8
 `lv_obj_scroll_to_y` Thumb `0x0c242ca1` cancels its previous axis animation,
 calls the Y getter, and sends X=0 and signed16(current-target) to the same
 bounded scroll routine. The adapter limits restoration to nonnegative signed16 coordinates.
+Before restoring into a newly built view, the adapter calls `lv_obj_update_layout`
+Thumb `0x0c23c881`. The AP's scroll-to-visible caller uses the same layout function.
+The instruction test checks that dirty layout runs on the containing screen and
+that nested calls return while the update is already running.
 Core uses live UI-owner viewports only, animation=0, small screen coordinates.
 The function was located by independently inspecting the neighboring exact-AP
 Y setter/callers, not by reusing a P67 address.
