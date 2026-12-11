@@ -751,16 +751,22 @@ unsafe extern "C" fn remove(event: *mut c_void) {
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
-    let page = &mut *ptr::addr_of_mut!(PAGE);
-    if active(event, page) {
-        match page.screen {
-            Screen::List(_) => {
-                platform::activity_page_back();
-            }
-            Screen::Details { offset, .. } => page.navigate(Screen::List(offset)),
-            Screen::Confirm { offset, index } => page.navigate(Screen::Details { offset, index }),
-        }
+    if active(event, &*ptr::addr_of!(PAGE)) && !back_within_management() {
+        platform::activity_page_back();
     }
+}
+
+/// Return through the same history for touch buttons and app navigation.
+pub(crate) unsafe fn back_within_management() -> bool {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if !page.visible { return false; }
+    let previous = match page.screen {
+        Screen::List(_) => return false,
+        Screen::Details { offset, .. } => Screen::List(offset),
+        Screen::Confirm { offset, index } => Screen::Details { offset, index },
+    };
+    page.navigate(previous);
+    true
 }
 
 unsafe extern "C" fn enter(event:*mut c_void) {

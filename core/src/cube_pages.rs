@@ -375,32 +375,36 @@ pub(crate) unsafe fn repaint() {
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
-    if !clicked(event) {
-        return;
+    if clicked(event) && !back_within_tools() {
+        ui::back_clicked(event);
     }
+}
+
+/// Step back within the Tools activity, without dispatching a firmware event.
+pub(crate) unsafe fn back_within_tools() -> bool {
+    if !VISIBLE { return false; }
     DELETE_PERMIT=None;
     if matches!(INPUT_RETURN,Some(_)) {
         crate::cube_input::cancel();
         input_routes();
         schedule_keyboard_repaint();
-        return;
+        return true;
     }
     if matches!(SELECTED, None) {
-        ui::back_clicked(event);
-        return;
+        return false;
     }
     if DEPTH == 0 {
         SELECTED = None;
         DIRTY = true;
         if FROM_MANAGER {
             FROM_MANAGER = false;
-            ui::back_clicked(event);
-            return;
+            return false;
         }
     } else {
         DEPTH -= 1;
     }
     DIRTY = true;
+    true
 }
 
 unsafe fn clicked(event: *mut c_void) -> bool {
@@ -420,8 +424,7 @@ fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {
 pub(crate) unsafe fn open_module(index: usize) {
     if cube_runtime::is_ui_owner() && active_pages(index).is_some() && crate::app::registered() {
         OPENING = Some(index);
-        platform::activity_page_goto((u32::from(crate::app::app_id()) << 16)
-            | u32::from(crate::core_pages::TOOLS_ID), 0, 0, 0);
+        crate::core_pages::open(crate::core_pages::TOOLS_ID);
     }
 }
 
