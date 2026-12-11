@@ -87,6 +87,18 @@ typedef struct {
     uint32_t (*input_kind)(uint32_t owner);
     int32_t (*set_screen_timeout_ms)(uint32_t owner, uint32_t milliseconds);
 } cube_host_v1;
+/* Optional system-calendar extension. Unchanged 92-byte host prefix.
+ * Get is render/event only. Setters are current-owner event only.
+ * Date changes MM/DD in the current local year; time changes HH:MM.
+ * Setters preserve the other current fields, including keyboard elapsed time.
+ */
+typedef struct { uint32_t year,month,day,hour,minute,second; } cube_datetime_v1;
+typedef struct {
+    cube_host_v1 host;
+    int32_t (*get_datetime)(uint32_t owner, cube_datetime_v1 *output);
+    int32_t (*set_date)(uint32_t owner,uint32_t month,uint32_t day);
+    int32_t (*set_time)(uint32_t owner,uint32_t hour,uint32_t minute);
+} cube_calendar_host_v1;
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u

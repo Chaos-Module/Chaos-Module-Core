@@ -375,3 +375,7 @@ pub unsafe fn keyboard_scroll_to_x(object:*mut c_void,x:i32) {
     let call:unsafe extern "C" fn(*mut c_void,i32,u32)=core::mem::transmute(SYMBOLS.lv_obj_scroll_to_x);
     call(object,x,0);
 }
+
+#[cfg(feature="cube-intake")]
+#[path="platform/calendar.rs"]
+pub(crate) mod calendar;

@@ -49,6 +49,9 @@ struct HostV1 {
     request_numeric:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
     input_kind:unsafe extern "C" fn(u32)->u32,
     set_screen_timeout_ms:extern "C" fn(u32,u32)->i32,
+    get_datetime:unsafe extern "C" fn(u32,*mut platform::calendar::DateTime)->i32,
+    set_date:extern "C" fn(u32,u32,u32)->i32,
+    set_time:extern "C" fn(u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -59,7 +62,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
-    assert!(mem::size_of::<HostV1>() == 92);
+    assert!(mem::size_of::<HostV1>() == 104);
 };
 
 impl HostV1 {
@@ -87,7 +90,7 @@ impl HostV1 {
             input_session:crate::cube_input::generation,
             request_numeric:crate::cube_input::request_numeric,
             input_kind:crate::cube_input::kind,
-            set_screen_timeout_ms,
+            set_screen_timeout_ms, get_datetime, set_date, set_time,
         }
     }
 }
@@ -133,6 +136,20 @@ extern "C" fn get_screen_timeout_ms(_owner: u32) -> i32 {
 extern "C" fn set_screen_timeout_ms(owner:u32,milliseconds:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
     crate::screen_timeout::set_ms(milliseconds)
+}
+
+unsafe extern "C" fn get_datetime(owner:u32,out:*mut platform::calendar::DateTime)->i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) {return -13;}
+    if out.is_null() || !out.is_aligned() {return -22;}
+    match platform::calendar::now() {Some(value)=>{out.write(value);0},None=>-5}
+}
+extern "C" fn set_date(owner:u32,month:u32,day:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    platform::calendar::set_date(month,day)
+}
+extern "C" fn set_time(owner:u32,hour:u32,minute:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    platform::calendar::set_time(hour,minute)
 }
 
 extern "C" fn open_page(owner: u32, page: u32) -> i32 {
