@@ -178,7 +178,8 @@ unsafe fn refresh(page: &mut Page) {
     }
     let title = match view.screen {
         Screen::Confirm { .. } => "删除模块\0",
-        _ => "模块管理\0",
+        Screen::Details { .. } => "插件管理\0",
+        Screen::List(_) => "模块管理\0",
     };
     ui::add_image(page.body, BACK_ICON, 6, 6);
     page.clock = chaos_ui::titled_header(
@@ -302,29 +303,50 @@ unsafe fn render_details(
         };
         chaos_ui::toggle_card(b, body, 6, "开启\0".as_bytes(), on, callback);
     }
+    let mut summary=[0;128];
     let spec = InfoCardSpec {
         y: top,
         title: name,
-        value: status(state),
+        value: detail_status(index,state,&mut summary),
     };
     let Some((_, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
         return;
     };
     let mut y = top + height + 8;
     if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
-        chaos_ui::action_card_with_height(b,body,y,70,"进入模块\0".as_bytes(),Some(enter));
-        y+=78;
+        chaos_ui::action_card_with_background(b,body,y,106,"进入插件页面\0".as_bytes(),
+            chaos_ui::THEME.accent,Some(enter));
+        y+=114;
     }
     if state.can_remove() && switch.is_some() {
-        chaos_ui::action_card_with_height(
+        chaos_ui::action_card_with_background(
             b,
             body,
             y,
-            70,
+            106,
             "删除模块\0".as_bytes(),
+            chaos_ui::THEME.danger,
             Some(confirm),
         );
+        y+=114;
     }
+    chaos_ui::list_spacer(b,body,y,12);
+}
+
+fn detail_status<'a>(index:usize,state:ModuleState,out:&'a mut [u8;128])->&'a [u8] {
+    let label=match state {
+        ModuleState::Active=>"启用\0".as_bytes(),
+        ModuleState::Installed=>"未启用\0".as_bytes(),
+        _=>status(state),
+    };
+    let version=cube_intake::module_version(index).unwrap_or(b"?\0");
+    let mut offset=0;
+    for part in [label," 版本号: ".as_bytes(),version] {
+        let length=part.iter().position(|&b|b==0).unwrap_or(part.len());
+        if offset+length>=out.len() {return status(state);}
+        out[offset..offset+length].copy_from_slice(&part[..length]);offset+=length;
+    }
+    out[offset]=0;&out[..offset+1]
 }
 
 unsafe fn update_clock(page: &Page) {

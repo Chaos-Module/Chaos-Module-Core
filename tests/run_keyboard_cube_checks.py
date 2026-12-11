@@ -38,8 +38,15 @@ def verify(ap,build):
     def labels(root):return {n['text'] for h,n in m.nodes.items() if under(h,root) and n['text']}
     assert '键盘' not in labels(root),labels(root)
     manager=m.mount(7);m.select('键盘');m.tick(250)
-    assert '进入模块' in labels(manager),labels(manager)
-    m.select('进入模块')
+    assert '插件管理' in labels(manager) and '进入插件页面' in labels(manager),labels(manager)
+    assert '启用 版本号: '+item['version'] in labels(manager)
+    for title,color,y in [('进入插件页面',0xFF2478F5,240),('删除模块',0xFFF52427,354)]:
+        legend,=[n for h,n in m.nodes.items() if under(h,manager) and n['text']==title]
+        card=m.nodes[legend['parent']]
+        assert card['size']==(324,106) and card['style'][32]==color
+        assert (card['style'][7],card['style'][8],card['style'][11])==(6,y,36)
+        assert card['events']
+    m.select('进入插件页面')
     root=m.mount(3) # native activity transition is modeled explicitly.
     assert '测试' in labels(root) and '请输入' not in labels(root)
     m.select('测试');m.tick(150)

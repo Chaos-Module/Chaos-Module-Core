@@ -33,6 +33,11 @@ def verify(ap, build):
         return handle
 
     select("文件管理")
+    assert probe.visible("插件管理")
+    assert any("未启用 版本号:" in n['text'].replace('\n','') and package['version'] in n['text'].replace('\n','')
+               for n in probe.nodes.values())
+    red=probe.nodes[probe.label("删除模块")['parent']]
+    assert red['size']==(324,106) and red['style'][32]==0xFFF52427
     before = dict(probe.files)
     select("删除模块")
     assert probe.visible("删除模块", "确认删除吗", "文件管理")
@@ -43,7 +48,7 @@ def verify(ap, build):
     assert probe.nodes[trash]["style"][32] == 0xFFF52427
     probe.click(back)
     probe.tick(250)
-    assert probe.visible("模块管理", "删除模块")
+    assert probe.visible("插件管理", "删除模块")
     assert probe.files == before
     select("删除模块")
     trash = button(258)

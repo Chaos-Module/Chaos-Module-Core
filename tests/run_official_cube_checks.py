@@ -101,6 +101,8 @@ def main():
     m.worker_instruction_budget=max(60_000_000,sum(p['size_bytes'] for p in packages)*200)
     def key(text):return text if n67 else text.encode()
     def names():return {node['text'] for node in m.nodes.values() if node['text']}
+    def detail_status(value):
+        return any(text.replace('\n','').startswith(value+' 版本号: ') for text in names())
     def put(path,body):m.files[key(path)]=body
     def request(item,operation,expected):
         put(item[operation],b'1')
@@ -217,28 +219,28 @@ def main():
     # Closing from the watch keeps the verified deployment so the same switch
     # can turn the module back on without a phone delivery.
     tap_label(management, '开启')
-    assert '正在处理' in names()
+    assert detail_status('正在处理')
     assert m.advance() == 1_000_000
     m.tick(150)
     assert m.advance() == 1_000_000
     m.tick(250)
-    assert '已投递，未启用' in names(), names()
+    assert detail_status('未启用'), names()
     assert key(resources['published']) in m.files
     assert key(resources['module_path']) in m.files
     assert b'resource_monitor inactive_with_files' in m.files[key('/data/chaos/cube.status')]
     assert m.files[key(saved)] == b'preserve'
 
     tap_label(management, '开启')
-    assert '正在处理' in names()
+    assert detail_status('正在处理')
     assert m.advance() == 1_000_000
     # A worker tick may arrive before the UI owner applies the queued activation.
     # The switch must not treat its own request as cancelled.
     assert m.advance() == 1_000_000
-    assert '正在处理' in names(), names()
+    assert detail_status('正在处理'), names()
     m.tick(150)
     assert m.advance() == 1_000_000
     m.tick(250)
-    assert '已启用' in names(), names()
+    assert detail_status('启用'), names()
     assert b'resource_monitor active' in m.files[key('/data/chaos/cube.status')]
 
     # Releasing the space uses the shared Figma 40:423 delete page: the trash
@@ -283,14 +285,14 @@ def main():
         m.tick(150)
         assert m.advance() == 1_000_000
         m.tick(250)
-        assert '停用失败，可重试' in names()
+        assert detail_status('停用失败，可重试')
         assert key(resources['published']) in m.files
         assert m.files[key(saved)] == b'preserve'
         m.fail_deactivate = False
 
     tap_label(management, '删除模块')
     tap_box(258)
-    assert '正在处理' in names()
+    assert detail_status('正在处理')
     assert m.advance() == 1_000_000
     m.tick(150)
     assert m.advance() == 1_000_000

@@ -50,6 +50,7 @@ struct ApprovedPackage {
     bundled: Option<&'static [u8]>,
     id: &'static [u8],
     name: &'static [u8],
+    version: &'static [u8],
     #[cfg(not(chaos_lvgl8))]
     load_name: &'static [u8],
     archive: Artifact,
@@ -71,6 +72,11 @@ struct CopySpan {
 
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
+
+/// Display version from the same verified package manifest as this catalog.
+pub(crate) fn module_version(index:usize)->Option<&'static [u8]> {
+    APPROVED_PACKAGES.get(index).map(|p|p.version)
+}
 
 /// Prepare only this approved module's private settings directory.
 pub(crate) fn prepare_configuration_directory(index:usize)->bool {

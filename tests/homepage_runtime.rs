@@ -24,7 +24,7 @@ struct Node {
     kind: &'static str, text: String, opacity: u8, style: usize,
     position: (u32,i32,i32), size: (i32,i32), flags: u32,
     event: usize, value: i32, scroll_dir: u32, dead: bool, parent:usize,
-    color:u32, radius:i32,flat:bool,scroll_x:i32,
+    color:u32, background:u32, radius:i32,flat:bool,scroll_x:i32,
 }
 struct Timer { callback: unsafe extern "C" fn(*mut c_void), active: bool }
 struct File { body: Vec<u8>, position: usize, flags: i32, closed: bool }
@@ -56,6 +56,20 @@ fn text_is_visible(text: &str) -> bool {
             && n.opacity > 0 && !n.dead)
 }
 fn active_timers() -> usize { STATE.lock().unwrap().timers.iter().filter(|t| t.active).count() }
+
+#[test]
+fn shared_cards_accept_custom_rgb_without_changing_default_geometry() {
+    let _guard=TEST_LOCK.lock().unwrap();
+    let b=components::backend();let root=node("color-root");
+    for rgb in [0x2478F5,0xF52427,0x19AB70] {
+        let card=unsafe {chaos_ui::card_with_background(&b,root,chaos_ui::CardSpec::at(6,12,106),rgb)};
+        let state=STATE.lock().unwrap();let card=&state.nodes[card as usize-1];
+        assert_eq!((card.background,card.size,card.radius,card.position),(rgb,(324,106),36,(1,6,12)));
+        assert_eq!(card.flags&16,0);
+    }
+    let card=unsafe {chaos_ui::card(&b,root,chaos_ui::CardSpec::at(6,12,106))};
+    assert_eq!(STATE.lock().unwrap().nodes[card as usize-1].background,0x262626);
+}
 
 mod platform {
     use super::*;
@@ -113,7 +127,7 @@ mod platform {
     pub unsafe fn lv_obj_clear_flag(obj: *mut c_void, flags: u32) { mutate(obj, |n| n.flags &= !flags); }
     pub unsafe fn lvx_object_add_flag(obj: *mut c_void, flags: u32) { mutate(obj, |n| n.flags |= flags); }
     pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, _: u8, _: u32) { mutate(obj, |_| {}); }
-    pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, _: u32, _: u32) { mutate(obj, |_| {}); }
+    pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, color: u32, _: u32) { mutate(obj, |n|n.background=color); }
     pub unsafe fn lv_obj_set_style_radius(obj: *mut c_void, radius: i32, _: u32) { mutate(obj, |n|n.radius=radius); }
     pub unsafe fn lv_obj_add_event_cb(obj: *mut c_void, cb: *const c_void, code: u32, _: *mut c_void) {
         assert_eq!(code, 7);
