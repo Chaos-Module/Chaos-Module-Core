@@ -42,6 +42,19 @@ static mut NEXT_PAGE: Option<u32> = None;
 static mut REDRAW: bool = false;
 static mut RENDER: Option<Render> = None;
 static mut ACTIONS: [Option<u16>; 96] = [None; 96];
+#[cfg(chaos_target_generated)]
+static mut CHOICES: [Option<Choice>; ROWS] = [None; ROWS];
+
+#[cfg(chaos_target_generated)]
+#[derive(Clone, Copy)]
+struct Choice {
+    action: u16,
+    kind: u32,
+    checked: bool,
+    track: *mut c_void,
+    position: i32,
+}
+
 #[derive(Clone,Copy)]
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
@@ -105,6 +118,8 @@ struct Render {
     y: i32,
     keyboard:bool,
     list: Option<ListIdentity>,
+    #[cfg(chaos_target_generated)]
+    previous_choices: [Option<Choice>; ROWS],
 }
 
 #[repr(C)]
@@ -151,6 +166,8 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
     PRESENTED = None;
+    #[cfg(chaos_target_generated)]
+    { CHOICES = [None; ROWS]; }
     READING = [None; PAGE_DEPTH + 1];
     BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
@@ -236,6 +253,18 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
     #[cfg(chaos_target_generated)]
+    let previous_choices = {
+        let old = ptr::replace(ptr::addr_of_mut!(CHOICES), [None; ROWS]);
+        if previous.as_ref().is_some_and(|view| view.route == route && !route.input) {
+            old.map(|choice| choice.map(|mut choice| {
+                if choice.kind == ROW_SWITCH {
+                    choice.position = crate::motion::switch_position(choice.track, choice.checked);
+                }
+                choice
+            }))
+        } else { [None; ROWS] }
+    };
+    #[cfg(chaos_target_generated)]
     if let Some(previous) = previous.as_ref().filter(|view| !view.route.input) {
         let y = platform::list_scroll_y(previous.content);
         let legacy_redraw = previous.route == route
@@ -291,6 +320,8 @@ pub(crate) unsafe fn repaint() {
             y: 6,
             keyboard:false,
             list: None,
+            #[cfg(chaos_target_generated)]
+            previous_choices,
         });
         // Optional common layout tail follows the existing file-tools prefix;
         // earlier callbacks and all offsets retain their original contracts.
@@ -576,28 +607,48 @@ unsafe extern "C" fn row(
     } else if flags & ROW_TEXT != 0 {
         draw_text(&b, frame, title)
     } else if flags & ROW_RADIO != 0 {
-        let surface = chaos_ui::radio_card(
+        let checked = flags & ROW_CHECKED != 0;
+        let (surface, mark) = chaos_ui::radio_card_parts(
             &b,
             frame.content,
             frame.y,
             title,
-            flags & ROW_CHECKED != 0,
+            checked,
             button,
         );
+        #[cfg(chaos_target_generated)]
+        if button.is_some() {
+            if let Some(mark) = mark.filter(|_| previous_choice(frame, action, ROW_RADIO)
+                .is_some_and(|choice| !choice.checked)) {
+                components::radio_to(mark, true);
+            }
+            CHOICES[frame.count] = Some(Choice { action: action as u16,
+                kind: ROW_RADIO, checked, track: ptr::null_mut(), position: 0 });
+        }
+        #[cfg(not(chaos_target_generated))]
+        let _ = mark;
         frame.y += chaos_ui::RADIO_CARD_STEP;
         surface
     } else if flags & ROW_SWITCH != 0 {
-        let surface = chaos_ui::toggle_card(
+        let checked = flags & ROW_CHECKED != 0;
+        let toggle = chaos_ui::toggle_card(
             &b,
             frame.content,
             frame.y,
             title,
-            flags & ROW_CHECKED != 0,
+            checked,
             button,
-        )
-        .surface;
+        );
+        #[cfg(chaos_target_generated)]
+        if let Some(switch) = toggle.switch.as_ref().filter(|_| button.is_some()) {
+            if let Some(choice) = previous_choice(frame, action, ROW_SWITCH) {
+                components::restore_switch(switch, choice.position);
+            }
+            CHOICES[frame.count] = Some(Choice { action: action as u16,
+                kind: ROW_SWITCH, checked, track: switch.track, position: 0 });
+        }
         frame.y += 114;
-        surface
+        toggle.surface
     } else if let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) {
         let spec = chaos_ui::InfoCardSpec {
             y: frame.y,
@@ -620,6 +671,12 @@ unsafe extern "C" fn row(
     ACTIONS[frame.count] = button.map(|_| action as u16);
     frame.count += 1;
     surface as u32
+}
+
+#[cfg(chaos_target_generated)]
+fn previous_choice(frame: &Render, action: u32, kind: u32) -> Option<Choice> {
+    frame.previous_choices[frame.count].filter(|choice|
+        u32::from(choice.action) == action && choice.kind == kind)
 }
 
 /// Layout belongs to the page composition. Accept it at the beginning

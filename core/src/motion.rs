@@ -148,6 +148,24 @@ pub(crate) unsafe fn switch_to(switch: &mut chaos_ui::Switch, on: bool, draw: Dr
     animate(node, target, Preset::Selection);
 }
 
+pub(crate) unsafe fn switch_position(track: *mut c_void, on: bool) -> i32 {
+    find(track).filter(|&index| matches!(NODES[index].paint, Paint::Switch(..)))
+        .map_or(if on { ONE } else { 0 }, |index| NODES[index].value)
+}
+
+/// A Cube redraw may replace its widgets. Carry the last visible knob
+/// position onto the replacement while the module's new state stays final.
+pub(crate) unsafe fn switch_from(switch: &chaos_ui::Switch, position: i32, draw: DrawSwitch) {
+    let target = if switch.on { ONE } else { 0 };
+    if position == target || MODE == Mode::Reduced { return; }
+    let Some(index) = find(switch.track) else { return; };
+    NODES[index].paint = Paint::Switch(switch.visual(), draw);
+    NODES[index].rest = target;
+    let node = NODES[index];
+    apply(node.key(), position);
+    animate(NODES[index], target, Preset::Selection);
+}
+
 pub(crate) unsafe fn radio_to(radio: chaos_ui::RadioVisual, selected: bool, draw: DrawRadio) {
     let target = if selected { ONE } else { 0 };
     let Some(index) = find(radio.ring) else {

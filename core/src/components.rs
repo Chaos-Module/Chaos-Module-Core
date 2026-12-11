@@ -68,6 +68,11 @@ unsafe fn draw_switch(visual: chaos_ui::SwitchVisual, fraction: i32) {
     visual.draw(&backend(), fraction);
 }
 
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) unsafe fn restore_switch(switch: &chaos_ui::Switch, position: i32) {
+    crate::motion::switch_from(switch, position, draw_switch);
+}
+
 #[cfg(feature = "cube-intake")]
 pub(crate) unsafe fn radio_to(visual: chaos_ui::RadioVisual, selected: bool) {
     #[cfg(chaos_target_generated)]
@@ -105,7 +110,7 @@ unsafe fn reveal(surface: *mut c_void, layer: *mut c_void, forward: bool,
         else { chaos_ui::content_scrim(&backend(), surface) };
     let position = if forward { 3 * ONE / 8 } else { -3 * ONE / 8 };
     crate::motion::enter(layer, position, Preset::Layout, draw);
-    if !scrim.is_null() && !crate::motion::enter(scrim, 140, Preset::Layout, draw_scrim) {
+    if !scrim.is_null() && !crate::motion::enter(scrim, 82, Preset::Layout, draw_scrim) {
         platform::lvx_object_delete(scrim);
     }
 }

@@ -186,10 +186,26 @@ def main():
     m.mount(3)
     m.select('遮盖熄屏')
     assert '关闭遮盖熄屏' in names(), names()
+    def cover_knob_x():
+        card, = (node['parent'] for node in m.nodes.values() if node['text'] == '关闭遮盖熄屏')
+        track, = (handle for handle, node in m.nodes.items()
+                  if node['parent'] == card and node.get('size') == (76, 46))
+        knob, = (node for node in m.nodes.values() if node['parent'] == track)
+        return knob['style'][7]
+
     palm = 0x200B5CA2 if n67 else 0x2013F43A
     assert m.cpu.mem_read(palm,1)==b'\x01'
     m.select('关闭遮盖熄屏')
     assert m.cpu.mem_read(palm,1)==b'\x00'
+    assert cover_knob_x() == 5
+    m.frame(64)
+    before_reversal = cover_knob_x()
+    assert 5 < before_reversal < 35
+    m.select('关闭遮盖熄屏')
+    assert cover_knob_x() == before_reversal
+    m.frame(4_000)
+    assert m.cpu.mem_read(palm,1)==b'\x01' and cover_knob_x() == 5
+    m.select('关闭遮盖熄屏')
     assert m.advance()==1_000_000
     assert m.files[key('/data/chaos/disable-touch-palm.cfg')]==b'\x01'
 
@@ -473,7 +489,7 @@ def main():
         scrim, = (handle for handle, node in m.nodes.items()
                    if node.get('size') == (336, 400)
                    and node.get('scroll_dir') is None
-                   and node['style'].get(33) in range(141)
+                   and node['style'].get(33) in range(83)
                    and under_root(handle, browser))
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
@@ -497,7 +513,7 @@ def main():
     browser_content()['scroll_y'] = 97
     browser_tap('下一页')
     assert browser_content().get('scroll_y', 0) == 0
-    assert m.nodes[browser_scrim()]['style'][33] == 140
+    assert m.nodes[browser_scrim()]['style'][33] == 82
     for _ in range(2):
         if 'zz-motion-10' in browser_labels():
             break
@@ -516,7 +532,7 @@ def main():
     browser_tap('zz-motion-10')
     assert '读取失败' in browser_labels() and '/data' in browser_labels()
     assert browser_content()['scroll_y'] == 172
-    assert not any(node.get('size') == (336, 400) and node['style'].get(33) == 140
+    assert not any(node.get('size') == (336, 400) and node['style'].get(33) == 82
                    and under_root(handle, browser) for handle, node in m.nodes.items())
     while '上一页' in browser_labels():
         browser_tap('上一页')
@@ -526,9 +542,9 @@ def main():
     browser_tap('note.txt')
     assert browser_content().get('scroll_y', 0) == 0
     scrim = browser_scrim()
-    assert m.nodes[scrim]['style'][33] == 140
+    assert m.nodes[scrim]['style'][33] == 82
     m.frame(25)
-    assert 0 < m.nodes[scrim]['style'][33] < 140
+    assert 0 < m.nodes[scrim]['style'][33] < 82
     browser_content()['scroll_y'] = 206
     browser_tap('查看文件(文本)')
     assert scrim not in m.nodes
