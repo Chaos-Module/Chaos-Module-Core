@@ -89,7 +89,7 @@ def verify(ap, build):
         assert {(n['style'][7],n['style'][8]) for n in buttons}=={
             (6+110*c,6+53*r) for c in range(3) for r in range(4)}
         panel=m.nodes[next(h for h,n in m.nodes.items() if under(h) and n.get('size')==(336,218))]
-        assert 262 < panel['style'][8] <= 288
+        assert 430 < panel['style'][8] <= 480
         m.frame(4_000)
         assert panel['style'][8]==262
         assert any(n.get('size')==(336,182) for h,n in m.nodes.items() if under(h))

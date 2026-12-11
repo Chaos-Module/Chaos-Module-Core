@@ -4,12 +4,16 @@ use crate::{motion, platform};
 use chaos_ui::motion::{Mode, Preset, Spring, ONE};
 use core::{ffi::c_void, ptr};
 
-const OFFSET: i32 = 26 * ONE;
-
 #[derive(Clone, Copy)]
 struct Panel {
     object: *mut c_void,
     rest_y: i32,
+}
+
+impl Panel {
+    fn travel(self) -> i32 {
+        (chaos_ui::THEME.screen_h - self.rest_y) * ONE
+    }
 }
 
 struct Slide {
@@ -29,23 +33,28 @@ pub(super) unsafe fn hold_for_dismissal(input: bool) -> bool {
         PANEL = None;
         return false;
     }
-    let panel = PANEL;
-    if motion::reduced_motion() || panel.is_none() {
+    let Some(panel) = PANEL else {
+        reset();
+        return false;
+    };
+    if motion::reduced_motion() {
         reset();
         return false;
     }
+    let target = panel.travel();
     if let Some(slide) = (&mut *ptr::addr_of_mut!(SLIDE)).as_mut() {
-        slide.position.retarget(OFFSET, Preset::Release, Mode::Full);
+        slide.position.retarget(target, Preset::Keyboard, Mode::Full);
         return true;
     }
-    if begin(0, OFFSET, Preset::Release) { return true; }
+    if begin(0, target) { return true; }
     reset();
     false
 }
 
 pub(super) unsafe fn attach(object: *mut c_void, rest_y: i32) {
-    PANEL = Some(Panel { object, rest_y });
-    if !OPENED && !motion::reduced_motion() { begin(OFFSET, 0, Preset::Keyboard); }
+    let panel = Panel { object, rest_y };
+    PANEL = Some(panel);
+    if !OPENED && !motion::reduced_motion() { begin(panel.travel(), 0); }
     OPENED = true;
     if let Some(slide) = (&*ptr::addr_of!(SLIDE)).as_ref() {
         draw(slide.position.value());
@@ -58,21 +67,21 @@ pub(super) unsafe fn finish_render() {
 }
 
 pub(super) unsafe fn closing() -> bool {
-    (&*ptr::addr_of!(SLIDE)).as_ref().is_some_and(|slide| slide.position.target() == OFFSET)
+    (&*ptr::addr_of!(SLIDE)).as_ref().is_some_and(|slide| slide.position.target() != 0)
 }
 
-unsafe fn begin(initial: i32, target: i32, preset: Preset) -> bool {
+unsafe fn begin(initial: i32, target: i32) -> bool {
     let timer = platform::lv_timer_create(tick, 16, ptr::null_mut());
     if timer.is_null() { return false; }
     let mut position = Spring::new(initial);
-    position.retarget(target, preset, Mode::Full);
+    position.retarget(target, Preset::Keyboard, Mode::Full);
     SLIDE = Some(Slide { timer, position, last_ms: platform::motion_milliseconds() });
     true
 }
 
 unsafe fn draw(position: i32) {
     if let Some(panel) = PANEL {
-        let y = panel.rest_y + (position.clamp(0, OFFSET) + ONE / 2) / ONE;
+        let y = panel.rest_y + (position.clamp(0, panel.travel()) + ONE / 2) / ONE;
         platform::lvx_object_align(panel.object, chaos_ui::ALIGN_TOP_LEFT, 0, y);
     }
 }
@@ -97,12 +106,12 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
     slide.last_ms = now;
     let target = slide.position.target();
     let position = slide.position.advance(elapsed);
-    if (position - target).abs() > ONE / 2 && !motion::reduced_motion() {
+    if (position - target).abs() > 2 * ONE && !motion::reduced_motion() {
         draw(position);
         return;
     }
     draw(target);
-    if target == OFFSET {
+    if target != 0 {
         reset();
         super::repaint();
     } else {

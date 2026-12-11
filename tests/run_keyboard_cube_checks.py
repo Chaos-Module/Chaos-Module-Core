@@ -55,7 +55,7 @@ def verify(ap,build):
     def keyboard_panel():
         return next(n for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,196))
     start_y=keyboard_panel()['style'][8]
-    assert 284 < start_y <= 310
+    assert start_y == 480
     m.nodes[viewport((324,133))]['scroll_x']=176
     # Real callback bursts without ticking the repaint timer used to lose IHAO.
     def key_target(letter):
@@ -72,7 +72,7 @@ def verify(ap,build):
     assert m.nodes[letter]['size'] == (47,47)
     m.event(letter, 3)
     m.frame(200)
-    assert 284 <= keyboard_panel()['style'][8] < start_y
+    assert 284 < keyboard_panel()['style'][8] < start_y
     assert m.nodes[fill]['style'][32] == base_color
     assert '拼音: n' not in labels(root)
     raw_key('N')
@@ -145,7 +145,9 @@ def verify(ap,build):
     keycap(6,6)
     assert '测试' not in labels(root)
     m.frame(64)
-    assert 284 < keyboard_panel()['style'][8] < 310
+    assert 310 < keyboard_panel()['style'][8] < 480
+    m.frame(128)
+    assert 420 < keyboard_panel()['style'][8] < 480
     m.frame(4_000)
     assert '测试' in labels(root) and 'qwE “' in labels(root)
     m.select('测试');m.tick(150)
