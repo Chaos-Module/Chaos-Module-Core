@@ -147,6 +147,16 @@ typedef struct {
     cube_keyboard_ui_v1 keyboard;
     int32_t (*chinese_keyboard)(uint32_t owner, const cube_candidates_v1 *candidates);
 } cube_chinese_ui_v1;
+/* Optional 64-byte UI tail: compact editor preview (not a file viewer).
+ * committed is NUL-terminated UTF-8 <=512 bytes; composing is NULL (English)
+ * or NUL-terminated ASCII pinyin <=32 bytes. Synchronous render only.
+ */
+typedef struct {
+    cube_chinese_ui_v1 chinese;
+    int32_t (*input_preview)(uint32_t owner, const uint8_t *committed, const uint8_t *composing);
+} cube_input_ui_v1;
+#define CUBE_KEYBOARD_LANGUAGE 134u
+
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -165,6 +175,7 @@ _Static_assert(sizeof(cube_host_v1)==80,"Cube host ABI");
 _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
+_Static_assert(sizeof(cube_input_ui_v1)==64,"Cube input preview UI ABI");
 _Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");

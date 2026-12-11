@@ -12,7 +12,7 @@ ui_abi = "lvgl9"
 
 # Preserve the legacy watchface ID and increase the version for each P67 installer update.
 [installer]
-container_version = 0x0001020F
+container_version = 0x00010210
 container_flags = 0x00000800
 watchface_id = "979820260926"
 watchface_style = "样式1"

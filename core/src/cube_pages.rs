@@ -44,6 +44,7 @@ static mut ACTIONS: [Option<u16>; 96] = [None; 96];
 #[derive(Clone,Copy)]
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
+static mut KEYBOARD_EDIT_PENDING:bool=false;
 static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
 static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
@@ -85,6 +86,7 @@ struct FileUiV1 {
     configure_page:unsafe extern "C" fn(u32,i32,u32)->i32,
     keyboard:unsafe extern "C" fn(u32,u32)->i32,
     chinese_keyboard:unsafe extern "C" fn(u32,*const CandidateBar)->i32,
+    input_preview:unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -92,7 +94,7 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 60);
+    assert!(mem::size_of::<FileUiV1>() == 64);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -168,6 +170,7 @@ pub(crate) unsafe fn repaint() {
         return;
     }
     DIRTY = false;
+    KEYBOARD_EDIT_PENDING=false;
     KEYBOARD_SCROLL.capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
     if !SURFACE.is_null() {
@@ -223,7 +226,7 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -314,9 +317,15 @@ pub(crate) unsafe fn open_module(index: usize) {
 
 #[inline(never)]
 unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
-    if !clicked(event) || DIRTY {
-        return;
-    }
+    if !clicked(event) {return;}
+    // While waiting for the deferred repaint, the visible key objects and their
+    // action table are still alive. Accept further scalar/backspace events from
+    // that same keyboard, preserving input order. Candidate and layout actions
+    // stay blocked until repaint, so stale candidates cannot choose a new word.
+    let editing=action_index>=ROWS && action_index<96
+        && matches!(INPUT_RETURN,Some(_))
+        && ACTIONS.get(action_index).copied().flatten().is_some_and(keyboard_edit_action);
+    if DIRTY && !(editing && KEYBOARD_EDIT_PENDING) {return;}
     let Some(index) = SELECTED else {
         if active_pages(action_index).is_some() {
             SELECTED = Some(action_index);
@@ -341,6 +350,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         REDRAW = false;
         let result = (module.event)(STACK[DEPTH], u32::from(action));
         EVENT = None;
+        KEYBOARD_EDIT_PENDING=editing && result==0 && REDRAW && NEXT_PAGE.is_none();
         if result == 0 {
             if let Some(page) = NEXT_PAGE {
                 DEPTH += 1;
@@ -724,4 +734,21 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
         candidates,&mut *ptr::addr_of_mut!(KEYBOARD_SCROLL),
         |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)});
     if root.is_null() {-12}else{0}
+}
+
+fn keyboard_edit_action(action:u16)->bool {
+    (32..=126).contains(&action) || action==chaos_ui::KEYBOARD_BACKSPACE
+        || action>267 // Unicode symbols; 256..267 are candidate selections.
+}
+unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*const u8)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut() else{return -22;};
+    if frame.owner!=owner || frame.count>=ROWS || frame.keyboard {return -22;}
+    let Some(committed)=text(committed,512) else{return -22;};
+    let composing=if composing.is_null() {None}else {
+        let Some(value)=text(composing,32) else{return -22;};Some(value)
+    };
+    let (preview,height)=chaos_ui::input_preview(&components::backend(),frame.content,frame.y,committed,composing);
+    if preview.is_null() {return -22;}
+    frame.y+=height+10;frame.count+=1;0
 }
