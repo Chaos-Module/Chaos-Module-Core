@@ -21,6 +21,7 @@ Apple [Motion 的 watchOS 专节](https://developer.apple.com/design/human-inter
 | W27-04 | [watchOS Group Lab 42:50](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2570) | M13 | Apple确认手表Control Center采用新重排接口；实际拖放时间待测量 |
 | W27-05 | watchOS 27 设置、输入及确认操作的完整手表录像 | M07、M09–M11、M17–M27 | 待补充与逐项核对 |
 | W27-06 | [Apple Pickers 的 watchOS 专节](https://developer.apple.com/design/human-interface-guidelines/pickers#watchOS) | M10 | 官方图示明确列表中的当前选项。动效沿用 Motion 的短反馈、起止缓动与可减少原则 |
+| W27-07 | [Apple 手表导航演示 10:06](https://developer.apple.com/videos/play/wwdc2023/10138/?time=606) 与 [watchOS 27 Group Lab 37:42](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2262) | M01–M03 | 手表的导航栈会突出并移动选中的视图。27 版公开资料确认材质与可读性调整，具体 Push/Pop 轨迹仍待该版本画面对照 |
 
 Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单元测试只证明计算行为，
 与watchOS 27视觉一致的结论须另有参考样本和对照结果。
@@ -233,3 +234,7 @@ Chaos 首页右滑返回桌面时，交给固件完成应用关闭动画。Chaos
   P67、N67 的 ARM 回归验证了系统关于页中文字完整、标签宽度和卡片高度。指定 Mirage
   已加载此版本，11 个模块处于启用状态。对应 P67 测试包为
   `Chaos-P67-3.101.043-fae0b34.bin`。
+- Core `b74b135` 通过两目标的 ARM 动效及官方模块联合检查，P67 与 N67 安装器均核对了
+  Core、预览和容器摘要。Cube SDK 共用开关、单选和页面反馈，继续使用原 ABI。
+  指定 Mirage 已加载 `f56a774`。用户认为通用前景展开仍偏离 watchOS，视觉验收继续跟踪。
+  Apple 手表导航演示以被选中项目作为运动对象。原生 watchOS 27 的逐帧参数仍待测量。
