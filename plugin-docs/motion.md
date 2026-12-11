@@ -41,6 +41,31 @@ Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单
 业务结果以真实回执为准。动画过程的对象、回调与定时器属于页面，离开或销毁即清理。
 减少动态效果使用短过渡或立即完成，保留状态、文本和操作能力。
 
+## 导航转场修订
+
+用户在 Mirage 试用后指出整页横移缺少层次。参考 watchOS 27 的手表交互和 Apple 的
+公开动效设计，模块列表与详情改用同一模块卡片作为视觉起点和终点。
+
+- watchOS 27 的动态应用网格突出相关应用，Group Lab 提到小屏上加强滚动内容的层次和
+  可读性，系统也允许限制主屏幕和应用开闭动画。
+  [watchOS 27](https://www.apple.com/os/watchos/) ·
+  [Group Lab 37:42](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2262) ·
+  [Apple Watch 减少动态效果](https://support.apple.com/en-ie/guide/watch/apd766b7bd85/27/watchos/27)
+- Apple 演示从被选中的卡片变为详情，并用稳定标识在返回时找到同一卡片。演示采用半速，
+  官方文档把这项 Zoom 效果列为 iPhone 与 iPad 的转场。此处借鉴视觉连续性和交互规则，
+  watchOS 27 的具体手表动效时长仍须从对应录像测量。
+  [WWDC24 1:34](https://developer.apple.com/videos/play/wwdc2024/10145/?time=94) ·
+  [Fluid transitions](https://developer.apple.com/documentation/uikit/enhancing-your-app-with-fluid-transitions)
+- 点选模块时，以当前滚动后的卡片位置起步，保留标题、卡片轮廓和无源流沙配色。
+  卡片展开的过程中旧列表轻退，详情正文随后接入，标题与时钟保持清晰。
+  返回时以模块 ID 找到原卡片，收回同一位置。模块已删除或源卡片已滚出可视区域时，
+  采用短过渡回到列表。启停回执和文字刷新沿用当前页面，减少动态效果时直接完成布局。
+- 分页、目录上下级、预览、删除确认按内容关系选过渡。中途返回使用当前画面位置与速度，
+  停在最终可操作的页面。验收同时看正常往返、途中返回、列表滚动后往返、
+  删除后返回、息屏清理，以及两种动效设置。
+  [Motion](https://developer.apple.com/design/human-interface-guidelines/motion) ·
+  [Animate with springs](https://developer.apple.com/videos/play/wwdc2023/10158/)
+
 ## 控件台账
 
 表内设计已定义，实现和运行证据在后文逐项更新。静态元素跟随父布局。
@@ -124,3 +149,5 @@ Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单
   为 `waiting_ui`，唤醒后转为 `registered`，11 个批准模块均为 `active`。
   用户反馈已打开新版查看。两目标的 ARM 检查另通过模块列表、详情和删除确认转场，
   覆盖动画途中按返回、原列表容器复用、应用状态改变与删除后的更新。
+- 指定 Mirage 实例已更新 `080721a`。在原厂界面绘出彩色画面后执行 `insmod`，
+  状态为 `registered`，11 个模块为 `active`。卡片展开收回方案仍待接入与画面核验。
