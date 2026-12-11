@@ -81,7 +81,10 @@ def main():
     n67=report['device_id']=='n67'
     if n67:
         m=IntakeMachine(ap,packages[0]['module_path'])
-        m.cpu.mem_write(0x200B5EF8, b'\x01')  # firmware default: palm on
+        # Firmware occupies four of the eight physical regions before Core.
+        # The previous {7} fixture hid exhaustion after the third Cube.
+        m.regions = {0, 1, 2, 3}
+        m.cpu.mem_write(0x200B5CA0, b'\x01\x01\x01')  # firmware default: palm on
         assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},
                        (args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
         m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
@@ -104,7 +107,7 @@ def main():
         assert m.advance()==1_000_000
         m.tick(150)
         assert m.advance()==1_000_000
-        assert m.files[key(item['load_result'])]==expected
+        assert m.files[key(item['load_result'])]==expected, (item['id'],m.files[key(item['load_result'])])
     def pause(ident):
         if n67:m.phase='ui';m.owner(True)
         else:m.ui_phase=True
@@ -125,8 +128,40 @@ def main():
     files=next(item for item in packages if item['id']=='file_management')
     resources=next(item for item in packages if item['id']=='resource_monitor')
     cover=next(item for item in packages if item['id']=='screen_cover')
+    if n67:
+        baseline = dict(m.allocations)
+        regions = set(m.regions)
+        for failure in ('allocation', 'regions', 'configuration'):
+            m.fail_module_alloc = failure == 'allocation'
+            m.variant = 'mpu_failure' if failure == 'configuration' else None
+            m.regions = set(range(8)) if failure == 'regions' else set(regions)
+            request(files, 'load_request', b'load_failed\n')
+            assert m.allocations == baseline, failure
+            assert m.regions == (set(range(8)) if failure == 'regions' else regions)
+            from unicorn.arm_const import UC_ARM_REG_PRIMASK
+            assert m.cpu.reg_read(UC_ARM_REG_PRIMASK) == 0
+        m.fail_module_alloc = False
+        m.variant = None
+        m.regions = regions
+        mapping_start = len(m.mpu)
     request(files,'load_request',b'active\n');request(resources,'load_request',b'active\n')
     request(cover,'load_request',b'active\n')
+    for item in packages:
+        if item not in (files, resources, cover):
+            request(item, 'load_request', b'active\n')
+    for item in packages:
+        assert (item['id']+' active').encode() in m.files[key('/data/chaos/cube.status')]
+        assert m.files.get(key(item['enabled_path']), b'1' if item['default_enabled'] else b'0') == b'1'
+    if n67:
+        assert len(m.regions) == 7, m.regions  # firmware + Core + two owned arenas
+        module_mappings = m.mpu[mapping_start:]
+        assert len(module_mappings) == 2
+        assert any(mapping[2] == 64 * 1024 for mapping in module_mappings)
+    for _ in range(3):
+        assert m.advance() == 1_000_000
+        m.tick(150)
+    for item in packages:
+        assert (item['id']+' active').encode() in m.files[key('/data/chaos/cube.status')]
     m.tick(1000)
     assert {'CPU占用','内存占用','存储占用','67.5%'}<=names(),names()
     saved=resources['settings_directory']+'/fixture';put(saved,b'preserve')
@@ -146,7 +181,7 @@ def main():
     m.mount(3)
     m.select('遮盖熄屏')
     assert '关闭遮盖熄屏' in names(), names()
-    palm = 0x200B5EF8 if n67 else 0x2013F43A
+    palm = 0x200B5CA2 if n67 else 0x2013F43A
     assert m.cpu.mem_read(palm,1)==b'\x01'
     m.select('关闭遮盖熄屏')
     assert m.cpu.mem_read(palm,1)==b'\x00'

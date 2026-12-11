@@ -224,3 +224,26 @@ matches via `C267A30`. Chaos passes only its owned descriptor after deleting
 the widget, then frees its cf5 BGRA pixels/descriptor through existing user heap bindings.
 Actual Core/decoder ARM checks cover formats, pixel bytes and release order;
 cache/GUI/GPU services remain modeled, not device proof.
+
+
+### 2026-12-11: shared resident MPU arenas
+
+Exact AP `C51DAE8` scans the firmware bitmap through literal `C51DB3C`
+(`200E4918`), selects the first free bit 0..7, and returns 255 on exhaustion.
+`C51DB40` clears only the selected bit. `C51D970` accepts region <=7,
+base aligned to 32 and size >=32. Live Mirage read-only NSH inspection found
+bitmap `0xff`: brightness/file_management/keyboard active while the other
+three approved modules returned `load_failed`. The original ARM model's
+single reserved region hid this constraint.
+
+Module images now occupy nonoverlapping 32-byte slices in allocator-owned
+arenas: 64 KiB minimum, or the full rounded size of a larger image. Each arena
+uses one native MPU mapping; no heap gaps, firmware ranges or freed allocations
+are mapped. Loading is serialized with an atomic guard. SHA/target checks,
+materializer and per-image descriptor/callback bounds remain before publication.
+An unpublished reservation rolls back on close/descriptor/MPU errors. Published
+arenas and their mappings remain resident until reboot. Every new image has
+cache publication and barriers; this is still shared-address-space RWX, not
+isolation or hardware cache proof. Six current official Cubes need two arenas.
+The integration regression reserves four firmware regions before Core, enables
+all six simultaneously, tests allocation/MPU failure rollback and reactivation.

@@ -53,14 +53,17 @@ SHA-256、原生映像、目标与 ABI）并落成部署，再在 UI 线程激�
 运行中的机器码保留到重启，同版本重新启用可复用驻留记录；这不代表支持任意版本热替换或安全沙箱。
 
 遮盖熄屏只有一页开关，入口与文件管理同处「工具」页。开关值由 Core 的 host 扩展
-`get_touch_palm / set_touch_palm` 读写，两个目标都只改 RAM、不写 persist 属性：
+`get_touch_palm / set_touch_palm` 读写：
 
 - p67 3.101.043：写屏幕服务 `0x2013_F43A`（+0xD2）后调 `0x0CA7_14B4`。
-- n67 3.1.190：读屏幕状态 `0x200B5BD0`+0x328，交给固件的 `0x0C44B8EC` 与 touch_attr
-  一起应用；这是 `screen_session_set_touch_palm` 最终到达的同一个函数，不创建屏幕会话。
+- n67 3.1.190：读取配置态 `0x200B5BD0`+0xD2，调用原生设置接口
+  `0x0C44BAB4` 更新 `persist.screen.touch_palm`，再调用 `0x0C44B98C(1)`
+  重新计算有效设置。双击亮屏、滑动亮屏及会话临时覆盖由固件管理。
+  旧版误用的 +0x328 实际是双击亮屏有效态；新版恢复时依据固件配置纠正它，
+  不强制改变用户的双击/滑动亮屏偏好。证据见目标 `abi/touch_palm.md`。
 
-配置保存在 `/data/chaos/disable-touch-palm.cfg`，由 worker 落盘，启动时恢复一次；
-没有配置文件时不碰固件默认值。
+兼容配置保存在 `/data/chaos/disable-touch-palm.cfg`，由 worker 落盘，启动时恢复一次；
+没有配置文件时不碰固件默认值。N67 的原生 palm 属性同时由固件持久化。
 
 没有新增 N67 开机自启动；N67 需要先加载 Core。
 
@@ -86,10 +89,21 @@ ARM 指令，验证投递接收、模块卡片、管理路由、详情开关关�
 `tests/run_p67_cube_intake_checks.py <AP> dist/<target>/cube-intake` 另验证摘要不符或缺失时
 报告真实状态、清理重试和重新投递。安装器内 `cube-<id>.cube` 资产、资源目录指纹、载荷校验与
 `default_enabled` 由 `tests/verify_artifacts.py` 逐项比对。遮盖熄屏在
-`run_official_cube_checks.py` 中验证两个目标的工具页入口、开关翻转、palm 字节与配置写入、
-重启恢复（n67 走真实 `0x0C44B8EC` 应用路径的模型）。安装器载荷通过
+`run_official_cube_checks.py` 中验证两个目标的工具页入口、开关翻转、palm 字节与配置写入；
+`run_n67_touch_palm_checks.py <AP>` 另执行精确 AP 的原生 setter/refresh，验证唤醒开关不被修改、原生属性键、重复策略刷新、旧版有效态修复和会话覆盖（属性存储、IPC 与硬件仍为模型）。安装器载荷通过
 `tests/verify_artifacts.py <target> --cube-intake` 与
 `lua tests/loader_updates.lua dist/<target>/cube-intake` 检查。真机、断电恢复和长期运行待验收。
 
 
 2026-12-10：标准Core默认打包并启用键盘Cube（普通`--all`亦包含）；完整命令和宿主76字节输入尾表见[键盘](keyboard.md)。有页面且已启用的模块详情新增通用“进入模块”卡片。输入Provider的页面只从管理页进入，不出现在主页/工具更多。
+
+
+### 2026-12-11：N67 全模块同时启用
+
+N67 只有 8 个 MPU 区域，固件和 Core 已占用部分。旧版每个原生模块单独占一个区域，
+因此第 4 个及后续模块可能在启用后回到“已投递，未启用”，回执 `load_failed`。
+加载器现在将独立校验、独立重定位的映像放入自己持有的 32 字节对齐内存片段，
+小映像共享 64 KiB 分配；较大映像单独申请足够的空间。只映射自身实际持有的分配，
+每个新映像发布前刷新缓存，失败回收未发布片段，不修改其他 MPU 区域。
+六个当前官方模块合计使用两个模块区域，停用/重新启用仍复用驻留映像。
+容量或硬件区域真正耗尽时继续拒绝加载；驻留机器码仍保留到重启。
