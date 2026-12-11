@@ -56,7 +56,7 @@ def verify(ap, build):
     # A second event before the timer redraw must not submit another request.
     probe.click(trash)
     probe.tick(250)
-    assert probe.visible("模块管理") and not probe.visible("确认删除吗")
+    assert probe.visible("插件管理") and not probe.visible("确认删除吗")
     probe.advance_ui()
     probe.tick(250)
     assert probe.paths["published"] not in probe.files
