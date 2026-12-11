@@ -196,7 +196,20 @@ def verify(ap,build):
     assert struct.unpack_from('<I',record,create_offset)[0]==symbols['native_about_create']
     assert struct.unpack_from('<I',record,signal_offset)[0]==symbols['native_about_signal']
     m.cpu.mem_write(descriptor,record)
-    root=m.mount(3);tap('系统关于界面');tap('设备名称');tap('小米手环11 Pro')
+    root=m.mount(3);tap('系统关于界面');tap('设备名称')
+    # Every long option must be fully wrapped and the next row must start
+    # after its real height. Checked circles get their own horizontal space.
+    cards=sorted((n['style'][8],h,n) for h,n in m.nodes.items() if under(h)
+                 and n['events'] and n.get('size',(0,0))[0]==324)
+    assert len(cards)==6
+    for (y,handle,node),(following,_,_) in zip(cards,cards[1:]):
+        assert following==y+node['size'][1]+10
+    for title in ('小米手环10 Pro 陶瓷版','小米手环11 Pro 陶瓷版'):
+        legend,=[n for h,n in m.nodes.items() if under(h) and n['text'].replace('\n','')==title]
+        card=m.nodes[legend['parent']]
+        assert '\n' in legend['text'] and legend['size'][0]==236
+        assert card['size'][1]>=132 and legend['size'][1]+48<=card['size'][1]
+    tap('小米手环11 Pro')
     about=next(p for p in selected if p['id']=='system_about')
     assert key(about['settings_directory']+'/config.bin') in m.files
     saved=m.files[key(about['settings_directory']+'/config.bin')]
@@ -329,6 +342,10 @@ def verify(ap,build):
     assert any(n.get('size')==(324,263) and n['style'].get(8)==5 for h,n in m.nodes.items() if under(h))
     pairs=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(157,74)]
     assert len(pairs)==10 and {(n['style'][7],n['style'][8]) for n in pairs}=={(x,y) for x in (6,173) for y in (276,357,438,519,600)}
+    # The backend must actually apply the new font, rather than silently
+    # falling back to the label default on either target.
+    font=0x3c600000+20*64 if n67 else symbols['style_misans_medium_20']
+    assert any(n['style'].get(87)==font for h,n in m.nodes.items() if under(h))
     tap('开始/重开');assert len(terminal_worker)==1
     worker_context=None
     def step():

@@ -59,6 +59,18 @@ def verify(target,ap):
   stubs[0xc0bab74]=lambda *args:child
   m.reg_write(UC_ARM_REG_R9,parent);m.reg_write(UC_ARM_REG_R4,29)
   m.emu_start(0xc0bda71,0xc0bda88,count=1000);assert m.reg_read(UC_ARM_REG_PC)==0xc0bda88
- print(target+': exact console/PTY and native foreground contracts passed; allocation, locks and wait leaves modeled')
+ else:
+  # Original initialization for the smaller terminal font. Prove this style
+  # by actual instructions rather than assuming adjacent globals are sizes.
+  stubs[0xc589398]=lambda *_:0
+  stubs[0xc4b7fbc]=lambda family,size,style,_:0x20018000
+  stubs[0xc587b38]=lambda *_:0
+  first=len(calls)
+  m.emu_start(0xc4c1435,0xc4c144c,count=1000)
+  created=calls[first:];assert len(created)==3
+  assert created[0][0]==0xc589398 and created[0][1][0]==0x2010cec8
+  assert [(a,args[:3]) for a,args in created[1:]]==[
+   (0xc4b7fbc,(1,20,0)),(0xc587b38,(0x2010cec8,0x20018000,0))]
+ print(target+': exact console/PTY, native foreground and font contracts passed; allocation, locks and wait leaves modeled')
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('target');p.add_argument('ap',type=Path);a=p.parse_args();verify(a.target,a.ap.read_bytes())

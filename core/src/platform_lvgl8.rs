@@ -84,9 +84,9 @@ pub unsafe fn text_opacity(object:*mut c_void,opacity:u8) {style(object,86,opaci
 
 // Native font objects are cached for the resident image lifetime. No allocator
 // ownership crosses into the shared component library. UI thread only.
-static mut FONTS:[*mut c_void;5]=[ptr::null_mut();5];
+static mut FONTS:[*mut c_void;6]=[ptr::null_mut();6];
 pub unsafe fn lvx_style_apply(object:*mut c_void,size:usize,opacity:u8,selector:u32)->i32 {
-    let index=match size {24=>0,28=>1,32=>2,40=>3,26=>4,_=>return -1};
+    let index=match size {24=>0,28=>1,32=>2,40=>3,26=>4,20=>5,_=>return -1};
     let cached=ptr::addr_of_mut!(FONTS).cast::<*mut c_void>().add(index);
     if (*cached).is_null() {
         let make:unsafe extern "C" fn(*const u8,i16,i16)->*mut c_void=core::mem::transmute(SYMBOLS.lvx_font_create);

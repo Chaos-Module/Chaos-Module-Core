@@ -21,3 +21,5 @@ run_settings_cube_checks executes actual new worker, task actions/attrs, shell
 adapter, partial IO, Ctrl-C ownership, console exit and EOF cleanup with explicit
 OS leaves modeled. Physical PTY/task scheduling and long-running commands remain
 unverified on device; these probes do not claim hardware acceptance.
+
+Terminal output20px: exact initialization C4C1434..1448/literal C4C1524 initializes style0x2010CEC8, then factory(id1,size20,0), followed by set_text_font(style,font). run_terminal_firmware_checks executes these original instructions; the style address is not inferred from neighbors.

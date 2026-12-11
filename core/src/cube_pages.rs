@@ -467,7 +467,7 @@ unsafe extern "C" fn row(
             flags & ROW_CHECKED != 0,
             button,
         );
-        frame.y += chaos_ui::RADIO_CARD_STEP;
+        frame.y += chaos_ui::radio_card_height(title)+10;
         surface
     } else if flags & ROW_SWITCH != 0 {
         let surface = chaos_ui::toggle_card(

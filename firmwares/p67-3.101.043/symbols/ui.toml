@@ -302,3 +302,10 @@ name = "settings_list_shadow"
 address = 0x201130A0
 isa = "data"
 status = "static"
+
+[[symbol]]
+name = "style_misans_medium_20"
+address = 0x2010CEC8
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP C4C1434..1448, literal C4C1524: style init(2010CEC8), font factory C4B7FBC(id1,size20,style0), then C587B38(style,font). Original instruction probe confirms arguments; not inferred from adjacent styles."

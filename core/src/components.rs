@@ -27,7 +27,7 @@ unsafe extern "C" fn font(object:*mut c_void,size:i32) {
     #[cfg(not(chaos_lvgl8))]
     {
         let style=match size {
-            24|26=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
+            20=>SYMBOLS.style_misans_medium_20,24|26=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
             32=>SYMBOLS.style_misans_medium_32,40=>SYMBOLS.style_misans_medium_40,
             _=>return,
         };
