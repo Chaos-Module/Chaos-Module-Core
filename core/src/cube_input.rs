@@ -48,6 +48,10 @@ pub(crate) unsafe extern "C" fn request_numeric(owner:u32,initial:*const u8,leng
     if completion>u16::MAX as u32 {return -22;}
     request_session(owner,initial,length,true,completion)
 }
+pub(crate) unsafe extern "C" fn request_text(owner:u32,initial:*const u8,length:u32,completion:u32)->i32 {
+    if completion>u16::MAX as u32 {return -22;}
+    request_session(owner,initial,length,false,completion)
+}
 unsafe fn request_session(owner:u32,initial:*const u8,length:u32,numeric:bool,completion:u32)->i32 {
     if !cube_runtime::is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
     let Some(provider)=PROVIDER else{return -19;};
