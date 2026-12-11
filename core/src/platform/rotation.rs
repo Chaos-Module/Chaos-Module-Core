@@ -27,19 +27,25 @@ pub unsafe fn set(enabled:u32)->i32 {
         set(disp,enabled*2);
     }
     #[cfg(chaos_lvgl8)] {
-        // 9p's verified native display setter updates the panel path and the
-        // driver rotation bits together. The argument is the default-display
-        // slot used by the firmware's Lua binding, rather than the display
-        // object itself. This keeps the visible frame and touch mapping in
-        // the same rotation state.
-        let set:unsafe extern "C" fn(*mut c_void,u32)=core::mem::transmute(SYMBOLS.display_set_rotation_native);
-        set(SYMBOLS.display_default_slot as *mut c_void,enabled*2);
+        // The Lua handler is not a C display setter. Reproduce the verified
+        // 0/180 display update without entering Lua with a display pointer.
+        let driver=disp.cast::<*mut u8>().read();if driver.is_null() {return -19;}
+        let flags=driver.add(16);
+        flags.write_volatile((flags.read_volatile()&!0x30)|((enabled as u8)*2<<4));
         let bytes=disp.cast::<u8>();
-        ptr::write_bytes(bytes.add(0x34),0,0x120);bytes.add(0x154).cast::<u16>().write(0);
+        ptr::write_bytes(bytes.add(0x34),0,0x120);
+        bytes.add(0x154).cast::<u16>().write(0);
         let invalidate:unsafe extern "C" fn(*mut c_void)=core::mem::transmute(SYMBOLS.display_obj_invalidate);
         for offset in [0x10,0x14,0x18,0x1c] {
             let object=bytes.add(offset).cast::<*mut c_void>().read();
             if !object.is_null() {invalidate(object);}
+        }
+        // AP C46C7F8..800 dispatches drv_update_cb(drv). This applies the
+        // orientation to the display pipeline in addition to input mapping.
+        let update=driver.add(0x44).cast::<usize>().read();
+        if update!=0 {
+            let update:unsafe extern "C" fn(*mut u8)=core::mem::transmute(update);
+            update(driver);
         }
     }
     if get()==enabled as i32 {0}else{-5}

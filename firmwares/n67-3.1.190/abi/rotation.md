@@ -16,3 +16,20 @@ No raw LVGL structure escapes this adapter; no generic business target branch.
 `tests/run_rotation_firmware_checks.py` executes the original Lua handler,
 models Lua arguments and refresh leaves, verifies default slot and 0/180 bits.
 Physical panel and touch-coordinate behavior remain device acceptance work.
+
+## 2026-12-12 crash correction
+
+Exact AP SHA-256 was rechecked locally. 0x0C46C721 is a Lua C handler.
+At C46C72A it calls C497E24 to obtain userdata, then C1806A4 with the
+Lua state and argument index 2 to read degrees. It cannot be called with
+a display pointer or default-display slot. The incorrect native symbol
+and call introduced in 6255b8e have been removed.
+
+For 0/180, the adapter writes the verified rotation bits, resets dirty
+areas, invalidates roots, and dispatches driver+0x44 with the driver
+pointer. The original handler performs that dispatch at C46C7F8..800.
+The missing driver update explains the earlier touch-only rotation.
+No resolution change is required for 0/180. The firmware probe now checks
+the driver callback argument and both directions. The compiled Core probe
+checks the same callback on enable and owner cleanup. Physical display
+acceptance remains pending.

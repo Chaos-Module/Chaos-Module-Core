@@ -16,9 +16,13 @@ def verify(target,ap):
  m.mem_write(disp,struct.pack('<I',drv));m.mem_write(drv,struct.pack('<hh',336,480));m.mem_write(userdata,struct.pack('<I',disp))
  if n67:m.mem_write(0x200b3750,struct.pack('<I',disp))
  rotation=0;calls=[]
+ if n67:m.mem_write(drv+0x44,struct.pack("<I",stop+0x101))
  stubs={0xc497e24:lambda:userdata,0xc1806a4:lambda:rotation*90,0xc2578fc:lambda:336,0xc257920:lambda:480,0xc0e6740:lambda:0,0xc24090c:lambda:0} if n67 else {0x1c02f3e4:lambda:0}
  def hook(cpu,address,size,data):
   if address==stop:cpu.emu_stop();return
+  if n67 and address==stop+0x100:
+   assert cpu.reg_read(UC_ARM_REG_R0)==drv
+   calls.append(address);cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR));return
   if address in stubs:
    calls.append(address);cpu.reg_write(UC_ARM_REG_R0,stubs[address]());cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
  m.hook_add(UC_HOOK_CODE,hook)
@@ -27,6 +31,7 @@ def verify(target,ap):
   m.emu_start(0xc46c721 if n67 else 0x1c03046d,stop,count=20000);assert m.reg_read(UC_ARM_REG_PC)==stop
   flags=m.mem_read(drv+16 if n67 else disp+0x2f4,1)[0]
   assert (flags>>(4 if n67 else 1))&3==rotation
+  if n67:assert calls.count(stop+0x100)==(1 if rotation==2 else 2)
  print(target+': original display rotation 0/180 native field and refresh ABI passed (refresh/Lua leaves modeled)')
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('target');p.add_argument('ap',type=Path);a=p.parse_args();verify(a.target,a.ap.read_bytes())

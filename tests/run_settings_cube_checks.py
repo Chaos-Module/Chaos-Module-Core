@@ -179,14 +179,21 @@ def verify(ap,build):
     # Rotation model exposes only physical refresh leaves. Core owns/restores.
     disp,driver=0x20018000,0x20019000
     word(disp,driver)
-    if n67:word(symbols['display_default_slot'],disp)
+    if n67:
+        word(symbols['display_default_slot'],disp)
+        updates=[]
+        symbols['test_driver_update']=symbols['display_obj_invalidate']+0x100
+        stub('test_driver_update',lambda p,*_:updates.append(p))
+        word(driver+0x44,symbols['test_driver_update'])
     else:
         stub('display_get_default',lambda *_:disp)
         stub('display_get_rotation',lambda *_:m.cpu.mem_read(disp+0x2f4,1)[0]>>1&3)
         stub('display_set_rotation',lambda p,r,*_:m.cpu.mem_write(p+0x2f4,bytes([r<<1])))
     tap('屏幕翻转');tap('屏幕翻转')
     assert (m.cpu.mem_read(driver+16 if n67 else disp+0x2f4,1)[0]>>(4 if n67 else 1))&3==2
+    if n67:assert updates==[driver]
     request('screen_flip','disable_request',b'disabled\n')
+    if n67:assert updates==[driver,driver]
     assert (m.cpu.mem_read(driver+16 if n67 else disp+0x2f4,1)[0]>>(4 if n67 else 1))&3==0
     # Restore the stock descriptor image (the generic firmware models start
     # most RAM at zero). Check original callbacks against exact AP bytes.
@@ -262,7 +269,7 @@ def verify(ap,build):
     else:m.ui_phase=True
     m.call(m.words(descriptor+create_offset)[0],descriptor,native_root,0)
     name_label=m.words(symbols['native_about_name_slot'])[0]
-    assert m.nodes[name_label]['text'].replace('\n','')==desired_name
+    assert m.nodes[name_label]['text']==desired_name[:-1]+'\n版'
     assert m.nodes[name_label]['size'][1]>=92
     def model_title_y():return m.nodes[m.words(native_base+0x14)[0]]['style'][8]
     assert model_title_y()==m.nodes[name_label]['style'][8]+m.nodes[name_label]['size'][1]+(15 if n67 else 20)
@@ -274,7 +281,7 @@ def verify(ap,build):
         assert any(n['text']=='HarmonyOS' and m.nodes[n['parent']]['style'].get(8)==brand_y for n in m.nodes.values())
     else:assert m.nodes[m.words(symbols['native_about_system_slot'])[0]]['text']=='HarmonyOS'
     m.call(m.words(descriptor+signal_offset)[0],descriptor,0x12,0,0)
-    assert m.nodes[name_label]['text'].replace('\n','')==desired_name
+    assert m.nodes[name_label]['text']==desired_name[:-1]+'\n版'
     long_y=model_title_y()
     # A short value must shrink the same flow; repeated recreation and locale
     # callbacks must not accumulate offsets or leave the old multi-line gap.
