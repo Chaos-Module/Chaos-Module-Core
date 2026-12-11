@@ -82,3 +82,25 @@ P67画廊还检查新增ToggleCard轨道76×46、滑块36×36、开关前后5px�
 
 主仓功能提交`f4e8f84`，组件库`9baa6ea`，Example `65d87c7`；均为本地提交，未推送。
 这是Core公共基础设施，无直接对应的旧业务功能ID；真机像素/触控/启停验收仍待完成。
+
+## Lua 安装器回归（2026-12-11）
+
+P67/N67 共用 `loader/watchface/loader.lua`。Lua 安装流程仅以系统版本作为兼容性门禁，
+不再预检包内文件的大小/Adler-32、阻止覆盖不同内容的资源，或在写盘后回读比对。
+打开、读取、写入、关闭和原子替换失败仍会报错；驻留 Core 更新后仍需重启。
+N67 原生加载后端的内存所有权、映像格式、ABI 和执行安全检查保持在加载层。
+
+注入日志使用组件库 `lua/log_view.lua` 的固定视口，完整显示最多 96 行内容，
+纵向滚动查看，CLEAR 清空；文字限制在内容区内，不覆盖下方按钮。
+
+全量构建命令：
+
+```sh
+python3 build.py --all --approve-cube all
+lua tests/loader_updates.lua dist/p67-3.101.043/cube-intake
+lua tests/loader_updates.lua dist/n67-3.1.190/cube-intake
+```
+
+本次两目标编译、P67 33 项/N67 8 项 Lua 场景、8 项 Python 渲染/目标隔离测试、
+两目标 `verify_artifacts.py --cube-intake` 均通过。产物为各目标
+`dist/<target>/cube-intake/chaos-installer.bin`。尚未实机验证本次触屏滚动。
