@@ -689,6 +689,17 @@ unsafe fn input_routes() {
         if let Some(saved)=ptr::replace(ptr::addr_of_mut!(INPUT_RETURN),None) {
             SELECTED=saved.selected.filter(|i|active_pages(*i).is_some());
             STACK=saved.stack;DEPTH=saved.depth;DIRTY=true;
+            if let Some((caller,action))=crate::cube_input::take_completion() {
+                if let Some((module,owner))=SELECTED.and_then(active_pages).filter(|(_,owner)|*owner==caller) {
+                    EVENT=Some((owner,module.count));
+                    NEXT_PAGE=None;REDRAW=false;
+                    let result=(module.event)(STACK[DEPTH],action);
+                    EVENT=None;
+                    if result==0 {
+                        if let Some(page)=NEXT_PAGE {STACK[DEPTH]=page;}
+                    }
+                }
+            }
         }
     }
     if let Some((index,page))=crate::cube_input::take_route() {
@@ -718,17 +729,25 @@ unsafe extern "C" fn chinese_keyboard(owner:u32,candidates:*const CandidateBar)-
 unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     if !cube_runtime::is_ui_owner() {return -13;}
     let Some(index)=SELECTED else{return -22;};
-    if !crate::cube_input::managed_only(index) || matches!(INPUT_RETURN,None) || mode>3 {return -22;}
+    if !crate::cube_input::managed_only(index) || matches!(INPUT_RETURN,None) || mode>4 {return -22;}
+    if mode==4 && crate::cube_input::kind(owner)!=1 {return -22;}
     let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut() else{return -22;};
     if frame.owner!=owner || frame.keyboard {return -22;}
     frame.keyboard=true;
     let b=components::backend();
     // Fixed 196px input panel below 204px scrollable content and 80px header.
-    (b.object_set_size)(frame.content,336,204);
+    let height=if mode==4 {chaos_ui::NUMERIC_KEYBOARD_HEIGHT}else{196};
+    (b.object_set_size)(frame.content,336,400-height);
     macro_rules! icon {($name:literal)=>{concat!(env!("CHAOS_ASSET_DIR"),"/keyboard_",$name,".bin\0").as_ptr().cast()};}
     let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
         backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
     let mut slot=ROWS;
+    if mode==4 {
+        let root=chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),SURFACE,480-height,
+            icons.backspace,|key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);
+                let cb=CLICK[slot];slot+=1;Some(cb)});
+        return if root.is_null() {-12}else{0};
+    }
     let root=chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
         SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
         candidates,&mut *ptr::addr_of_mut!(KEYBOARD_SCROLL),

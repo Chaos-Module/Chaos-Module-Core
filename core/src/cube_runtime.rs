@@ -46,6 +46,9 @@ struct HostV1 {
     edit_input:unsafe extern "C" fn(u32,u32)->i32,
     finish_input:unsafe extern "C" fn(u32,u32)->i32,
     input_session:unsafe extern "C" fn(u32)->u32,
+    request_numeric:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
+    input_kind:unsafe extern "C" fn(u32)->u32,
+    set_screen_timeout_ms:extern "C" fn(u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -55,7 +58,8 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,get_touch_palm)==28);
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
-    assert!(mem::size_of::<HostV1>() == 80);
+    assert!(mem::offset_of!(HostV1,request_numeric)==80);
+    assert!(mem::size_of::<HostV1>() == 92);
 };
 
 impl HostV1 {
@@ -81,6 +85,9 @@ impl HostV1 {
             edit_input:crate::cube_input::edit,
             finish_input:crate::cube_input::finish,
             input_session:crate::cube_input::generation,
+            request_numeric:crate::cube_input::request_numeric,
+            input_kind:crate::cube_input::kind,
+            set_screen_timeout_ms,
         }
     }
 }
@@ -122,6 +129,10 @@ extern "C" fn set_auto_brightness(owner: u32, enabled: u32) -> i32 {
 extern "C" fn get_screen_timeout_ms(_owner: u32) -> i32 {
     if !is_ui_owner() { return -13; }
     crate::screen_timeout::get_ms()
+}
+extern "C" fn set_screen_timeout_ms(owner:u32,milliseconds:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    crate::screen_timeout::set_ms(milliseconds)
 }
 
 extern "C" fn open_page(owner: u32, page: u32) -> i32 {

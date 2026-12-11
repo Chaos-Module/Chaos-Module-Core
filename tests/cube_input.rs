@@ -61,7 +61,26 @@ fn copied_scoped_utf8_session_and_provider_lifecycle() {unsafe {
     EVENT=9;assert!(input::generation(9)>generation);assert_eq!(input::edit(9,b'b' as u32),-28);
     input::cancel();assert!(input::take_return());RENDER=7;EVENT=0;
     assert_eq!(input::read(7,output.as_mut_ptr(),513,&mut state),0);assert_eq!(state,3);
-    EVENT=7;assert_eq!(input::request(7,b"private".as_ptr(),7),0);
+    EVENT=7;
+    assert_eq!(input::request_numeric(7,b"12a".as_ptr(),3,5),-22);
+    assert_eq!(input::request_numeric(7,b"12".as_ptr(),2,65536),-22);
+    assert_eq!(input::request_numeric(7,b"12".as_ptr(),2,5),0);
+    input::take_route();EVENT=9;
+    assert_eq!(input::kind(9),1);assert_eq!(input::kind(8),u32::MAX);
+    for scalar in [b'a' as u32,b'.' as u32,b'-' as u32,0x4e2d] {
+        assert_eq!(input::edit(9,scalar),-22);
+    }
+    assert_eq!(input::edit(9,b'0' as u32),0);
+    assert_eq!(input::edit(9,0x110000),0);
+    assert_eq!(input::finish(9,1),0);assert!(input::take_return());
+    assert_eq!(input::take_completion(),Some((7,5)));assert_eq!(input::take_completion(),None);
+    EVENT=7;
+    assert_eq!(input::read(7,output.as_mut_ptr(),513,&mut state),2);assert_eq!(&output[..2],b"12");
+    assert_eq!(input::request_numeric(7,b"123".as_ptr(),3,5),0);
+    input::cancel();assert!(input::take_return());
+    assert_eq!(input::take_completion(),Some((7,5)));
+    assert_eq!(input::read(7,output.as_mut_ptr(),513,&mut state),0);assert_eq!(state,3);
+    assert_eq!(input::request(7,b"private".as_ptr(),7),0);
     input::remove(3,9);assert!(!input::managed_only(3));assert!(input::take_return());
     assert_eq!(input::read(7,output.as_mut_ptr(),513,&mut state),-2);
     assert_eq!(input::request(7,b"".as_ptr(),0),-19);

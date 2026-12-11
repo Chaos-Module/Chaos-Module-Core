@@ -63,8 +63,8 @@ class MultiCubeProbe(CubeUiProbe):
         return count
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
-        # Core always publishes the timeout tail, so every module sees 80.
-        self.expected_host_size=80
+        # Core always publishes the timeout tail, and numeric/timeout tails, so every module sees 92.
+        self.expected_host_size=92
         return super().on_activate(cpu,address,size,data)
 
 

@@ -6,3 +6,12 @@ isa = "data"
 prototype = "volatile int32_t user dimmer timeout in milliseconds"
 status = "static_recovered"
 evidence = "Exact AP 51930767...: native getter CA722DC loads screen base 2013F368 + D4. Native setter CA72288 writes +D4 at CA722AA; refresh CA70360 reads that base field then folds session overrides into separate +1B8."
+
+[[symbol]]
+name = "screen_dimmer_timeout_set"
+address = 0x0CA72289
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32 milliseconds)"
+status = "static_recovered"
+evidence = "Exact target AP: native setter rejects nonpositive signed input, compares/stores screen +D4, writes persist.screen.dimmer_timeout and refreshes session policy. See abi/screen_timeout.md and run_screen_timeout_firmware_checks.py."

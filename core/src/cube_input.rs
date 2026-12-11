@@ -5,7 +5,7 @@ const LIMIT:usize=512;
 #[derive(Clone,Copy)]
 struct Provider {index:usize,owner:u32,page:u32}
 struct Candidate {index:usize,owner:u32,count:u32,page:Option<u32>}
-struct Session {caller:u32,bytes:[u8;LIMIT],length:usize,state:u32,generation:u32}
+struct Session {caller:u32,bytes:[u8;LIMIT],length:usize,state:u32,generation:u32,numeric:bool,completion:u32}
 static mut PROVIDER:Option<Provider>=None;
 static mut ACTIVATING:Option<Candidate>=None;
 static mut SESSION:Option<Session>=None;
@@ -42,6 +42,13 @@ pub(crate) unsafe fn remove(index:usize,owner:u32) {
     }
 }
 pub(crate) unsafe extern "C" fn request(owner:u32,initial:*const u8,length:u32)->i32 {
+    request_session(owner,initial,length,false,0)
+}
+pub(crate) unsafe extern "C" fn request_numeric(owner:u32,initial:*const u8,length:u32,completion:u32)->i32 {
+    if completion>u16::MAX as u32 {return -22;}
+    request_session(owner,initial,length,true,completion)
+}
+unsafe fn request_session(owner:u32,initial:*const u8,length:u32,numeric:bool,completion:u32)->i32 {
     if !cube_runtime::is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
     let Some(provider)=PROVIDER else{return -19;};
     if matches!(SESSION,Some(_)) || matches!(ROUTE,Some(_)) {return -16;}
@@ -49,9 +56,10 @@ pub(crate) unsafe extern "C" fn request(owner:u32,initial:*const u8,length:u32)-
     let bytes=if length==0 {&[]}else{slice::from_raw_parts(initial,length as usize)};
     let Ok(text)=str::from_utf8(bytes) else{return -22;};
     if text.chars().any(|c|c=='\0' || c.is_control()) {return -22;}
+    if numeric && !bytes.iter().all(u8::is_ascii_digit) {return -22;}
     let Some(generation)=GENERATION.checked_add(1) else{return -75;};
     GENERATION=generation;
-    let mut session=Session {caller:owner,bytes:[0;LIMIT],length:bytes.len(),state:1,generation};
+    let mut session=Session {caller:owner,bytes:[0;LIMIT],length:bytes.len(),state:1,generation,numeric,completion};
     session.bytes[..bytes.len()].copy_from_slice(bytes);
     SESSION=Some(session);ROUTE=Some((provider.index,provider.page));0
 }
@@ -78,6 +86,7 @@ pub(crate) unsafe extern "C" fn edit(owner:u32,scalar:u32)->i32 {
             session.bytes[session.length..].fill(0);
         }
     } else {
+        if session.numeric && !(b'0' as u32..=b'9' as u32).contains(&scalar) {return -22;}
         let Some(ch)=char::from_u32(scalar).filter(|c|!c.is_control()) else{return -22;};
         let mut encoded=[0;4];let bytes=ch.encode_utf8(&mut encoded).as_bytes();
         if session.length+bytes.len()>LIMIT {return -28;}
@@ -100,6 +109,16 @@ unsafe fn provider_event(owner:u32)->bool {
 }
 pub(crate) unsafe fn take_route()->Option<(usize,u32)> {ptr::replace(ptr::addr_of_mut!(ROUTE),None)}
 pub(crate) unsafe fn take_return()->bool {ptr::replace(ptr::addr_of_mut!(RETURN),false)}
+/// Opt-in result notification, dispatched after restoring the caller route.
+pub(crate) unsafe fn take_completion()->Option<(u32,u32)> {
+    let session=(&mut *ptr::addr_of_mut!(SESSION)).as_mut()?;
+    if session.state==1 || session.completion==0 {return None;}
+    Some((session.caller,core::mem::take(&mut session.completion)))
+}
+pub(crate) unsafe extern "C" fn kind(owner:u32)->u32 {
+    if generation(owner)==0 {return u32::MAX;}
+    (&*ptr::addr_of!(SESSION)).as_ref().map_or(u32::MAX,|s|u32::from(s.numeric))
+}
 /// Header back or a destroyed native activity cancels, without module callbacks.
 pub(crate) unsafe fn cancel() {
     if let Some(session)=(&mut *ptr::addr_of_mut!(SESSION)).as_mut() {

@@ -76,12 +76,43 @@ typedef struct {
      * scoped to caller/provider render or event. Changes on every request,
      * including a new session after header-back cancellation. Zero unavailable. */
     uint32_t (*input_session)(uint32_t owner);
+    /* Optional 92-byte tail. Numeric sessions accept ASCII digits only.
+     * completion_action 0 = read in render, otherwise deliver this module's
+     * own event after restoring its route, on accept AND cancel. Read state
+     * before applying; the normal event-owner guards apply to system setters.
+     * input_kind: 0 text, 1 numeric, UINT32_MAX unavailable/outside scope.
+     * Timeout accepts positive signed-32 milliseconds, uses native persistence.
+     */
+    int32_t (*request_numeric)(uint32_t owner, const uint8_t *initial, uint32_t length, uint32_t completion_action);
+    uint32_t (*input_kind)(uint32_t owner);
+    int32_t (*set_screen_timeout_ms)(uint32_t owner, uint32_t milliseconds);
 } cube_host_v1;
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u
 #define CUBE_INPUT_CANCELLED 3u
 #define CUBE_INPUT_BACKSPACE 0x110000u
+/* Bounded integer helpers for numeric-input callers. No whitespace, signs,
+ * decimal points, silent truncation or overflow; leading zeroes are allowed. */
+static inline int32_t cube_input_u32(const uint8_t *bytes, uint32_t length,
+                                    uint32_t minimum, uint32_t maximum, uint32_t *output) {
+    if (!bytes || !output || !length || minimum>maximum) return -22;
+    uint32_t value=0;
+    for (uint32_t i=0;i<length;i++) {
+        if (bytes[i]<'0' || bytes[i]>'9') return -22;
+        uint32_t digit=bytes[i]-'0';
+        if (value>(UINT32_MAX-digit)/10) return -22;
+        value=value*10+digit;
+    }
+    if (value<minimum || value>maximum) return -22;
+    *output=value;return 0;
+}
+static inline uint32_t cube_format_u32(uint8_t output[11],uint32_t value) {
+    uint8_t reverse[10];uint32_t count=0,length=0;
+    do {reverse[count++]=(uint8_t)('0'+value%10);value/=10;} while(value);
+    while(count) output[length++]=reverse[--count];
+    output[length]=0;return length;
+}
 typedef struct {
     uint32_t size, abi, owner, parent;
     uint32_t (*row)(uint32_t parent, const char *title, const char *value,
@@ -171,7 +202,8 @@ extern const cube_plugin_v1 cube_plugin;
 #if defined(__arm__)
 _Static_assert(offsetof(cube_host_v1, get_brightness)==36,"Cube brightness tail offset");
 _Static_assert(offsetof(cube_host_v1, get_screen_timeout_ms)==52,"Cube timeout tail offset");
-_Static_assert(sizeof(cube_host_v1)==80,"Cube host ABI");
+_Static_assert(sizeof(cube_host_v1)==92,"Cube host ABI");
+_Static_assert(offsetof(cube_host_v1,request_numeric)==80,"Cube numeric tail offset");
 _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
