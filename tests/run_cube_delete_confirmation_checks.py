@@ -34,7 +34,7 @@ def verify(ap, build):
 
     select("文件管理")
     before = dict(probe.files)
-    select("删除部署文件，释放空间")
+    select("删除模块")
     assert probe.visible("删除模块", "确认删除吗", "文件管理")
     assert not probe.visible("模块管理")
     # Both controls share the full-page coordinates, outside scrolling content.
@@ -43,9 +43,9 @@ def verify(ap, build):
     assert probe.nodes[trash]["style"][32] == 0xFFF52427
     probe.click(back)
     probe.tick(250)
-    assert probe.visible("模块管理", "删除部署文件，释放空间")
+    assert probe.visible("模块管理", "删除模块")
     assert probe.files == before
-    select("删除部署文件，释放空间")
+    select("删除模块")
     trash = button(258)
     probe.click(trash)
     # A second event before the timer redraw must not submit another request.
