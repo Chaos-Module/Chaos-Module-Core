@@ -87,6 +87,8 @@ struct FileUiV1 {
     keyboard:unsafe extern "C" fn(u32,u32)->i32,
     chinese_keyboard:unsafe extern "C" fn(u32,*const CandidateBar)->i32,
     input_preview:unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
+    text_panel:unsafe extern "C" fn(u32,*const u8,u32,u32,i32)->i32,
+    action_pair:unsafe extern "C" fn(u32,*const u8,u32,*const u8,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -94,7 +96,7 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 64);
+    assert!(mem::size_of::<FileUiV1>() == 72);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -226,13 +228,16 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
         if let Some(mode)=NAVIGATE {
-            if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
+            if mode==3 {
+                SELECTED=None;
+                if FROM_MANAGER {FROM_MANAGER=false;platform::activity_page_back();return;}
+            } else if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
             DIRTY=true;
         }
         let mut y = frame.y;
@@ -674,7 +679,7 @@ unsafe extern "C" fn remove_file(owner:u32,path:*const u8,length:u32)->i32 {
 }
 
 unsafe extern "C" fn navigate(owner:u32,mode:u32)->i32 {
-    if !file_access(owner) || !matches!(mode,1|2) || matches!(NAVIGATE,Some(_)) {return -22;}
+    if !cube_runtime::is_ui_owner() || !(&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r|r.owner==owner) || !matches!(mode,1|2|3) || matches!(NAVIGATE,Some(_)) {return -22;}
     DELETE_PERMIT=None;
     NAVIGATE=Some(mode);
     0
@@ -770,4 +775,29 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
     let (preview,height)=chaos_ui::input_preview(&components::backend(),frame.content,frame.y,committed,composing);
     if preview.is_null() {return -22;}
     frame.y+=height+10;frame.count+=1;0
+}
+
+unsafe extern "C" fn text_panel(owner:u32,bytes:*const u8,length:u32,height:u32,top_offset:i32)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().filter(|r|r.owner==owner) else{return -13;};
+    if bytes.is_null() || length>1024 || !(60..=480).contains(&height) || !(-6..=64).contains(&top_offset) {return -22;}
+    let input=slice::from_raw_parts(bytes,length as usize);
+    let Ok(text)=str::from_utf8(input) else{return -22;};
+    if text.chars().any(|c|c=='\0' || c.is_control() && c!='\n' && c!='\t') {return -22;}
+    let mut copied=[0;1025];copied[..input.len()].copy_from_slice(input);
+    let y=frame.y+top_offset;
+    let panel=chaos_ui::fixed_text_panel(&components::backend(),frame.content,y,height as i32,&copied);
+    if panel.is_null() {return -12;}frame.y=y+height as i32+8;0
+}
+unsafe extern "C" fn action_pair(owner:u32,left:*const u8,left_action:u32,right:*const u8,right_action:u32)->i32 {
+    if !cube_runtime::is_ui_owner() {return -13;}
+    let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().filter(|r|r.owner==owner) else{return -13;};
+    if frame.count+2>ACTIONS.len() || left_action>65535 || right_action>65535 {return -22;}
+    let (Some(left),Some(right))=(text(left,64),text(right,64)) else{return -22;};
+    let first=frame.count;
+    let buttons=chaos_ui::action_pair(&components::backend(),frame.content,frame.y,left,right,
+        (left_action!=0).then_some(CLICK[first]),(right_action!=0).then_some(CLICK[first+1]));
+    if buttons.iter().any(|b|b.obj.is_null()) {return -12;}
+    ACTIONS[first]=(left_action!=0).then_some(left_action as u16);ACTIONS[first+1]=(right_action!=0).then_some(right_action as u16);
+    frame.count+=2;frame.y+=81;0
 }
