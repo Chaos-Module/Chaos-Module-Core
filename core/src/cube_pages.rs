@@ -6,6 +6,7 @@ use core::{ffi::c_void, mem, ptr, slice, str};
 
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const PAGE_DEPTH: usize = 8;
+const LIST_BOOKMARKS: usize = 16;
 const ROWS: usize = 32;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
@@ -68,10 +69,28 @@ impl Route {
 struct Presented {
     route: Route,
     content: *mut c_void,
+    list: Option<ListIdentity>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ListIdentity { low: u32, high: u32, offset: u32 }
+
+#[derive(Clone, Copy)]
+struct ListBookmark { route: Route, list: ListIdentity, y: i32 }
 
 static mut PRESENTED: Option<Presented> = None;
 static mut READING: [Option<(Route, i32)>; PAGE_DEPTH + 1] = [None; PAGE_DEPTH + 1];
+static mut BOOKMARKS: [Option<ListBookmark>; LIST_BOOKMARKS] = [None; LIST_BOOKMARKS];
+
+#[cfg(chaos_target_generated)]
+unsafe fn remember_list(route: Route, list: ListIdentity, y: i32) {
+    let bookmarks = &mut *ptr::addr_of_mut!(BOOKMARKS);
+    let end = bookmarks.iter().position(|entry|
+        entry.is_some_and(|bookmark| bookmark.route == route && bookmark.list == list))
+        .unwrap_or(LIST_BOOKMARKS - 1);
+    bookmarks[..=end].rotate_right(1);
+    bookmarks[0] = Some(ListBookmark { route, list, y });
+}
 
 #[derive(Clone,Copy)]
 struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,action:u16,button:usize}
@@ -84,6 +103,7 @@ struct Render {
     count: usize,
     y: i32,
     keyboard:bool,
+    list: Option<ListIdentity>,
 }
 
 #[repr(C)]
@@ -109,6 +129,7 @@ struct FileUiV1 {
     keyboard:unsafe extern "C" fn(u32,u32)->i32,
     chinese_keyboard:unsafe extern "C" fn(u32,*const CandidateBar)->i32,
     input_preview:unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
+    identify_list: unsafe extern "C" fn(u32, u32, u32, u32) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -116,7 +137,8 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 64);
+    assert!(mem::offset_of!(FileUiV1, identify_list) == 64);
+    assert!(mem::size_of::<FileUiV1>() == 68);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -128,6 +150,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     ROOT = root;
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 1];
+    BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
@@ -168,6 +191,7 @@ pub(crate) unsafe fn destroy() {
     ROOT = ptr::null_mut();
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 1];
+    BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     VISIBLE = false;
@@ -208,13 +232,13 @@ pub(crate) unsafe fn repaint() {
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
     #[cfg(chaos_target_generated)]
     if let Some(previous) = previous.as_ref().filter(|view| !view.route.input) {
-        // The file browser also uses redraw for folder and page changes. Its
-        // regular redraw still begins at the top until it identifies the list.
-        let file_redraw = previous.route == route
+        let y = platform::list_scroll_y(previous.content);
+        let legacy_redraw = previous.route == route
             && page.is_some_and(|(module, _)| module.directory);
-        if !file_redraw {
+        if let Some(list) = previous.list {
+            remember_list(previous.route, list, y);
+        } else if !legacy_redraw {
             let slot = previous.route.reading_slot();
-            let y = platform::list_scroll_y(previous.content);
             READING[slot] = Some((previous.route, y));
         } else {
             READING[route.reading_slot()] = None;
@@ -251,7 +275,7 @@ pub(crate) unsafe fn repaint() {
     platform::lv_obj_set_scroll_dir(content, platform::LV_DIR_VER);
     platform::lv_obj_set_scrollbar_mode(content, platform::LV_SCROLLBAR_MODE_OFF);
 
-    if let Some((resident, owner)) = page {
+    let list = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
@@ -261,6 +285,7 @@ pub(crate) unsafe fn repaint() {
             count: 0,
             y: 6,
             keyboard:false,
+            list: None,
         });
         // Optional common layout tail follows the existing file-tools prefix;
         // earlier callbacks and all offsets retain their original contracts.
@@ -276,6 +301,7 @@ pub(crate) unsafe fn repaint() {
             read_directory,
             read_preview,
             read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,
+            identify_list,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -293,6 +319,7 @@ pub(crate) unsafe fn repaint() {
             y += 48;
         }
         chaos_ui::list_spacer(&b, content, y, 20);
+        if status == 0 { frame.list } else { None }
     } else {
         chaos_ui::section_heading(&b, content, 6, "工具\0".as_bytes());
         let mut y = 56;
@@ -318,20 +345,26 @@ pub(crate) unsafe fn repaint() {
             y += 44;
         }
         chaos_ui::list_spacer(&b, content, y, 20);
-    }
+        None
+    };
     #[cfg(chaos_target_generated)]
     if !route.input {
-        if let Some((_, y)) = READING[route.reading_slot()].filter(|&(saved, _)| saved == route) {
-            if y > 0 {
-                platform::list_scroll_to_y(content, y);
-            }
+        let y = match list {
+            Some(list) => (&*ptr::addr_of!(BOOKMARKS)).iter().flatten().find(|bookmark|
+                bookmark.route == route && bookmark.list == list).map(|bookmark| bookmark.y),
+            None => READING[route.reading_slot()].filter(|&(saved, _)| saved == route)
+                .map(|(_, y)| y),
+        };
+        if let Some(y) = y.filter(|&y| y > 0) {
+            platform::list_scroll_to_y(content, y);
         }
     }
     #[cfg(chaos_target_generated)]
-    if !route.input && previous.is_some_and(|view| !view.route.input && view.route != route) {
+    if !route.input && previous.is_some_and(|view| !view.route.input
+        && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
         components::reveal_content(SURFACE);
     }
-    PRESENTED = Some(Presented { route, content });
+    PRESENTED = Some(Presented { route, content, list });
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
@@ -626,6 +659,21 @@ fn file_access(owner: u32) -> bool {
                 .as_ref()
                 .is_some_and(|frame| frame.owner == owner && frame.directory)
         }
+}
+
+unsafe extern "C" fn identify_list(owner: u32, low: u32, high: u32, offset: u32) -> i32 {
+    if !cube_runtime::is_ui_owner() {
+        return -13;
+    }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -13; };
+    if frame.owner != owner || frame.keyboard {
+        return -13;
+    }
+    if frame.list.is_some() {
+        return -16;
+    }
+    frame.list = Some(ListIdentity { low, high, offset });
+    0
 }
 
 unsafe extern "C" fn read_directory(

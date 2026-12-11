@@ -188,6 +188,15 @@ typedef struct {
 } cube_input_ui_v1;
 #define CUBE_KEYBOARD_LANGUAGE 134u
 
+/* Optional 68-byte UI tail. Identify the committed list within a native page
+ * once per render. The token and offset describe content within this owner.
+ * Reuse them for refresh and read failures. The host owns the scroll position. */
+typedef struct {
+    cube_input_ui_v1 input;
+    int32_t (*identify_list)(uint32_t owner, uint32_t token_low,
+                             uint32_t token_high, uint32_t offset);
+} cube_list_ui_v1;
+
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -208,6 +217,8 @@ _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input t
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
 _Static_assert(sizeof(cube_input_ui_v1)==64,"Cube input preview UI ABI");
+_Static_assert(offsetof(cube_list_ui_v1, identify_list)==64,"Cube list identity tail offset");
+_Static_assert(sizeof(cube_list_ui_v1)==68,"Cube list identity UI ABI");
 _Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");

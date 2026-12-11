@@ -477,6 +477,36 @@ def main():
 
     browser_tap('文件管理')
     browser_tap('刷新')
+    for index in range(12):
+        m.directories.add(key(f'/data/zz-motion-{index:02}'))
+    browser_tap('刷新')
+    browser_content()['scroll_y'] = 97
+    browser_tap('下一页')
+    assert browser_content().get('scroll_y', 0) == 0
+    assert m.nodes[browser_scrim()]['style'][33] == 56
+    for _ in range(2):
+        if 'zz-motion-10' in browser_labels():
+            break
+        browser_tap('下一页')
+    browser_content()['scroll_y'] = 172
+    browser_tap('zz-motion-10')
+    assert '/data/zz-motion-10' in browser_labels()
+    assert browser_content().get('scroll_y', 0) == 0
+    browser_tap('上一级')
+    assert 'zz-motion-10' in browser_labels()
+    assert browser_content()['scroll_y'] == 172
+    browser_tap('刷新')
+    assert 'zz-motion-10' in browser_labels()
+    assert browser_content()['scroll_y'] == 172
+    m.directories.remove(key('/data/zz-motion-10'))
+    browser_tap('zz-motion-10')
+    assert '读取失败' in browser_labels() and '/data' in browser_labels()
+    assert browser_content()['scroll_y'] == 172
+    assert not any(node.get('size') == (336, 400) and node['style'].get(33) == 56
+                   and under_root(handle, browser) for handle, node in m.nodes.items())
+    while '上一页' in browser_labels():
+        browser_tap('上一页')
+    assert browser_content()['scroll_y'] == 97
     browser_tap('photos')
     browser_content()['scroll_y'] = 81
     browser_tap('note.txt')
