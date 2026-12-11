@@ -461,14 +461,43 @@ def main():
         return {node['text'].replace('\n', '') for handle, node in m.nodes.items()
                 if node['text'] and under_root(handle, browser)}
 
+    def browser_content():
+        content, = (handle for handle, node in m.nodes.items()
+                    if node.get('scroll_dir') == 12 and under_root(handle, browser))
+        return m.nodes[content]
+
+    def browser_scrim():
+        scrim, = (handle for handle, node in m.nodes.items()
+                   if node.get('size') == (336, 400)
+                   and node.get('scroll_dir') is None
+                   and node['style'].get(33) in range(57)
+                   and under_root(handle, browser))
+        assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
+        return scrim
+
     browser_tap('文件管理')
     browser_tap('刷新')
     browser_tap('photos')
+    browser_content()['scroll_y'] = 81
     browser_tap('note.txt')
+    assert browser_content().get('scroll_y', 0) == 0
+    scrim = browser_scrim()
+    assert m.nodes[scrim]['style'][33] == 56
+    m.frame(25)
+    assert 0 < m.nodes[scrim]['style'][33] < 56
+    browser_content()['scroll_y'] = 206
     browser_tap('查看文件(文本)')
+    assert scrim not in m.nodes
     assert any(label.startswith('偏移 0x') for label in browser_labels()), browser_labels()
     browser_back()
+    assert browser_content()['scroll_y'] == 206
     browser_back()
+    assert browser_content()['scroll_y'] == 81
+    scrim = browser_scrim()
+    m.frame(300)
+    assert m.nodes[scrim]['style'][33] == 0
+    browser_tap('note.txt')
+    assert browser_content().get('scroll_y', 0) == 0
     assert not m.handles
     print(report['target_id']+': official modules, watch management and file viewers passed.')
 

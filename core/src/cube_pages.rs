@@ -51,6 +51,28 @@ static mut CONFIRMATION:Option<Confirmation>=None;
 static mut DELETE_PERMIT:Option<Confirmation>=None;
 static mut NAVIGATE:Option<u32>=None;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Route {
+    owner: Option<u32>,
+    depth: usize,
+    page: u32,
+    input: bool,
+}
+
+impl Route {
+    fn reading_slot(self) -> usize {
+        if self.owner.is_none() { PAGE_DEPTH } else { self.depth }
+    }
+}
+
+struct Presented {
+    route: Route,
+    content: *mut c_void,
+}
+
+static mut PRESENTED: Option<Presented> = None;
+static mut READING: [Option<(Route, i32)>; PAGE_DEPTH + 1] = [None; PAGE_DEPTH + 1];
+
 #[derive(Clone,Copy)]
 struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,action:u16,button:usize}
 
@@ -104,6 +126,8 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     release_image();
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
+    PRESENTED = None;
+    READING = [None; PAGE_DEPTH + 1];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
@@ -116,6 +140,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
 
 pub(crate) unsafe fn resume() {
     if let Some(index) = ptr::replace(ptr::addr_of_mut!(OPENING), None) {
+        READING[0] = None;
         SELECTED = Some(index);
         FROM_MANAGER = true;
         DEPTH = 0;
@@ -141,6 +166,8 @@ pub(crate) unsafe fn destroy() {
     release_image();
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
+    PRESENTED = None;
+    READING = [None; PAGE_DEPTH + 1];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     VISIBLE = false;
@@ -170,6 +197,29 @@ pub(crate) unsafe fn repaint() {
         return;
     }
     DIRTY = false;
+    let page = SELECTED.and_then(active_pages);
+    let route = Route {
+        owner: page.map(|(_, owner)| owner),
+        depth: if page.is_some() { DEPTH } else { 0 },
+        page: if page.is_some() { STACK[DEPTH] } else { 0 },
+        input: matches!(INPUT_RETURN, Some(_)),
+    };
+    #[cfg(chaos_target_generated)]
+    let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
+    #[cfg(chaos_target_generated)]
+    if let Some(previous) = previous.as_ref().filter(|view| !view.route.input) {
+        // The file browser also uses redraw for folder and page changes. Its
+        // regular redraw still begins at the top until it identifies the list.
+        let file_redraw = previous.route == route
+            && page.is_some_and(|(module, _)| module.directory);
+        if !file_redraw {
+            let slot = previous.route.reading_slot();
+            let y = platform::list_scroll_y(previous.content);
+            READING[slot] = Some((previous.route, y));
+        } else {
+            READING[route.reading_slot()] = None;
+        }
+    }
     KEYBOARD_EDIT_PENDING=false;
     KEYBOARD_SCROLL.capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
@@ -184,7 +234,6 @@ pub(crate) unsafe fn repaint() {
     if SURFACE.is_null() {
         return;
     }
-    let page = SELECTED.and_then(active_pages);
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
@@ -234,6 +283,9 @@ pub(crate) unsafe fn repaint() {
         if let Some(mode)=NAVIGATE {
             if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
             DIRTY=true;
+            // A redirect is an intermediate render. Preserve the destination's
+            // saved reading position for the next repaint.
+            return;
         }
         let mut y = frame.y;
         if status != 0 {
@@ -267,6 +319,19 @@ pub(crate) unsafe fn repaint() {
         }
         chaos_ui::list_spacer(&b, content, y, 20);
     }
+    #[cfg(chaos_target_generated)]
+    if !route.input {
+        if let Some((_, y)) = READING[route.reading_slot()].filter(|&(saved, _)| saved == route) {
+            if y > 0 {
+                platform::list_scroll_to_y(content, y);
+            }
+        }
+    }
+    #[cfg(chaos_target_generated)]
+    if !route.input && previous.is_some_and(|view| !view.route.input && view.route != route) {
+        components::reveal_content(SURFACE);
+    }
+    PRESENTED = Some(Presented { route, content });
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
@@ -328,6 +393,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if DIRTY && !(editing && KEYBOARD_EDIT_PENDING) {return;}
     let Some(index) = SELECTED else {
         if active_pages(action_index).is_some() {
+            READING[0] = None;
             SELECTED = Some(action_index);
             STACK[0] = 0;
             DEPTH = 0;
@@ -354,6 +420,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         if result == 0 {
             if let Some(page) = NEXT_PAGE {
                 DEPTH += 1;
+                READING[DEPTH] = None;
                 STACK[DEPTH] = page;
                 DIRTY = true;
             }

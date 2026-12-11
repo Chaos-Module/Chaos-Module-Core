@@ -98,6 +98,23 @@ unsafe fn draw_page_slide(surface: *mut c_void, position: i32) {
     chaos_ui::page_slide_x(&backend(), surface, position);
 }
 
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) unsafe fn reveal_content(surface: *mut c_void) {
+    if crate::motion::reduced_motion() {
+        return;
+    }
+    let scrim = chaos_ui::content_scrim(&backend(), surface);
+    if !scrim.is_null() {
+        platform::lv_obj_set_style_bg_opa(scrim, 0, 0);
+        crate::motion::enter(scrim, 56, chaos_ui::motion::Preset::Text, draw_scrim);
+    }
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn draw_scrim(scrim: *mut c_void, opacity: i32) {
+    platform::lv_obj_set_style_bg_opa(scrim, opacity.clamp(0, 56) as u8, 0);
+}
+
 unsafe extern "C" fn image(parent:*mut c_void,source:*const c_void)->*mut c_void {
     let object=platform::lv_image_create(parent);
     if !object.is_null() {
