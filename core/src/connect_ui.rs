@@ -88,7 +88,7 @@ unsafe fn page_state(page: *mut c_void) -> Option<(bool, *mut Page)> {
 
 pub(crate) unsafe extern "C" fn open(event: *mut c_void) {
     if core_pages::clicked(event) {
-        core_pages::open(CONNECT_ID);
+        core_pages::open_from(CONNECT_ID, event);
     }
 }
 
@@ -262,13 +262,13 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
             } else {
                 "App 权限\0"
             };
-            chaos_ui::action_card_with_height(
-                &b,
+            components::route_action(
                 page.body,
                 322,
                 70,
                 title.as_bytes(),
-                Some(open_approval),
+                APPROVAL_ID,
+                open_approval,
             );
         }
         View::Approval(approval) => {
@@ -324,7 +324,7 @@ unsafe extern "C" fn toggle_connection(event: *mut c_void) {
 
 unsafe extern "C" fn open_approval(event: *mut c_void) {
     if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
-        core_pages::open(APPROVAL_ID);
+        core_pages::open_from(APPROVAL_ID, event);
     }
 }
 

@@ -21,7 +21,7 @@ unsafe fn rebuild() {
     platform::lv_obj_set_scrollbar_mode(CONTENT,platform::LV_SCROLLBAR_MODE_OFF);
     let y=cube_readouts::mount(CONTENT);
     chaos_ui::section_heading(&b,CONTENT,y,"工具\0".as_bytes());
-    chaos_ui::action_card(&b,CONTENT,y+50,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
+    components::route_action(CONTENT,y+50,106,"更多\0".as_bytes(),crate::core_pages::TOOLS_ID,crate::core_pages::open_tools);
     chaos_ui::list_spacer(&b,CONTENT,y+156,20);
     DIRTY=false;
 }

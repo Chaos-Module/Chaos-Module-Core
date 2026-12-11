@@ -60,6 +60,10 @@ unsafe fn find(object: *mut c_void) -> Option<usize> {
     (0..OBJECTS).find(|&index| NODES[index].object == object)
 }
 
+pub(crate) unsafe fn object_generation(object: *mut c_void) -> Option<u32> {
+    find(object).map(|index| NODES[index].serial)
+}
+
 pub(crate) unsafe fn register(object: *mut c_void, parent: *mut c_void) {
     if object.is_null() || parent.is_null() || find(object).is_some() { return; }
     if let Some(index) = (0..OBJECTS).find(|&index| NODES[index].object.is_null()) {
