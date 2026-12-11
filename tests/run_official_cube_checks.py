@@ -8,11 +8,11 @@ import json
 from pathlib import Path
 import struct
 
-from run_p67_cube_intake_checks import CubeUiProbe,CATALOG,SNAPSHOT,STATUS_REPLY,verify_connect_pages
-from run_n67_cube_checks import IntakeMachine
+from run_p67_cube_intake_checks import CATALOG,SNAPSHOT,STATUS_REPLY,verify_connect_pages
+from run_motion_checks import MotionProbe, N67MotionProbe
 
 
-class MultiCubeProbe(CubeUiProbe):
+class MultiCubeProbe(MotionProbe):
     def __init__(self,ap,packages):
         super().__init__(ap,packages[0])
         del self.files[b'/data']
@@ -75,12 +75,16 @@ def main():
     report=json.loads((args.build/'build-report.json').read_text())
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
-    assert {item['id'] for item in packages}=={'brightness','file_management','resource_monitor','screen_cover','screen_timeout','keyboard'}
+    assert {item['id'] for item in packages} == {
+        'brightness', 'date_settings', 'file_management', 'keyboard', 'nsh_terminal',
+        'resource_monitor', 'screen_cover', 'screen_flip', 'screen_timeout', 'system_about',
+        'time_settings',
+    }
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
     if n67:
-        m=IntakeMachine(ap,packages[0]['module_path'])
+        m=N67MotionProbe(ap,packages[0]['module_path'])
         # Firmware occupies four of the eight physical regions before Core.
         # The previous {7} fixture hid exhaustion after the third Cube.
         m.regions = {0, 1, 2, 3}
@@ -203,6 +207,14 @@ def main():
         m.click(targets[0])
         m.tick(period)
 
+    def find_module(root, title):
+        for _ in range((len(packages) + 2) // 3):
+            if any(node['text'].replace('\n', '') == title and under_root(handle, root)
+                   for handle, node in m.nodes.items()):
+                return
+            tap_label(root, '下一页')
+        raise AssertionError(('module not found', title, names()))
+
     pause(0)
     settings = m.mount(1)
     tap_label(settings, '模块管理')
@@ -211,18 +223,46 @@ def main():
     management = m.mount(7)
     assert {'模块管理', '已启用'} <= names()
     resource_label = resources['name']
-    if not any(node['text']==resource_label and under_root(handle,management) for handle,node in m.nodes.items()):
-        tap_label(management,'下一页')
+    find_module(management, resource_label)
     tap_label(management, resource_label)
+    toggle, = (node['parent'] for handle, node in m.nodes.items()
+               if node['text'] == '开启' and under_root(handle, management))
+    track, = (handle for handle, node in m.nodes.items()
+              if node['parent'] == toggle and node.get('size') == (76, 46))
+    enabled_color = m.nodes[track]['style'][32]
+
+    if not n67:
+        # Fail a real stop request after the knob has begun sliding. The page
+        # must retain the same switch while the actual state takes it back on.
+        m.fail_deactivate = True
+        tap_label(management, '开启')
+        m.frame(64)
+        assert m.nodes[track]['style'][32] != enabled_color
+        assert not m.nodes[toggle]['flags'] & 2
+        assert m.advance() == 1_000_000
+        m.tick(150)
+        assert m.advance() == 1_000_000
+        m.tick(250)
+        assert '停用失败，可重试' in names()
+        m.frame(4_000)
+        assert m.nodes[track]['style'][32] == enabled_color
+        assert m.nodes[toggle]['flags'] & 2
+        m.fail_deactivate = False
+
     # Closing from the watch keeps the verified deployment so the same switch
     # can turn the module back on without a phone delivery.
     tap_label(management, '开启')
     assert '正在处理' in names()
+    m.frame(64)
+    assert m.nodes[track]['style'][32] != enabled_color
     assert m.advance() == 1_000_000
     m.tick(150)
     assert m.advance() == 1_000_000
     m.tick(250)
     assert '已投递，未启用' in names(), names()
+    m.frame(4_000)
+    disabled_color = m.nodes[track]['style'][32]
+    assert disabled_color != enabled_color and m.nodes[toggle]['flags'] & 2
     assert key(resources['published']) in m.files
     assert key(resources['module_path']) in m.files
     assert b'resource_monitor inactive_with_files' in m.files[key('/data/chaos/cube.status')]
@@ -239,6 +279,8 @@ def main():
     assert m.advance() == 1_000_000
     m.tick(250)
     assert '已启用' in names(), names()
+    m.frame(4_000)
+    assert m.nodes[track]['style'][32] == enabled_color
     assert b'resource_monitor active' in m.files[key('/data/chaos/cube.status')]
 
     # Releasing the space uses the shared Figma 40:423 delete page: the trash
@@ -314,7 +356,7 @@ def main():
     assert m.advance() == 1_000_000
     m.tick(250)
     if not n67:
-        if '正在回收部署空间' not in names():tap_label(management,'下一页')
+        find_module(management, resource_label)
         assert '正在回收部署空间' in names(), names()
         assert m.files[key(resources['load_result'])].startswith(token + b' '), m.files[key(resources['load_result'])]
         assert m.files[key(saved)] == b'preserve'
@@ -331,8 +373,7 @@ def main():
     assert m.advance() == 1_000_000
     request(resources, 'load_request', b'active\n')
     m.tick(250)
-    if not any(node['text']==resource_label and under_root(handle,management) for handle,node in m.nodes.items()):
-        tap_label(management,'下一页')
+    find_module(management, resource_label)
     assert resource_label in names() and '已启用' in names(), names()
     assert m.files[key(saved)] == b'preserve'
 

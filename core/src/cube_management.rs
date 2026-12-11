@@ -35,6 +35,29 @@ struct Page {
     visible: bool,
     screen: Screen,
     view: Option<View>,
+    details: Option<DetailsUi>,
+}
+
+struct DetailsUi {
+    content: *mut c_void,
+    toggle: Option<chaos_ui::ToggleCard>,
+    cards: [*mut c_void; 3],
+}
+
+impl DetailsUi {
+    unsafe fn set_switch(&mut self, state: Switch) {
+        let Some(toggle) = self.toggle.as_mut() else { return; };
+        if !toggle.surface.is_null() {
+            if matches!(state, Switch::On | Switch::Off) {
+                platform::lvx_object_add_flag(toggle.surface, platform::LV_OBJ_FLAG_CLICKABLE);
+            } else {
+                platform::lv_obj_clear_flag(toggle.surface, platform::LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
+        if let Some(switch) = toggle.switch.as_mut() {
+            components::switch_to(switch, matches!(state, Switch::On | Switch::Enabling));
+        }
+    }
 }
 
 impl Page {
@@ -47,6 +70,7 @@ impl Page {
             visible: false,
             screen: Screen::List(0),
             view: None,
+            details: None,
         }
     }
 
@@ -165,6 +189,27 @@ unsafe fn refresh(page: &mut Page) {
     if page.view == Some(view) {
         return;
     }
+    if let Screen::Details { index, .. } = view.screen {
+        let same_details = page.view.is_some_and(|old| {
+            matches!(old.screen, Screen::Details { index: current, .. } if current == index)
+                && old.switch.is_some() == view.switch.is_some()
+        });
+        if same_details {
+            if let (Some(details), Some(((name, _), state))) =
+                (page.details.as_mut(), cube_intake::watch_module(index).zip(view.states[0]))
+            {
+                if let Some(switch) = view.switch {
+                    details.set_switch(switch);
+                }
+                if page.view.is_some_and(|old| old.states != view.states) {
+                    render_detail_cards(&components::backend(), details, index, name, state);
+                }
+                page.view = Some(view);
+                return;
+            }
+        }
+    }
+    page.details = None;
     if !page.body.is_null() {
         // The header belongs to this screen tree as well. Forget its clock
         // before deleting the tree so the timer never writes to a stale label.
@@ -207,7 +252,21 @@ unsafe fn refresh(page: &mut Page) {
                     if let Some(((name, _), state)) =
                         cube_intake::watch_module(index).zip(view.states[0])
                     {
-                        render_details(&b, content, index, name, state, view.switch);
+                        let toggle = view.switch.map(|switch| {
+                            chaos_ui::toggle_card(
+                                &b, content, 6, "开启\0".as_bytes(),
+                                matches!(switch, Switch::On | Switch::Enabling),
+                                Some(toggle_module),
+                            )
+                        });
+                        let mut details = DetailsUi {
+                            content, toggle, cards: [ptr::null_mut(); 3],
+                        };
+                        if let Some(switch) = view.switch {
+                            details.set_switch(switch);
+                        }
+                        render_detail_cards(&b, &mut details, index, name, state);
+                        page.details = Some(details);
                     }
                 }
                 Screen::Confirm { .. } => unreachable!(),
@@ -286,41 +345,37 @@ unsafe fn render_list(
     chaos_ui::list_spacer(b, body, y, 12);
 }
 
-unsafe fn render_details(
+unsafe fn render_detail_cards(
     b: &Backend,
-    body: *mut c_void,
+    details: &mut DetailsUi,
     index: usize,
     name: &[u8],
     state: ModuleState,
-    switch: Option<Switch>,
 ) {
-    let top = if switch.is_none() { 6 } else { 120 };
-    if let Some(switch) = switch {
-        // The switch is the whole enable/disable control. A pending request
-        // shows its target position but cannot be tapped again.
-        let (on, callback) = match switch {
-            Switch::On => (true, Some(stop_switch as unsafe extern "C" fn(*mut c_void))),
-            Switch::Off => (false, Some(start_switch as unsafe extern "C" fn(*mut c_void))),
-            Switch::Enabling => (true, None),
-            Switch::Disabling => (false, None),
-        };
-        chaos_ui::toggle_card(b, body, 6, "开启\0".as_bytes(), on, callback);
+    for card in &mut details.cards {
+        if !card.is_null() {
+            platform::lvx_object_delete(*card);
+            *card = ptr::null_mut();
+        }
     }
+    let body = details.content;
+    let top = if details.toggle.is_none() { 6 } else { 120 };
     let spec = InfoCardSpec {
         y: top,
         title: name,
         value: status(state),
     };
-    let Some((_, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
+    let Some((info, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
         return;
     };
+    details.cards[0] = info.surface;
     let mut y = top + height + 8;
     if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
-        chaos_ui::action_card_with_height(b,body,y,70,"进入模块\0".as_bytes(),Some(enter));
+        details.cards[1] = chaos_ui::action_card_with_height(b,body,y,70,"进入模块\0".as_bytes(),Some(enter));
         y+=78;
     }
-    if state.can_remove() && switch.is_some() {
-        chaos_ui::action_card_with_height(
+    if state.can_remove() && details.toggle.is_some() {
+        details.cards[2] = chaos_ui::action_card_with_height(
             b,
             body,
             y,
@@ -423,21 +478,16 @@ unsafe extern "C" fn next(event: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn start_switch(event: *mut c_void) {
+unsafe extern "C" fn toggle_module(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Details { index, .. } = page.screen {
-        if active(event, page) {
-            cube_intake::request_watch_start(index);
-        }
-    }
-}
-
-unsafe extern "C" fn stop_switch(event: *mut c_void) {
-    let page = &mut *ptr::addr_of_mut!(PAGE);
-    if let Screen::Details { index, .. } = page.screen {
-        if active(event, page) {
-            cube_intake::request_watch_stop(index);
-        }
+        if !active(event, page) { return; }
+        let submitted = match cube_intake::watch_switch(index) {
+            Some(Switch::On) => cube_intake::request_watch_stop(index),
+            Some(Switch::Off) => cube_intake::request_watch_start(index),
+            _ => false,
+        };
+        if submitted { refresh(page); }
     }
 }
 
