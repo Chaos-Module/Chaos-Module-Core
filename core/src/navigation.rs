@@ -1,7 +1,7 @@
 //! Chaos-owned navigation within the launcher activity.
 use crate::{app, components, homepage, platform};
-use crate::page_transition::{Layer, PageTransition};
-use chaos_ui::{motion::ONE, FLAG_HIDDEN};
+use crate::page_transition::PageTransition;
+use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
@@ -54,6 +54,7 @@ static mut ROOT: *mut c_void = ptr::null_mut();
 static mut STACK: [Page; STACK_CAPACITY] = [Page::EMPTY; STACK_CAPACITY];
 static mut DEPTH: usize = 0;
 static mut PENDING: Option<Request> = None;
+static mut FOLLOW_UP: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut TRANSITION: Option<PageTransition> = None;
 
@@ -69,22 +70,33 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
 
 pub(crate) unsafe fn open(id: u16) -> bool {
     if ROOT.is_null() { return false; }
-    if let Some(page) = app::internal_page(id) {
-        if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
-            if transition.spring.target() == 0 && STACK[DEPTH].descriptor == page {
-                transition.spring = PageTransition::spring(true, Some(transition.spring));
-                return true;
+    let Some(page) = app::internal_page(id) else { return false; };
+    if matches!(PENDING, Some(Request::Back)) && STACK[DEPTH].descriptor == page {
+        cancel();
+        return true;
+    }
+    if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
+        if STACK[DEPTH].descriptor == page {
+            if !transition.going_forward() {
+                FOLLOW_UP = None;
+                transition.redirect(true);
             }
-            if transition.spring.value() < ONE / 2 || transition.spring.target() == 0 { return true; }
+        } else if (&*ptr::addr_of!(STACK))[..DEPTH].iter().all(|entry| entry.descriptor != page) {
+            // The current pair stays on screen until it reaches its target.
+            // Retain the latest destination without cutting to a third page.
+            FOLLOW_UP = Some(Request::Open(page));
         }
-        // Page owners are singletons. An already stacked page keeps its state.
-        let stack = &*ptr::addr_of!(STACK);
-        if DEPTH + 1 < STACK_CAPACITY && stack[..=DEPTH].iter().all(|entry| entry.descriptor != page) {
-            enqueue(Request::Open(page));
-        }
-        true
     } else {
-        false
+        schedule_open(page);
+    }
+    true
+}
+
+unsafe fn schedule_open(page: *mut app::FirmwarePageDescriptor) {
+    // Page owners are singletons. An already stacked page keeps its state.
+    let stack = &*ptr::addr_of!(STACK);
+    if DEPTH + 1 < STACK_CAPACITY && stack[..=DEPTH].iter().all(|entry| entry.descriptor != page) {
+        enqueue(Request::Open(page));
     }
 }
 
@@ -95,8 +107,14 @@ pub(crate) unsafe fn back() -> bool {
         return true;
     }
     if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
-        if transition.spring.target() == ONE {
-            transition.spring = PageTransition::spring(false, Some(transition.spring));
+        if transition.going_forward() {
+            FOLLOW_UP = None;
+            transition.redirect(false);
+        } else if DEPTH > 1 {
+            FOLLOW_UP = Some(Request::Back);
+        } else {
+            // Leave the launcher open at the end of an internal return.
+            FOLLOW_UP = None;
         }
         return true;
     }
@@ -175,7 +193,6 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
         back_by_swipe();
         return;
     }
-    finish_transition();
     match request {
         Some(Request::Open(descriptor)) => {
             let surface = chaos_ui::page_surface(&components::backend(), ROOT);
@@ -206,9 +223,8 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 unsafe fn start_transition(forward: bool) -> bool {
     let lower = STACK[DEPTH - 1];
     let upper = STACK[DEPTH];
-    let layer = |page: Page| Layer { viewport: page.surface, surface: page.surface };
-    let Some(transition) = PageTransition::begin(layer(lower), layer(upper), false,
-        PageTransition::spring(forward, None), animate_transition) else { return false; };
+    let Some(transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
+        else { return false; };
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
     set_visible(lower.surface, true);
     set_visible(STACK[DEPTH].surface, true);
@@ -218,7 +234,14 @@ unsafe fn start_transition(forward: bool) -> bool {
 
 unsafe extern "C" fn animate_transition(timer: *mut c_void) {
     let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() else { return; };
-    if timer == transition.timer && transition.advance() { finish_transition(); }
+    if timer == transition.timer && transition.advance() {
+        finish_transition();
+        match ptr::replace(ptr::addr_of_mut!(FOLLOW_UP), None) {
+            Some(Request::Open(page)) => schedule_open(page),
+            Some(Request::Back) => back_by_swipe(),
+            _ => {},
+        }
+    }
 }
 
 unsafe fn set_visible(surface: *mut c_void, visible: bool) {
@@ -246,11 +269,11 @@ unsafe fn pop() {
 
 unsafe fn finish_transition() {
     let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() else { return; };
-    let target = transition.spring.target();
+    let forward = transition.going_forward();
     transition.finish();
-    show_layers(target == ONE);
+    show_layers(forward);
     if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
-    if target == 0 { pop(); }
+    if !forward { pop(); }
 }
 
 pub(crate) unsafe fn resume() -> bool {
@@ -261,6 +284,7 @@ pub(crate) unsafe fn resume() -> bool {
 
 pub(crate) unsafe fn pause() -> bool {
     cancel();
+    FOLLOW_UP = None;
     finish_transition();
     if DEPTH == 0 { return false; }
     STACK[DEPTH].pause();
@@ -269,6 +293,7 @@ pub(crate) unsafe fn pause() -> bool {
 
 pub(crate) unsafe fn destroy() {
     cancel();
+    FOLLOW_UP = None;
     if let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() { transition.finish(); }
     while DEPTH > 0 {
         STACK[DEPTH].destroy();

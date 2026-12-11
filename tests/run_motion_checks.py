@@ -196,10 +196,18 @@ def check_navigation(probe, n67):
     in_progress = probe.nodes[detail]['style'][7]
     swipe(2, detail)
     assert probe.nodes[detail]['style'][7] == in_progress
-    probe.frame(80)
-    assert in_progress < probe.nodes[detail]['style'][7] < 336
+    probe.frame(48)
+    during_return = probe.nodes[detail]['style'][7]
+    assert in_progress < during_return < 336
+    # Reopen the same route during its return. Both live layers stay in place
+    # until the next frame, and the reopened route moves in the new direction.
+    probe.event(about, 7)
+    assert probe.nodes[detail]['style'][7] == during_return
+    probe.frame(48)
+    assert 0 < probe.nodes[detail]['style'][7] < during_return
+    swipe(2, detail)
     probe.frame(4_000)
-    assert shown(about) and probe.consumed_swipes == 1
+    assert shown(about) and probe.consumed_swipes == 2
     assert detail not in probe.nodes and scrim not in probe.nodes
     assert probe.nodes[container]['scroll_y'] == 24
     management, = rows('模块管理')
@@ -210,7 +218,7 @@ def check_navigation(probe, n67):
     swipe(2)
     probe.frame()
     probe.frame(4_000)
-    assert shown(management) and probe.consumed_swipes == 2
+    assert shown(management) and probe.consumed_swipes == 3
     # Back and another swipe in the same frame must not close the launcher.
     probe.event(header(6), 7)
     swipe(2)
@@ -240,6 +248,27 @@ def check_navigation(probe, n67):
     probe.frame(4_000)
     assert probe.navigation == baseline and not rows('模块管理')
     probe.pointer = (-1, -1)
+    # A different destination requested before the Settings push has settled
+    # must survive as a second animated transition.
+    probe.event(header(258), 7)
+    probe.frame()
+    fast_about, = rows('关于')
+    probe.event(fast_about, 7)
+    probe.frame(64)
+    assert not rows('Core版本号')
+    probe.frame(4_000)
+    probe.frame()
+    assert rows('Core版本号')
+    probe.frame(4_000)
+    # Two actual Back requests leave the nested page and Settings in sequence.
+    probe.event(header(6), 7)
+    probe.frame()
+    probe.frame(64)
+    swipe(2)
+    probe.frame(4_000)
+    probe.frame()
+    probe.frame(4_000)
+    assert not rows('关于') and probe.navigation == baseline
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 
@@ -263,14 +292,14 @@ def check_scroll_indicator(probe, container, n67):
                      if node['parent'] == container and node['flags'] & 0x40000]
     track = probe.nodes[track_handle]
     thumb, = [node for node in probe.nodes.values() if node['parent'] == track_handle]
-    assert track['size'] == (11, 136) and track['style'][7] == 321
+    assert track['size'] == (14, 86) and track['style'][7] == 315 and track['style'][8] == 117
     assert track['flags'] & (1 | 2 | 16) == 0
-    assert thumb['style'][8] == 15 and thumb['size'] == (7, 66)
+    assert thumb['style'][8] == 14 and thumb['size'] == (10, 22)
     probe.frame(520)
     assert 0 < thumb['style'][33] < 255
     move(424, -24)
     assert thumb['style'][33] == 255
-    assert thumb['style'][8] == 80 and thumb['size'] == (7, 54)
+    assert thumb['style'][8] == 70 and thumb['size'] == (10, 14)
     probe.frame(640)
     assert track['flags'] & 1
 

@@ -101,16 +101,17 @@ Chaos 首页右滑返回桌面时，交给固件完成应用关闭动画。Chaos
 验收覆盖列表滚动后返回、滑动取消、密集返回、输入区横向滚动和首页退回桌面。
 
 用户描述的手表转场由两层画面组成。前进时旧页行卡向左退让，背景逐渐压暗，目标页从
-右边滑到前景。返回时两页同时沿原轨迹运动。Core 路由、模块管理、Cube 工具和子页使用
-共享位置、遮罩和弹簧。提前返回沿当前画面进度反向，保留位置与速度；减少动态效果直接到达。
+右边滑到前景。返回时两页同时沿原轨迹运动。Core 路由在途中收到返回时，从当前画面反向；
+减少动态效果直接到达。模块管理的入口保留选中卡片展开与收拢，Cube 子页保留固定页头下的内容动效。
 Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距离和时长按当前设备调校。
 [Watch 导航演示 10:36](https://developer.apple.com/videos/play/wwdc2023/10138/?time=636) ·
 [Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) ·
 [Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
 
-主界面、Core 设置和 Cube 共用内容区的右侧滚动指示器。指示器随拖动、惯性和回弹更新，
-滑块长度表示可见比例，内容能完整显示时隐藏。滚动停下约 480 ms 后淡出，
-减少动态效果时直接隐藏。轨道固定在视口右侧，其形状与颜色依据用户参考图。
+主界面、Core 设置和 Cube 共用内容区的右侧滚动指示器。依据 P67 系统设置参考图，
+灰色轨道为 14×86 像素，白色滑块宽 10 像素，按可见比例限制在 14–30 像素长。
+滑块跟随拖动、惯性和回弹，内容能完整显示时隐藏。滚动停下约 480 ms 后淡出，
+减少动态效果时直接隐藏。
 [Apple Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
 
 ### 第三方 Cube 模块

@@ -25,7 +25,7 @@ pub mod motion;
 mod navigation;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod scroll_indicator;
-#[cfg(feature = "cube-intake")]
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod page_transition;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
