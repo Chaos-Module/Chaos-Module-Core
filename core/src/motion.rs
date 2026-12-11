@@ -16,6 +16,7 @@ type DrawRadio = unsafe fn(chaos_ui::RadioVisual, i32);
 enum Paint {
     Press,
     OverlayPress,
+    KeyPress(*mut c_void),
     Switch(chaos_ui::SwitchVisual, DrawSwitch),
     Radio(chaos_ui::RadioVisual, DrawRadio),
     Value(unsafe fn(*mut c_void, i32)),
@@ -98,15 +99,30 @@ pub(crate) unsafe fn bind_overlay_press(object: *mut c_void, parent: *mut c_void
     bind_press(object);
 }
 
+pub(crate) unsafe fn bind_key_press(key: *mut c_void, fill: *mut c_void) {
+    let Some(index) = find(key) else { return; };
+    if fill.is_null() {
+        bind_overlay_press(key, NODES[index].parent);
+    } else {
+        NODES[index].paint = Paint::KeyPress(fill);
+    }
+}
+
 unsafe extern "C" fn feedback(event: *mut c_void) {
     if event.is_null() { return; }
     let object = platform::motion_event_object(event);
     let Some(index) = find(object) else { return; };
     let code = platform::lv_event_get_code(event);
     let pressed = match code { 1 => true, 3 | 8 => false, _ => return };
-    let node = NODES[index];
+    let mut node = NODES[index];
+    let key = matches!(node.paint, Paint::KeyPress(_));
+    if key && pressed && node.value < ONE / 2 {
+        (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(object as usize);
+        apply(node.key(), ONE / 2);
+        node = NODES[index];
+    }
     let target = if pressed { ONE } else { 0 };
-    let preset = if pressed { Preset::Press } else { Preset::Release };
+    let preset = if pressed || key { Preset::Press } else { Preset::Release };
     animate(node, target, preset);
 }
 
@@ -233,6 +249,10 @@ unsafe fn apply(key: Key, value: i32) {
         Paint::Switch(visual, draw) => return draw(visual, value),
         Paint::Radio(visual, draw) => return draw(visual, value),
         Paint::Value(draw) => return draw(object, value),
+        Paint::KeyPress(fill) => {
+            let color = mix_color(chaos_ui::THEME.surface, 0x505050, value);
+            return platform::lv_obj_set_style_bg_color(fill, color, 0);
+        }
         Paint::OverlayPress => {
             let opacity = (34 * value.clamp(0, ONE) + ONE / 2) / ONE;
             return platform::lv_obj_set_style_bg_opa(object, opacity as u8, 0);

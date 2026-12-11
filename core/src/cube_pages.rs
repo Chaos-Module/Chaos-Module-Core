@@ -46,6 +46,7 @@ static mut ACTIONS: [Option<u16>; 96] = [None; 96];
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
 static mut KEYBOARD_EDIT_PENDING:bool=false;
+static mut KEYBOARD_REPAINT: *mut c_void = ptr::null_mut();
 static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
 static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
@@ -143,6 +144,7 @@ const _: () = {
 };
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    cancel_keyboard_repaint();
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
     release_image();
@@ -175,12 +177,14 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    cancel_keyboard_repaint();
     if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
 }
 
 pub(crate) unsafe fn destroy() {
+    cancel_keyboard_repaint();
     crate::cube_input::abandon();INPUT_RETURN=None;
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
@@ -220,6 +224,7 @@ pub(crate) unsafe fn repaint() {
     if !VISIBLE || !DIRTY || ROOT.is_null() {
         return;
     }
+    cancel_keyboard_repaint();
     DIRTY = false;
     let page = SELECTED.and_then(active_pages);
     let route = Route {
@@ -372,7 +377,12 @@ unsafe extern "C" fn back(event: *mut c_void) {
         return;
     }
     DELETE_PERMIT=None;
-    if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();return;}
+    if matches!(INPUT_RETURN,Some(_)) {
+        crate::cube_input::cancel();
+        input_routes();
+        schedule_keyboard_repaint();
+        return;
+    }
     if matches!(SELECTED, None) {
         ui::back_clicked(event);
         return;
@@ -459,7 +469,11 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
             }
             DIRTY |= REDRAW;
         }
+        let was_editing = matches!(INPUT_RETURN, Some(_));
         input_routes();
+        if was_editing || matches!(INPUT_RETURN, Some(_)) {
+            schedule_keyboard_repaint();
+        }
     }
 }
 
@@ -825,6 +839,29 @@ unsafe fn input_routes() {
         } else {crate::cube_input::abandon();}
     }
 }
+
+// Use one deferred repaint for each burst. Rebuilding from the event callback
+// would delete the key LVGL is still dispatching to.
+unsafe fn schedule_keyboard_repaint() {
+    if VISIBLE && DIRTY && KEYBOARD_REPAINT.is_null() {
+        KEYBOARD_REPAINT = platform::lv_timer_create(keyboard_repaint, 16, ptr::null_mut());
+    }
+}
+
+unsafe extern "C" fn keyboard_repaint(timer: *mut c_void) {
+    if !timer.is_null() && timer == KEYBOARD_REPAINT {
+        cancel_keyboard_repaint();
+        repaint();
+    }
+}
+
+unsafe fn cancel_keyboard_repaint() {
+    let timer = ptr::replace(ptr::addr_of_mut!(KEYBOARD_REPAINT), ptr::null_mut());
+    if !timer.is_null() {
+        platform::lv_timer_del(timer);
+    }
+}
+
 unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {draw_keyboard(owner,mode,&[])}
 #[repr(C)]
 struct CandidateBar {size:u32,count:u32,words:[[u8;49];12]}
@@ -858,7 +895,7 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
         backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
     let mut slot=ROWS;
     if mode==4 {
-        let root=chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),SURFACE,480-height,
+        let root=chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),SURFACE,480-height,
             icons.backspace,|key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);
                 let cb=CLICK[slot];slot+=1;Some(cb)});
         return if root.is_null() {-12}else{0};

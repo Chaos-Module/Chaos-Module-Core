@@ -3,7 +3,7 @@
 import argparse,hashlib,json
 from pathlib import Path
 from run_official_cube_checks import MultiCubeProbe
-from run_n67_cube_checks import IntakeMachine
+from run_motion_checks import N67MotionProbe
 
 
 def verify(ap,build):
@@ -14,7 +14,7 @@ def verify(ap,build):
     assert item['default_enabled'] and item['bundled_asset']=='cube-keyboard.cube'
     n67=report['device_id']=='n67'
     if n67:
-        m=IntakeMachine(ap,item['module_path'])
+        m=N67MotionProbe(ap,item['module_path'])
         assert m.stage({'n67-stage1.bin':(build/'assets/n67-stage1.bin').read_bytes()},
                        (build/'assets/chaos_core.n67b').read_bytes())[0]==0
         m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
@@ -37,12 +37,15 @@ def verify(ap,build):
         return False
     def labels(root):return {n['text'] for h,n in m.nodes.items() if under(h,root) and n['text']}
     assert '键盘' not in labels(root),labels(root)
-    manager=m.mount(7);m.select('键盘');m.tick(250)
+    manager=m.mount(7);m.select('键盘');m.tick(250);m.frame(4_000)
     assert '进入模块' in labels(manager),labels(manager)
     m.select('进入模块')
     root=m.mount(3) # native activity transition is modeled explicitly.
     assert '测试' in labels(root) and '请输入' not in labels(root)
-    m.select('测试');m.tick(150)
+    test_row, = (n['parent'] for h, n in m.nodes.items() if under(h, root) and n['text'] == '测试')
+    m.click(test_row)
+    assert '请输入拼音' not in labels(root)
+    m.frame()
     assert '请输入拼音' in labels(root),labels(root)
     def viewport(size):
         values=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==size and n.get('scroll_dir')==3]
@@ -51,19 +54,34 @@ def verify(ap,build):
     def assert_scroll(size,x):assert m.nodes[viewport(size)].get('scroll_x',0)==x
     m.nodes[viewport((324,133))]['scroll_x']=176
     # Real callback bursts without ticking the repaint timer used to lose IHAO.
-    def raw_key(letter):
+    def key_target(letter):
         nodes=[n['parent'] for h,n in m.nodes.items() if under(h,root) and n['text']==letter and m.nodes[n['parent']]['events']]
-        assert len(nodes)==1;m.click(nodes[0])
-    raw_key('N');m.tick(150)
+        assert len(nodes)==1
+        return nodes[0]
+    def raw_key(letter):
+        m.click(key_target(letter))
+    letter = key_target('N')
+    fill, = (h for h, n in m.nodes.items() if n['parent'] == letter and n.get('size') == (43,43))
+    base_color = m.nodes[fill]['style'][32]
+    m.event(letter, 1)
+    assert m.nodes[fill]['style'][32] != base_color
+    assert m.nodes[letter]['size'] == (47,47)
+    m.event(letter, 3)
+    m.frame(200)
+    assert m.nodes[fill]['style'][32] == base_color
+    assert '拼音: n' not in labels(root)
+    raw_key('N')
+    assert '拼音: n' not in labels(root)
+    m.frame()
     assert '拼音: n' in labels(root)
     for letter in 'I':raw_key(letter)
-    m.tick(150);assert_scroll((324,133),176)
+    m.frame();assert_scroll((324,133),176)
     m.nodes[viewport((167,43))]['scroll_x']=80
     for letter in 'HAO':raw_key(letter)
     # The still-visible ni candidate must not select index zero from new nihao.
     stale,=[n['parent'] for h,n in m.nodes.items() if under(h,root) and n['text']=='你' and m.nodes[n['parent']]['events']]
     m.click(stale)
-    m.tick(150);assert_scroll((324,133),176);assert_scroll((167,43),80)
+    m.frame();assert_scroll((324,133),176);assert_scroll((167,43),80)
     assert '拼音: nihao' in labels(root) and '你好' in labels(root)
     preedit,=[n for h,n in m.nodes.items() if under(h,root) and n['text']=='拼音: nihao']
     panel=m.nodes[preedit['parent']]
@@ -81,7 +99,7 @@ def verify(ap,build):
     assert '你' in labels(root) and '你好' not in labels(root)
     # Cancel this test and start a clean generation; no spelling/candidate leaks.
     back,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(72,72) and n['events']]
-    m.click(back);m.tick(150);m.select('测试');m.tick(150)
+    m.click(back);m.frame();m.select('测试');m.frame()
     assert 'nihao' not in labels(root) and 'shi' not in labels(root)
     m.select('EN') # Chinese -> English.
     m.nodes[viewport((324,133))]['scroll_x']=176

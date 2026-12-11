@@ -131,6 +131,12 @@ unsafe extern "C" fn horizontal_scroll(object:*mut c_void) {
 }
 unsafe extern "C" fn get_x(object:*mut c_void)->i32 {platform::keyboard_scroll_x(object)}
 unsafe extern "C" fn set_x(object:*mut c_void,x:i32) {platform::keyboard_scroll_to_x(object,x)}
+unsafe fn key_feedback(key: *mut c_void, fill: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::bind_key_press(key, fill);
+    #[cfg(not(chaos_target_generated))]
+    let _ = (key, fill);
+}
 pub const fn keyboard_backend()->chaos_ui::KeyboardBackend {
-    chaos_ui::KeyboardBackend {horizontal_scroll,get_x,set_x}
+    chaos_ui::KeyboardBackend {horizontal_scroll,get_x,set_x,key_feedback}
 }
