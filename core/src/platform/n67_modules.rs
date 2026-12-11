@@ -3,7 +3,7 @@
 use crate::{generated_symbols::{SYMBOLS, FS_O_NOFOLLOW}, platform};
 #[cfg(feature = "p2-probe")]
 use chaos_sdk::{Header, ModuleDescriptor};
-use core::{ffi::c_void, mem, ptr};
+use core::{cell::UnsafeCell, ffi::c_void, mem, ptr, sync::atomic::{AtomicBool, Ordering}};
 
 pub(crate) type Entry = extern "C" fn(i32, *mut *mut u8) -> i32;
 pub(crate) enum LoadError { Failed, BadDescriptor }
@@ -88,6 +88,61 @@ unsafe fn free(p: *mut u8) {
     let call: unsafe extern "C" fn(*mut u8) = mem::transmute(SYMBOLS.user_free);
     call(p);
 }
+
+// MPU regions are a scarce firmware-wide resource (eight on this target).
+// Keep independent validated images in aligned slices of owned allocations,
+// rather than spending a hardware region on every Cube. Never map intervening
+// heap memory, and never return published code to the allocator before reboot.
+const ARENA_BYTES: u32 = 64 * 1024;
+#[derive(Clone, Copy)]
+struct Arena { base: *mut u8, capacity: u32, used: u32 }
+const EMPTY_ARENA: Arena = Arena { base: ptr::null_mut(), capacity: 0, used: 0 };
+struct Arenas(UnsafeCell<[Arena; 8]>);
+// All access, including materialization into an unpublished slice, holds LOCK.
+unsafe impl Sync for Arenas {}
+static ARENAS: Arenas = Arenas(UnsafeCell::new([EMPTY_ARENA; 8]));
+static LOCK: AtomicBool = AtomicBool::new(false);
+struct LoadGuard;
+impl Drop for LoadGuard {
+    fn drop(&mut self) { LOCK.store(false, Ordering::Release); }
+}
+struct Reservation { index: usize, arena: Arena, size: u32, committed: bool }
+impl Reservation {
+    unsafe fn new(size: u32) -> Option<Self> {
+        let size = size.checked_add(31)? & !31;
+        let arenas = &*ARENAS.0.get();
+        let index = arenas.iter().position(|a| !a.base.is_null() && a.capacity - a.used >= size)
+            .or_else(|| arenas.iter().position(|a| a.base.is_null()))?;
+        let mut arena = arenas[index];
+        if arena.base.is_null() {
+            arena.capacity = size.max(ARENA_BYTES);
+            arena.base = allocate(arena.capacity);
+            if arena.base.is_null() { return None; }
+            ptr::write_bytes(arena.base, 0, arena.capacity as usize);
+        }
+        Some(Self { index, arena, size, committed: false })
+    }
+    unsafe fn base(&self) -> *mut u8 { self.arena.base.add(self.arena.used as usize) }
+    unsafe fn commit(mut self) -> bool {
+        if self.arena.used == 0 && !map_code(self.arena.base as u32, self.arena.capacity) {
+            return false;
+        }
+        // Existing regions need cache publication for each newly written image.
+        if self.arena.used != 0 { publish_code(); }
+        self.arena.used += self.size;
+        (*ARENAS.0.get())[self.index] = self.arena;
+        self.committed = true;
+        true
+    }
+}
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.committed { unsafe {
+            if self.arena.used == 0 { free(self.arena.base); }
+            else { ptr::write_bytes(self.base(), 0, self.size as usize); }
+        } }
+    }
+}
 unsafe fn read_exact(fd: i32, output: *mut u8, length: u32) -> bool {
     let mut done = 0;
     while done < length {
@@ -114,12 +169,14 @@ unsafe fn map_code(base: u32, size: u32) -> bool {
         release(region);
     }
     core::arch::asm!("msr primask, {s}", s=in(reg) saved);
-    if ok {
-        let cache: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.cache_publish);
-        cache(0); cache(1);
-        core::arch::asm!("dsb sy", "isb sy");
-    }
+    if ok { publish_code(); }
     ok
+}
+
+unsafe fn publish_code() {
+    let cache: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.cache_publish);
+    cache(0); cache(1);
+    core::arch::asm!("dsb sy", "isb sy");
 }
 
 unsafe fn load_image<T>(
@@ -128,11 +185,15 @@ unsafe fn load_image<T>(
     verify: impl FnOnce(&[u8]) -> bool,
     descriptor_at: impl FnOnce(u32, u32, u32) -> Option<T>,
 ) -> Result<T, LoadError> {
+    if LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        return Err(LoadError::Failed);
+    }
+    let _guard = LoadGuard;
     let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY | FS_O_NOFOLLOW, 0);
     if fd < 0 { return Err(LoadError::Failed); }
     let mut header = [0u8; 80];
     let mut input = ptr::null_mut();
-    let mut resident = ptr::null_mut();
+    let mut reservation = None;
     let result = (|| {
         if !read_exact(fd, header.as_mut_ptr(), 80) { return Err(LoadError::Failed); }
         let word = |at: usize| u32::from_le_bytes(header[at..at+4].try_into().unwrap());
@@ -149,23 +210,21 @@ unsafe fn load_image<T>(
         if !verify(core::slice::from_raw_parts(input, length as usize)) {
             return Err(LoadError::Failed);
         }
-        resident = allocate(size);
-        if resident.is_null() { return Err(LoadError::Failed); }
+        reservation = Some(Reservation::new(size).ok_or(LoadError::Failed)?);
+        let resident = reservation.as_ref().unwrap().base();
         let mut descriptor = 0u32;
         if materialize(input, length, resident, size, resident as u32, &mut descriptor) != 0 {
             return Err(LoadError::BadDescriptor);
         }
         let callbacks = descriptor_at(resident as u32, size, descriptor).ok_or(LoadError::BadDescriptor)?;
-        Ok((callbacks, size))
+        Ok(callbacks)
     })();
     let closed = platform::fs_close(fd) == 0;
     if !input.is_null() { free(input); }
     match result {
-        Ok((callbacks, size)) if closed && map_code(resident as u32, size) => Ok(callbacks),
-        other => {
-            if !resident.is_null() { free(resident); }
-            match other { Err(error) => Err(error), _ => Err(LoadError::Failed) }
-        }
+        Ok(callbacks) if closed && reservation.take().unwrap().commit() => Ok(callbacks),
+        Err(error) => Err(error),
+        _ => Err(LoadError::Failed),
     }
 }
 
