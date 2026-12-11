@@ -15,6 +15,7 @@ type DrawRadio = unsafe fn(chaos_ui::RadioVisual, i32);
 #[derive(Clone, Copy)]
 enum Paint {
     Press,
+    OverlayPress,
     Switch(chaos_ui::SwitchVisual, DrawSwitch),
     Radio(chaos_ui::RadioVisual, DrawRadio),
     Value(unsafe fn(*mut c_void, i32)),
@@ -83,6 +84,18 @@ pub(crate) unsafe fn bind_press(object: *mut c_void) {
         platform::lv_obj_add_event_cb(object, feedback as *const () as *const c_void,
             code, ptr::null_mut());
     }
+}
+
+/// Header glyphs already live below an invisible hit target. Animate the
+/// target's opacity without moving the glyph or changing its touch bounds.
+pub(crate) unsafe fn bind_overlay_press(object: *mut c_void, parent: *mut c_void) {
+    register(object, parent);
+    let Some(index) = find(object) else { return; };
+    if NODES[index].bound { return; }
+    NODES[index].paint = Paint::OverlayPress;
+    background(object, 0xffffff);
+    platform::lv_obj_set_style_bg_color(object, 0xffffff, 0);
+    bind_press(object);
 }
 
 unsafe extern "C" fn feedback(event: *mut c_void) {
@@ -213,6 +226,10 @@ unsafe fn apply(key: Key, value: i32) {
         Paint::Switch(visual, draw) => return draw(visual, value),
         Paint::Radio(visual, draw) => return draw(visual, value),
         Paint::Value(draw) => return draw(object, value),
+        Paint::OverlayPress => {
+            let opacity = (34 * value.clamp(0, ONE) + ONE / 2) / ONE;
+            return platform::lv_obj_set_style_bg_opa(object, opacity as u8, 0);
+        }
         Paint::Press => {}
     }
     // A local surface lift keeps text and touch geometry stable. Other motion

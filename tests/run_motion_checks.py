@@ -167,6 +167,17 @@ def main():
         probe = MotionProbe(ap, report['cube_intake']['packages'][0])
         probe.boot((args.build / 'chaos_core.ko').read_bytes())
     root = probe.mount(1)
+    header, = [handle for handle, node in probe.nodes.items()
+               if node['parent'] == root and node.get('size') == (72, 72) and node['events']]
+    navigation = list(probe.navigation)
+    assert probe.nodes[header]['style'][33] == 0
+    probe.event(header, 1)
+    probe.frame(40)
+    assert 0 < probe.nodes[header]['style'][33] < 34
+    assert probe.nodes[header]['size'] == (72, 72)
+    probe.event(header, 3)
+    probe.frame(4_000)
+    assert probe.nodes[header]['style'][33] == 0 and probe.navigation == navigation
     label, = [node for node in probe.nodes.values() if node['text'] == '关于']
     target = label['parent']
     callbacks = probe.nodes[target]['events']

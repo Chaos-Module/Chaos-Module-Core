@@ -154,6 +154,11 @@ unsafe extern "C" fn overlay_hit(parent: *mut c_void, x: i32, y: i32, w: i32, h:
         platform::lv_obj_clear_flag(hit, platform::LV_OBJ_FLAG_SCROLLABLE | platform::LV_OBJ_FLAG_EVENT_BUBBLE);
         platform::lvx_object_add_flag(hit, platform::LV_OBJ_FLAG_CLICKABLE);
         platform::lv_obj_add_event_cb(hit, callback as *const () as *const c_void, 7, core::ptr::null_mut());
+        #[cfg(chaos_target_generated)]
+        {
+            platform::lv_obj_set_style_radius(hit, w.min(h) / 2, 0);
+            crate::motion::bind_overlay_press(hit, parent);
+        }
     }
     hit
 }

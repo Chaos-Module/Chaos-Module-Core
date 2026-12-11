@@ -37,6 +37,7 @@ mod platform {
         assert_eq!(selector, 0);
         STATE.lock().unwrap().colors.push((object as usize, color));
     }
+    pub unsafe fn lv_obj_set_style_bg_opa(_: *mut c_void, _: u8, _: u32) {}
     pub unsafe fn lv_timer_create(cb: unsafe extern "C" fn(*mut c_void), period: u32, _: *mut c_void) -> *mut c_void {
         assert_eq!(period, 16);
         let mut state = STATE.lock().unwrap();
