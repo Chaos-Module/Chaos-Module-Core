@@ -387,3 +387,7 @@ pub(crate) mod rotation;
 #[cfg(feature="cube-intake")]
 #[path="platform/about.rs"]
 pub(crate) mod about;
+
+#[cfg(feature="cube-intake")]
+#[path="platform/terminal.rs"]
+pub(crate) mod terminal;

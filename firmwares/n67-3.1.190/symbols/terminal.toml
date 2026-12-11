@@ -1,0 +1,77 @@
+[[symbol]]
+name = "terminal_console_new"
+address = 0x0C100579
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_session"
+address = 0x0C101399
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_exit_offset"
+address = 0x00000028
+isa = "data"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_attr_init"
+address = 0x0C0E4D29
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_task_spawn"
+address = 0x0C4DB88F
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_stack_offset"
+address = 0x00000008
+isa = "data"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_waitpid"
+address = 0x0C0BDB91
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+
+[[symbol]]
+name = "terminal_kill"
+address = 0x0C0BD309
+isa = "thumb"
+status = "static_recovered"
+evidence = "Stock NSH kill command C100268 passes pid/signal to C0BD308; original task_spawn C4DB8AE uses sched lock C0BBACC paired with C0BB900. Owned-console foreground claim/release at C100FD8/C101022."
+
+[[symbol]]
+name = "terminal_sched_lock"
+address = 0x0C0BBACD
+isa = "thumb"
+status = "static_recovered"
+evidence = "Stock NSH kill command C100268 passes pid/signal to C0BD308; original task_spawn C4DB8AE uses sched lock C0BBACC paired with C0BB900. Owned-console foreground claim/release at C100FD8/C101022."
+
+[[symbol]]
+name = "terminal_sched_unlock"
+address = 0x0C0BB901
+isa = "thumb"
+status = "static_recovered"
+evidence = "Stock NSH kill command C100268 passes pid/signal to C0BD308; original task_spawn C4DB8AE uses sched lock C0BBACC paired with C0BB900. Owned-console foreground claim/release at C100FD8/C101022."
+
+[[symbol]]
+name = "terminal_task_lookup"
+address = 0x0C0BAB75
+isa = "thumb"
+status = "static_recovered"
+evidence = "Original waitpid C0BDA70..86 queries TCB by PID, reads TCB+8 group, then compares group+8 parent PID against caller group+4 leader PID. Used only under scheduler lock to reject reused foreground PID."
