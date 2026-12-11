@@ -192,7 +192,8 @@ class Machine:
         self.call(base, count=12000000)
         return self.words(base+28,4)
     def click(self,p):
-        callback=self.nodes[p]['events'][0][0];event=0x20002000
+        callback=next(callback for callback,code,_ in self.nodes[p]['events'] if code==7)
+        event=0x20002000
         # Deliberately poison padding: adapter must read byte+8, not a word.
         self.cpu.mem_write(event,struct.pack('<II',p,p)+bytes([7,0xa5,0xa5,0xa5])+bytes(16))
         return self.call(callback,event)

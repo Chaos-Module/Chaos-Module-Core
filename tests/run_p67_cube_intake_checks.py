@@ -359,7 +359,9 @@ def verify_connect_pages(ap, package, build):
         elf = ELFFile(stream)
         bss = elf.get_section_by_name(".bss")
         data_end = data + data_size
-        assert data_size == elf.get_section_by_name(".data")["sh_size"] + bss["sh_size"]
+        initialized = elf.get_section_by_name(".data")["sh_size"]
+        alignment = bss["sh_addralign"]
+        assert data_size == (initialized + alignment - 1) // alignment * alignment + bss["sh_size"]
         symbols = {}
         for name in ("PENDING", "DECISION", "RESOLVED"):
             suffix = f"chaos_core7connect3p67{len(name)}{name}"

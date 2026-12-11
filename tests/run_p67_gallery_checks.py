@@ -108,7 +108,8 @@ class Gallery(CoreProbe):
         self.ui_phase=True
         event=SCRATCH+0x800
         self.cpu.mem_write(event,struct.pack('<III',p,p,7)+bytes(16))
-        return self.call(self.nodes[p]['events'][0][0],event)
+        callback=next(callback for callback,code,_ in self.nodes[p]['events'] if code==7)
+        return self.call(callback,event)
 
 
 def main():

@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Execute production Core press motion with each target's loader and modeled GUI.
+
+The native callback, clock delta, spring and object ownership execute as ARM.
+The GUI, clock and OS services remain models. Visual/real-device acceptance is separate.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+
+from run_p67_cube_intake_checks import CubeUiProbe
+from run_p67_stock_module_checks import SCRATCH
+from run_n67_cube_checks import IntakeMachine
+
+
+class MotionProbe(CubeUiProbe):
+    def __init__(self, ap, package):
+        self.milliseconds = 91_680_000
+        super().__init__(ap, package)
+
+    def clock_gettime(self, clock_id, out):
+        assert self.ui_phase and clock_id == 0
+        seconds, milliseconds = divmod(self.milliseconds, 1_000)
+        self.cpu.mem_write(out, struct.pack('<qi', seconds, milliseconds * 1_000_000))
+        return 0
+
+    def create_timer(self, callback, period, context):
+        if period != 16:
+            return super().create_timer(callback, period, context)
+        assert self.ui_phase and callback & 1 and context == 0
+        handle = self.alloc(4)
+        self.timers[handle] = (callback, period)
+        return handle
+
+    def event(self, target, code):
+        self.ui_phase = True
+        event = getattr(self, 'motion_event_address', SCRATCH + 0x800)
+        self.cpu.mem_write(event, struct.pack('<III', target, target, code) + bytes(16))
+        callbacks = [callback for callback, filter_code, _ in self.nodes[target]['events']
+                     if filter_code == code]
+        assert callbacks, (target, code)
+        for callback in callbacks:
+            self.call(callback, event)
+
+    def frame(self, elapsed=16):
+        self.milliseconds += elapsed
+        if any(entry[1] == 16 for entry in self.timers.values()):
+            self.tick(16)
+
+
+class N67MotionProbe(IntakeMachine):
+    def __init__(self, ap, module_path):
+        self.milliseconds = 91_680_000
+        self.motion_event_address = 0x20002000
+        super().__init__(ap, module_path)
+
+    def hook(self, cpu, address, size, data):
+        if self.functions.get(address) == 'nuttx_clock_gettime':
+            clock_id, out, _, _ = self.args()
+            assert self.phase == 'ui' and clock_id == 0
+            seconds, milliseconds = divmod(self.milliseconds, 1_000)
+            cpu.mem_write(out, struct.pack('<qi', seconds, milliseconds * 1_000_000))
+            return self.ret(0)
+        if self.functions.get(address) == 'lv_obj_delete':
+            root = self.args()[0]
+            removed = {root}
+            while True:
+                children = {handle for handle, node in self.nodes.items() if node['parent'] in removed}
+                if children <= removed:
+                    break
+                removed |= children
+            for handle in removed:
+                self.nodes.pop(handle, None)
+        return super().hook(cpu, address, size, data)
+
+    event = MotionProbe.event
+    frame = MotionProbe.frame
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ap', type=Path)
+    parser.add_argument('build', type=Path)
+    args = parser.parse_args()
+    report = json.loads((args.build / 'build-report.json').read_text(encoding='utf-8'))
+    ap = args.ap.read_bytes()
+    assert report['target_id'] in ('p67-3.101.043', 'n67-3.1.190')
+    assert hashlib.sha256(ap).hexdigest() == report['firmware_ap_sha256']
+    n67 = report['device_id'] == 'n67'
+    if n67:
+        probe = N67MotionProbe(ap, report['cube_intake']['packages'][0]['module_path'])
+        stage = (args.build / 'assets/n67-stage1.bin').read_bytes()
+        assert probe.stage({'n67-stage1.bin': stage}, (args.build / 'assets/chaos_core.n67b').read_bytes())[0] == 0
+        probe.phase = 'ui'
+        probe.owner(True)
+        probe.cpu.mem_write(0x20003000, b'R')
+        assert probe.call(probe.words(probe.driver + 12)[0], 0, 0x20003000, 1) == 1
+        assert probe.advance() == 1_000_000
+    else:
+        probe = MotionProbe(ap, report['cube_intake']['packages'][0])
+        probe.boot((args.build / 'chaos_core.ko').read_bytes())
+    root = probe.mount(1)
+    label, = [node for node in probe.nodes.values() if node['text'] == '关于']
+    target = label['parent']
+    callbacks = probe.nodes[target]['events']
+    assert {code for _, code, _ in callbacks} == {1, 3, 7, 8}
+    original_size = probe.nodes[target]['size']
+    base = probe.nodes[target]['style'][32]
+    probe.event(target, 1)
+    probe.frame(40)
+    assert base < probe.nodes[target]['style'][32] < 0xff3e3e3e
+    assert probe.nodes[target]['size'] == original_size
+    probe.event(target, 8)
+    for _ in range(90):
+        probe.frame()
+    assert probe.nodes[target]['style'][32] == base
+    assert all(entry[1] != 16 for entry in probe.timers.values())
+
+    # Lost press reverses feedback without invoking the business click.
+    navigation = list(probe.navigation)
+    probe.event(target, 1)
+    probe.frame(24)
+    probe.event(target, 3)
+    for _ in range(90):
+        probe.frame()
+    assert probe.nodes[target]['style'][32] == base
+    assert probe.navigation == navigation
+    probe.event(target, 7)
+    assert probe.navigation[-1] & 0xffff == 2
+
+    # Pausing and destroying the page cancels native animations before deletion.
+    probe.event(target, 1)
+    timer, entry = next((handle, entry) for handle, entry in probe.timers.items() if entry[1] == 16)
+    stale = entry[0]
+    page = probe.pages[1]
+    probe.ui_phase = True
+    probe.call(probe.words(page + (88 if n67 else 92))[0], page)
+    assert probe.nodes[target]['style'][32] == base
+    assert all(entry[1] != 16 for entry in probe.timers.values())
+    probe.call(probe.words(page + (96 if n67 else 100))[0], page)
+    if n67:
+        delete = next(address for address, name in probe.functions.items() if name == 'lv_obj_delete')
+        probe.call(delete, root)
+    else:
+        probe.gui('lvx_object_delete', root, 0, 0, 0)
+    probe.call(stale, timer)
+    assert target not in probe.nodes
+    print(report['target_id'] + ' ARM motion: press/release/reversal, lost press, stable hit geometry, '
+          'business click, pause/destroy and stale timer rejection passed. GUI is modeled.')
+
+
+if __name__ == '__main__':
+    main()
