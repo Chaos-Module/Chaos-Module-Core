@@ -104,17 +104,37 @@ def check_gallery(probe, n67):
     assert probe.nodes[knob]['style'][7] == 5
     assert probe.nodes[track]['style'][32] == initial
 
-    first = child(row('选项一'), (36, 36))
-    second = child(row('选项二'), (36, 36))
-    probe.event(row('选项二'), 7)
-    probe.frame(90)
-    assert probe.nodes[first]['size'][0] < 36
-    assert 0 < probe.nodes[second]['size'][0] < 36
-    for _ in range(80):
-        probe.frame()
-    assert probe.nodes[first]['flags'] & 1
-    assert not probe.nodes[second]['flags'] & 1
-    assert probe.nodes[second]['size'] == (36, 36)
+    options = (row('选项一'), row('选项二'))
+    rings = tuple(child(option, (36, 36)) for option in options)
+    dots = tuple(child(ring, (24, 24)) for ring in rings)
+
+    def check_choice(selected):
+        assert tuple(not probe.nodes[ring]['flags'] & 1 for ring in rings) == (
+            selected == 0, selected == 1)
+        assert all(probe.nodes[ring]['size'] == (36, 36) for ring in rings)
+        assert all(probe.nodes[dot]['size'] == (24, 24) for dot in dots)
+        assert all(probe.nodes[option]['size'] == (324, 106) for option in options)
+        opacity = probe.nodes[rings[selected]]['style'][33]
+        assert probe.nodes[dots[selected]]['style'][33] == opacity
+        return opacity
+
+    assert check_choice(0) == 255
+    probe.event(options[1], 7)
+    start = check_choice(1)
+    assert 200 <= start < 255
+    probe.frame(40)
+    middle = check_choice(1)
+    assert start < middle < 255
+    probe.event(options[1], 7)
+    assert check_choice(1) == middle
+    probe.event(options[0], 7)
+    assert check_choice(0) == start
+    probe.frame(40)
+    assert check_choice(0) == middle
+    probe.event(options[1], 7)
+    assert check_choice(1) == start
+    probe.frame(240)
+    assert check_choice(1) == 255
 
     bar = next(node for node in probe.nodes.values() if node.get('size') == (284, 13))
     probe.event(row('推进'), 7)
@@ -126,6 +146,8 @@ def check_gallery(probe, n67):
     assert bar['value'] == 0
 
     probe.event(row('减少动态效果'), 7)
+    probe.event(options[0], 7)
+    assert check_choice(0) == 255
     probe.event(toggle, 7)
     assert probe.nodes[knob]['style'][7] == 35
     assert not any(entry[1] == 16 for entry in probe.timers.values())

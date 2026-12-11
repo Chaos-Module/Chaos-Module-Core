@@ -151,9 +151,10 @@ unsafe extern "C" fn toggle_reduced(event: *mut c_void) {
 unsafe extern "C" fn select<const INDEX: usize>(event: *mut c_void) {
     if !core_pages::clicked(event) || GALLERY.selected == INDEX { return; }
     if let Some(choices) = GALLERY.choices {
-        components::radio_to(choices[GALLERY.selected], false);
-        components::radio_to(choices[INDEX], true);
+        let previous = GALLERY.selected;
         GALLERY.selected = INDEX;
+        components::radio_to(choices[previous], false);
+        components::radio_to(choices[INDEX], true);
     }
 }
 

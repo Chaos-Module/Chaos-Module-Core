@@ -139,15 +139,22 @@ pub(crate) unsafe fn radio_to(radio: chaos_ui::RadioVisual, selected: bool, draw
         return;
     };
     let node = &mut NODES[index];
-    if !matches!(node.paint, Paint::Radio(..)) {
-        node.rest = ONE - target;
-        node.value = node.rest;
+    if matches!(node.paint, Paint::Radio(..)) && node.rest == target {
+        return;
     }
-    if node.rest == target { return; }
     node.paint = Paint::Radio(radio, draw);
     node.rest = target;
+    // Only the current choice is visible. Start its short fade at a readable
+    // opacity and cancel any previous track before drawing the replacement.
+    node.value = if selected && MODE == Mode::Full { ONE * 4 / 5 } else { target };
     let node = *node;
-    animate(node, target, Preset::Selection);
+    (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
+    apply(node.key(), node.value);
+    if node.value == target {
+        stop_if_idle();
+    } else {
+        animate(node, target, Preset::SelectionMark);
+    }
 }
 
 unsafe fn animate(node: Node, target: i32, preset: Preset) {

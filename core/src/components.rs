@@ -73,12 +73,17 @@ pub(crate) unsafe fn radio_to(visual: chaos_ui::RadioVisual, selected: bool) {
     #[cfg(chaos_target_generated)]
     crate::motion::radio_to(visual, selected, draw_radio);
     #[cfg(not(chaos_target_generated))]
-    visual.draw(&backend(), if selected { chaos_ui::motion::ONE } else { 0 });
+    draw_radio(visual, if selected { chaos_ui::motion::ONE } else { 0 });
 }
 
-#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+#[cfg(feature = "cube-intake")]
 unsafe fn draw_radio(visual: chaos_ui::RadioVisual, fraction: i32) {
-    visual.draw(&backend(), fraction);
+    visual.draw(&backend(), fraction, radio_opacity);
+}
+
+#[cfg(feature = "cube-intake")]
+unsafe fn radio_opacity(object: *mut c_void, opacity: u8) {
+    platform::lv_obj_set_style_bg_opa(object, opacity, 0);
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
