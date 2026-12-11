@@ -327,6 +327,17 @@ pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
 pub const LV_EVENT_GESTURE: u32 = 13;
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn touch_point(_event: *mut c_void) -> Option<(i32, i32)> {
+    let active: unsafe extern "C" fn() -> *mut c_void = core::mem::transmute(SYMBOLS.lv_indev_active);
+    let input = active();
+    if input.is_null() { return None; }
+    let get: unsafe extern "C" fn(*mut c_void, *mut i32) = core::mem::transmute(SYMBOLS.lv_indev_get_point);
+    let mut point = [-1; 2];
+    get(input, point.as_mut_ptr());
+    (point[0] >= 0 && point[1] >= 0).then_some((point[0], point[1]))
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 pub unsafe fn consume_right_gesture(_event: *mut c_void) -> bool {
     let active: unsafe extern "C" fn() -> *mut c_void =
         core::mem::transmute(SYMBOLS.lv_indev_active);

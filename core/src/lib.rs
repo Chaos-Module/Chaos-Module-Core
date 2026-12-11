@@ -23,6 +23,8 @@ pub mod components;
 pub mod motion;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod navigation;
+#[cfg(feature = "cube-intake")]
+mod page_transition;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
 mod cube_abi;

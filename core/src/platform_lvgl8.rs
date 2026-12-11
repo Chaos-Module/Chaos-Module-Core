@@ -113,6 +113,16 @@ pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
 pub const LV_EVENT_GESTURE: u32 = 12;
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn touch_point(event: *mut c_void) -> Option<(i32, i32)> {
+    let input = event.cast::<*mut c_void>().add(4).read();
+    if input.is_null() { return None; }
+    let get: unsafe extern "C" fn(*mut c_void, *mut i16) = core::mem::transmute(SYMBOLS.lv_indev_get_point);
+    let mut point = [-1; 2];
+    get(input, point.as_mut_ptr());
+    (point[0] >= 0 && point[1] >= 0).then_some((i32::from(point[0]), i32::from(point[1])))
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 pub unsafe fn consume_right_gesture(event: *mut c_void) -> bool {
     // Native event dispatch stores its parameter at +16. A gesture carries
     // the triggering input device, whose direction is read by the Lua binding.

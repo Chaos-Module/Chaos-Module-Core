@@ -27,7 +27,11 @@ unsafe fn state(page:*mut c_void)->Option<(&'static State,u16)> {
 }
 
 pub(crate) fn clicked(event:*mut c_void)->bool {
-    !event.is_null() && unsafe { platform::lv_event_get_code(event)==7 }
+    if event.is_null() || unsafe { platform::lv_event_get_code(event) != 7 } { return false; }
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    return unsafe { crate::motion::accepts_tap(event) };
+    #[cfg(not(all(feature = "cube-intake", chaos_target_generated)))]
+    true
 }
 pub unsafe extern "C" fn open_settings(event:*mut c_void) {
     if clicked(event) { open(SETTINGS_ID); }

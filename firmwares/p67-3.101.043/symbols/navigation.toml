@@ -24,3 +24,12 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *indev)"
 status = "static_recovered"
 evidence = "Exact AP Lua wait_release calls this thunk, whose native target sets the wait-release bit."
+
+[[symbol]]
+name = "lv_indev_get_point"
+address = 0x1C050C11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *indev, int32_t point[2])"
+status = "static_recovered"
+evidence = "Exact AP checks the input type and writes two 32-bit coordinates from input+0x38 and +0x3C. Non-pointer devices yield (-1,-1)."

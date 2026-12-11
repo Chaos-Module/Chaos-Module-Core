@@ -5,11 +5,11 @@ use crate::{
     cube_intake::{self, ModuleState, Switch, COUNT},
     platform, ui,
 };
+use crate::page_transition::Layer;
+#[cfg(chaos_target_generated)]
+use crate::page_transition::PageTransition;
 use chaos_ui::{Backend, InfoCardSpec, RetainedInfoCard};
 use core::{ffi::c_void, ptr};
-
-#[cfg(chaos_target_generated)]
-mod transition;
 
 pub(crate) const PAGE_ID: u16 = 7;
 const ROWS: usize = 3;
@@ -44,6 +44,7 @@ struct View {
 struct Page {
     root: *mut c_void,
     body: *mut c_void,
+    viewport: *mut c_void,
     clock: *mut c_void,
     timer: *mut c_void,
     navigation_timer: *mut c_void,
@@ -54,12 +55,18 @@ struct Page {
     list: Option<ListUi>,
     parked: Option<ParkedList>,
     #[cfg(chaos_target_generated)]
-    transition: Option<transition::Transition>,
-    skip_transition: bool,
+    transition: Option<Transition>,
+}
+
+#[cfg(chaos_target_generated)]
+struct Transition {
+    motion: PageTransition,
+    previous_screen: Screen,
+    previous_layer: Layer,
 }
 
 struct ParkedList {
-    surface: *mut c_void,
+    layer: Layer,
     clock: *mut c_void,
     offset: usize,
     list: ListUi,
@@ -69,7 +76,6 @@ struct ListRow {
     index: usize,
     state: ModuleState,
     card: RetainedInfoCard,
-    y: i32,
 }
 
 struct ListUi {
@@ -113,6 +119,7 @@ impl Page {
         Self {
             root: ptr::null_mut(),
             body: ptr::null_mut(),
+            viewport: ptr::null_mut(),
             clock: ptr::null_mut(),
             timer: ptr::null_mut(),
             navigation_timer: ptr::null_mut(),
@@ -124,15 +131,12 @@ impl Page {
             parked: None,
             #[cfg(chaos_target_generated)]
             transition: None,
-            skip_transition: false,
         }
     }
 
     unsafe fn pause(&mut self) {
         #[cfg(chaos_target_generated)]
-        if let Some(transition) = self.transition.take() {
-            self.skip_transition = transition.finish();
-        }
+        self.finish_transition();
         #[cfg(chaos_target_generated)]
         crate::motion::settle_tree(self.root);
         self.visible = false;
@@ -161,36 +165,43 @@ impl Page {
         }
     }
 
-    unsafe fn accept_details_action(&mut self) -> bool {
-        #[cfg(chaos_target_generated)]
-        if let Some(route) = self.transition.as_ref() {
-            if !route.accepts_details_action() { return false; }
-            self.transition.take().unwrap().finish();
+    unsafe fn retire(&self, layer: Layer) {
+        if self.parked.as_ref().is_some_and(|parked| parked.layer.viewport == layer.viewport) {
+            platform::lvx_object_add_flag(layer.viewport, chaos_ui::FLAG_HIDDEN);
+        } else {
+            platform::lvx_object_delete(layer.viewport);
         }
-        true
     }
 
     #[cfg(chaos_target_generated)]
-    unsafe fn match_card(&mut self, index: usize, forward: bool) -> bool {
-        if crate::motion::reduced_motion() { return false; }
-        let Some(parked) = self.parked.as_ref() else { return false; };
-        let Some(details) = self.details.as_ref() else { return false; };
-        let Some(to_card) = details.info.as_ref() else { return false; };
-        let Some(row) = parked.list.rows.iter().flatten().find(|row| row.index == index) else {
-            return false;
-        };
-        let Some(from) = transition::Endpoint::visible(
-            parked.list.content, &row.card.info, row.y, row.card.occupied_height(),
-        ) else { return false; };
-        let Some(to) = transition::Endpoint::visible(
-            details.content, &to_card.info, details.info_y(), to_card.occupied_height(),
-        ) else { return false; };
-        let Some((name, state)) = cube_intake::watch_module(index) else { return false; };
-        self.transition = transition::Transition::begin(
-            self.root, parked.surface, self.body, from, to, name, status(state), forward, matched_tick,
-        );
-        self.transition.is_some()
+    unsafe fn finish_transition(&mut self) {
+        if let Some(transition) = self.transition.take() {
+            transition.motion.finish();
+            self.retire(transition.previous_layer);
+        }
     }
+
+    unsafe fn transition_to(&mut self, old: Option<(Layer, Screen)>, screen: Screen, restored: bool,
+        interrupted: Option<chaos_ui::motion::Spring>)
+    {
+        let Some((previous, previous_screen)) = old else { return; };
+        #[cfg(chaos_target_generated)]
+        {
+            let current = Layer { viewport: self.viewport, surface: self.body };
+            let forward = previous_screen.moves_forward_to(screen);
+            let (background, foreground) = if forward { (previous, current) } else { (current, previous) };
+            if let Some(motion) = PageTransition::begin(background, foreground, !forward && !restored,
+                PageTransition::spring(forward, interrupted), transition_tick)
+            {
+                self.transition = Some(Transition { motion, previous_screen, previous_layer: previous });
+                return;
+            }
+        }
+        #[cfg(not(chaos_target_generated))]
+        let _ = (previous_screen, screen, restored, interrupted);
+        self.retire(previous);
+    }
+
 }
 
 // The native page, timer and click callbacks run on the UI owner.
@@ -259,12 +270,11 @@ unsafe extern "C" fn navigation_tick(timer: *mut c_void) {
 }
 
 #[cfg(chaos_target_generated)]
-unsafe extern "C" fn matched_tick(timer: *mut c_void) {
+unsafe extern "C" fn transition_tick(timer: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
-    let Some(pair) = page.transition.as_mut() else { return; };
-    if !page.visible || timer != pair.timer { return; }
-    if crate::motion::reduced_motion() || pair.advance() {
-        page.skip_transition = page.transition.take().unwrap().finish();
+    let Some(transition) = page.transition.as_mut() else { return; };
+    if page.visible && timer == transition.motion.timer && transition.motion.advance() {
+        page.finish_transition();
         refresh(page);
     }
 }
@@ -272,13 +282,14 @@ unsafe extern "C" fn matched_tick(timer: *mut c_void) {
 unsafe fn refresh(page: &mut Page) {
     page.cancel_navigation();
     update_clock(page);
+    let interrupted = None;
     #[cfg(chaos_target_generated)]
-    if let Some(transition) = page.transition.as_mut() {
-        if matches!(page.screen, Screen::List(_)) {
-            transition.reverse();
-        }
-        return;
-    }
+    let interrupted = if page.view.is_some_and(|view| view.screen != page.screen) {
+        let spring = page.transition.as_ref().filter(|transition| transition.previous_screen == page.screen)
+            .map(|transition| transition.motion.spring);
+        page.finish_transition();
+        spring
+    } else { interrupted };
     let (listed, count) = listed_modules();
     // A module without a deployment is not part of the list. A detail page for
     // one that just lost it (delete, phone stop) returns to the list instead of
@@ -350,63 +361,56 @@ unsafe fn refresh(page: &mut Page) {
             }
         }
     }
-    let skip_transition = core::mem::take(&mut page.skip_transition);
     #[cfg(chaos_target_generated)]
-    if !skip_transition {
-        if let (Some(Screen::Details { index, .. }), Screen::List(offset)) = (old_screen, view.screen) {
-            if view.indices.contains(&Some(index))
-                && page.parked.as_ref().is_some_and(|parked| parked.offset == offset)
-                && page.match_card(index, false)
-            {
-                return;
-            }
-        }
-    }
+    page.finish_transition();
     page.details = None;
     let b = components::backend();
+    let mut old = None;
     if !page.body.is_null() {
-        // Park the existing scroll container when opening a detail page.
-        // Its original scroll position remains available on Back.
+        let layer = Layer { viewport: page.viewport, surface: page.body };
         if let (Some(Screen::List(offset)), true, Some(list)) = (
             old_screen,
             !matches!(view.screen, Screen::List(_)),
             page.list.take(),
         ) {
-            #[cfg(chaos_target_generated)]
-            crate::motion::settle_tree(page.body);
-            (b.object_add_flag)(page.body, chaos_ui::FLAG_HIDDEN);
-            page.parked = Some(ParkedList { surface: page.body, clock: page.clock, offset, list });
+            page.parked = Some(ParkedList { layer, clock: page.clock, offset, list });
+        }
+        if let Some(screen) = old_screen.filter(|&screen| screen != view.screen) {
+            old = Some((layer, screen));
         } else {
-            platform::lvx_object_delete(page.body);
+            page.retire(layer);
         }
         page.clock = ptr::null_mut();
         page.body = ptr::null_mut();
+        page.viewport = ptr::null_mut();
     }
     if let Screen::List(offset) = view.screen {
         if let Some(parked) = page.parked.take() {
             if offset == parked.offset {
-                page.body = parked.surface;
+                page.body = parked.layer.surface;
+                page.viewport = parked.layer.viewport;
                 page.clock = parked.clock;
                 let mut list = parked.list;
                 list.update(&b, offset, view);
                 page.list = Some(list);
-                (b.object_clear_flag)(page.body, chaos_ui::FLAG_HIDDEN);
+                (b.object_clear_flag)(page.viewport, chaos_ui::FLAG_HIDDEN);
                 update_clock(page);
                 page.view = Some(view);
-                #[cfg(chaos_target_generated)]
-                if !skip_transition { components::reveal_page(page.body, false); }
+                page.transition_to(old, view.screen, true, interrupted);
                 return;
             }
-            platform::lvx_object_delete(parked.surface);
+            platform::lvx_object_delete(parked.layer.viewport);
         }
     }
-    // Each screen owns a complete shared surface, including its header. The
-    // confirmation must replace the management header, not overlay it.
-    page.body = chaos_ui::page_surface(&b, page.root);
-    if page.body.is_null() {
+    let Some(layer) = Layer::create(page.root) else {
+        if let Some((previous, _)) = old {
+            page.retire(previous);
+        }
         page.view = None;
         return;
-    }
+    };
+    page.body = layer.surface;
+    page.viewport = layer.viewport;
     let title = match view.screen {
         Screen::Confirm { .. } => "删除模块\0",
         _ => "模块管理\0",
@@ -425,6 +429,7 @@ unsafe fn refresh(page: &mut Page) {
         screen => {
             let content = core_pages::body(page.body);
             if content.is_null() {
+                if let Some((previous, _)) = old { page.retire(previous); }
                 page.view = None;
                 return;
             }
@@ -460,16 +465,7 @@ unsafe fn refresh(page: &mut Page) {
         }
     }
     page.view = Some(view);
-    #[cfg(chaos_target_generated)]
-    if let Some(old) = old_screen.filter(|&old| old != view.screen) {
-        let matched = match (old, view.screen) {
-            (Screen::List(_), Screen::Details { index, .. }) => page.match_card(index, true),
-            _ => false,
-        };
-        if !matched && !skip_transition {
-            components::reveal_page(page.body, old.moves_forward_to(view.screen));
-        }
-    }
+    page.transition_to(old, view.screen, false, interrupted);
 }
 
 /// Modules with a deployment, in approved order. Deleted modules drop out of
@@ -513,14 +509,13 @@ impl ListUi {
             } else if let Some((name, _)) = cube_intake::watch_module(index) {
                 let spec = InfoCardSpec { y, title: name, value: status(state) };
                 *slot = chaos_ui::retained_info_card(b, self.content, spec, Some(choose))
-                    .map(|card| ListRow { index, state, card, y });
+                    .map(|card| ListRow { index, state, card });
             }
             if let Some(row) = slot.as_mut() {
                 if row.state != state && row.card.set_value(b, status(state)) {
                     row.state = state;
                 }
                 row.card.place(b, y);
-                row.y = y;
                 y += row.card.occupied_height() + 8;
             }
         }
@@ -673,6 +668,10 @@ fn status(state: ModuleState) -> &'static [u8] {
 }
 
 fn active(event: *mut c_void, page: &Page) -> bool {
+    #[cfg(chaos_target_generated)]
+    if page.transition.as_ref().is_some_and(|transition| unsafe {
+        crate::motion::in_tree(platform::motion_event_object(event), transition.previous_layer.viewport)
+    }) { return false; }
     page.visible
         && page.view.is_some_and(|view| view.screen == page.screen)
         && core_pages::clicked(event)
@@ -716,7 +715,7 @@ unsafe extern "C" fn next_page(event: *mut c_void) {
 unsafe extern "C" fn toggle_module(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Details { index, .. } = page.screen {
-        if !active(event, page) || !page.accept_details_action() { return; }
+        if !active(event, page) { return; }
         let submitted = match cube_intake::watch_switch(index) {
             Some(Switch::On) => cube_intake::request_watch_stop(index),
             Some(Switch::Off) => cube_intake::request_watch_start(index),
@@ -731,7 +730,6 @@ unsafe extern "C" fn confirm(event: *mut c_void) {
     if let Screen::Details { offset, index } = page.screen {
         if active(event, page)
             && cube_intake::watch_module(index).is_some_and(|(_, state)| state.can_remove())
-            && page.accept_details_action()
         {
             page.navigate(Screen::Confirm { offset, index });
         }
@@ -751,7 +749,7 @@ unsafe extern "C" fn remove(event: *mut c_void) {
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
-    if active(event, &*ptr::addr_of!(PAGE)) && !back_within_management() {
+    if (*ptr::addr_of!(PAGE)).visible && core_pages::clicked(event) && !back_within_management() {
         core_pages::back();
     }
 }
@@ -772,6 +770,6 @@ pub(crate) unsafe fn back_within_management() -> bool {
 unsafe extern "C" fn enter(event:*mut c_void) {
     let page=&mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Details {index,..}=page.screen {
-        if active(event,page) && page.accept_details_action() {crate::cube_pages::open_module(index);}
+        if active(event,page) {crate::cube_pages::open_module(index);}
     }
 }

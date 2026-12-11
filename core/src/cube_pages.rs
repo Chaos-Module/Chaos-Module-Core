@@ -28,6 +28,7 @@ const ROW_FLAGS: u32 =
 // These values belong to the firmware's UI owner. Host callbacks check the
 // calling task before accessing them and are accepted only during an event.
 static mut ROOT: *mut c_void = ptr::null_mut();
+static mut VIEWPORT: *mut c_void = ptr::null_mut();
 static mut SURFACE: *mut c_void = ptr::null_mut();
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
@@ -65,6 +66,8 @@ static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
 static mut DELETE_PERMIT:Option<Confirmation>=None;
 static mut NAVIGATE:Option<u32>=None;
+
+mod transition;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Route {
@@ -160,9 +163,10 @@ const _: () = {
 
 pub(crate) unsafe fn create(root: *mut c_void) {
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    transition::finish();
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
-    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
-    release_image();
+    drop(transition::Previous::take());
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
     PRESENTED = None;
@@ -195,6 +199,8 @@ pub(crate) unsafe fn resume() {
 
 pub(crate) unsafe fn pause() {
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    transition::finish();
     if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
@@ -202,18 +208,20 @@ pub(crate) unsafe fn pause() {
 
 pub(crate) unsafe fn destroy() {
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    transition::finish();
     crate::cube_input::abandon();INPUT_RETURN=None;
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
     // so no native image widget can reference a freed descriptor or pixels.
-    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
-    release_image();
+    drop(transition::Previous::take());
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 1];
     BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
+    VIEWPORT = ptr::null_mut();
     CLOCK = ptr::null_mut();
     VISIBLE = false;
     SELECTED = None;
@@ -253,6 +261,8 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
     #[cfg(chaos_target_generated)]
+    let interrupted = transition::finish_for(route);
+    #[cfg(chaos_target_generated)]
     let previous_choices = {
         let old = ptr::replace(ptr::addr_of_mut!(CHOICES), [None; ROWS]);
         if previous.as_ref().is_some_and(|view| view.route == route && !route.input) {
@@ -279,19 +289,23 @@ pub(crate) unsafe fn repaint() {
         }
     }
     KEYBOARD_EDIT_PENDING=false;
-    KEYBOARD_SCROLL.capture(&components::keyboard_backend());
+    (*ptr::addr_of_mut!(KEYBOARD_SCROLL)).capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
-    if !SURFACE.is_null() {
-        platform::lvx_object_delete(SURFACE);
+    let mut old = transition::Previous::take();
+    #[cfg(chaos_target_generated)]
+    if crate::motion::reduced_motion() || !previous.as_ref().is_some_and(|view|
+            view.route != route || view.list.is_some())
+    {
+        old.discard();
     }
-    release_image();
+    #[cfg(not(chaos_target_generated))]
+    old.discard();
     CONFIRMATION=None;
     NAVIGATE=None;
     let b = components::backend();
-    SURFACE = chaos_ui::page_surface(&b, ROOT);
-    if SURFACE.is_null() {
-        return;
-    }
+    let Some(layer) = crate::page_transition::Layer::create(ROOT) else { return; };
+    VIEWPORT = layer.viewport;
+    SURFACE = layer.surface;
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
@@ -399,18 +413,18 @@ pub(crate) unsafe fn repaint() {
         }
     }
     #[cfg(chaos_target_generated)]
-    if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
-        && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
-        let forward = route.depth >= previous.route.depth && route.owner.is_some()
+    if let Some(previous) = previous.filter(|view|
+        view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new)) {
+        let forward = route.input || (!previous.route.input && route.depth >= previous.route.depth && route.owner.is_some()
             && !matches!((previous.list, list), (Some(old), Some(new))
-                if old.low == new.low && old.high == new.high && new.offset < old.offset);
-        components::reveal_content(SURFACE, content, forward);
+                if old.low == new.low && old.high == new.high && new.offset < old.offset));
+        transition::start(old, previous.route, forward, interrupted);
     }
     PRESENTED = Some(Presented { route, content, list });
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
-    if clicked(event) && !back_within_tools() {
+    if VISIBLE && crate::core_pages::clicked(event) && !back_within_tools() {
         ui::back_clicked(event);
     }
 }
@@ -444,7 +458,10 @@ pub(crate) unsafe fn back_within_tools() -> bool {
 }
 
 unsafe fn clicked(event: *mut c_void) -> bool {
-    VISIBLE && !event.is_null() && platform::lv_event_get_code(event) == 7
+    if !VISIBLE || !crate::core_pages::clicked(event) { return false; }
+    #[cfg(chaos_target_generated)]
+    if transition::old_target(platform::motion_event_object(event)) { return false; }
+    true
 }
 
 unsafe extern "C" fn click<const INDEX: usize>(event: *mut c_void) {
@@ -808,10 +825,6 @@ unsafe extern "C" fn read_preview(
         Ok(length) => length as i32,
         Err(error) => error,
     }
-}
-
-unsafe fn release_image() {
-    drop(ptr::replace(ptr::addr_of_mut!(IMAGE),None));
 }
 
 unsafe fn file_path<'a>(owner:u32,path:*const u8,length:u32)->Result<&'a [u8],i32> {

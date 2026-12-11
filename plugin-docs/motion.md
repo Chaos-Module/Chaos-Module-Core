@@ -100,12 +100,13 @@ Chaos 首页右滑返回桌面时，交给固件完成应用关闭动画。Chaos
 自身的返回层级，页面级返回再回到打开它的入口。返回按钮和右滑调用同一返回操作。
 验收覆盖列表滚动后返回、滑动取消、密集返回、输入区横向滚动和首页退回桌面。
 
-主页面转场保留来路，使前景页面在来路之上展开和收回。背景渐暗，文字使用原尺寸，
-途中返回沿当前进度反向。模块的列表卡片与详情仍沿着同一卡片的位置收放。
-这套几何借鉴 Apple 对手表操作简短、动效可打断的建议，以及 iPhone、iPad 导航中保留视觉
-来路的做法。[Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) ·
-[Motion](https://developer.apple.com/design/human-interface-guidelines/motion) ·
-[Fluid transitions](https://developer.apple.com/documentation/uikit/enhancing-your-app-with-fluid-transitions)
+用户描述的手表转场由两层画面组成。前进时旧页行卡向左退让，背景逐渐压暗，目标页从
+右边滑到前景。返回时两页同时沿原轨迹运动。Core 路由、模块管理、Cube 工具和子页使用
+共享位置、遮罩和弹簧。提前返回沿当前画面进度反向，保留位置与速度；减少动态效果直接到达。
+Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距离和时长按当前设备调校。
+[Watch 导航演示 10:36](https://developer.apple.com/videos/play/wwdc2023/10138/?time=636) ·
+[Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) ·
+[Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
 
 ### 第三方 Cube 模块
 
@@ -120,7 +121,7 @@ Chaos 首页右滑返回桌面时，交给固件完成应用关闭动画。Chaos
 | ID | 控件与对应实现 | 状态和行为 | 验收 |
 |---|---|---|---|
 | M01 | PageSurface / PageContent | 进入、返回、暂停、恢复、销毁；反向可打断 | 途中返回、熄屏无残留 |
-| M02 | 卡片到详情 | 来源锚点、展开、收回 | 原滚动位置恢复 |
+| M02 | 卡片到详情 | 选中反馈、旧页左退、新页右入、途中反向 | 原滚动位置恢复 |
 | M03 | PageHeader / TitledHeader / header_title_offset | 返回及更多按压；标题随路由过渡 | 安全区、连点返回 |
 | M04 | Label / 时钟 | 局部文字更新 | 位置稳定、UTF-8完整 |
 | M05 | Card / InfoCard / WrappingInfoCard / ContributorsCard | 高度和内容变化 | 长名、后续卡片补位 |

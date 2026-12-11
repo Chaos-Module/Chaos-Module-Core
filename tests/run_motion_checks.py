@@ -19,6 +19,7 @@ from run_n67_cube_checks import IntakeMachine
 class MotionProbe(CubeUiProbe):
     def __init__(self, ap, package):
         self.milliseconds = 91_680_000
+        self.pointer = (-1, -1)
         self.swipe_direction = 0
         self.consumed_swipes = 0
         super().__init__(ap, package)
@@ -38,6 +39,9 @@ class MotionProbe(CubeUiProbe):
         if name == 'lv_indev_get_gesture_dir':
             assert a == SCRATCH + 0x900
             return self.swipe_direction
+        if name == 'lv_indev_get_point':
+            self.cpu.mem_write(b, struct.pack('<ii', *self.pointer))
+            return 0
         if name == 'lv_indev_wait_release':
             self.consumed_swipes += 1
             return 0
@@ -76,11 +80,16 @@ class MotionProbe(CubeUiProbe):
 class N67MotionProbe(IntakeMachine):
     def __init__(self, ap, module_path):
         self.milliseconds = 91_680_000
+        self.pointer = (-1, -1)
         self.consumed_swipes = 0
         self.motion_event_address = 0x20002000
         super().__init__(ap, module_path)
 
     def hook(self, cpu, address, size, data):
+        if self.functions.get(address) == 'lv_indev_get_point':
+            _, output, _, _ = self.args()
+            cpu.mem_write(output, struct.pack('<hh', *self.pointer))
+            return self.ret(0)
         if self.functions.get(address) == 'lv_indev_wait_release':
             self.consumed_swipes += 1
             return self.ret(0)
@@ -158,7 +167,8 @@ def check_navigation(probe, n67):
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
     before = probe.nodes[settings]['style'][7]
-    assert -112 < probe.nodes[home]['style'][7] < 0 < before < 336
+    home_x = struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
+    assert -112 < home_x < 0 < before < 336
     assert 0 < probe.nodes[scrim]['style'][33] < 148
     probe.frame(64)
     assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
@@ -212,6 +222,19 @@ def check_navigation(probe, n67):
     probe.frame(4_000)
     assert not rows('关于') and probe.navigation == baseline
     assert probe.nodes[home]['flags'] & 0x8000 and not probe.nodes[home]['flags'] & 2
+    probe.event(header(258), 7)
+    probe.frame()
+    probe.frame(4_000)
+    module, = rows('模块管理')
+    probe.pointer = (30, 253)
+    probe.event(module, 1, indev)
+    probe.pointer = (270, 254)
+    probe.event(module, 7, indev)
+    probe.frame()
+    probe.frame()
+    probe.frame(4_000)
+    assert probe.navigation == baseline and not rows('模块管理')
+    probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 

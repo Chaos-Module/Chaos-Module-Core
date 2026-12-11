@@ -55,9 +55,54 @@ static mut SERIAL: u32 = 0;
 static mut LAST_MS: Option<u32> = None;
 static mut MODE: Mode = Mode::Full;
 
+#[cfg(feature = "cube-intake")]
+struct Tap {
+    key: Key,
+    start: (i32, i32),
+    cancelled: bool,
+}
+
+#[cfg(feature = "cube-intake")]
+static mut TAP: Option<Tap> = None;
+
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn cancel_tap() {
+    if let Some(tap) = (&mut *ptr::addr_of_mut!(TAP)).as_mut() { tap.cancelled = true; }
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn accepts_tap(event: *mut c_void) -> bool {
+    let object = platform::motion_event_object(event);
+    let Some(index) = find(object) else { return true; };
+    let Some(tap) = (&*ptr::addr_of!(TAP)).as_ref().filter(|tap| tap.key == NODES[index].key()) else {
+        return true;
+    };
+    if tap.cancelled { return false; }
+    let Some((x, y)) = platform::touch_point(event) else { return true; };
+    let dx = x - tap.start.0;
+    let dy = (y - tap.start.1).abs();
+    let moved = dx.abs().max(dy) >= 28;
+    if moved {
+        cancel_tap();
+        // Some touch paths report a click when a drag ends on the row.
+        // Route the missed horizontal gesture once, through the app owner.
+        if dx >= 48 && dx > dy * 2 { crate::navigation::defer_swipe(); }
+    }
+    !moved
+}
+
 unsafe fn find(object: *mut c_void) -> Option<usize> {
     if object.is_null() { return None; }
     (0..OBJECTS).find(|&index| NODES[index].object == object)
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn in_tree(mut object: *mut c_void, root: *mut c_void) -> bool {
+    while let Some(index) = find(object) {
+        if object == root { return true; }
+        object = NODES[index].parent;
+    }
+    false
 }
 
 pub(crate) unsafe fn register(object: *mut c_void, parent: *mut c_void) {
@@ -115,6 +160,10 @@ unsafe extern "C" fn feedback(event: *mut c_void) {
     let code = platform::lv_event_get_code(event);
     let pressed = match code { 1 => true, 3 | 8 => false, _ => return };
     let mut node = NODES[index];
+    #[cfg(feature = "cube-intake")]
+    if pressed {
+        TAP = platform::touch_point(event).map(|start| Tap { key: node.key(), start, cancelled: false });
+    }
     let key = matches!(node.paint, Paint::KeyPress(_));
     if key && pressed && node.value < ONE / 2 {
         (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(object as usize);
@@ -236,26 +285,6 @@ pub(crate) unsafe fn value_to(
     } else {
         apply(node.key(), target);
     }
-}
-
-pub(crate) unsafe fn enter(
-    object: *mut c_void,
-    initial: i32,
-    preset: Preset,
-    draw: unsafe fn(*mut c_void, i32),
-) -> bool {
-    let Some(index) = find(object) else { return false; };
-    (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(object as usize);
-    let node = &mut NODES[index];
-    node.paint = Paint::Value(draw);
-    node.value = if MODE == Mode::Full { initial } else { 0 };
-    node.rest = 0;
-    let node = *node;
-    apply(node.key(), node.value);
-    if node.value != 0 {
-        animate(node, 0, preset);
-    }
-    true
 }
 
 unsafe fn apply(key: Key, value: i32) {

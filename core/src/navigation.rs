@@ -1,6 +1,7 @@
 //! Chaos-owned navigation within the launcher activity.
 use crate::{app, components, homepage, platform};
-use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, FLAG_HIDDEN};
+use crate::page_transition::{Layer, PageTransition};
+use chaos_ui::{motion::ONE, FLAG_HIDDEN};
 use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
@@ -45,13 +46,7 @@ impl Page {
 enum Request {
     Open(*mut app::FirmwarePageDescriptor),
     Back,
-}
-
-struct Transition {
-    timer: *mut c_void,
-    scrim: *mut c_void,
-    spring: Spring,
-    last_ms: Option<u32>,
+    Swipe,
 }
 
 // Only the UI owner can schedule a route or update this stack.
@@ -60,7 +55,7 @@ static mut STACK: [Page; STACK_CAPACITY] = [Page::EMPTY; STACK_CAPACITY];
 static mut DEPTH: usize = 0;
 static mut PENDING: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
-static mut TRANSITION: Option<Transition> = None;
+static mut TRANSITION: Option<PageTransition> = None;
 
 pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if root.is_null() { return root; }
@@ -75,7 +70,11 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
 pub(crate) unsafe fn open(id: u16) -> bool {
     if ROOT.is_null() { return false; }
     if let Some(page) = app::internal_page(id) {
-        if let Some(transition) = (&*ptr::addr_of!(TRANSITION)).as_ref() {
+        if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
+            if transition.spring.target() == 0 && STACK[DEPTH].descriptor == page {
+                transition.spring = PageTransition::spring(true, Some(transition.spring));
+                return true;
+            }
             if transition.spring.value() < ONE / 2 || transition.spring.target() == 0 { return true; }
         }
         // Page owners are singletons. An already stacked page keeps its state.
@@ -97,7 +96,7 @@ pub(crate) unsafe fn back() -> bool {
     }
     if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
         if transition.spring.target() == ONE {
-            transition.spring.retarget(0, Preset::Navigation, Mode::Full);
+            transition.spring = PageTransition::spring(false, Some(transition.spring));
         }
         return true;
     }
@@ -139,6 +138,21 @@ unsafe extern "C" fn gesture(event: *mut c_void) {
     if event.is_null() || DEPTH == 0 || !platform::consume_right_gesture(event) {
         return;
     }
+    crate::motion::cancel_tap();
+    back_by_swipe();
+}
+
+pub(crate) unsafe fn defer_swipe() {
+    if DEPTH == 0 { return; }
+    if matches!(PENDING, Some(Request::Open(_))) {
+        cancel();
+    } else {
+        enqueue(Request::Swipe);
+    }
+}
+
+unsafe fn back_by_swipe() {
+    if DEPTH == 0 { return; }
     if (&*ptr::addr_of!(TRANSITION)).is_some() || matches!(PENDING, Some(_)) {
         back();
         return;
@@ -157,6 +171,10 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     let request = ptr::replace(ptr::addr_of_mut!(PENDING), None);
     cancel();
     if ROOT.is_null() { return; }
+    if matches!(request, Some(Request::Swipe)) {
+        back_by_swipe();
+        return;
+    }
     finish_transition();
     match request {
         Some(Request::Open(descriptor)) => {
@@ -186,21 +204,12 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 }
 
 unsafe fn start_transition(forward: bool) -> bool {
-    if crate::motion::reduced_motion() { return false; }
     let lower = STACK[DEPTH - 1];
-    let scrim = chaos_ui::page_scrim(&components::backend(), lower.surface);
-    if scrim.is_null() { return false; }
-    let timer = platform::lv_timer_create(animate_transition, 16, ptr::null_mut());
-    if timer.is_null() {
-        platform::lvx_object_delete(scrim);
-        return false;
-    }
-    let mut spring = Spring::new(if forward { 0 } else { ONE });
-    spring.retarget(if forward { ONE } else { 0 }, Preset::Navigation, Mode::Full);
-    let transition = Transition { timer, scrim, spring,
-        last_ms: platform::motion_milliseconds() };
+    let upper = STACK[DEPTH];
+    let layer = |page: Page| Layer { viewport: page.surface, surface: page.surface };
+    let Some(transition) = PageTransition::begin(layer(lower), layer(upper), false,
+        PageTransition::spring(forward, None), animate_transition) else { return false; };
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
-    paint(&transition);
     set_visible(lower.surface, true);
     set_visible(STACK[DEPTH].surface, true);
     TRANSITION = Some(transition);
@@ -209,27 +218,7 @@ unsafe fn start_transition(forward: bool) -> bool {
 
 unsafe extern "C" fn animate_transition(timer: *mut c_void) {
     let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() else { return; };
-    if timer != transition.timer { return; }
-    let now = platform::motion_milliseconds();
-    let elapsed = match (now, transition.last_ms) {
-        (Some(now), Some(last)) => now.wrapping_sub(last),
-        _ => 16,
-    };
-    transition.last_ms = now;
-    let position = transition.spring.advance(elapsed);
-    if (position - transition.spring.target()).abs() <= ONE / 64 || crate::motion::reduced_motion() {
-        finish_transition();
-    } else {
-        paint(transition);
-    }
-}
-
-unsafe fn paint(transition: &Transition) {
-    let frame = PagePush::at(transition.spring.value());
-    let backend = components::backend();
-    PagePush::place(&backend, STACK[DEPTH - 1].surface, frame.background_x);
-    PagePush::place(&backend, STACK[DEPTH].surface, frame.foreground_x);
-    platform::lv_obj_set_style_bg_opa(transition.scrim, frame.shade, 0);
+    if timer == transition.timer && transition.advance() { finish_transition(); }
 }
 
 unsafe fn set_visible(surface: *mut c_void, visible: bool) {
@@ -256,21 +245,12 @@ unsafe fn pop() {
 }
 
 unsafe fn finish_transition() {
-    let Some(transition) = take_transition() else { return; };
+    let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() else { return; };
     let target = transition.spring.target();
-    let b = components::backend();
-    PagePush::place(&b, STACK[DEPTH].surface, 0);
-    PagePush::place(&b, STACK[DEPTH - 1].surface, 0);
+    transition.finish();
     show_layers(target == ONE);
     if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
     if target == 0 { pop(); }
-}
-
-unsafe fn take_transition() -> Option<Transition> {
-    let transition = (*ptr::addr_of_mut!(TRANSITION)).take()?;
-    platform::lv_timer_del(transition.timer);
-    platform::lvx_object_delete(transition.scrim);
-    Some(transition)
 }
 
 pub(crate) unsafe fn resume() -> bool {
@@ -289,7 +269,7 @@ pub(crate) unsafe fn pause() -> bool {
 
 pub(crate) unsafe fn destroy() {
     cancel();
-    take_transition();
+    if let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() { transition.finish(); }
     while DEPTH > 0 {
         STACK[DEPTH].destroy();
         STACK[DEPTH] = Page::EMPTY;
