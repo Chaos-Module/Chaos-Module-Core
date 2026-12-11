@@ -35,3 +35,16 @@ Figma只读查看44:1021/1037/1063/1079/1107/1143/1172/1201及85:28的布局、�
 实现仍复用本仓先前独立的共享折行算法，以新的通用ExistingLabelLayout处理尺寸，按两个精确AP重新执行恢复的字段拓扑重排。
 
 新增实际接触gfx.rs SHA-256：`a382f30dd40db95d16789c8a81f8cdb62f57f23c388d94087f8575be3f2e4bf6`。system_version.rs/device_name.rs摘要与上表一致；同一Agent接触AGPL源，不声称净室隔离。
+
+## 2026-12-12 设备反馈修正
+
+本轮阅读旧 Chaos 的 system_version.rs、device_name.rs 和 screen_rotation.rs，
+仅用于行为与接口研究，不声明严格净室隔离。新实现使用独立字符宽度估计对原生
+304px标签进行折行，单选卡继续使用236px文字区域和空格断行。
+
+重新取得并校验N67原始AP，SHA-256为
+`3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`。
+反汇编C46C720..C46C820确认0x0C46C721为Lua绑定，读取Lua参数并取得userdata，
+不能接收原生display指针。C46C7F8..800通过driver+0x44调用更新回调，R0为driver。
+删除6255b8e引入的错误绑定，适配器独立实现0/180方向位、失效区和驱动更新。
+原始资料保持只读，不纳入构建和发行。

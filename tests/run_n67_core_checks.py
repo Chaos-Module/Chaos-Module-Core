@@ -150,7 +150,7 @@ class Machine:
         elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d));result=0x3c500000
         elif name=='lvx_font_create':
-            assert self.string(a)=='MiSans-Medium';assert b in (20,24,26,28,32,40) and c==0
+            assert self.string(a)=='MiSans-Medium';assert b in (20,24,26,28,32,36,40) and c==0
             result=0x3c600000+b*64
         elif name=='lv_timer_create':
             assert self.phase == 'ui'
