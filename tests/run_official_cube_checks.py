@@ -195,6 +195,8 @@ def main():
 
     def under_root(node, root):
         while node in m.nodes:
+            if m.nodes[node]['flags'] & 1:
+                return False
             if node == root:
                 return True
             node = m.nodes[node]['parent']
@@ -216,6 +218,16 @@ def main():
             tap_label(root, '下一页')
         raise AssertionError(('module not found', title, names()))
 
+    def visible_surface(root):
+        surface, = (handle for handle, node in m.nodes.items()
+                    if node['parent'] == root and node.get('size') == (336, 480)
+                    and under_root(handle, root))
+        return surface
+
+    def x_position(handle):
+        x = m.nodes[handle]['style'].get(7, 0)
+        return x if x < 0x80000000 else x - 0x100000000
+
     pause(0)
     settings = m.mount(1)
     tap_label(settings, '模块管理')
@@ -225,7 +237,25 @@ def main():
     assert {'模块管理', '已启用'} <= names()
     resource_label = resources['name']
     find_module(management, resource_label)
-    tap_label(management, resource_label)
+    original_list = visible_surface(management)
+    tap_label(management, resource_label, period=16)
+    detail_surface = visible_surface(management)
+    assert x_position(detail_surface) == 34
+    m.frame(64)
+    assert 0 < x_position(detail_surface) < 34
+    assert m.nodes[original_list]['flags'] & 1
+    back_button, = (handle for handle, node in m.nodes.items()
+                    if node.get('size') == (72, 72) and node['events']
+                    and under_root(handle, detail_surface))
+    m.click(back_button)
+    m.tick(16)
+    assert visible_surface(management) == original_list
+    assert detail_surface not in m.nodes
+    assert x_position(original_list) == -34
+    m.frame(4_000)
+    assert x_position(original_list) == 0
+    tap_label(management, resource_label, period=16)
+    m.frame(4_000)
     toggle, = (node['parent'] for handle, node in m.nodes.items()
                if node['text'] == '开启' and under_root(handle, management))
     track, = (handle for handle, node in m.nodes.items()

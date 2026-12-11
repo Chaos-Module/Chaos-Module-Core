@@ -120,3 +120,7 @@ Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单
 - P67 的 `/data/chaos/core-registration.state` 区分等待 UI、定时器创建失败、
   注册成功、ID 占满和注册拒绝。指定 Mirage 实例上已确认 KO 驻留，但首次复查时
   应用注册表尚无 Chaos，屏幕动效验收仍待取得。
+- P67 Mirage「Chaos motion P67 20261211」运行 Core `90612bf`。熄屏时注册状态
+  为 `waiting_ui`，唤醒后转为 `registered`，11 个批准模块均为 `active`。
+  用户反馈已打开新版查看。两目标的 ARM 检查另通过模块列表、详情和删除确认转场，
+  覆盖动画途中按返回、原列表容器复用、应用状态改变与删除后的更新。

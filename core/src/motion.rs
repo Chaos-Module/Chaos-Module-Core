@@ -184,6 +184,25 @@ pub(crate) unsafe fn value_to(
     }
 }
 
+pub(crate) unsafe fn enter(
+    object: *mut c_void,
+    initial: i32,
+    preset: Preset,
+    draw: unsafe fn(*mut c_void, i32),
+) {
+    let Some(index) = find(object) else { return; };
+    (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(object as usize);
+    let node = &mut NODES[index];
+    node.paint = Paint::Value(draw);
+    node.value = if MODE == Mode::Full { initial } else { 0 };
+    node.rest = 0;
+    let node = *node;
+    apply(node.key(), node.value);
+    if node.value != 0 {
+        animate(node, 0, preset);
+    }
+}
+
 unsafe fn apply(key: Key, value: i32) {
     let object = key.object as *mut c_void;
     let Some(index) = find(object) else { return; };
@@ -231,27 +250,31 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
     advance(elapsed);
 }
 
-/// Clear descendants in two passes so removing a parent never hides its children.
-pub(crate) unsafe fn forget_tree(root: *mut c_void) {
-    if root.is_null() { return; }
-    let mut removed = [false; OBJECTS];
+unsafe fn tree_members(root: *mut c_void) -> [bool; OBJECTS] {
+    let mut members = [false; OBJECTS];
+    if root.is_null() { return members; }
     for index in 0..OBJECTS {
-        removed[index] = NODES[index].object == root || NODES[index].parent == root;
+        members[index] = NODES[index].object == root || NODES[index].parent == root;
     }
     for _ in 0..OBJECTS {
         let mut changed = false;
         for index in 0..OBJECTS {
-            if removed[index] || NODES[index].object.is_null() { continue; }
+            if members[index] || NODES[index].object.is_null() { continue; }
             let parent = NODES[index].parent;
-            if (0..OBJECTS).any(|ancestor| removed[ancestor] && NODES[ancestor].object == parent) {
-                removed[index] = true;
+            if (0..OBJECTS).any(|ancestor| members[ancestor] && NODES[ancestor].object == parent) {
+                members[index] = true;
                 changed = true;
             }
         }
         if !changed { break; }
     }
-    for index in 0..OBJECTS {
-        if removed[index] {
+    members
+}
+
+/// Snapshot descendants first so removing a parent never hides its children.
+pub(crate) unsafe fn forget_tree(root: *mut c_void) {
+    for (index, member) in tree_members(root).into_iter().enumerate() {
+        if member {
             (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(NODES[index].object as usize);
             NODES[index] = Node::EMPTY;
         }
@@ -259,14 +282,26 @@ pub(crate) unsafe fn forget_tree(root: *mut c_void) {
     stop_if_idle();
 }
 
+pub(crate) unsafe fn settle_tree(root: *mut c_void) {
+    for (index, member) in tree_members(root).into_iter().enumerate() {
+        if member {
+            settle_node(NODES[index]);
+        }
+    }
+    stop_if_idle();
+}
+
+unsafe fn settle_node(node: Node) {
+    if !node.object.is_null() {
+        (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
+        if node.value != node.rest { apply(node.key(), node.rest); }
+    }
+}
+
 /// Finish visible feedback before suspension. The owner calls this on pause.
 pub(crate) unsafe fn settle() {
     for index in 0..OBJECTS {
-        let node = NODES[index];
-        if !node.object.is_null() {
-            (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
-            if node.value != node.rest { apply(node.key(), node.rest); }
-        }
+        settle_node(NODES[index]);
     }
     stop_if_idle();
 }

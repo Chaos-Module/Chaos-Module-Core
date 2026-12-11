@@ -81,6 +81,18 @@ unsafe fn draw_radio(visual: chaos_ui::RadioVisual, fraction: i32) {
     visual.draw(&backend(), fraction);
 }
 
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) unsafe fn slide_page(surface: *mut c_void, forward: bool) {
+    use chaos_ui::motion::{Preset, ONE};
+    let offset = if forward { 34 } else { -34 };
+    crate::motion::enter(surface, offset * ONE, Preset::Navigation, draw_page_slide);
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn draw_page_slide(surface: *mut c_void, position: i32) {
+    chaos_ui::page_slide_x(&backend(), surface, position);
+}
+
 unsafe extern "C" fn image(parent:*mut c_void,source:*const c_void)->*mut c_void {
     let object=platform::lv_image_create(parent);
     if !object.is_null() {
