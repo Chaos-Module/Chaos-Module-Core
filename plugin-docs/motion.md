@@ -5,6 +5,20 @@
 
 ## 参考与设计依据
 
+视觉对照基准固定为 **watchOS 27**。所有控件的最终轨迹与节奏都需要对应的手表样本。
+下表记录已经找到的来源及其证据边界。尚未取得具体控件样本的项目继续保持待核对。
+
+| 参考 | 来源与时间点 | 对应台账 | 当前证据 |
+|---|---|---|---|
+| W27-01 | [Apple watchOS 27](https://www.apple.com/os/watchos/) 的动态应用网格 | M01–M03 | 官方页面确认新版入口；具体转场轨迹待录像测量 |
+| W27-02 | 同页的Smart Stack及[官方使用说明](https://support.apple.com/guide/watch/see-widgets-in-the-smart-stack-apdecf142fb9/27/watchos/27) | M12、M14 | 官方确认浏览、选中与打开；惯性曲线待测量 |
+| W27-03 | [watchOS Group Lab 37:42](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2262) | M06–M09、M12 | Apple确认交互反馈、滚动层级与27版改进；具体开关运动待手表样本 |
+| W27-04 | [watchOS Group Lab 42:50](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2570) | M13 | Apple确认手表Control Center采用新重排接口；实际拖放时间待测量 |
+| W27-05 | watchOS 27 设置、输入及确认操作的完整手表录像 | M07、M09–M11、M17–M27 | 待补充与逐项核对 |
+
+Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单元测试只证明计算行为，
+与watchOS 27视觉一致的结论须另有参考样本和对照结果。
+
 - Apple [Motion](https://developer.apple.com/design/human-interface-guidelines/motion)、
   [Animate with springs](https://developer.apple.com/videos/play/wwdc2023/10158/)，
   重点核对手势松开后的速度衔接、弹簧目标变化、短反馈和动画打断。
