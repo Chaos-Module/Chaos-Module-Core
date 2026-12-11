@@ -298,7 +298,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
     if not re.fullmatch(r"[a-z][a-z0-9_]*", device_id) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", firmware_version):
         raise ValueError("invalid loader target identity")
-    replacements = {'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
+    replacements = {'false -- @CHAOS_LOG_VIEW@': '(function()\n' + (ROOT / 'modules/Chaos-UI-Components/lua/log_view.lua').read_text(encoding='utf-8') + '\nend)()', 'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
                     'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home, bundled))+'}',
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}

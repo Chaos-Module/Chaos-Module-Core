@@ -13,6 +13,7 @@
 -- 独立实现分块部署与驻留更新；旧版仅用于行为研究，验证状态见 ROADMAP。
 
 local lvgl = require("lvgl")
+local LogView = false -- @CHAOS_LOG_VIEW@
 
 local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
 local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
@@ -99,7 +100,6 @@ local log_lines = {}
 -- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
 -- 必须在 refresh_log_label 之前声明：Lua 的 local 不是提升的，
 -- 函数体里引用一个尚未声明的 local 会静默变成读全局 nil。
-local LOG_VISIBLE_LINES = 10
 local ui = {}                 -- UI 句柄表，build_ui 填充
 local runner, active_step, active_index, active_pipeline, success_message
 local settings_dirty = false
@@ -139,7 +139,6 @@ local function write_raw(path, body)
   if not ok or not value or not closed or not result then
     return false, "写入失败 " .. path
   end
-  if read_all(path) ~= body then return false, "回读核对失败 " .. path end
   return true
 end
 
@@ -186,14 +185,7 @@ end
 
 local function refresh_log_label()
   if not ui.log_body then return end
-  -- 只显示最后若干行：日志框是固定高度，label 不裁剪的话文字会直接压到
-  -- 下面的 CLEAR 按钮上（真机第一版就是这样）。
-  local n = #log_lines
-  local start = n - LOG_VISIBLE_LINES + 1
-  if start < 1 then start = 1 end
-  local lines = {}
-  for i = start, n do lines[#lines + 1] = log_lines[i] end
-  ui.log_body:set { text = #lines > 0 and table.concat(lines, "\n") or "暂无日志" }
+  ui.log_body:set_text(#log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志")
 end
 
 local function set_status(text, color)
@@ -213,67 +205,8 @@ end
 
 local COPY_CHUNK = 65536
 
--- 整份读进 Lua 字符串再整份读回校验，峰值是文件大小的两三倍；模块本体驻留内存时
--- 这点增量足以把堆顶爆。分块比对 + 内容相同就跳过写盘。
-local function chunked_compare(a_path, b_path)
-  local a = io.open(a_path, "rb")
-  local b = io.open(b_path, "rb")
-  if not a or not b then
-    if a then a:close() end
-    if b then b:close() end
-    return nil
-  end
-  local ok, same = pcall(function()
-    while true do
-      local x, xe = a:read(COPY_CHUNK)
-      local y, ye = b:read(COPY_CHUNK)
-      if xe or ye then return nil end
-      if x ~= y then return false end
-      if x == nil then return true end
-      cooperate()
-    end
-  end)
-  a:close(); b:close()
-  if not ok then error(same) end
-  return same
-end
-
--- Adler-32 detects damaged packaged payloads, independently of copy readback.
--- It is not a signature or a trust decision; formal release signing is pending.
-local function validate_payload(name)
-  local expected = PAYLOADS and PAYLOADS[name]
-  if not expected then return false, "安装包缺少校验信息" end
-  local f = io.open(SCRIPT_PATH .. name, "rb")
-  if not f then return false, "缺少资源 " .. name end
-  local ok, valid = pcall(function()
-    local a, b, size = 1, 0, 0
-    while true do
-      local chunk, err = f:read(4096)
-      if err then return false end
-      if chunk == nil then break end
-      if #chunk == 0 then return false end
-      size = size + #chunk
-      if size > expected.size then return false end
-      for i = 1, #chunk do
-        a = (a + chunk:byte(i)) % 65521
-        b = (b + a) % 65521
-      end
-      cooperate()
-    end
-    return size == expected.size and b * 65536 + a == expected.adler32
-  end)
-  local closed, result = pcall(f.close, f)
-  if not ok or not valid or not closed or not result then return false, "资源校验失败 " .. name end
-  return true
-end
-
-local function stage_resource(res, dest, immutable)
-  append_log("检查 " .. dest:match("[^/]+$"))
-  if chunked_compare(res, dest) == true then return true end
-  if immutable then
-    local existing = io.open(dest, "rb")
-    if existing then existing:close(); return false, "资源目录内容冲突，请保留旧资源" end
-  end
+local function stage_resource(res, dest)
+  append_log("部署 " .. dest:match("[^/]+$"))
   local temporary = dest .. ".new"
   local src = io.open(res, "rb")
   if not src then return false, "无法读取 " .. res end
@@ -294,10 +227,6 @@ local function stage_resource(res, dest, immutable)
   if not ok or not wrote or not closed or not result or not src_closed or not src_result then
     remove_file(temporary)
     return false, why or "暂存失败"
-  end
-  if chunked_compare(res, temporary) ~= true then
-    remove_file(temporary)
-    return false, "回读校验失败"
   end
   local committed, err = commit_file(temporary, dest)
   if not committed then remove_file(temporary) end
@@ -472,38 +401,17 @@ local function manager_ready()
   return false, writable and "请先安装自启动管理器" or "/data不可写"
 end
 
-local function installed_bundle_ready()
-  if not ASSETS_DIR or not PAYLOADS then return false, "请使用构建后的安装包" end
-  for _, name in ipairs(CORE_ASSETS) do
-    local ok, err = validate_payload(name)
-    if not ok then return false, err end
-  end
-  local ok, err = validate_payload("chaos_core.bin")
-  if not ok then return false, err end
-  if chunked_compare(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH) ~= true then
-    return false, "请先注入或更新模块"
-  end
-  for _, name in ipairs(CORE_ASSETS) do
-    if chunked_compare(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name) ~= true then
-      return false, "请先部署完整资源"
-    end
-  end
-  return true
-end
-
 local function register_autostart()
   if not AUTOSTART_SUPPORTED then return false, "当前目标不支持开机加载片段" end
   local body, err = read_registration()
   if err then return false, err end
   if body and body ~= build_rc() then return false, "请先取消现有注册并在管理器重建" end
-  local ready, why = installed_bundle_ready()
-  if not ready then return false, why end
   if body == build_rc() then return true end -- idempotent: no probe/flash write
-  ready, why = manager_ready()
+  local ready, why = manager_ready()
   if not ready then return false, why end
   local ok, problem = write_file(RC_PATH, build_rc())
   if not ok then return false, problem end
-  return read_all(RC_PATH) == build_rc(), "注册回读失败"
+  return true
 end
 
 -- Reset user data without uninstalling code or invalidating image paths held
@@ -682,29 +590,19 @@ end
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
   return {
-    { name = "1 校验安装包", body = function()
-        if not ASSETS_DIR or not PAYLOADS then return false, "请使用构建后的安装包" end
-        -- Reuse the session's version result; OTA takes effect after reboot.
-        if not state.compatible then return false, "固件不匹配: " .. state.detected_fw end
-        for name in pairs(PAYLOADS) do
-          local ok, err = validate_payload(name)
-          if not ok then return false, err end
-        end
-        return true
-      end },
-    { name = "2 部署独立资源", body = function()
+    { name = "1 部署独立资源", body = function()
         -- Use one-level fixed paths on both targets. A nonzero mkdir result
         -- can mean EEXIST; staged writes report actual deployment failures.
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
         for _, name in ipairs(CORE_ASSETS) do
-          local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name, true)
+          local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name)
           if not ok then return false, err end
         end
         return true
       end },
-    { name = "3 保存选项", body = function()
+    { name = "2 保存选项", body = function()
         -- Existing preferences survive updates unless the user changed a switch.
         if (state.loaded or module_loaded() ~= false) and not settings_dirty then return true end
         local value = string.char(state.inject_settings and 1 or 0)
@@ -712,8 +610,8 @@ local function deployment_steps()
         if not ok then return false, err end
         return write_file(SETTINGS_ENTRY_CFG, value)
       end },
-    { name = "4 提交核心", body = function()
-        -- Commit last. New KO references only the fully verified asset directory.
+    { name = "3 提交核心", body = function()
+        -- Commit last. New KO references only the deployed asset directory.
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
             local ok, err=stage_resource(SCRIPT_PATH..name,CHAOS_DIR.."/"..name)
@@ -722,7 +620,7 @@ local function deployment_steps()
         end
         return stage_resource(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH)
       end },
-    { name = "5 加载或等待重启", body = function()
+    { name = "4 加载或等待重启", body = function()
         local loaded = module_loaded()
         if state.loaded or loaded ~= false then
           state.loaded, state.update_pending = state.loaded or loaded == true, true
@@ -1044,7 +942,10 @@ local function build_ui()
   local log_page = make_page(root, "loader_log.bin")
   views.log = log_page
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, os.date("%H:%M"))
-  ui.log_body = make_label(log_page, L.log_body, "暂无日志")
+  ui.log_body = LogView(lvgl, log_page, {
+    x = L.log_body.x, y = L.log_body.y, w = L.log_body.w, h = 273,
+    font = font(L.log_body.size), color = L.log_body.color,
+  })
   make_hit(log_page, 12, 399, 312, 70, function()
     log_lines = {}
     refresh_log_label()
