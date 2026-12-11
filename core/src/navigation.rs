@@ -1,6 +1,6 @@
 //! Chaos-owned navigation within the launcher activity.
 use crate::{app, components, homepage, platform};
-use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PageHandoff, FLAG_HIDDEN};
+use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PageReveal, FLAG_HIDDEN, THEME};
 use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
@@ -8,12 +8,17 @@ const GESTURE_BUBBLE: u32 = 0x8000;
 
 #[derive(Clone, Copy)]
 struct Page {
+    viewport: *mut c_void,
     surface: *mut c_void,
     descriptor: *mut app::FirmwarePageDescriptor,
+    origin_y: i32,
 }
 
 impl Page {
-    const EMPTY: Self = Self { surface: ptr::null_mut(), descriptor: ptr::null_mut() };
+    const EMPTY: Self = Self {
+        viewport: ptr::null_mut(), surface: ptr::null_mut(),
+        descriptor: ptr::null_mut(), origin_y: 0,
+    };
 
     unsafe fn pause(self) {
         if let Some(descriptor) = self.descriptor.as_ref() {
@@ -34,7 +39,7 @@ impl Page {
     unsafe fn destroy(self) {
         if let Some(descriptor) = self.descriptor.as_ref() {
             if let Some(destroy) = descriptor.on_ui_destroy { destroy(self.descriptor.cast()); }
-            platform::lvx_object_delete(self.surface);
+            platform::lvx_object_delete(self.viewport);
         }
     }
 }
@@ -66,7 +71,7 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     let home = chaos_ui::page_surface(&components::backend(), root);
     if home.is_null() { return root; }
     ROOT = root;
-    STACK[0] = Page { surface: home, descriptor: ptr::null_mut() };
+    STACK[0] = Page { viewport: home, surface: home, ..Page::EMPTY };
     bind_back_gesture(home);
     home
 }
@@ -75,7 +80,7 @@ pub(crate) unsafe fn open(id: u16) -> bool {
     if ROOT.is_null() { return false; }
     if let Some(page) = app::internal_page(id) {
         if let Some(transition) = (&*ptr::addr_of!(TRANSITION)).as_ref() {
-            if !transition.upper_visible || transition.spring.target() == 0 { return true; }
+            if transition.spring.value() < ONE / 2 || transition.spring.target() == 0 { return true; }
         }
         // Page owners are singletons. An already stacked page keeps its state.
         let stack = &*ptr::addr_of!(STACK);
@@ -140,7 +145,7 @@ unsafe extern "C" fn gesture(event: *mut c_void) {
     }
     if matches!(PENDING, Some(_)) { return; }
     if (&*ptr::addr_of!(TRANSITION)).as_ref().is_some_and(|transition|
-        !transition.upper_visible || transition.spring.target() == 0)
+        transition.spring.value() < ONE / 2 || transition.spring.target() == 0)
     {
         back();
         return;
@@ -162,9 +167,20 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     finish_transition();
     match request {
         Some(Request::Open(descriptor)) => {
-            let surface = chaos_ui::page_surface(&components::backend(), ROOT);
-            if surface.is_null() { return; }
-            let next = Page { surface, descriptor };
+            let b = components::backend();
+            let viewport = chaos_ui::page_surface(&b, ROOT);
+            if viewport.is_null() { return; }
+            let surface = chaos_ui::page_surface(&b, viewport);
+            if surface.is_null() {
+                platform::lvx_object_delete(viewport);
+                return;
+            }
+            let origin_y = if (*descriptor).page_id == crate::core_pages::SETTINGS_ID {
+                THEME.header_h / 2
+            } else {
+                THEME.screen_h / 2
+            };
+            let next = Page { viewport, surface, descriptor, origin_y };
             if let Some(create) = (*descriptor).on_create {
                 if create(descriptor.cast(), surface, ptr::null_mut()) != 0 {
                     next.destroy();
@@ -178,7 +194,7 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             bind_back_gesture(surface);
             capture_gesture(surface, true);
             next.resume();
-            if !start_transition(true) { set_visible(previous.surface, false); }
+            if !start_transition(true) { set_visible(previous.viewport, false); }
         }
         Some(Request::Back) if DEPTH > 0 => {
             if !start_transition(false) { pop(); }
@@ -189,7 +205,8 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 
 unsafe fn start_transition(forward: bool) -> bool {
     if crate::motion::reduced_motion() { return false; }
-    let scrim = chaos_ui::page_scrim(&components::backend(), ROOT);
+    let lower = STACK[DEPTH - 1];
+    let scrim = chaos_ui::page_scrim(&components::backend(), lower.surface);
     if scrim.is_null() { return false; }
     let timer = platform::lv_timer_create(animate_transition, 16, ptr::null_mut());
     if timer.is_null() {
@@ -201,7 +218,8 @@ unsafe fn start_transition(forward: bool) -> bool {
     let mut transition = Transition { timer, scrim, spring,
         last_ms: platform::motion_milliseconds(), upper_visible: !forward };
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
-    show_layers(!forward);
+    set_visible(lower.viewport, true);
+    set_visible(STACK[DEPTH].viewport, !forward);
     paint(&mut transition);
     TRANSITION = Some(transition);
     true
@@ -225,12 +243,13 @@ unsafe extern "C" fn animate_transition(timer: *mut c_void) {
 }
 
 unsafe fn paint(transition: &mut Transition) {
-    let frame = PageHandoff::at(transition.spring.value());
-    if frame.upper_visible != transition.upper_visible {
-        show_layers(frame.upper_visible);
-        transition.upper_visible = frame.upper_visible;
+    let upper = STACK[DEPTH];
+    let frame = PageReveal::at(transition.spring.value(), upper.origin_y);
+    if frame.foreground_visible != transition.upper_visible {
+        set_visible(upper.viewport, frame.foreground_visible);
+        transition.upper_visible = frame.foreground_visible;
     }
-    frame.draw(&components::backend(), STACK[DEPTH - usize::from(!frame.upper_visible)].surface);
+    frame.draw(&components::backend(), upper.viewport, upper.surface);
     platform::lv_obj_set_style_bg_opa(transition.scrim, frame.opacity, 0);
 }
 
@@ -243,8 +262,8 @@ unsafe fn set_visible(surface: *mut c_void, visible: bool) {
 }
 
 unsafe fn show_layers(upper_visible: bool) {
-    set_visible(STACK[DEPTH].surface, upper_visible);
-    set_visible(STACK[DEPTH - 1].surface, !upper_visible);
+    set_visible(STACK[DEPTH].viewport, upper_visible);
+    set_visible(STACK[DEPTH - 1].viewport, !upper_visible);
 }
 
 unsafe fn pop() {
@@ -253,15 +272,15 @@ unsafe fn pop() {
     outgoing.destroy();
     STACK[DEPTH] = Page::EMPTY;
     DEPTH -= 1;
-    set_visible(STACK[DEPTH].surface, true);
+    set_visible(STACK[DEPTH].viewport, true);
     STACK[DEPTH].resume();
 }
 
 unsafe fn finish_transition() {
     let Some(transition) = take_transition() else { return; };
     let target = transition.spring.target();
-    PageHandoff::at(ONE).draw(&components::backend(), STACK[DEPTH].surface);
-    PageHandoff::at(0).draw(&components::backend(), STACK[DEPTH - 1].surface);
+    let upper = STACK[DEPTH];
+    PageReveal::at(ONE, upper.origin_y).draw(&components::backend(), upper.viewport, upper.surface);
     show_layers(target == ONE);
     if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
     if target == 0 { pop(); }

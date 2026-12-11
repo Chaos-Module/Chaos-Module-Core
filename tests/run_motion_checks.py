@@ -132,10 +132,10 @@ def check_navigation(probe, n67):
                    and shown(handle) and any(code == 7 for _, code, _ in node['events'])]
         return button
 
-    def swipe(direction):
-        target, = [handle for handle, node in probe.nodes.items()
-                   if node['parent'] == root and shown(handle)
-                   and any(code == gesture_code for _, code, _ in node['events'])]
+    def swipe(direction, target=None):
+        if target is None:
+            target = [handle for handle, node in probe.nodes.items() if shown(handle)
+                      and any(code == gesture_code for _, code, _ in node['events'])][-1]
         assert not probe.nodes[target]['flags'] & 0x8000
         probe.swipe_direction = direction
         if n67:
@@ -145,16 +145,21 @@ def check_navigation(probe, n67):
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
+    home, viewport = [handle for handle, node in probe.nodes.items() if node['parent'] == root]
     scrim, = [handle for handle, node in probe.nodes.items()
-              if node['parent'] == root and node.get('size') == (336, 480)
+              if node['parent'] == home and node.get('size') == (336, 480)
               and not node['events'] and not node['flags'] & (1 | 2)
               and node['style'].get(33) == 0]
+    assert probe.nodes[viewport]['size'][1] == 1
     probe.frame(64)
-    assert not rows('关于') and 0 < probe.nodes[scrim]['style'][33] < 224
+    first_height = probe.nodes[viewport]['size'][1]
+    assert shown(home) and 1 < first_height < 480
+    assert 0 < probe.nodes[scrim]['style'][33] < 82
     probe.frame(64)
-    assert rows('关于') and probe.nodes[scrim]['style'][33] > 180
+    assert first_height < probe.nodes[viewport]['size'][1] < 480
+    assert shown(home) and rows('关于') and probe.nodes[scrim]['style'][33] <= 82
     probe.frame(4_000)
-    assert scrim not in probe.nodes
+    assert scrim not in probe.nodes and not shown(home) and probe.nodes[viewport]['size'] == (336, 480)
     about, = rows('关于')
     assert probe.navigation == baseline
     swipe(4)
@@ -162,7 +167,7 @@ def check_navigation(probe, n67):
     probe.event(about, 7)
     probe.frame()
     probe.frame(128)
-    assert rows('关于') and not shown(about)
+    assert rows('Core版本号') and shown(about)
     swipe(2)
     probe.frame(4_000)
     assert shown(about) and probe.consumed_swipes == 1
@@ -182,16 +187,15 @@ def check_navigation(probe, n67):
     probe.frame(4_000)
     assert probe.navigation == baseline
     assert not rows('关于')
-    home, = [node for handle, node in probe.nodes.items() if node['parent'] == root and shown(handle)]
-    assert home['flags'] & 0x8000 and not home['flags'] & 2
+    assert probe.nodes[home]['flags'] & 0x8000 and not probe.nodes[home]['flags'] & 2
     probe.event(header(258), 7)
     probe.frame()
     probe.frame(48)
-    assert not rows('关于')
-    swipe(2)
+    assert shown(home)
+    swipe(2, home)
     probe.frame(4_000)
     assert not rows('关于') and probe.navigation == baseline
-    assert home['flags'] & 0x8000 and not home['flags'] & 2
+    assert probe.nodes[home]['flags'] & 0x8000 and not probe.nodes[home]['flags'] & 2
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 
