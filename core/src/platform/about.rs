@@ -1,6 +1,6 @@
 //! Scoped text overrides for the firmware's own About page. Original callbacks
 //! always build/populate first. Neither properties nor firmware identity change.
-use crate::{generated_symbols::SYMBOLS, platform};
+use crate::generated_symbols::SYMBOLS;
 use core::ffi::c_void;
 static mut OWNER: Option<u32> = None;
 static mut VALUES: [[u8; 64]; 4] = [[0; 64]; 4];
@@ -47,17 +47,72 @@ unsafe fn apply() {
         }
         let label = (address as *const *mut c_void).read_volatile();
         if !label.is_null() {
-            platform::lvx_label_set_text(label, VALUES[index].as_ptr());
+            // Native labels and neighbours are laid out only once by stock
+            // create. Keep native font/handlers while making height explicit.
+            chaos_ui::fit_existing_label(
+                &crate::components::backend(),
+                label,
+                &VALUES[index],
+                chaos_ui::ExistingLabelLayout {
+                    width: 304,
+                    wrap_width: 284,
+                    font_size: 32,
+                    line_height: 42,
+                    bottom_padding: 8,
+                },
+            );
+        }
+    }
+    reflow();
+}
+
+unsafe fn reflow() {
+    // Exact layouts recovered from each AP's original population routine.
+    // Both start with title/value at +0x0c/+0x10. Subsequent groups are
+    // title/value pairs, but their order, alignments and gaps differ.
+    let base = SYMBOLS.native_about_name_slot - 0x10;
+    #[cfg(not(chaos_lvgl8))]
+    let (titles, alignment, group_gap, value_gap) = ([0x14, 0x2c, 0x24, 0x1c, 0x44], 14, 20, 0);
+    #[cfg(chaos_lvgl8)]
+    let (titles, alignment, group_gap, value_gap) = ([0x14, 0x1c, 0x24, 0x30, 0x40], 13, 15, 5);
+    let align: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, i32, i32) =
+        core::mem::transmute(SYMBOLS.native_about_align_to);
+    let object = |offset: usize| ((base + offset) as *const *mut c_void).read_volatile();
+    let mut previous = object(0x0c);
+    for (offset, gap) in core::iter::once((0x10, value_gap)).chain(
+        titles
+            .into_iter()
+            .flat_map(|title| [(title, group_gap), (title + 4, value_gap)]),
+    ) {
+        let current = object(offset);
+        if !current.is_null() && !previous.is_null() {
+            align(current, previous, alignment, 0, gap);
+        }
+        if !current.is_null() {
+            previous = current;
+        }
+    }
+    #[cfg(chaos_lvgl8)]
+    {
+        // The native trailing menu is part of the same flow; leave its middle
+        // alignment intact and place the added branding card after that menu.
+        let footer = object(0x48);
+        if !footer.is_null() && !previous.is_null() {
+            align(footer, previous, 14, 0, group_gap);
+            let update: unsafe extern "C" fn(*mut c_void) =
+                core::mem::transmute(SYMBOLS.native_about_update_layout);
+            update(footer);
         }
     }
 }
 unsafe extern "C" fn create(page: *mut c_void, root: *mut c_void, data: *mut c_void) -> i32 {
     let original: Create = core::mem::transmute(SYMBOLS.native_about_create);
     let result = original(page, root, data);
+    apply();
     #[cfg(chaos_lvgl8)]
     {
         // N67's native About has no OS branding value. Append a shared info
-        // card below its last stock label, in the existing scroll container.
+        // card below its trailing menu, in the existing scroll container.
         let content = (SYMBOLS.native_about_content_slot as *const *mut u8).read_volatile();
         let last = (SYMBOLS.native_about_last_slot as *const *mut u8).read_volatile();
         if !content.is_null() && !last.is_null() && VALUES[2][0] != 0 {
@@ -78,7 +133,6 @@ unsafe extern "C" fn create(page: *mut c_void, root: *mut c_void, data: *mut c_v
             }
         }
     }
-    apply();
     result
 }
 pub unsafe fn set(owner: u32, field: u32, bytes: &[u8]) -> i32 {

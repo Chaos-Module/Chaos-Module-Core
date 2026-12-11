@@ -54,3 +54,12 @@ address = 0x0C54D5A1
 isa = "thumb"
 status = "static_recovered"
 evidence = "Native descriptor on_signal; both repopulate About labels for locale event 0x12. See abi/about.md."
+
+[[symbol]]
+name = "native_about_align_to"
+address = 0x0C588EF1
+isa = "thumb"
+status = "static_recovered"
+calling_convention = "arm-aapcs"
+prototype = "void(object*, base*, unsigned align, int x, int y)"
+evidence = "Original native About field population calls this with relative anchors and y on stack: P67 C54D2F2..4AC, N67 C2CFDB8..EF4. See abi/about.md and run_about_layout_firmware_checks."

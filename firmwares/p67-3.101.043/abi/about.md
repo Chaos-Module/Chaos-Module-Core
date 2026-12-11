@@ -18,3 +18,16 @@ run_settings_cube_checks executes real Core overrides against modeled labels
 and verifies original descriptor words from this AP, config restore, language
 reapply, and callback restoration. Physical About layout/locale and maximum
 custom text remain device acceptance; no property or firmware identity changes.
+
+2026-12-12: use shared label fitting (object width304/wrap284, conservative
+32px advances, 42px line height +8px bottom padding), retaining native font and
+click handlers. Then replay the relative-flow topology independently recovered
+from the original AP, not accumulated coordinate deltas. Native labels are
+borrowed only during the callback; no handles survive page recreation.
+Original C54D2D4..4AC: name title/value offsets0C/10 from20111C20;
+subsequent group title offsets14,2C,24,1C,44, each value at title+4.
+Native align_to C588EF1 gets align14, x0, y20 for next title/y0 for value.
+run_about_layout_firmware_checks executes those original field-population
+instructions with translation/text/style/alignment leaves explicitly modeled.
+run_settings_cube_checks then executes our Core fitting and reflow for long and
+short strings. This is host/ARM validation, not physical layout acceptance.

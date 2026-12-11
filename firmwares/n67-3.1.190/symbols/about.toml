@@ -56,7 +56,7 @@ evidence = "Exact AP native About descriptor and original create label stores. 0
 
 [[symbol]]
 name = "native_about_last_slot"
-address = 0x200CD0CC
+address = 0x200CD0D0
 isa = "data"
 status = "static_recovered"
 evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
@@ -68,3 +68,20 @@ address = 0x0C2D3525
 isa = "thumb"
 status = "static_recovered"
 evidence = "Native descriptor on_signal; both repopulate About labels for locale event 0x12. See abi/about.md."
+
+[[symbol]]
+name = "native_about_align_to"
+address = 0x0C23C8B9
+isa = "thumb"
+status = "static_recovered"
+calling_convention = "arm-aapcs"
+prototype = "void(object*, base*, unsigned align, int x, int y)"
+evidence = "Original native About field population calls this with relative anchors and y on stack: P67 C54D2F2..4AC, N67 C2CFDB8..EF4. See abi/about.md and run_about_layout_firmware_checks."
+
+[[symbol]]
+name = "native_about_update_layout"
+address = 0x0C23C881
+isa = "thumb"
+status = "static_recovered"
+prototype = "void(object*)"
+evidence = "N67 align_to C23C8C8 invokes C23C880 to synchronize object layouts before reading coordinates. Final About footer must be synchronized before appending branding card."
