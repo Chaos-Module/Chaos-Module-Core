@@ -148,6 +148,7 @@ def check_navigation(probe, n67):
     def swipe(direction, target=None):
         if target is None:
             target = [handle for handle, node in probe.nodes.items() if shown(handle)
+                      and node.get('size') == (336, 480)
                       and any(code == gesture_code for _, code, _ in node['events'])][-1]
         assert not probe.nodes[target]['flags'] & 0x8000
         probe.swipe_direction = direction
