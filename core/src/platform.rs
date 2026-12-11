@@ -323,6 +323,23 @@ pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
     if event.is_null() { core::ptr::null_mut() } else { *event.cast::<*mut c_void>() }
 }
 
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LV_EVENT_GESTURE: u32 = 13;
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn consume_right_gesture(_event: *mut c_void) -> bool {
+    let active: unsafe extern "C" fn() -> *mut c_void =
+        core::mem::transmute(SYMBOLS.lv_indev_active);
+    let direction: unsafe extern "C" fn(*mut c_void) -> u32 =
+        core::mem::transmute(SYMBOLS.lv_indev_get_gesture_dir);
+    let input = active();
+    if input.is_null() || direction(input) != 2 { return false; }
+    let wait: unsafe extern "C" fn(*mut c_void) =
+        core::mem::transmute(SYMBOLS.lv_indev_wait_release);
+    wait(input);
+    true
+}
+
 /// Read the already bound native clock with its subsecond precision. A clock
 /// adjustment is handled by the motion owner as suspension, avoiding replay.
 pub unsafe fn motion_milliseconds() -> Option<u32> {

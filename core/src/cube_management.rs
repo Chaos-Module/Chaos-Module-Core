@@ -752,7 +752,7 @@ unsafe extern "C" fn remove(event: *mut c_void) {
 
 unsafe extern "C" fn back(event: *mut c_void) {
     if active(event, &*ptr::addr_of!(PAGE)) && !back_within_management() {
-        platform::activity_page_back();
+        core_pages::back();
     }
 }
 

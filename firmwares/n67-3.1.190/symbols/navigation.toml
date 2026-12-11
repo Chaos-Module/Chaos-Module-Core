@@ -1,0 +1,8 @@
+[[symbol]]
+name = "lv_indev_wait_release"
+address = 0x0C239FB9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *indev)"
+status = "static_recovered"
+evidence = "Exact AP Lua wait_release wrapper dispatches to this native function."

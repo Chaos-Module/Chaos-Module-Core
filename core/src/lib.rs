@@ -21,6 +21,8 @@ mod screen_timeout;
 pub mod components;
 #[cfg(chaos_target_generated)]
 pub mod motion;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+mod navigation;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
 mod cube_abi;

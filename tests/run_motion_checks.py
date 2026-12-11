@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+from unicorn import UC_HOOK_CODE
 
 from run_p67_cube_intake_checks import CubeUiProbe
 from run_p67_stock_module_checks import SCRATCH
@@ -18,7 +19,29 @@ from run_n67_cube_checks import IntakeMachine
 class MotionProbe(CubeUiProbe):
     def __init__(self, ap, package):
         self.milliseconds = 91_680_000
+        self.swipe_direction = 0
+        self.consumed_swipes = 0
         super().__init__(ap, package)
+        address = 0x0C3DADB0
+        self.services[address] = self.device_property
+        self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
+
+    def device_property(self, name, output, default):
+        value = {'ro.product.model': 'Xiaomi Smart Band 10 Pro',
+                 'ro.build.version': '3.101.043'}.get(self.string(name), '')
+        self.cpu.mem_write(output, value.encode() + b'\0')
+        return len(value)
+
+    def gui(self, name, a, b, c, d):
+        if name == 'lv_indev_active':
+            return SCRATCH + 0x900
+        if name == 'lv_indev_get_gesture_dir':
+            assert a == SCRATCH + 0x900
+            return self.swipe_direction
+        if name == 'lv_indev_wait_release':
+            self.consumed_swipes += 1
+            return 0
+        return super().gui(name, a, b, c, d)
 
     def clock_gettime(self, clock_id, out):
         assert self.ui_phase and clock_id == 0
@@ -34,10 +57,10 @@ class MotionProbe(CubeUiProbe):
         self.timers[handle] = (callback, period)
         return handle
 
-    def event(self, target, code):
+    def event(self, target, code, parameter=0):
         self.ui_phase = True
         event = getattr(self, 'motion_event_address', SCRATCH + 0x800)
-        self.cpu.mem_write(event, struct.pack('<III', target, target, code) + bytes(16))
+        self.cpu.mem_write(event, struct.pack('<IIIII', target, target, code, 0, parameter) + bytes(8))
         callbacks = [callback for callback, filter_code, _ in self.nodes[target]['events']
                      if filter_code == code]
         assert callbacks, (target, code)
@@ -53,10 +76,14 @@ class MotionProbe(CubeUiProbe):
 class N67MotionProbe(IntakeMachine):
     def __init__(self, ap, module_path):
         self.milliseconds = 91_680_000
+        self.consumed_swipes = 0
         self.motion_event_address = 0x20002000
         super().__init__(ap, module_path)
 
     def hook(self, cpu, address, size, data):
+        if self.functions.get(address) == 'lv_indev_wait_release':
+            self.consumed_swipes += 1
+            return self.ret(0)
         if self.functions.get(address) == 'nuttx_clock_gettime':
             clock_id, out, _, _ = self.args()
             assert self.phase == 'ui' and clock_id == 0
@@ -77,6 +104,67 @@ class N67MotionProbe(IntakeMachine):
 
     event = MotionProbe.event
     frame = MotionProbe.frame
+
+
+def check_navigation(probe, n67):
+    root = probe.mount(0)
+    baseline = list(probe.navigation)
+    gesture_code = 12 if n67 else 13
+    indev = probe.motion_event_address + 0x100 if n67 else SCRATCH + 0x900
+
+    def shown(handle):
+        while handle != root:
+            node = probe.nodes[handle]
+            if node['flags'] & 1:
+                return False
+            handle = node['parent']
+            if handle not in probe.nodes:
+                return False
+        return True
+
+    def rows(text):
+        return [node['parent'] for handle, node in probe.nodes.items()
+                if node['text'] == text and shown(handle)]
+
+    def header(x):
+        button, = [handle for handle, node in probe.nodes.items()
+                   if node.get('size') == (72, 72) and node['style'].get(7) == x
+                   and shown(handle) and any(code == 7 for _, code, _ in node['events'])]
+        return button
+
+    def swipe(direction):
+        target, = [handle for handle, node in probe.nodes.items()
+                   if node['parent'] == root and shown(handle)
+                   and any(code == gesture_code for _, code, _ in node['events'])]
+        assert not probe.nodes[target]['flags'] & 0x8000
+        probe.swipe_direction = direction
+        if n67:
+            probe.cpu.mem_write(indev + 0x40, bytes([direction << 4]))
+        probe.event(target, gesture_code, indev)
+
+    probe.event(header(258), 7)
+    assert not rows('关于')
+    probe.frame()
+    about, = rows('关于')
+    assert probe.navigation == baseline
+    swipe(4)
+    assert probe.consumed_swipes == 0
+    probe.event(about, 7)
+    probe.frame()
+    assert rows('关于') and not shown(about)
+    swipe(2)
+    probe.frame()
+    assert shown(about) and probe.consumed_swipes == 1
+    # Back and another swipe in the same frame must not close the launcher.
+    probe.event(header(6), 7)
+    swipe(2)
+    probe.frame()
+    assert probe.navigation == baseline
+    assert not rows('关于')
+    assert not any(node['parent'] == root and any(f == gesture_code for _, f, _ in node['events'])
+                   for node in probe.nodes.values())
+    probe.event(header(6), 7)
+    assert probe.navigation == baseline + ['back']
 
 
 def check_gallery(probe, n67):
@@ -246,6 +334,7 @@ def main():
     probe.call(stale, timer)
     assert target not in probe.nodes
     check_gallery(probe, n67)
+    check_navigation(probe, n67)
     print(report['target_id'] + ' ARM motion: press/release/reversal, lost press, stable hit geometry, '
           'business click, pause/destroy, stale timer rejection, retained switches, selection, '
           'progress and reduced motion passed. GUI is modeled.')

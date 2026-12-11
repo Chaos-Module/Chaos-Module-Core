@@ -170,6 +170,8 @@ static PAGE_ROOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 /// creation and mounting separate is our lifecycle policy: create records the
 /// instance, resume mounts once, and UI destruction cancels its timers.
 extern "C" fn chaos_on_create(page: *mut c_void, root: *mut c_void, _data: *mut c_void) -> i32 {
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    let root = unsafe { crate::navigation::create(root) };
     PAGE_ROOT.store(root, Ordering::Release);
     PAGE_BUILT.store(false, Ordering::Release);
     PAGE_LIVE.store(true, Ordering::SeqCst);
@@ -186,17 +188,23 @@ extern "C" fn chaos_on_resume(page: *mut c_void) -> i32 {
             PAGE_BUILT.store(true, Ordering::Release);
         }
     } else {
+        #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+        if unsafe { crate::navigation::resume() } { return 0; }
         unsafe { homepage::resume() };
     }
     0
 }
 
 extern "C" fn chaos_on_pause(_page: *mut c_void) -> i32 {
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    if unsafe { crate::navigation::pause() } { return 0; }
     unsafe { homepage::pause() };
     0
 }
 
 extern "C" fn chaos_on_ui_destroy(page: *mut c_void) -> i32 {
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    unsafe { crate::navigation::destroy() };
     unsafe { homepage::unmount() };
     PAGE_BUILT.store(false, Ordering::Release);
     PAGE_ROOT.store(core::ptr::null_mut(), Ordering::Release);
@@ -323,6 +331,22 @@ static mut CONNECT_APPROVAL_DESC: FirmwarePageDescriptor = FirmwarePageDescripto
     page_id: crate::connect_ui::APPROVAL_ID,
     ..CONNECT_TEMPLATE
 };
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) fn internal_page(id: u16) -> Option<*mut FirmwarePageDescriptor> {
+    Some(match id {
+        crate::core_pages::SETTINGS_ID => core::ptr::addr_of_mut!(SETTINGS_DESC),
+        crate::core_pages::ABOUT_ID => core::ptr::addr_of_mut!(ABOUT_DESC),
+        crate::core_pages::TOOLS_ID => core::ptr::addr_of_mut!(TOOLS_DESC),
+        crate::cube_management::PAGE_ID => core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC),
+        crate::motion_gallery::PAGE_ID => core::ptr::addr_of_mut!(MOTION_GALLERY_DESC),
+        #[cfg(not(chaos_lvgl8))]
+        crate::connect_ui::CONNECT_ID => core::ptr::addr_of_mut!(CONNECT_DESC),
+        #[cfg(not(chaos_lvgl8))]
+        crate::connect_ui::APPROVAL_ID => core::ptr::addr_of_mut!(CONNECT_APPROVAL_DESC),
+        _ => return None,
+    })
+}
 #[cfg(feature="p2-probe")]
 static mut PLUGINS_DESC:FirmwarePageDescriptor=FirmwarePageDescriptor {
     page_name:b"chaos_plugins\0".as_ptr(),page_id:crate::plugin_pages::PAGE_ID,

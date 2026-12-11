@@ -109,6 +109,23 @@ pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
     if event.is_null() { ptr::null_mut() } else { *event.cast::<*mut c_void>() }
 }
 
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LV_EVENT_GESTURE: u32 = 12;
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn consume_right_gesture(event: *mut c_void) -> bool {
+    // Native event dispatch stores its parameter at +16. A gesture carries
+    // the triggering input device, whose direction is read by the Lua binding.
+    let input = event.cast::<*mut c_void>().add(4).read();
+    if input.is_null() || input.cast::<u8>().add(0x40).read() >> 4 != 2 {
+        return false;
+    }
+    let wait: unsafe extern "C" fn(*mut c_void) =
+        core::mem::transmute(SYMBOLS.lv_indev_wait_release);
+    wait(input);
+    true
+}
+
 pub unsafe fn motion_milliseconds() -> Option<u32> {
     let call: unsafe extern "C" fn(u32, *mut Timespec) -> i32 =
         core::mem::transmute(SYMBOLS.nuttx_clock_gettime);

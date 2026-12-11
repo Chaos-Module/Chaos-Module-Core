@@ -1,0 +1,26 @@
+[[symbol]]
+name = "lv_indev_active"
+address = 0x0CAC0F79
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "Exact AP Lua get_act invokes this thunk. RAM callee returns the current LVGL indev."
+
+[[symbol]]
+name = "lv_indev_get_gesture_dir"
+address = 0x0CAC13A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const void *indev)"
+status = "static_recovered"
+evidence = "Exact AP Lua get_gesture_dir invokes this thunk. The native gesture code assigns direction 2 to a positive horizontal gesture."
+
+[[symbol]]
+name = "lv_indev_wait_release"
+address = 0x0CAC11D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *indev)"
+status = "static_recovered"
+evidence = "Exact AP Lua wait_release calls this thunk, whose native target sets the wait-release bit."

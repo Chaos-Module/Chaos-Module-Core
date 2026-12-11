@@ -99,15 +99,16 @@ unsafe fn draw_page_slide(surface: *mut c_void, position: i32) {
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-pub(crate) unsafe fn reveal_content(surface: *mut c_void) {
+pub(crate) unsafe fn reveal_content(surface: *mut c_void) -> *mut c_void {
     if crate::motion::reduced_motion() {
-        return;
+        return core::ptr::null_mut();
     }
     let scrim = chaos_ui::content_scrim(&backend(), surface);
     if !scrim.is_null() {
         platform::lv_obj_set_style_bg_opa(scrim, 0, 0);
         crate::motion::enter(scrim, 56, chaos_ui::motion::Preset::Text, draw_scrim);
     }
+    scrim
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]

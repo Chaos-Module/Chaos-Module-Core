@@ -39,9 +39,17 @@ unsafe extern "C" fn open_about(event:*mut c_void) {
     if clicked(event) { open(ABOUT_ID); }
 }
 pub(crate) unsafe fn open(id:u16) {
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    if crate::navigation::open(id) { return; }
     if app::registered() && app::app_id()!=0 {
         platform::activity_page_goto((u32::from(app::app_id())<<16)|u32::from(id),0,0,0);
     }
+}
+
+pub(crate) unsafe fn back() {
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    if crate::navigation::back() { return; }
+    platform::activity_page_back();
 }
 
 fn clock(state:&State) {

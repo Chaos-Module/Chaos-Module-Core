@@ -206,6 +206,9 @@ pub const fn overlay_backend() -> chaos_ui::OverlayBackend {
 
 pub unsafe extern "C" fn back_clicked(event: *mut c_void) {
     if !event.is_null() && platform::lv_event_get_code(event) == 7 {
+        #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+        crate::core_pages::back();
+        #[cfg(not(all(feature = "cube-intake", chaos_target_generated)))]
         platform::activity_page_back();
     }
 }
