@@ -224,9 +224,18 @@ def main():
                     and under_root(handle, root))
         return surface
 
-    def x_position(handle):
-        x = m.nodes[handle]['style'].get(7, 0)
-        return x if x < 0x80000000 else x - 0x100000000
+    def matched_overlay(root):
+        overlay, = (handle for handle, node in m.nodes.items()
+                    if node['parent'] == root and node.get('size') == (336, 400))
+        card, = (handle for handle, node in m.nodes.items() if node['parent'] == overlay)
+        return overlay, card
+
+    def tap_back_on(root):
+        back_button, = (handle for handle, node in m.nodes.items()
+                        if node.get('size') == (72, 72) and node['events']
+                        and under_root(handle, root))
+        m.click(back_button)
+        m.tick(16)
 
     pause(0)
     settings = m.mount(1)
@@ -238,24 +247,47 @@ def main():
     resource_label = resources['name']
     find_module(management, resource_label)
     original_list = visible_surface(management)
+    list_card, = (node['parent'] for handle, node in m.nodes.items()
+                  if node['text'].replace('\n', '') == resource_label
+                  and under_root(handle, original_list))
+    list_content = m.nodes[list_card]['parent']
+    m.nodes[list_content]['scroll_y'] = 27
+    original_y = m.nodes[list_card]['style'][8] - 27
     tap_label(management, resource_label, period=16)
-    detail_surface = visible_surface(management)
-    assert x_position(detail_surface) == 34
-    m.frame(64)
-    assert 0 < x_position(detail_surface) < 34
-    assert m.nodes[original_list]['flags'] & 1
-    back_button, = (handle for handle, node in m.nodes.items()
-                    if node.get('size') == (72, 72) and node['events']
-                    and under_root(handle, detail_surface))
-    m.click(back_button)
-    m.tick(16)
+    overlay, proxy = matched_overlay(management)
     assert visible_surface(management) == original_list
-    assert detail_surface not in m.nodes
-    assert x_position(original_list) == -34
+    assert m.nodes[proxy]['style'][8] == original_y
+    assert m.nodes[proxy]['size'] == m.nodes[list_card]['size']
+    assert m.nodes[list_card]['style'][33] == 0
+    m.frame(64)
+    assert m.nodes[proxy]['style'][8] != original_y and 0 < m.nodes[overlay]['style'][33] < 230
+    m.frame(32)
+    assert m.nodes[overlay]['style'][33] == 255
+    current_y = m.nodes[proxy]['style'][8]
+    tap_back_on(visible_surface(management))
+    assert matched_overlay(management) == (overlay, proxy)
+    assert m.nodes[proxy]['style'][8] == current_y
     m.frame(4_000)
-    assert x_position(original_list) == 0
+    assert visible_surface(management) == original_list
+    assert overlay not in m.nodes and m.nodes[list_card]['style'][33] == 255
+    assert m.nodes[list_content]['scroll_y'] == 27
+
     tap_label(management, resource_label, period=16)
     m.frame(4_000)
+    detail_surface = visible_surface(management)
+    assert detail_surface != original_list and m.nodes[original_list]['flags'] & 1
+    tap_back_on(detail_surface)
+    overlay, proxy = matched_overlay(management)
+    assert m.nodes[proxy]['style'][8] == 120
+    m.frame(4_000)
+    assert visible_surface(management) == original_list
+    assert detail_surface not in m.nodes and overlay not in m.nodes
+    assert m.nodes[list_content]['scroll_y'] == 27
+
+    tap_label(management, resource_label, period=16)
+    m.frame(160)
+    assert matched_overlay(management)
+    assert visible_surface(management) != original_list
     toggle, = (node['parent'] for handle, node in m.nodes.items()
                if node['text'] == '开启' and under_root(handle, management))
     track, = (handle for handle, node in m.nodes.items()
@@ -267,6 +299,8 @@ def main():
         # must retain the same switch while the actual state takes it back on.
         m.fail_deactivate = True
         tap_label(management, '开启')
+        assert not any(node['parent'] == management and node.get('size') == (336, 400)
+                       for node in m.nodes.values())
         m.frame(64)
         assert m.nodes[track]['style'][32] != enabled_color
         assert not m.nodes[toggle]['flags'] & 2

@@ -182,6 +182,11 @@ pub unsafe fn keyboard_scroll_x(object:*mut c_void)->i32 {
     let call:unsafe extern "C" fn(*mut c_void)->i32=core::mem::transmute(SYMBOLS.lv_obj_get_scroll_x);
     call(object)
 }
+#[cfg(chaos_target_generated)]
+pub unsafe fn list_scroll_y(object: *mut c_void) -> i32 {
+    let call: unsafe extern "C" fn(*mut c_void) -> i32 = core::mem::transmute(SYMBOLS.lv_obj_get_scroll_y);
+    call(object)
+}
 pub unsafe fn keyboard_scroll_to_x(object:*mut c_void,x:i32) {
     let call:unsafe extern "C" fn(*mut c_void,i32,u32)=core::mem::transmute(SYMBOLS.lv_obj_scroll_to_x);
     call(object,x,0);

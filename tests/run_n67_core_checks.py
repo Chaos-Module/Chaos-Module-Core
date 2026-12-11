@@ -143,6 +143,7 @@ class Machine:
         elif name=='lv_obj_clear_flag':self.nodes[a]['flags']&=~b
         elif name=='lv_obj_remove_style_all':self.nodes[a]['style'].clear()
         elif name=='lv_obj_get_scroll_x':result= self.nodes[a].get('scroll_x',0)
+        elif name=='lv_obj_get_scroll_y':result= self.nodes[a].get('scroll_y',0)
         elif name=='lv_obj_scroll_to_x':
             assert c==0
             self.nodes[a]['scroll_x']=b

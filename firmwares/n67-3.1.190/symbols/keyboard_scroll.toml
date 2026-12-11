@@ -9,6 +9,15 @@ status = "static_recovered"
 evidence = "Exact AP native getter: object+8 -> specific attrs, negates signed 16-bit coord at spec+0x10; null attrs returns zero. See abi/keyboard_scroll.md and tests/run_keyboard_scroll_abi_checks.py."
 
 [[symbol]]
+name = "lv_obj_get_scroll_y"
+address = 0x0C23BD03
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP native vertical getter, reads the independent Y at attributes+0x12 and returns the sign-extended negated coordinate. Executed in tests/run_keyboard_scroll_abi_checks.py."
+
+[[symbol]]
 name = "lv_obj_scroll_to_x"
 address = 0x0C2426B5
 isa = "thumb"

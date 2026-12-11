@@ -8,6 +8,9 @@ use crate::{
 use chaos_ui::{Backend, InfoCardSpec, RetainedInfoCard};
 use core::{ffi::c_void, ptr};
 
+#[cfg(chaos_target_generated)]
+mod transition;
+
 pub(crate) const PAGE_ID: u16 = 7;
 const ROWS: usize = 3;
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
@@ -50,6 +53,9 @@ struct Page {
     details: Option<DetailsUi>,
     list: Option<ListUi>,
     parked: Option<ParkedList>,
+    #[cfg(chaos_target_generated)]
+    transition: Option<transition::Transition>,
+    skip_transition: bool,
 }
 
 struct ParkedList {
@@ -63,6 +69,7 @@ struct ListRow {
     index: usize,
     state: ModuleState,
     card: RetainedInfoCard,
+    y: i32,
 }
 
 struct ListUi {
@@ -77,10 +84,15 @@ struct ListUi {
 struct DetailsUi {
     content: *mut c_void,
     toggle: Option<chaos_ui::ToggleCard>,
-    cards: [*mut c_void; 3],
+    info: Option<RetainedInfoCard>,
+    cards: [*mut c_void; 2],
 }
 
 impl DetailsUi {
+    fn info_y(&self) -> i32 {
+        if self.toggle.is_none() { 6 } else { 120 }
+    }
+
     unsafe fn set_switch(&mut self, state: Switch) {
         let Some(toggle) = self.toggle.as_mut() else { return; };
         if !toggle.surface.is_null() {
@@ -110,10 +122,17 @@ impl Page {
             details: None,
             list: None,
             parked: None,
+            #[cfg(chaos_target_generated)]
+            transition: None,
+            skip_transition: false,
         }
     }
 
     unsafe fn pause(&mut self) {
+        #[cfg(chaos_target_generated)]
+        if let Some(transition) = self.transition.take() {
+            self.skip_transition = transition.finish();
+        }
         #[cfg(chaos_target_generated)]
         crate::motion::settle_tree(self.root);
         self.visible = false;
@@ -140,6 +159,37 @@ impl Page {
             // Defer tree changes until after the event dispatch returns.
             self.navigation_timer = platform::lv_timer_create(navigation_tick, 16, ptr::null_mut());
         }
+    }
+
+    unsafe fn accept_details_action(&mut self) -> bool {
+        #[cfg(chaos_target_generated)]
+        if let Some(route) = self.transition.as_ref() {
+            if !route.accepts_details_action() { return false; }
+            self.transition.take().unwrap().finish();
+        }
+        true
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn match_card(&mut self, index: usize, forward: bool) -> bool {
+        if crate::motion::reduced_motion() { return false; }
+        let Some(parked) = self.parked.as_ref() else { return false; };
+        let Some(details) = self.details.as_ref() else { return false; };
+        let Some(to_card) = details.info.as_ref() else { return false; };
+        let Some(row) = parked.list.rows.iter().flatten().find(|row| row.index == index) else {
+            return false;
+        };
+        let Some(from) = transition::Endpoint::visible(
+            parked.list.content, &row.card.info, row.y, row.card.occupied_height(),
+        ) else { return false; };
+        let Some(to) = transition::Endpoint::visible(
+            details.content, &to_card.info, details.info_y(), to_card.occupied_height(),
+        ) else { return false; };
+        let Some((name, state)) = cube_intake::watch_module(index) else { return false; };
+        self.transition = transition::Transition::begin(
+            self.root, parked.surface, self.body, from, to, name, status(state), forward, matched_tick,
+        );
+        self.transition.is_some()
     }
 }
 
@@ -208,9 +258,27 @@ unsafe extern "C" fn navigation_tick(timer: *mut c_void) {
     }
 }
 
+#[cfg(chaos_target_generated)]
+unsafe extern "C" fn matched_tick(timer: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    let Some(pair) = page.transition.as_mut() else { return; };
+    if !page.visible || timer != pair.timer { return; }
+    if crate::motion::reduced_motion() || pair.advance() {
+        page.skip_transition = page.transition.take().unwrap().finish();
+        refresh(page);
+    }
+}
+
 unsafe fn refresh(page: &mut Page) {
     page.cancel_navigation();
     update_clock(page);
+    #[cfg(chaos_target_generated)]
+    if let Some(transition) = page.transition.as_mut() {
+        if matches!(page.screen, Screen::List(_)) {
+            transition.reverse();
+        }
+        return;
+    }
     let (listed, count) = listed_modules();
     // A module without a deployment is not part of the list. A detail page for
     // one that just lost it (delete, phone stop) returns to the list instead of
@@ -282,6 +350,18 @@ unsafe fn refresh(page: &mut Page) {
             }
         }
     }
+    let skip_transition = core::mem::take(&mut page.skip_transition);
+    #[cfg(chaos_target_generated)]
+    if !skip_transition {
+        if let (Some(Screen::Details { index, .. }), Screen::List(offset)) = (old_screen, view.screen) {
+            if view.indices.contains(&Some(index))
+                && page.parked.as_ref().is_some_and(|parked| parked.offset == offset)
+                && page.match_card(index, false)
+            {
+                return;
+            }
+        }
+    }
     page.details = None;
     let b = components::backend();
     if !page.body.is_null() {
@@ -314,7 +394,7 @@ unsafe fn refresh(page: &mut Page) {
                 update_clock(page);
                 page.view = Some(view);
                 #[cfg(chaos_target_generated)]
-                components::slide_page(page.body, false);
+                if !skip_transition { components::slide_page(page.body, false); }
                 return;
             }
             platform::lvx_object_delete(parked.surface);
@@ -366,7 +446,7 @@ unsafe fn refresh(page: &mut Page) {
                             )
                         });
                         let mut details = DetailsUi {
-                            content, toggle, cards: [ptr::null_mut(); 3],
+                            content, toggle, info: None, cards: [ptr::null_mut(); 2],
                         };
                         if let Some(switch) = view.switch {
                             details.set_switch(switch);
@@ -382,7 +462,13 @@ unsafe fn refresh(page: &mut Page) {
     page.view = Some(view);
     #[cfg(chaos_target_generated)]
     if let Some(old) = old_screen.filter(|&old| old != view.screen) {
-        components::slide_page(page.body, old.moves_forward_to(view.screen));
+        let matched = match (old, view.screen) {
+            (Screen::List(_), Screen::Details { index, .. }) => page.match_card(index, true),
+            _ => false,
+        };
+        if !matched && !skip_transition {
+            components::slide_page(page.body, old.moves_forward_to(view.screen));
+        }
     }
 }
 
@@ -427,13 +513,14 @@ impl ListUi {
             } else if let Some((name, _)) = cube_intake::watch_module(index) {
                 let spec = InfoCardSpec { y, title: name, value: status(state) };
                 *slot = chaos_ui::retained_info_card(b, self.content, spec, Some(choose))
-                    .map(|card| ListRow { index, state, card });
+                    .map(|card| ListRow { index, state, card, y });
             }
             if let Some(row) = slot.as_mut() {
                 if row.state != state && row.card.set_value(b, status(state)) {
                     row.state = state;
                 }
                 row.card.place(b, y);
+                row.y = y;
                 y += row.card.occupied_height() + 8;
             }
         }
@@ -500,24 +587,27 @@ unsafe fn render_detail_cards(
             *card = ptr::null_mut();
         }
     }
+    if let Some(info) = details.info.take() {
+        if !info.info.surface.is_null() { platform::lvx_object_delete(info.info.surface); }
+    }
     let body = details.content;
-    let top = if details.toggle.is_none() { 6 } else { 120 };
+    let top = details.info_y();
     let spec = InfoCardSpec {
         y: top,
         title: name,
         value: status(state),
     };
-    let Some((info, height)) = chaos_ui::wrapping_info_card(b, body, spec, None) else {
+    let Some(info) = chaos_ui::retained_info_card(b, body, spec, None) else {
         return;
     };
-    details.cards[0] = info.surface;
-    let mut y = top + height + 8;
+    let mut y = top + info.occupied_height() + 8;
+    details.info = Some(info);
     if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
-        details.cards[1] = chaos_ui::action_card_with_height(b,body,y,70,"进入模块\0".as_bytes(),Some(enter));
+        details.cards[0] = chaos_ui::action_card_with_height(b,body,y,70,"进入模块\0".as_bytes(),Some(enter));
         y+=78;
     }
     if state.can_remove() && details.toggle.is_some() {
-        details.cards[2] = chaos_ui::action_card_with_height(
+        details.cards[1] = chaos_ui::action_card_with_height(
             b,
             body,
             y,
@@ -626,7 +716,7 @@ unsafe extern "C" fn next_page(event: *mut c_void) {
 unsafe extern "C" fn toggle_module(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Details { index, .. } = page.screen {
-        if !active(event, page) { return; }
+        if !active(event, page) || !page.accept_details_action() { return; }
         let submitted = match cube_intake::watch_switch(index) {
             Some(Switch::On) => cube_intake::request_watch_stop(index),
             Some(Switch::Off) => cube_intake::request_watch_start(index),
@@ -641,6 +731,7 @@ unsafe extern "C" fn confirm(event: *mut c_void) {
     if let Screen::Details { offset, index } = page.screen {
         if active(event, page)
             && cube_intake::watch_module(index).is_some_and(|(_, state)| state.can_remove())
+            && page.accept_details_action()
         {
             page.navigate(Screen::Confirm { offset, index });
         }
@@ -675,6 +766,6 @@ unsafe extern "C" fn back(event: *mut c_void) {
 unsafe extern "C" fn enter(event:*mut c_void) {
     let page=&mut *ptr::addr_of_mut!(PAGE);
     if let Screen::Details {index,..}=page.screen {
-        if active(event,page) {crate::cube_pages::open_module(index);}
+        if active(event,page) && page.accept_details_action() {crate::cube_pages::open_module(index);}
     }
 }
