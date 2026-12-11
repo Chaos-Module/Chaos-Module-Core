@@ -5,8 +5,8 @@ import hashlib
 from pathlib import Path
 import struct
 import tomllib
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
-from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_XPSR
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_XPSR
 ROOT=Path(__file__).resolve().parents[1]
 
 
@@ -43,7 +43,36 @@ def verify(target, ap):
     write(screen+0xe4,session);write(screen+0xd4,5000);write(screen+0x1b8,600000)
     call(0xc44bae0 if n67 else 0xca70360)
     assert word(symbol['address'])==5000 and word(screen+0x1b8)==600000
-    print(target+': configured timeout remains distinct from temporary session lease (exact AP)')
+    symbols={s['name']:s['address'] for s in tomllib.loads(
+        (ROOT/'firmwares'/target/'symbols/screen_timeout.toml').read_text())['symbol']}
+    properties=[]
+    def string(pointer):return bytes(m.mem_read(pointer,80)).split(b'\0')[0]
+    def service(cpu,address,size,data):
+        a,b,c,d=(cpu.reg_read(r) for r in (UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3))
+        if address==(0xc4487e8 if n67 else 0xc2e4a98):
+            key,value=(string(a),b) if n67 else (string(b),int(string(c)))
+            assert key==b'persist.screen.dimmer_timeout'
+            properties.append(value)
+        elif not n67 and address==0xc1ea8bc:
+            assert b==32
+            cpu.mem_write(a,str(d).encode()+b'\0')
+        else:return
+        cpu.reg_write(UC_ARM_REG_R0,0);cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
+    m.hook_add(UC_HOOK_CODE,service)
+    write(screen+0xe4,sentinel)
+    for value in (1000,30000,2147483000):
+        # Keep the effective value equal to avoid modeling timer hardware;
+        # the original setter and refresh still execute against configured RAM.
+        write(screen+0x1b8,value)
+        m.reg_write(UC_ARM_REG_R0,value);call(symbols['screen_dimmer_timeout_set'])
+        assert word(symbol['address'])==value and properties[-1]==value
+        count=len(properties)
+        m.reg_write(UC_ARM_REG_R0,value);call(symbols['screen_dimmer_timeout_set'])
+        assert len(properties)==count
+    for value in (0,0x80000000,0xffffffff):
+        m.reg_write(UC_ARM_REG_R0,value);call(symbols['screen_dimmer_timeout_set'])
+        assert word(symbol['address'])==2147483000 and len(properties)==count
+    print(target+': exact AP timeout setter/property, unchanged/invalid refusal and temporary lease separation passed')
 
 
 if __name__=='__main__':

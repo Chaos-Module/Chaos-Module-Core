@@ -167,3 +167,31 @@ AGPL Cube宿主或旧Chaos代码；旧功能台账的引用不代表移入其实
 
 同一实现Agent接触过以上源码，不宣称严格净室隔离。Figma仍为只读，新的语言按钮位置
 依据用户明确修正；所有新控件在共享组件仓实现。真机触控/字体覆盖/长时输入继续待验。
+
+
+## 2026-12-11：纯数字九宫格与设置输入（0.4.0）
+
+新增共享 `numeric_keyboard_panel`，沿用既有键帽与退格图标。面板218px，
+三列104px宽、47px高、6px列/行间距，1–9，下排确定/0/退格；无字母、语言切换、
+符号、滚动。Core为预览保留182px内容区；页头返回取消，确定接受并返回原业务页。
+键盘自有页面新增“数字测试”，仍仅从模块管理进入。
+
+CBA1 ABI版本仍为1，原80字节宿主前缀不变，追加至92字节（UI仍64字节）：
+
+| ARM32偏移 | 函数 | 约定 |
+| --- | --- | --- |
+| 80 | request_numeric(owner, initial, length, completion_action) | 复制纯ASCII数字或空串；最多512字节。编辑时也拒绝其他字符。action=0由caller render读取，否则在恢复原页面后以caller自己的同步event通知接受/取消。 |
+| 84 | input_kind(owner) | 当前回调的会话：0文本、1数字、UINT32_MAX无可访问会话。 |
+| 88 | set_screen_timeout_ms(owner, ms) | 正的int32毫秒；仅本owner当前UI event，走精确固件原生属性/刷新。 |
+
+通知后caller必须先read_input确认状态为ACCEPTED，再应用设置；取消、Provider停用、
+校验失败不修改系统值。普通request_input保持原有render读取约定，不向旧模块投递新事件。
+亮度自定义限制1–1200nit，保持自动亮度状态；自动熄屏修改限制1–2147483整数秒，
+转换毫秒前校验溢出。输入空值/0/超范围显示输入无效；Provider未启用显示键盘不可用。
+每次确认只应用一次。模块停用不回滚已经确认的系统设置。
+
+构建报“requires clean, pinned submodule”时，应先在子仓提交，然后在主仓暂存/提交对应
+的gitlink更新；不要绕过精确提交检查。完整构建仍为 `python3 build.py --all --approve-cube all`。
+`tests/run_numeric_input_checks.py <AP> dist/<target>/cube-intake` 运行真实Core/模块ARM代码，
+覆盖九宫格几何、跨模块输入、接受应用、取消/无效输入、自动亮度保持和Provider停用。
+固件系统设置、GUI、VFS及线程仍有模型边界；真机触控、亮度和实际熄屏待验。

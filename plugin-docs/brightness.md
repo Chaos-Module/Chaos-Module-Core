@@ -64,3 +64,8 @@ python3 tests/run_brightness_cube_checks.py /path/to/n67/vela_ap.bin dist/n67-3.
 Apache-2.0正式文本，无新第三方依赖、字体或图形。Figma与Research保持只读。
 模块单测、两目标精确AP入口探针、亮度ARM页面链路、四模块官方回归、完整native检查及
 64项Python单测通过。P67安装器递增至1.2.12；N67启动规则不变。真机仍待验收。
+
+
+2026-12-11用户新授权已替代上述历史占位范围：自定义/修改秒数现接入公共纯数字键盘，
+接受后由原业务模块应用，取消/无效输入保留原值；见[keyboard.md的数字输入契约](keyboard.md)。
+旧“自定义仅占位”的说明为0.1.0历史记录，不代表当前0.2.0行为。

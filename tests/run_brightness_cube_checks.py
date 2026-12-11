@@ -92,7 +92,7 @@ def verify(ap, build):
     cards = [m.nodes[label(s)['parent']] for s in ('当前亮度','600nit','1200nit','自定义','自动亮度')]
     assert [c['size'] for c in cards] == [(324,112)] + [(324,106)] * 4
     assert [c['style'][8] for c in cards] == [6,126,240,354,469]
-    assert not cards[3]['events']
+    assert cards[3]['events']
     assert not operations
     m.select('600nit')
     assert visible('600nit') and operations == [('nit',600)]
@@ -121,7 +121,7 @@ def verify(ap, build):
     assert m.advance() == 1_000_000
     assert operations == before and not visible('当前亮度')
     assert m.files[key(module['load_result'])] == b'disabled\n'
-    print(report['target_id'] + ': brightness Cube shared layout, presets, auto, inert custom, failure and stop passed')
+    print(report['target_id'] + ': brightness Cube shared layout, presets, auto, numeric custom entry, failure and stop passed')
 
 
 if __name__ == '__main__':

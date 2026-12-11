@@ -15,3 +15,16 @@ and proves the configured field remains 5000 while effective timeout is 600000.
 P67 additionally executes the original getter at several values. Sleeping/no-op
 refresh branches avoid timer/hardware effects; this is not a physical timeout test.
 Core/Cube ARM tests separately verify actual module UI and strictly read-only behavior.
+
+
+2026-12-11: the optional host tail now exposes a native setter. It accepts
+positive signed-32 milliseconds; the business module converts seconds only
+when 1 <= seconds <= 2147483. The exact native setter compares/stores configured
++D4, writes `persist.screen.dimmer_timeout`, then refreshes session policy.
+N67 entry C44BBE4 calls C4487E8 with literal C44BC0C -> 2C6EEDE4.
+P67 entry CA72288 formats with C1EA8BC and calls C2E4A98 using literal
+CA722D8 -> 2CCADC34. Both literal strings are `persist.screen.dimmer_timeout`.
+The functions return no status; Core verifies the configured readback and
+requires the current module's UI event. The exact-AP probe executes setter,
+unchanged/invalid input refusal and refresh; property/log/timer boundaries
+remain modeled. Actual timeout and persistence across reboot require hardware.

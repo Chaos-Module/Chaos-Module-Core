@@ -73,13 +73,13 @@ def verify(ap,build):
     assert current['size']==(324,112) and custom['size']==(324,106)
     assert current['style'][7]==custom['style'][7]==6
     assert current['style'][8]==12 and custom['style'][8]==136 # +80 fixed header = 92/216.
-    assert not current['events'] and not custom['events']
+    assert not current['events'] and custom['events']
     assert m.files==before and bytes(m.cpu.mem_read(address,4))==struct.pack('<I',5000)
     assert bytes(m.cpu.mem_read(effective,4))==struct.pack('<I',600000)
     if not n67:
         assert m.call(layout[0],layout[1],14,6)==0xffffffea # outside render
         event=m.words(descriptor+36)[0]
-        assert m.call(event,0,1)==0xffffffea
+        assert m.call(event,0,0)==0xffffffea
         assert bytes(m.cpu.mem_read(address,4))==struct.pack('<I',5000)
     for value,display in [(15999,'15'),(2147483647,'2147483'),(0,'不可用'),(0x80000000,'不可用')]:
         set_ms(value);reopen();assert label(display)
@@ -89,7 +89,7 @@ def verify(ap,build):
     assert m.files[key(module['load_result'])]==b'disabled\n'
     assert bytes(m.cpu.mem_read(address,4))==struct.pack('<I',0x80000000)
     assert not any(node['text']=='当前值' and under(handle) for handle,node in m.nodes.items())
-    print(report['target_id']+': timeout layout, read-only value, lease separation, custom inert, reopen and stop passed')
+    print(report['target_id']+': timeout layout, read-only value, lease separation, numeric custom entry, reopen and stop passed')
 
 
 if __name__=='__main__':
