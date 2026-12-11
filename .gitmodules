@@ -20,3 +20,18 @@
 [submodule "modules/Chaos-Module-Keyboard"]
 	path = modules/Chaos-Module-Keyboard
 	url = https://github.com/Chaos-Module/Chaos-Module-Keyboard
+[submodule "modules/Chaos-Module-ScreenFlip"]
+	path = modules/Chaos-Module-ScreenFlip
+	url = ./modules/Chaos-Module-ScreenFlip
+[submodule "modules/Chaos-Module-DateSettings"]
+	path = modules/Chaos-Module-DateSettings
+	url = ./modules/Chaos-Module-DateSettings
+[submodule "modules/Chaos-Module-TimeSettings"]
+	path = modules/Chaos-Module-TimeSettings
+	url = ./modules/Chaos-Module-TimeSettings
+[submodule "modules/Chaos-Module-SystemAbout"]
+	path = modules/Chaos-Module-SystemAbout
+	url = ./modules/Chaos-Module-SystemAbout
+[submodule "modules/Chaos-Module-NSHTerminal"]
+	path = modules/Chaos-Module-NSHTerminal
+	url = ./modules/Chaos-Module-NSHTerminal
