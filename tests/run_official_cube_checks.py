@@ -473,7 +473,7 @@ def main():
         scrim, = (handle for handle, node in m.nodes.items()
                    if node.get('size') == (336, 400)
                    and node.get('scroll_dir') is None
-                   and node['style'].get(33) in range(57)
+                   and node['style'].get(33) in range(141)
                    and under_root(handle, browser))
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
@@ -497,7 +497,7 @@ def main():
     browser_content()['scroll_y'] = 97
     browser_tap('下一页')
     assert browser_content().get('scroll_y', 0) == 0
-    assert m.nodes[browser_scrim()]['style'][33] == 56
+    assert m.nodes[browser_scrim()]['style'][33] == 140
     for _ in range(2):
         if 'zz-motion-10' in browser_labels():
             break
@@ -516,7 +516,7 @@ def main():
     browser_tap('zz-motion-10')
     assert '读取失败' in browser_labels() and '/data' in browser_labels()
     assert browser_content()['scroll_y'] == 172
-    assert not any(node.get('size') == (336, 400) and node['style'].get(33) == 56
+    assert not any(node.get('size') == (336, 400) and node['style'].get(33) == 140
                    and under_root(handle, browser) for handle, node in m.nodes.items())
     while '上一页' in browser_labels():
         browser_tap('上一页')
@@ -526,9 +526,9 @@ def main():
     browser_tap('note.txt')
     assert browser_content().get('scroll_y', 0) == 0
     scrim = browser_scrim()
-    assert m.nodes[scrim]['style'][33] == 56
+    assert m.nodes[scrim]['style'][33] == 140
     m.frame(25)
-    assert 0 < m.nodes[scrim]['style'][33] < 56
+    assert 0 < m.nodes[scrim]['style'][33] < 140
     browser_content()['scroll_y'] = 206
     browser_tap('查看文件(文本)')
     assert scrim not in m.nodes
@@ -538,8 +538,8 @@ def main():
     browser_back()
     assert browser_content()['scroll_y'] == 81
     scrim = browser_scrim()
-    m.frame(300)
-    assert m.nodes[scrim]['style'][33] == 0
+    m.frame(4_000)
+    assert scrim not in m.nodes
     browser_tap('note.txt')
     assert browser_content().get('scroll_y', 0) == 0
     assert not m.handles

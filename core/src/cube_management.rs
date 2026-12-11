@@ -394,7 +394,7 @@ unsafe fn refresh(page: &mut Page) {
                 update_clock(page);
                 page.view = Some(view);
                 #[cfg(chaos_target_generated)]
-                if !skip_transition { components::slide_page(page.body, false); }
+                if !skip_transition { components::reveal_page(page.body, false); }
                 return;
             }
             platform::lvx_object_delete(parked.surface);
@@ -467,7 +467,7 @@ unsafe fn refresh(page: &mut Page) {
             _ => false,
         };
         if !matched && !skip_transition {
-            components::slide_page(page.body, old.moves_forward_to(view.screen));
+            components::reveal_page(page.body, old.moves_forward_to(view.screen));
         }
     }
 }

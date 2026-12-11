@@ -225,8 +225,8 @@ pub(crate) unsafe fn enter(
     initial: i32,
     preset: Preset,
     draw: unsafe fn(*mut c_void, i32),
-) {
-    let Some(index) = find(object) else { return; };
+) -> bool {
+    let Some(index) = find(object) else { return false; };
     (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(object as usize);
     let node = &mut NODES[index];
     node.paint = Paint::Value(draw);
@@ -237,6 +237,7 @@ pub(crate) unsafe fn enter(
     if node.value != 0 {
         animate(node, 0, preset);
     }
+    true
 }
 
 unsafe fn apply(key: Key, value: i32) {

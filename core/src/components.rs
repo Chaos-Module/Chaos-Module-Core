@@ -87,33 +87,52 @@ unsafe fn radio_opacity(object: *mut c_void, opacity: u8) {
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-pub(crate) unsafe fn slide_page(surface: *mut c_void, forward: bool) {
+pub(crate) unsafe fn reveal_page(surface: *mut c_void, forward: bool) {
+    reveal(surface, surface, forward, draw_page_reveal);
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) unsafe fn reveal_content(surface: *mut c_void, content: *mut c_void, forward: bool) {
+    reveal(surface, content, forward, draw_content_reveal);
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn reveal(surface: *mut c_void, layer: *mut c_void, forward: bool,
+    draw: unsafe fn(*mut c_void, i32)) {
     use chaos_ui::motion::{Preset, ONE};
-    let offset = if forward { 34 } else { -34 };
-    crate::motion::enter(surface, offset * ONE, Preset::Navigation, draw_page_slide);
+    if crate::motion::reduced_motion() { return; }
+    let scrim = if surface == layer { chaos_ui::page_scrim(&backend(), surface) }
+        else { chaos_ui::content_scrim(&backend(), surface) };
+    let position = if forward { 3 * ONE / 8 } else { -3 * ONE / 8 };
+    crate::motion::enter(layer, position, Preset::Layout, draw);
+    if !scrim.is_null() && !crate::motion::enter(scrim, 140, Preset::Layout, draw_scrim) {
+        platform::lvx_object_delete(scrim);
+    }
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-unsafe fn draw_page_slide(surface: *mut c_void, position: i32) {
-    chaos_ui::page_slide_x(&backend(), surface, position);
+fn reveal_frame(position: i32) -> chaos_ui::PageHandoff {
+    let t = if position < 0 { -position } else { chaos_ui::motion::ONE - position };
+    chaos_ui::PageHandoff::at(t)
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-pub(crate) unsafe fn reveal_content(surface: *mut c_void) -> *mut c_void {
-    if crate::motion::reduced_motion() {
-        return core::ptr::null_mut();
-    }
-    let scrim = chaos_ui::content_scrim(&backend(), surface);
-    if !scrim.is_null() {
-        platform::lv_obj_set_style_bg_opa(scrim, 0, 0);
-        crate::motion::enter(scrim, 56, chaos_ui::motion::Preset::Text, draw_scrim);
-    }
-    scrim
+unsafe fn draw_page_reveal(surface: *mut c_void, position: i32) {
+    reveal_frame(position).draw(&backend(), surface);
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn draw_content_reveal(content: *mut c_void, position: i32) {
+    reveal_frame(position).draw_content(&backend(), content);
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 unsafe fn draw_scrim(scrim: *mut c_void, opacity: i32) {
-    platform::lv_obj_set_style_bg_opa(scrim, opacity.clamp(0, 56) as u8, 0);
+    if opacity <= 0 {
+        platform::lvx_object_delete(scrim);
+    } else {
+        platform::lv_obj_set_style_bg_opa(scrim, opacity.min(255) as u8, 0);
+    }
 }
 
 unsafe extern "C" fn image(parent:*mut c_void,source:*const c_void)->*mut c_void {

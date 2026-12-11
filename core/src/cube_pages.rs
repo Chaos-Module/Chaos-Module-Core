@@ -367,9 +367,12 @@ pub(crate) unsafe fn repaint() {
         }
     }
     #[cfg(chaos_target_generated)]
-    if !route.input && previous.is_some_and(|view| !view.route.input
+    if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
         && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
-        components::reveal_content(SURFACE);
+        let forward = route.depth >= previous.route.depth && route.owner.is_some()
+            && !matches!((previous.list, list), (Some(old), Some(new))
+                if old.low == new.low && old.high == new.high && new.offset < old.offset);
+        components::reveal_content(SURFACE, content, forward);
     }
     PRESENTED = Some(Presented { route, content, list });
 }
