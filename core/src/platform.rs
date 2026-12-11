@@ -379,3 +379,7 @@ pub unsafe fn keyboard_scroll_to_x(object:*mut c_void,x:i32) {
 #[cfg(feature="cube-intake")]
 #[path="platform/calendar.rs"]
 pub(crate) mod calendar;
+
+#[cfg(feature="cube-intake")]
+#[path="platform/rotation.rs"]
+pub(crate) mod rotation;

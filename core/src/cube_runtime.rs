@@ -52,6 +52,8 @@ struct HostV1 {
     get_datetime:unsafe extern "C" fn(u32,*mut platform::calendar::DateTime)->i32,
     set_date:extern "C" fn(u32,u32,u32)->i32,
     set_time:extern "C" fn(u32,u32,u32)->i32,
+    get_screen_flip:extern "C" fn(u32)->i32,
+    set_screen_flip:extern "C" fn(u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -62,7 +64,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
-    assert!(mem::size_of::<HostV1>() == 104);
+    assert!(mem::size_of::<HostV1>() == 112);
 };
 
 impl HostV1 {
@@ -90,7 +92,7 @@ impl HostV1 {
             input_session:crate::cube_input::generation,
             request_numeric:crate::cube_input::request_numeric,
             input_kind:crate::cube_input::kind,
-            set_screen_timeout_ms, get_datetime, set_date, set_time,
+            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip,
         }
     }
 }
@@ -150,6 +152,27 @@ extern "C" fn set_date(owner:u32,month:u32,day:u32)->i32 {
 extern "C" fn set_time(owner:u32,hour:u32,minute:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
     platform::calendar::set_time(hour,minute)
+}
+
+static mut ROTATION_OWNER:Option<(u32,u32)>=None;
+extern "C" fn get_screen_flip(owner:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::callback_owner(owner)} {return -13;}
+    unsafe {platform::rotation::get()}
+}
+extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    unsafe {
+        if ROTATION_OWNER.is_some_and(|(other,_)|other!=owner) {return -16;}
+        let original=platform::rotation::get();if original<0 {return original;}
+        let status=platform::rotation::set(enabled);
+        if status==0 && ROTATION_OWNER.is_none() {ROTATION_OWNER=Some((owner,original as u32));}
+        status
+    }
+}
+unsafe fn release_system(owner:u32) {
+    if let Some((other,original))=ROTATION_OWNER {
+        if other==owner && platform::rotation::set(original)==0 {ROTATION_OWNER=None;}
+    }
 }
 
 extern "C" fn open_page(owner: u32, page: u32) -> i32 {
@@ -298,6 +321,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
             crate::cube_input::remove(index,(*host).owner);
             cube_readouts::remove(index);
+            release_system((*host).owner);
             slot.write(Slot::Disabled);
             cube_pages::mark_changed(index);
             Outcome::Disabled

@@ -1,0 +1,24 @@
+[[symbol]]
+name = "display_get_default"
+address = 0x1C02F869
+isa = "thumb"
+prototype = "void*(void)"
+status = "static_recovered"
+evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
+
+[[symbol]]
+name = "display_get_rotation"
+address = 0x1C030495
+isa = "thumb"
+prototype = "unsigned(void*)"
+status = "static_recovered"
+evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
+
+[[symbol]]
+name = "display_set_rotation"
+address = 0x1C03046D
+isa = "thumb"
+prototype = "void(void*,unsigned)"
+status = "static_recovered"
+evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
+

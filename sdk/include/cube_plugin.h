@@ -99,6 +99,15 @@ typedef struct {
     int32_t (*set_date)(uint32_t owner,uint32_t month,uint32_t day);
     int32_t (*set_time)(uint32_t owner,uint32_t hour,uint32_t minute);
 } cube_calendar_host_v1;
+/* Optional display extension, preserving calendar host prefix. Rotation is
+ * 0 normal, 1 180deg; other native rotations are reported unavailable.
+ * Session-only override. Host restores prior native rotation on disable.
+ */
+typedef struct {
+    cube_calendar_host_v1 calendar;
+    int32_t (*get_screen_flip)(uint32_t owner);
+    int32_t (*set_screen_flip)(uint32_t owner,uint32_t enabled);
+} cube_display_host_v1;
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u
