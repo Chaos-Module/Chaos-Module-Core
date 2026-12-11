@@ -159,7 +159,7 @@ def check_navigation(probe, n67):
     assert not rows('关于')
     probe.frame()
     home, settings = [handle for handle, node in probe.nodes.items()
-                      if node['parent'] == root and node['events']]
+                      if node['parent'] == root and node.get('size') == (336, 480) and node['events']]
 
     def shade_of(page):
         scrim, = [handle for handle, node in probe.nodes.items()
@@ -190,7 +190,8 @@ def check_navigation(probe, n67):
     probe.frame()
     scrim = shade_of(settings)
     detail, = [handle for handle, node in probe.nodes.items()
-               if node['parent'] == root and handle not in (home, settings)]
+               if node['parent'] == root and node.get('size') == (336, 480)
+               and handle not in (home, settings)]
     probe.frame(128)
     assert rows('Core版本号') and shown(about)
     in_progress = probe.nodes[detail]['style'][7]
@@ -269,6 +270,27 @@ def check_navigation(probe, n67):
     probe.frame()
     probe.frame(4_000)
     assert not rows('关于') and probe.navigation == baseline
+    # Stationary hit geometry lets a swipe interrupt the moving pages even if
+    # the device sends pointer movement without a native Gesture event.
+    probe.event(header(258), 7)
+    probe.frame()
+    probe.frame(48)
+    edge, = [handle for handle, node in probe.nodes.items()
+             if node['parent'] == root and node.get('size') == (44, 400)]
+    probe.pointer = (26, 280)
+    probe.event(edge, 1, indev)
+    probe.pointer = (112, 282)
+    probe.event(edge, 2, indev)
+    probe.event(edge, 8, indev)
+    probe.frame(4_000)
+    assert edge not in probe.nodes and not rows('关于')
+    # A right swipe before the push has created its pages cancels the pending
+    # request and returns gesture ownership to the launcher's home surface.
+    probe.event(header(258), 7)
+    swipe(2, home)
+    probe.frame()
+    assert not rows('关于') and probe.nodes[home]['flags'] & 0x8000
+    probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 
@@ -294,12 +316,12 @@ def check_scroll_indicator(probe, container, n67):
     thumb, = [node for node in probe.nodes.values() if node['parent'] == track_handle]
     assert track['size'] == (14, 86) and track['style'][7] == 315 and track['style'][8] == 117
     assert track['flags'] & (1 | 2 | 16) == 0
-    assert thumb['style'][8] == 14 and thumb['size'] == (10, 22)
+    assert thumb['style'][8] == 10 and thumb['size'] == (10, 41)
     probe.frame(520)
     assert 0 < thumb['style'][33] < 255
     move(424, -24)
     assert thumb['style'][33] == 255
-    assert thumb['style'][8] == 70 and thumb['size'] == (10, 14)
+    assert thumb['style'][8] == 55 and thumb['size'] == (10, 29)
     probe.frame(640)
     assert track['flags'] & 1
 

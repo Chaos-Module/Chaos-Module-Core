@@ -6,6 +6,7 @@ use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
 const GESTURE_BUBBLE: u32 = 0x8000;
+const SWIPE_EDGE_WIDTH: i32 = 44;
 
 #[derive(Clone, Copy)]
 struct Page {
@@ -57,6 +58,8 @@ static mut PENDING: Option<Request> = None;
 static mut FOLLOW_UP: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut TRANSITION: Option<PageTransition> = None;
+static mut SWIPE_EDGE: *mut c_void = ptr::null_mut();
+static mut EDGE_PRESS: Option<(i32, i32)> = None;
 
 pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if root.is_null() { return root; }
@@ -127,10 +130,18 @@ pub(crate) unsafe fn back() -> bool {
 unsafe fn enqueue(request: Request) {
     if !TIMER.is_null() { return; }
     TIMER = platform::lv_timer_create(dispatch, 16, ptr::null_mut());
-    if !TIMER.is_null() { PENDING = Some(request); }
+    if !TIMER.is_null() {
+        PENDING = Some(request);
+        if DEPTH == 0 && matches!(request, Request::Open(_)) {
+            capture_gesture(STACK[0].surface, true);
+        }
+    }
 }
 
 unsafe fn cancel() {
+    if DEPTH == 0 && matches!(PENDING, Some(Request::Open(_))) {
+        capture_gesture(STACK[0].surface, false);
+    }
     PENDING = None;
     let timer = ptr::replace(ptr::addr_of_mut!(TIMER), ptr::null_mut());
     if !timer.is_null() { platform::lv_timer_del(timer); }
@@ -153,7 +164,9 @@ unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
 }
 
 unsafe extern "C" fn gesture(event: *mut c_void) {
-    if event.is_null() || DEPTH == 0 || !platform::consume_right_gesture(event) {
+    if event.is_null() || (DEPTH == 0 && !matches!(PENDING, Some(Request::Open(_))))
+        || !platform::consume_right_gesture(event)
+    {
         return;
     }
     crate::motion::cancel_tap();
@@ -161,20 +174,19 @@ unsafe extern "C" fn gesture(event: *mut c_void) {
 }
 
 pub(crate) unsafe fn defer_swipe() {
-    if DEPTH == 0 { return; }
     if matches!(PENDING, Some(Request::Open(_))) {
         cancel();
-    } else {
+    } else if DEPTH > 0 {
         enqueue(Request::Swipe);
     }
 }
 
 unsafe fn back_by_swipe() {
-    if DEPTH == 0 { return; }
     if (&*ptr::addr_of!(TRANSITION)).is_some() || matches!(PENDING, Some(_)) {
         back();
         return;
     }
+    if DEPTH == 0 { return; }
     let id = (*STACK[DEPTH].descriptor).page_id;
     let handled = match id {
         crate::core_pages::TOOLS_ID => crate::cube_pages::back_within_tools(),
@@ -196,11 +208,15 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     match request {
         Some(Request::Open(descriptor)) => {
             let surface = chaos_ui::page_surface(&components::backend(), ROOT);
-            if surface.is_null() { return; }
+            if surface.is_null() {
+                if DEPTH == 0 { capture_gesture(STACK[0].surface, false); }
+                return;
+            }
             let next = Page { surface, descriptor };
             if let Some(create) = (*descriptor).on_create {
                 if create(descriptor.cast(), surface, ptr::null_mut()) != 0 {
                     next.destroy();
+                    if DEPTH == 0 { capture_gesture(STACK[0].surface, false); }
                     return;
                 }
             }
@@ -211,7 +227,10 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             bind_back_gesture(surface);
             capture_gesture(surface, true);
             next.resume();
-            if !start_transition(true) { set_visible(previous.surface, false); }
+            if !start_transition(true) {
+                if DEPTH == 1 { capture_gesture(previous.surface, false); }
+                set_visible(previous.surface, false);
+            }
         }
         Some(Request::Back) if DEPTH > 0 => {
             if !start_transition(false) { pop(); }
@@ -229,7 +248,54 @@ unsafe fn start_transition(forward: bool) -> bool {
     set_visible(lower.surface, true);
     set_visible(STACK[DEPTH].surface, true);
     TRANSITION = Some(transition);
+    install_swipe_edge();
     true
+}
+
+/// During a push/pop, the ordinary hit targets move under the pointer. Keep
+/// the left edge stationary so a new gesture has one owner until release.
+unsafe fn install_swipe_edge() {
+    let b = components::backend();
+    let edge = (b.object_create)(ROOT);
+    if edge.is_null() { return; }
+    let theme = &chaos_ui::THEME;
+    (b.object_flatten)(edge);
+    platform::lv_obj_set_style_bg_opa(edge, 0, 0);
+    (b.object_set_size)(edge, SWIPE_EDGE_WIDTH, theme.screen_h - theme.header_h);
+    (b.object_align)(edge, chaos_ui::ALIGN_TOP_LEFT, 0, theme.header_h);
+    (b.object_clear_flag)(edge, platform::LV_OBJ_FLAG_SCROLLABLE | GESTURE_BUBBLE);
+    (b.object_add_flag)(edge, platform::LV_OBJ_FLAG_CLICKABLE);
+    for code in [1, 2, 3, 8, platform::LV_EVENT_GESTURE] {
+        platform::lv_obj_add_event_cb(edge, swipe_edge as *const () as *const c_void, code, ptr::null_mut());
+    }
+    SWIPE_EDGE = edge;
+}
+
+unsafe extern "C" fn swipe_edge(event: *mut c_void) {
+    match platform::lv_event_get_code(event) {
+        1 => EDGE_PRESS = platform::touch_point(event),
+        3 => EDGE_PRESS = None,
+        code => {
+            let Some((start_x, start_y)) = EDGE_PRESS else { return; };
+            let right = if code == platform::LV_EVENT_GESTURE {
+                platform::consume_right_gesture(event)
+            } else if let Some((x, y)) = platform::touch_point(event) {
+                let dx = x - start_x;
+                dx >= 48 && dx > 2 * (y - start_y).abs()
+            } else { false };
+            if right || code == 8 { EDGE_PRESS = None; }
+            if right {
+                crate::motion::cancel_tap();
+                back_by_swipe();
+            }
+        }
+    }
+}
+
+unsafe fn remove_swipe_edge() {
+    EDGE_PRESS = None;
+    let edge = ptr::replace(ptr::addr_of_mut!(SWIPE_EDGE), ptr::null_mut());
+    if !edge.is_null() { platform::lvx_object_delete(edge); }
 }
 
 unsafe extern "C" fn animate_transition(timer: *mut c_void) {
@@ -270,6 +336,7 @@ unsafe fn pop() {
 unsafe fn finish_transition() {
     let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() else { return; };
     let forward = transition.going_forward();
+    remove_swipe_edge();
     transition.finish();
     show_layers(forward);
     if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
@@ -294,6 +361,7 @@ pub(crate) unsafe fn pause() -> bool {
 pub(crate) unsafe fn destroy() {
     cancel();
     FOLLOW_UP = None;
+    remove_swipe_edge();
     if let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() { transition.finish(); }
     while DEPTH > 0 {
         STACK[DEPTH].destroy();
