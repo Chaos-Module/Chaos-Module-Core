@@ -4,6 +4,9 @@ use crate::{components, cube_intake::COUNT, cube_runtime, platform, ui};
 use chaos_sdk::{DirectoryEntry, DATA_RELATIVE_PATH_BYTES};
 use core::{ffi::c_void, mem, ptr, slice, str};
 
+#[cfg(chaos_target_generated)]
+mod keyboard_motion;
+
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
@@ -160,6 +163,8 @@ const _: () = {
 
 pub(crate) unsafe fn create(root: *mut c_void) {
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::reset();
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
     release_image();
@@ -195,6 +200,8 @@ pub(crate) unsafe fn resume() {
 
 pub(crate) unsafe fn pause() {
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::reset();
     if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
@@ -202,6 +209,8 @@ pub(crate) unsafe fn pause() {
 
 pub(crate) unsafe fn destroy() {
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::reset();
     crate::cube_input::abandon();INPUT_RETURN=None;
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
@@ -242,7 +251,6 @@ pub(crate) unsafe fn repaint() {
         return;
     }
     cancel_repaint();
-    DIRTY = false;
     let page = SELECTED.and_then(active_pages);
     let route = Route {
         owner: page.map(|(_, owner)| owner),
@@ -250,6 +258,9 @@ pub(crate) unsafe fn repaint() {
         page: if page.is_some() { STACK[DEPTH] } else { 0 },
         input: matches!(INPUT_RETURN, Some(_)),
     };
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::hold_for_dismissal(route.input) { return; }
+    DIRTY = false;
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
     #[cfg(chaos_target_generated)]
@@ -279,7 +290,7 @@ pub(crate) unsafe fn repaint() {
         }
     }
     KEYBOARD_EDIT_PENDING=false;
-    KEYBOARD_SCROLL.capture(&components::keyboard_backend());
+    (*ptr::addr_of_mut!(KEYBOARD_SCROLL)).capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
     if !SURFACE.is_null() {
         platform::lvx_object_delete(SURFACE);
@@ -405,6 +416,8 @@ pub(crate) unsafe fn repaint() {
         components::reveal_content(SURFACE, content, forward);
     }
     PRESENTED = Some(Presented { route, content, list });
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::finish_render();
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
@@ -416,6 +429,8 @@ unsafe extern "C" fn back(event: *mut c_void) {
 /// Step back within the Tools activity, without dispatching a firmware event.
 pub(crate) unsafe fn back_within_tools() -> bool {
     if !VISIBLE { return false; }
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing() { return true; }
     DELETE_PERMIT=None;
     if matches!(INPUT_RETURN,Some(_)) {
         crate::cube_input::cancel();
@@ -962,17 +977,20 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
         backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
     let mut slot=ROWS;
-    if mode==4 {
-        let root=chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),SURFACE,480-height,
+    let root = if mode==4 {
+        chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),SURFACE,480-height,
             icons.backspace,|key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);
-                let cb=CLICK[slot];slot+=1;Some(cb)});
-        return if root.is_null() {-12}else{0};
-    }
-    let root=chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
+                let cb=CLICK[slot];slot+=1;Some(cb)})
+    } else {
+        chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
         SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
         candidates,&mut *ptr::addr_of_mut!(KEYBOARD_SCROLL),
-        |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)});
-    if root.is_null() {-12}else{0}
+        |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)})
+    };
+    if root.is_null() { return -12; }
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::attach(root, 480 - height);
+    0
 }
 
 fn keyboard_edit_action(action:u16)->bool {

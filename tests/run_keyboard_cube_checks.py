@@ -52,6 +52,10 @@ def verify(ap,build):
         assert len(values)==1,(size,values)
         return values[0]
     def assert_scroll(size,x):assert m.nodes[viewport(size)].get('scroll_x',0)==x
+    def keyboard_panel():
+        return next(n for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,196))
+    start_y=keyboard_panel()['style'][8]
+    assert 284 < start_y <= 310
     m.nodes[viewport((324,133))]['scroll_x']=176
     # Real callback bursts without ticking the repaint timer used to lose IHAO.
     def key_target(letter):
@@ -68,12 +72,15 @@ def verify(ap,build):
     assert m.nodes[letter]['size'] == (47,47)
     m.event(letter, 3)
     m.frame(200)
+    assert 284 <= keyboard_panel()['style'][8] < start_y
     assert m.nodes[fill]['style'][32] == base_color
     assert '拼音: n' not in labels(root)
     raw_key('N')
     assert '拼音: n' not in labels(root)
     m.frame()
     assert '拼音: n' in labels(root)
+    m.frame(4_000)
+    assert keyboard_panel()['style'][8] == 284
     for letter in 'I':raw_key(letter)
     m.frame();assert_scroll((324,133),176)
     m.nodes[viewport((167,43))]['scroll_x']=80
@@ -99,7 +106,7 @@ def verify(ap,build):
     assert '你' in labels(root) and '你好' not in labels(root)
     # Cancel this test and start a clean generation; no spelling/candidate leaks.
     back,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(72,72) and n['events']]
-    m.click(back);m.frame();m.select('测试');m.frame()
+    m.click(back);m.frame();m.frame(4_000);m.select('测试');m.frame()
     assert 'nihao' not in labels(root) and 'shi' not in labels(root)
     m.select('EN') # Chinese -> English.
     m.nodes[viewport((324,133))]['scroll_x']=176
@@ -134,17 +141,23 @@ def verify(ap,build):
     assert 'qwE “' in labels(root)
     english,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(171,47) and n['style'].get(7)==108]
     m.click(english);m.tick(150);assert_scroll((324,133),176)
+    m.frame(4_000)
     keycap(6,6)
+    assert '测试' not in labels(root)
+    m.frame(64)
+    assert 284 < keyboard_panel()['style'][8] < 310
+    m.frame(4_000)
     assert '测试' in labels(root) and 'qwE “' in labels(root)
     m.select('测试');m.tick(150)
     m.select('EN');m.select('R')
     # Header back cancels edits and restores prior accepted test value.
     back,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(72,72) and n['events']]
-    m.click(back);m.tick(150)
+    m.click(back);m.tick(150);m.frame(4_000)
     assert '测试' in labels(root) and 'qwE “' in labels(root) and 'qwE “r' not in labels(root)
     m.select('测试');m.tick(150)
     m.files[key(item['disable_request'])]=b'1'
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000
+    m.frame(4_000)
     assert m.files[key(item['load_result'])]==b'disabled\n'
     assert '请输入' not in labels(root) and '123' not in labels(root)
     print(report['target_id']+': Chinese phrases/candidate pages, generation cancellation, retained letter/symbol/candidate scroll, Latin input and stop passed')

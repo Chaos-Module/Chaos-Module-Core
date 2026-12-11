@@ -9,7 +9,7 @@ import tomllib
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_PC, UC_ARM_REG_LR
 from run_official_cube_checks import MultiCubeProbe
-from run_n67_cube_checks import IntakeMachine
+from run_motion_checks import N67MotionProbe
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -21,7 +21,7 @@ def verify(ap, build):
     selected=[p for p in packages if p['id'] in ('keyboard','brightness','screen_timeout')]
     n67=report['device_id']=='n67'
     if n67:
-        m=IntakeMachine(ap,selected[0]['module_path'])
+        m=N67MotionProbe(ap,selected[0]['module_path'])
         m.regions={0,1,2,3}
         assert m.stage({'n67-stage1.bin':(build/'assets/n67-stage1.bin').read_bytes()},
                        (build/'assets/chaos_core.n67b').read_bytes())[0]==0
@@ -71,10 +71,11 @@ def verify(ap, build):
         button,=[n['parent'] for h,n in m.nodes.items() if under(h)
                  and n['text'].replace('\n','')==label and m.nodes[n['parent']]['events']]
         m.click(button);m.tick(150)
+        if label == '确定': m.frame(4_000)
     m.select=tap
     def back():
         button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72)]
-        m.click(button);m.tick(150)
+        m.click(button);m.tick(150);m.frame(4_000)
     def erase(count):
         for _ in range(count):
             button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(104,47)
@@ -88,6 +89,8 @@ def verify(ap, build):
         assert {(n['style'][7],n['style'][8]) for n in buttons}=={
             (6+110*c,6+53*r) for c in range(3) for r in range(4)}
         panel=m.nodes[next(h for h,n in m.nodes.items() if under(h) and n.get('size')==(336,218))]
+        assert 262 < panel['style'][8] <= 288
+        m.frame(4_000)
         assert panel['style'][8]==262
         assert any(n.get('size')==(336,182) for h,n in m.nodes.items() if under(h))
     m.select('亮度');m.select('自定义');numeric();erase(3)
@@ -114,6 +117,7 @@ def verify(ap, build):
     m.files[key(keyboard['disable_request'])]=b'1'
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000
     m.tick(150)
+    m.frame(4_000)
     assert writes==before and '当前值' in texts() and '确定' not in texts()
     m.select('修改秒数');assert '键盘不可用' in texts() and writes==before
     print(report['target_id']+': numeric grid geometry, cross-module return/apply, invalid/cancel, auto preservation and provider stop passed')
