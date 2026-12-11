@@ -115,8 +115,8 @@ static inline uint32_t cube_format_u32(uint8_t output[11],uint32_t value) {
 }
 typedef struct {
     uint32_t size, abi, owner, parent;
-    /* Chaos draws shared rows and owns their motion. Keep switch and radio
-     * action IDs and row order stable across redraws. Set CHECKED from the
+    /* Chaos draws shared rows and owns their motion. Give each switch and
+     * radio row a stable action ID across redraws. Set CHECKED from the
      * committed state. Chaos can carry the knob position across redraws. */
     uint32_t (*row)(uint32_t parent, const char *title, const char *value,
                     uint32_t action, uint32_t flags);

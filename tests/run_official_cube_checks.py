@@ -186,8 +186,12 @@ def main():
     m.mount(3)
     m.select('遮盖熄屏')
     assert '关闭遮盖熄屏' in names(), names()
-    def cover_knob_x():
+    def cover_card():
         card, = (node['parent'] for node in m.nodes.values() if node['text'] == '关闭遮盖熄屏')
+        return card
+
+    def cover_knob_x():
+        card = cover_card()
         track, = (handle for handle, node in m.nodes.items()
                   if node['parent'] == card and node.get('size') == (76, 46))
         knob, = (node for node in m.nodes.values() if node['parent'] == track)
@@ -195,7 +199,11 @@ def main():
 
     palm = 0x200B5CA2 if n67 else 0x2013F43A
     assert m.cpu.mem_read(palm,1)==b'\x01'
-    m.select('关闭遮盖熄屏')
+    before = cover_card()
+    m.click(before)
+    assert cover_card() == before
+    m.frame()
+    assert cover_card() != before
     assert m.cpu.mem_read(palm,1)==b'\x00'
     assert cover_knob_x() == 5
     m.frame(64)

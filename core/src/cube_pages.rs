@@ -59,7 +59,7 @@ struct Choice {
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
 static mut KEYBOARD_EDIT_PENDING:bool=false;
-static mut KEYBOARD_REPAINT: *mut c_void = ptr::null_mut();
+static mut REPAINT_TIMER: *mut c_void = ptr::null_mut();
 static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
 static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
@@ -159,7 +159,7 @@ const _: () = {
 };
 
 pub(crate) unsafe fn create(root: *mut c_void) {
-    cancel_keyboard_repaint();
+    cancel_repaint();
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
     release_image();
@@ -194,14 +194,14 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
-    cancel_keyboard_repaint();
+    cancel_repaint();
     if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
 }
 
 pub(crate) unsafe fn destroy() {
-    cancel_keyboard_repaint();
+    cancel_repaint();
     crate::cube_input::abandon();INPUT_RETURN=None;
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
@@ -241,7 +241,7 @@ pub(crate) unsafe fn repaint() {
     if !VISIBLE || !DIRTY || ROOT.is_null() {
         return;
     }
-    cancel_keyboard_repaint();
+    cancel_repaint();
     DIRTY = false;
     let page = SELECTED.and_then(active_pages);
     let route = Route {
@@ -345,6 +345,7 @@ pub(crate) unsafe fn repaint() {
         if let Some(mode)=NAVIGATE {
             if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
             DIRTY=true;
+            schedule_repaint();
             // A redirect is an intermediate render. Preserve the destination's
             // saved reading position for the next repaint.
             return;
@@ -421,7 +422,7 @@ pub(crate) unsafe fn back_within_tools() -> bool {
     if matches!(INPUT_RETURN,Some(_)) {
         crate::cube_input::cancel();
         input_routes();
-        schedule_keyboard_repaint();
+        schedule_repaint();
         return true;
     }
     if matches!(SELECTED, None) {
@@ -438,6 +439,7 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         DEPTH -= 1;
     }
     DIRTY = true;
+    schedule_repaint();
     true
 }
 
@@ -480,6 +482,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
             STACK[0] = 0;
             DEPTH = 0;
             DIRTY = true;
+            schedule_repaint();
         }
         return;
     };
@@ -508,11 +511,8 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
             }
             DIRTY |= REDRAW;
         }
-        let was_editing = matches!(INPUT_RETURN, Some(_));
         input_routes();
-        if was_editing || matches!(INPUT_RETURN, Some(_)) {
-            schedule_keyboard_repaint();
-        }
+        schedule_repaint();
     }
 }
 
@@ -675,8 +675,10 @@ unsafe extern "C" fn row(
 
 #[cfg(chaos_target_generated)]
 fn previous_choice(frame: &Render, action: u32, kind: u32) -> Option<Choice> {
-    frame.previous_choices[frame.count].filter(|choice|
-        u32::from(choice.action) == action && choice.kind == kind)
+    let mut matches = frame.previous_choices.iter().flatten().filter(|choice|
+        u32::from(choice.action) == action && choice.kind == kind);
+    let choice = *matches.next()?;
+    matches.next().is_none().then_some(choice)
 }
 
 /// Layout belongs to the page composition. Accept it at the beginning
@@ -907,23 +909,22 @@ unsafe fn input_routes() {
     }
 }
 
-// Use one deferred repaint for each burst. Rebuilding from the event callback
-// would delete the key LVGL is still dispatching to.
-unsafe fn schedule_keyboard_repaint() {
-    if VISIBLE && DIRTY && KEYBOARD_REPAINT.is_null() {
-        KEYBOARD_REPAINT = platform::lv_timer_create(keyboard_repaint, 16, ptr::null_mut());
+// Rebuild after dispatch so LVGL can finish using the key or row it hit.
+unsafe fn schedule_repaint() {
+    if VISIBLE && DIRTY && REPAINT_TIMER.is_null() {
+        REPAINT_TIMER = platform::lv_timer_create(repaint_tick, 16, ptr::null_mut());
     }
 }
 
-unsafe extern "C" fn keyboard_repaint(timer: *mut c_void) {
-    if !timer.is_null() && timer == KEYBOARD_REPAINT {
-        cancel_keyboard_repaint();
+unsafe extern "C" fn repaint_tick(timer: *mut c_void) {
+    if !timer.is_null() && timer == REPAINT_TIMER {
+        cancel_repaint();
         repaint();
     }
 }
 
-unsafe fn cancel_keyboard_repaint() {
-    let timer = ptr::replace(ptr::addr_of_mut!(KEYBOARD_REPAINT), ptr::null_mut());
+unsafe fn cancel_repaint() {
+    let timer = ptr::replace(ptr::addr_of_mut!(REPAINT_TIMER), ptr::null_mut());
     if !timer.is_null() {
         platform::lv_timer_del(timer);
     }
