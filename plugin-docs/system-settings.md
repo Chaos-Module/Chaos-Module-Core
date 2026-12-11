@@ -98,3 +98,10 @@ SystemAbout `5d76674`、NSHTerminal `48d6963`、Chaos-UI-Components `d807a8e`。
 N67删除错误的Lua旋转处理器调用，改为更新已核验的驱动旋转位、失效现有根对象，
 再调用driver+0x44更新回调。原始AP探针验证回调参数和两个方向，Core/Cube探针
 覆盖启用与停用恢复。物理显示和触控验收仍需更新安装包后进行。
+
+本轮验证通过 `python3 build.py --all --approve-cube all`，两款均包含11份批准包。
+`run_native_checks.py`通过（含66项Python检查）；N67精确AP旋转探针通过；
+两款`run_settings_cube_checks.py`通过，明确断言原生名称末行“版”、短值恢复、
+语言刷新及重载。N67明确断言开启与停用各一次driver更新回调及driver参数。
+两款`verify_artifacts.py --cube-intake`静态产物检查通过。真实GUI绘制与设备稳定性
+仍待实机验收，以上ARM检查使用明确建模的GUI/硬件/文件系统边界。
