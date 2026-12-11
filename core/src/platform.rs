@@ -410,6 +410,17 @@ pub const LV_OBJ_FLAG_HIDDEN: u32 = 0x0001;
 pub const LV_OBJ_FLAG_CLICKABLE: u32 = 0x0002;
 pub const LV_OBJ_FLAG_SCROLLABLE: u32 = 0x0010;
 pub const LV_OBJ_FLAG_EVENT_BUBBLE: u32 = 0x4000;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LIST_INDICATOR_EVENTS: (u32, u32) = (12, 36); // Scroll, Delete.
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LV_OBJ_FLAG_FLOATING: u32 = 0x40000;
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn list_scroll_bottom(object: *mut c_void) -> i32 {
+    let call: unsafe extern "C" fn(*mut c_void) -> i32 =
+        core::mem::transmute(SYMBOLS.lv_obj_get_scroll_bottom);
+    call(object)
+}
 #[cfg(feature="cube-intake")]
 #[path="platform/file_image.rs"]
 pub(crate) mod file_image;

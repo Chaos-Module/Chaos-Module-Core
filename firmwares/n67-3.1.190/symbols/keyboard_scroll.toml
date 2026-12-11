@@ -18,6 +18,15 @@ status = "static_recovered"
 evidence = "Exact AP native vertical getter, reads the independent Y at attributes+0x12 and returns the sign-extended negated coordinate. Executed in tests/run_keyboard_scroll_abi_checks.py."
 
 [[symbol]]
+name = "lv_obj_get_scroll_bottom"
+address = 0x0C241D69
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int16_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP vertical bounds call at 0x0C24264E. Computes signed bottom extent from viewport and child coordinates; ignores flags 0x40001 and sign-extends the return. Scroll update event 11 at 0x0C240B56; delete event 35 at 0x0C240F6A."
+
+[[symbol]]
 name = "lv_obj_scroll_to_x"
 address = 0x0C2426B5
 isa = "thumb"

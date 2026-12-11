@@ -316,12 +316,10 @@ pub(crate) unsafe fn repaint() {
     let header = chaos_ui::titled_header(&b, &ui::overlay_backend(), SURFACE, title, back);
     CLOCK = header.clock;
     clock();
-    let content = chaos_ui::page_content(&b, SURFACE);
+    let content = crate::core_pages::body(SURFACE);
     if content.is_null() {
         return;
     }
-    platform::lv_obj_set_scroll_dir(content, platform::LV_DIR_VER);
-    platform::lv_obj_set_scrollbar_mode(content, platform::LV_SCROLLBAR_MODE_OFF);
 
     let list = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
@@ -971,6 +969,8 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     // Fixed 196px input panel below 204px scrollable content and 80px header.
     let height=if mode==4 {chaos_ui::NUMERIC_KEYBOARD_HEIGHT}else{196};
     (b.object_set_size)(frame.content,336,400-height);
+    #[cfg(chaos_target_generated)]
+    crate::scroll_indicator::resize(frame.content, 400 - height);
     macro_rules! icon {($name:literal)=>{concat!(env!("CHAOS_ASSET_DIR"),"/keyboard_",$name,".bin\0").as_ptr().cast()};}
     let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
         backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};

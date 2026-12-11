@@ -15,10 +15,8 @@ unsafe fn rebuild() {
     cube_readouts::unmount();
     if !CONTENT.is_null() {platform::lvx_object_delete(CONTENT);}
     let b=components::backend();
-    CONTENT=chaos_ui::page_content(&b,ROOT);
+    CONTENT=crate::core_pages::body(ROOT);
     if CONTENT.is_null() {return;}
-    platform::lv_obj_set_scroll_dir(CONTENT,platform::LV_DIR_VER);
-    platform::lv_obj_set_scrollbar_mode(CONTENT,platform::LV_SCROLLBAR_MODE_OFF);
     let y=cube_readouts::mount(CONTENT);
     chaos_ui::section_heading(&b,CONTENT,y,"工具\0".as_bytes());
     chaos_ui::action_card(&b,CONTENT,y+50,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));

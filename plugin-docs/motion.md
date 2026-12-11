@@ -108,6 +108,11 @@ Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距�
 [Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) ·
 [Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
 
+主界面、Core 设置和 Cube 共用内容区的右侧滚动指示器。指示器随拖动、惯性和回弹更新，
+滑块长度表示可见比例，内容能完整显示时隐藏。滚动停下约 480 ms 后淡出，
+减少动态效果时直接隐藏。轨道固定在视口右侧，其形状与颜色依据用户参考图。
+[Apple Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
+
 ### 第三方 Cube 模块
 
 使用 `cube_ui_v1.row` 生成的行动卡、开关和单选行使用 Chaos 的共享控件和动效。
