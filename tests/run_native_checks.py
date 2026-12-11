@@ -71,7 +71,20 @@ def main():
         dictionary=out/"cube_pinyin"
         run(["clang","-Wall","-Wextra","-Werror","modules/Chaos-Module-Keyboard/tests/pinyin.c","-o",dictionary])
         run([dictionary])
+        for module in ("ScreenFlip", "SystemAbout", "NSHTerminal"):
+            binary=out/("cube_"+module)
+            run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
+                 "modules/Chaos-Module-"+module+"/tests.c","-o",binary])
+            run([binary])
+        for module in ("DateSettings", "TimeSettings"):
+            binary=out/("cube_"+module)
+            run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include","-I",str(ROOT),
+                 '-DMODULE_SOURCE="modules/Chaos-Module-'+module+'/src/main.c"',
+                 "tests/calendar_cube.c","-o",binary])
+            run([binary])
         tests = [
+            ("calendar","tests/calendar.rs",[]),
+            ("terminal","tests/terminal.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),
             ("cube_input","tests/cube_input.rs",[]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),

@@ -63,8 +63,8 @@ class MultiCubeProbe(CubeUiProbe):
         return count
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
-        # Core always publishes the timeout tail, and numeric/timeout tails, so every module sees 92.
-        self.expected_host_size=92
+        # Core publishes every optional service tail; the 92-byte prefix stays intact.
+        self.expected_host_size=144
         return super().on_activate(cpu,address,size,data)
 
 
@@ -75,7 +75,7 @@ def main():
     report=json.loads((args.build/'build-report.json').read_text())
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
-    assert {item['id'] for item in packages}=={'brightness','file_management','resource_monitor','screen_cover','screen_timeout','keyboard'}
+    assert {item['id'] for item in packages}=={'brightness','file_management','resource_monitor','screen_cover','screen_timeout','keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal'}
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
