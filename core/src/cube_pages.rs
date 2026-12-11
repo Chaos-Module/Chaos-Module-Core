@@ -324,7 +324,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     // stay blocked until repaint, so stale candidates cannot choose a new word.
     let editing=action_index>=ROWS && action_index<96
         && matches!(INPUT_RETURN,Some(_))
-        && ACTIONS.get(action_index).copied().flatten().is_some_and(keyboard_edit_action);
+        && ACTIONS[action_index].is_some_and(keyboard_edit_action);
     if DIRTY && !(editing && KEYBOARD_EDIT_PENDING) {return;}
     let Some(index) = SELECTED else {
         if active_pages(action_index).is_some() {
@@ -350,7 +350,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         REDRAW = false;
         let result = (module.event)(STACK[DEPTH], u32::from(action));
         EVENT = None;
-        KEYBOARD_EDIT_PENDING=editing && result==0 && REDRAW && NEXT_PAGE.is_none();
+        KEYBOARD_EDIT_PENDING=editing && result==0 && REDRAW && matches!(NEXT_PAGE,None);
         if result == 0 {
             if let Some(page) = NEXT_PAGE {
                 DEPTH += 1;
