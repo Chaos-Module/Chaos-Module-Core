@@ -6,6 +6,8 @@ use core::{ffi::c_void, mem, ptr, slice, str};
 
 #[cfg(chaos_target_generated)]
 mod keyboard_motion;
+#[cfg(chaos_target_generated)]
+mod transition;
 
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const PAGE_DEPTH: usize = 8;
@@ -87,10 +89,22 @@ struct Presented {
     route: Route,
     content: *mut c_void,
     list: Option<ListIdentity>,
+    list_navigation: Option<ListNavigation>,
+    #[cfg(chaos_target_generated)]
+    body: Option<transition::Body>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ListIdentity { low: u32, high: u32, offset: u32 }
+
+#[derive(Clone, Copy)]
+struct ListNavigation { depth: u32, back_action: Option<u16> }
+
+impl ListIdentity {
+    fn same_collection(self, other: Self) -> bool {
+        self.low == other.low && self.high == other.high
+    }
+}
 
 #[derive(Clone, Copy)]
 struct ListBookmark { route: Route, list: ListIdentity, y: i32 }
@@ -121,6 +135,7 @@ struct Render {
     y: i32,
     keyboard:bool,
     list: Option<ListIdentity>,
+    list_navigation: Option<ListNavigation>,
     #[cfg(chaos_target_generated)]
     previous_choices: [Option<Choice>; ROWS],
 }
@@ -149,6 +164,7 @@ struct FileUiV1 {
     chinese_keyboard:unsafe extern "C" fn(u32,*const CandidateBar)->i32,
     input_preview:unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
     identify_list: unsafe extern "C" fn(u32, u32, u32, u32) -> i32,
+    list_navigation: unsafe extern "C" fn(u32, u32, u32) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -157,14 +173,15 @@ const _: () = {
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
     assert!(mem::offset_of!(FileUiV1, identify_list) == 64);
-    assert!(mem::size_of::<FileUiV1>() == 68);
+    assert!(mem::offset_of!(FileUiV1, list_navigation) == 68);
+    assert!(mem::size_of::<FileUiV1>() == 72);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
 pub(crate) unsafe fn create(root: *mut c_void) {
     cancel_repaint();
     #[cfg(chaos_target_generated)]
-    keyboard_motion::reset();
+    { keyboard_motion::reset(); transition::finish(); }
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
     release_image();
@@ -201,7 +218,7 @@ pub(crate) unsafe fn resume() {
 pub(crate) unsafe fn pause() {
     cancel_repaint();
     #[cfg(chaos_target_generated)]
-    keyboard_motion::reset();
+    { keyboard_motion::reset(); transition::finish(); }
     if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
@@ -210,7 +227,7 @@ pub(crate) unsafe fn pause() {
 pub(crate) unsafe fn destroy() {
     cancel_repaint();
     #[cfg(chaos_target_generated)]
-    keyboard_motion::reset();
+    { keyboard_motion::reset(); transition::finish(); }
     crate::cube_input::abandon();INPUT_RETURN=None;
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
@@ -262,6 +279,8 @@ pub(crate) unsafe fn repaint() {
     if keyboard_motion::hold_for_dismissal(route.input) { return; }
     DIRTY = false;
     #[cfg(chaos_target_generated)]
+    let interrupted = transition::finish();
+    #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
     #[cfg(chaos_target_generated)]
     let previous_choices = {
@@ -292,10 +311,19 @@ pub(crate) unsafe fn repaint() {
     KEYBOARD_EDIT_PENDING=false;
     (*ptr::addr_of_mut!(KEYBOARD_SCROLL)).capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
-    if !SURFACE.is_null() {
-        platform::lvx_object_delete(SURFACE);
+    #[cfg(chaos_target_generated)]
+    let mut retired = transition::Retired::take();
+    #[cfg(chaos_target_generated)]
+    if route.input || route.owner.is_none() || crate::motion::reduced_motion()
+        || !previous.as_ref().is_some_and(|p| !p.route.input && p.route.owner == route.owner)
+    {
+        retired.discard();
     }
-    release_image();
+    #[cfg(not(chaos_target_generated))]
+    {
+        if !SURFACE.is_null() { platform::lvx_object_delete(SURFACE); }
+        release_image();
+    }
     CONFIRMATION=None;
     NAVIGATE=None;
     let b = components::backend();
@@ -309,16 +337,31 @@ pub(crate) unsafe fn repaint() {
         None => "更多\0".as_bytes(),
     };
     // Keep the same fixed header and scrolling surface as the core pages.
+    #[cfg(chaos_target_generated)]
+    {
+        let header_background = chaos_ui::page_scrim(&b, SURFACE);
+        if !header_background.is_null() {
+            (b.object_set_size)(header_background, chaos_ui::THEME.screen_w, chaos_ui::THEME.header_h);
+        }
+    }
     ui::add_image(SURFACE, BACK_ICON, 6, 6);
     let header = chaos_ui::titled_header(&b, &ui::overlay_backend(), SURFACE, title, back);
     CLOCK = header.clock;
     clock();
+    #[cfg(chaos_target_generated)]
+    let body = transition::Body::create(SURFACE);
+    #[cfg(chaos_target_generated)]
+    let content = match body {
+        Some(body) => body.list(),
+        None => crate::core_pages::body(SURFACE),
+    };
+    #[cfg(not(chaos_target_generated))]
     let content = crate::core_pages::body(SURFACE);
     if content.is_null() {
         return;
     }
 
-    let list = if let Some((resident, owner)) = page {
+    let (list, list_navigation) = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
@@ -329,6 +372,7 @@ pub(crate) unsafe fn repaint() {
             y: 6,
             keyboard:false,
             list: None,
+            list_navigation: None,
             #[cfg(chaos_target_generated)]
             previous_choices,
         });
@@ -347,6 +391,7 @@ pub(crate) unsafe fn repaint() {
             read_preview,
             read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,
             identify_list,
+            list_navigation: configure_list_navigation,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -365,7 +410,7 @@ pub(crate) unsafe fn repaint() {
             y += 48;
         }
         chaos_ui::list_spacer(&b, content, y, 20);
-        if status == 0 { frame.list } else { None }
+        if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
         chaos_ui::section_heading(&b, content, 6, "工具\0".as_bytes());
         let mut y = 56;
@@ -393,7 +438,7 @@ pub(crate) unsafe fn repaint() {
             y += 44;
         }
         chaos_ui::list_spacer(&b, content, y, 20);
-        None
+        (None, None)
     };
     #[cfg(chaos_target_generated)]
     if !route.input {
@@ -410,12 +455,33 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
         && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
-        let forward = route.depth >= previous.route.depth && route.owner.is_some()
-            && !matches!((previous.list, list), (Some(old), Some(new))
-                if old.low == new.low && old.high == new.high && new.offset < old.offset);
-        components::reveal_content(SURFACE, content, forward);
+        let paging = match (previous.list, list) {
+            (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
+                Some(new.offset > old.offset),
+            _ => None,
+        };
+        if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
+            if route.owner.is_some() && previous.route.owner == route.owner {
+                let forward = paging.unwrap_or_else(|| {
+                    if previous.route == route {
+                        if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
+                            return new.depth >= old.depth;
+                        }
+                    }
+                    route.depth >= previous.route.depth
+                });
+                transition::start(retired, transition::Key { route: previous.route, list: previous.list },
+                    transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
+            } else {
+                // Preserve the existing entrance from the tools list.
+                components::reveal_content(SURFACE, incoming.clip, route.owner.is_some());
+            }
+        }
     }
-    PRESENTED = Some(Presented { route, content, list });
+    PRESENTED = Some(Presented { route, content, list, list_navigation,
+        #[cfg(chaos_target_generated)]
+        body,
+    });
     #[cfg(chaos_target_generated)]
     keyboard_motion::finish_render();
 }
@@ -440,6 +506,17 @@ pub(crate) unsafe fn back_within_tools() -> bool {
     }
     if matches!(SELECTED, None) {
         return false;
+    }
+    if let Some(action) = (&*ptr::addr_of!(PRESENTED)).as_ref()
+        .and_then(|view| view.list_navigation).and_then(|list| list.back_action)
+    {
+        if !DIRTY {
+            if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+                if dispatch_action(module, owner, action, None, false) { return true; }
+            }
+        } else {
+            return true;
+        }
     }
     if DEPTH == 0 {
         SELECTED = None;
@@ -480,6 +557,10 @@ pub(crate) unsafe fn open_module(index: usize) {
 #[inline(never)]
 unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if !clicked(event) {return;}
+    #[cfg(chaos_target_generated)]
+    if transition::active() && !crate::motion::in_tree(platform::motion_event_object(event), SURFACE) {
+        return;
+    }
     // While waiting for the deferred repaint, the visible key objects and their
     // action table are still alive. Accept further scalar/backspace events from
     // that same keyboard, preserving input order. Candidate and layout actions
@@ -505,28 +586,36 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if let (Some((module, owner)), Some(action)) =
         (active_pages(index), ACTIONS[action_index])
     {
-        EVENT = Some((owner, module.count));
-        DELETE_PERMIT=match CONFIRMATION {
+        let permit = match CONFIRMATION {
             Some(confirmation) if confirmation.owner==owner && confirmation.action==action && confirmation.button==action_index=>Some(confirmation),
             _=>None,
         };
-        NEXT_PAGE = None;
-        REDRAW = false;
-        let result = (module.event)(STACK[DEPTH], u32::from(action));
-        EVENT = None;
-        KEYBOARD_EDIT_PENDING=editing && result==0 && REDRAW && matches!(NEXT_PAGE,None);
-        if result == 0 {
-            if let Some(page) = NEXT_PAGE {
-                DEPTH += 1;
-                READING[DEPTH] = None;
-                STACK[DEPTH] = page;
-                DIRTY = true;
-            }
-            DIRTY |= REDRAW;
-        }
-        input_routes();
-        schedule_repaint();
+        dispatch_action(module, owner, action, permit, editing);
     }
+}
+
+unsafe fn dispatch_action(module: crate::cube_abi::Pages, owner: u32, action: u16,
+    permit: Option<Confirmation>, editing: bool) -> bool
+{
+    EVENT = Some((owner, module.count));
+    DELETE_PERMIT = permit;
+    NEXT_PAGE = None;
+    REDRAW = false;
+    let result = (module.event)(STACK[DEPTH], u32::from(action));
+    EVENT = None;
+    KEYBOARD_EDIT_PENDING = editing && result == 0 && REDRAW && matches!(NEXT_PAGE, None);
+    if result == 0 {
+        if let Some(page) = NEXT_PAGE {
+            DEPTH += 1;
+            READING[DEPTH] = None;
+            STACK[DEPTH] = page;
+            DIRTY = true;
+        }
+        DIRTY |= REDRAW;
+    }
+    input_routes();
+    schedule_repaint();
+    result == 0
 }
 
 macro_rules! callbacks {
@@ -769,6 +858,20 @@ unsafe extern "C" fn identify_list(owner: u32, low: u32, high: u32, offset: u32)
         return -16;
     }
     frame.list = Some(ListIdentity { low, high, offset });
+    0
+}
+
+unsafe extern "C" fn configure_list_navigation(owner: u32, depth: u32, back_action: u32) -> i32 {
+    if !cube_runtime::is_ui_owner() { return -13; }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -13; };
+    if frame.owner != owner || frame.keyboard { return -13; }
+    if frame.list_navigation.is_some() { return -16; }
+    const MAX_DEPTH: u32 = DATA_RELATIVE_PATH_BYTES as u32;
+    let Ok(action) = u16::try_from(back_action) else { return -22; };
+    if depth > MAX_DEPTH || action != 0 && !(&*ptr::addr_of!(ACTIONS))[..ROWS].contains(&Some(action)) {
+        return -22;
+    }
+    frame.list_navigation = Some(ListNavigation { depth, back_action: (action != 0).then_some(action) });
     0
 }
 

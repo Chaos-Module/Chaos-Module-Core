@@ -96,6 +96,15 @@ unsafe fn find(object: *mut c_void) -> Option<usize> {
     (0..OBJECTS).find(|&index| NODES[index].object == object)
 }
 
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn in_tree(mut object: *mut c_void, root: *mut c_void) -> bool {
+    while let Some(index) = find(object) {
+        if object == root { return true; }
+        object = NODES[index].parent;
+    }
+    false
+}
+
 pub(crate) unsafe fn register(object: *mut c_void, parent: *mut c_void) {
     if object.is_null() || parent.is_null() || find(object).is_some() { return; }
     if let Some(index) = (0..OBJECTS).find(|&index| NODES[index].object.is_null()) {

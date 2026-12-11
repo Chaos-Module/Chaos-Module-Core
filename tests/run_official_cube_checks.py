@@ -471,33 +471,36 @@ def main():
 
     m.directories.add(key('/data/chaos'))
     preview = key('/data/photos/note.txt')
-    m.files[preview] = b'keep until confirmed'
+    m.files[preview] = b'keep until confirmed\n' * 25
     pause(7)
     browser = m.mount(3)
 
-    def browser_tap(title):
+    def browser_tap(title, settle=True):
         tap_label(browser, title, 150)
+        if settle:
+            m.frame(4_000)
 
     def browser_back():
         button, = (handle for handle, node in m.nodes.items()
                    if node['events'] and node.get('size') == (72, 72) and under_root(handle, browser))
         m.click(button)
         m.tick(150)
+        m.frame(4_000)
 
     def browser_labels():
         return {node['text'].replace('\n', '') for handle, node in m.nodes.items()
                 if node['text'] and under_root(handle, browser)}
 
     def browser_content():
-        content, = (handle for handle, node in m.nodes.items()
-                    if node.get('scroll_dir') == 12 and under_root(handle, browser))
-        return m.nodes[content]
+        return [node for handle, node in m.nodes.items()
+                if node.get('scroll_dir') == 12 and under_root(handle, browser)][-1]
 
     def browser_scrim():
         scrim, = (handle for handle, node in m.nodes.items()
-                   if node.get('size') == (336, 400)
+                   if node.get('size') == (336, 480)
                    and node.get('scroll_dir') is None
-                   and node['style'].get(33) in range(83)
+                   and node['style'].get(33) in range(149)
+                   and m.nodes[node['parent']]['style'].get(33) == 255
                    and under_root(handle, browser))
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
@@ -519,9 +522,19 @@ def main():
         m.directories.add(key(f'/data/zz-motion-{index:02}'))
     browser_tap('刷新')
     browser_content()['scroll_y'] = 97
-    browser_tap('下一页')
+    old_body = browser_content()['parent']
+    browser_tap('下一页', settle=False)
+    new_body = browser_content()['parent']
+    assert new_body != old_body
     assert browser_content().get('scroll_y', 0) == 0
-    assert m.nodes[browser_scrim()]['style'][33] == 82
+    assert m.nodes[old_body]['style'][7] == 0
+    assert m.nodes[new_body]['style'][7] == 336
+    m.frame(80)
+    new_x = m.nodes[new_body]['style'][7]
+    old_x = struct.unpack('<i', struct.pack('<I', m.nodes[old_body]['style'][7]))[0]
+    assert 0 < new_x < 336 and new_x - old_x == 336
+    m.frame(4_000)
+    assert old_body not in m.nodes
     for _ in range(2):
         if 'zz-motion-10' in browser_labels():
             break
@@ -530,7 +543,7 @@ def main():
     browser_tap('zz-motion-10')
     assert '/data/zz-motion-10' in browser_labels()
     assert browser_content().get('scroll_y', 0) == 0
-    browser_tap('上一级')
+    browser_back()
     assert 'zz-motion-10' in browser_labels()
     assert browser_content()['scroll_y'] == 172
     browser_tap('刷新')
@@ -540,29 +553,36 @@ def main():
     browser_tap('zz-motion-10')
     assert '读取失败' in browser_labels() and '/data' in browser_labels()
     assert browser_content()['scroll_y'] == 172
-    assert not any(node.get('size') == (336, 400) and node['style'].get(33) == 82
-                   and under_root(handle, browser) for handle, node in m.nodes.items())
+    assert sum(node.get('scroll_dir') == 12 and under_root(handle, browser)
+               for handle, node in m.nodes.items()) == 1
     while '上一页' in browser_labels():
         browser_tap('上一页')
     assert browser_content()['scroll_y'] == 97
     browser_tap('photos')
     browser_content()['scroll_y'] = 81
-    browser_tap('note.txt')
+    browser_tap('note.txt', settle=False)
     assert browser_content().get('scroll_y', 0) == 0
     scrim = browser_scrim()
-    assert m.nodes[scrim]['style'][33] == 82
-    m.frame(25)
-    assert 0 < m.nodes[scrim]['style'][33] < 82
+    assert m.nodes[scrim]['style'][33] == 0
+    m.frame(80)
+    assert 0 < m.nodes[scrim]['style'][33] < 148
+    m.frame(4_000)
     browser_content()['scroll_y'] = 206
     browser_tap('查看文件(文本)')
     assert scrim not in m.nodes
     assert any(label.startswith('偏移 0x') for label in browser_labels()), browser_labels()
+    browser_tap('下一页')
+    assert any('0x00000100' in label for label in browser_labels()), browser_labels()
+    browser_tap('上一页', settle=False)
+    current = browser_content()['parent']
+    assert m.nodes[m.nodes[current]['parent']]['size'] == (1, 400)
+    m.frame(80)
+    assert 1 < m.nodes[m.nodes[current]['parent']]['size'][0] < 336
+    m.frame(4_000)
     browser_back()
     assert browser_content()['scroll_y'] == 206
     browser_back()
     assert browser_content()['scroll_y'] == 81
-    scrim = browser_scrim()
-    m.frame(4_000)
     assert scrim not in m.nodes
     browser_tap('note.txt')
     assert browser_content().get('scroll_y', 0) == 0

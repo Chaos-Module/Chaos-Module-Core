@@ -200,6 +200,16 @@ typedef struct {
                              uint32_t token_high, uint32_t offset);
 } cube_list_ui_v1;
 
+/* Optional 72-byte tail for a nested list inside a single native page.
+ * Report depth on each render. back_action is an existing nonzero row action
+ * for one level up, or zero to leave normal native back behavior in place.
+ * The host uses depth for the direction of navigation within the collection.
+ */
+typedef struct {
+    cube_list_ui_v1 list;
+    int32_t (*list_navigation)(uint32_t owner, uint32_t depth, uint32_t back_action);
+} cube_list_navigation_ui_v1;
+
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -222,6 +232,7 @@ _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
 _Static_assert(sizeof(cube_input_ui_v1)==64,"Cube input preview UI ABI");
 _Static_assert(offsetof(cube_list_ui_v1, identify_list)==64,"Cube list identity tail offset");
 _Static_assert(sizeof(cube_list_ui_v1)==68,"Cube list identity UI ABI");
+_Static_assert(sizeof(cube_list_navigation_ui_v1)==72,"Cube nested list UI ABI");
 _Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");

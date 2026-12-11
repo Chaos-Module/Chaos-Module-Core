@@ -1,13 +1,22 @@
-//! The launcher keeps both surfaces alive during a push or pop.
+//! Keep both surfaces alive during navigation or pagination.
 use crate::{components, platform};
-use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush};
-use core::ffi::c_void;
+use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, THEME};
+use core::{ffi::c_void, ptr};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Layers {
+    pub background: *mut c_void,
+    pub foreground: *mut c_void,
+    /// The incoming lower page is newer when a Cube view pops. Clip its
+    /// viewport to the exposed left area so the outgoing page stays above it.
+    pub clip: *mut c_void,
+    pub pagination: bool,
+}
 
 pub(crate) struct PageTransition {
     pub timer: *mut c_void,
     spring: Spring,
-    background: *mut c_void,
-    foreground: *mut c_void,
+    layers: Layers,
     shade: *mut c_void,
     last_ms: Option<u32>,
 }
@@ -16,18 +25,28 @@ impl PageTransition {
     pub(crate) unsafe fn begin(background: *mut c_void, foreground: *mut c_void,
         forward: bool, tick: platform::LvTimerCb) -> Option<Self>
     {
+        let layers = Layers { background, foreground, clip: ptr::null_mut(), pagination: false };
+        Self::with_layers(layers, forward, None, tick)
+    }
+
+    pub(crate) unsafe fn with_layers(layers: Layers, forward: bool,
+        interrupted: Option<Spring>, tick: platform::LvTimerCb) -> Option<Self>
+    {
         if crate::motion::reduced_motion() { return None; }
-        let shade = chaos_ui::page_scrim(&components::backend(), background);
-        if shade.is_null() { return None; }
+        let shade = if layers.pagination { ptr::null_mut() } else {
+            let shade = chaos_ui::page_scrim(&components::backend(), layers.background);
+            if shade.is_null() { return None; }
+            shade
+        };
         let timer = platform::lv_timer_create(tick, 16, core::ptr::null_mut());
         if timer.is_null() {
-            platform::lvx_object_delete(shade);
+            if !shade.is_null() { platform::lvx_object_delete(shade); }
             return None;
         }
-        let mut spring = Spring::new(if forward { 0 } else { ONE });
-        spring.retarget(if forward { ONE } else { 0 }, Preset::Navigation, Mode::Full);
-        let transition = Self { timer, spring, background, foreground, shade,
+        let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
+        let mut transition = Self { timer, spring, layers, shade,
             last_ms: platform::motion_milliseconds() };
+        transition.retarget(forward);
         transition.paint();
         Some(transition)
     }
@@ -38,13 +57,20 @@ impl PageTransition {
 
     pub(crate) fn redirect(&mut self, forward: bool) {
         if self.going_forward() == forward { return; }
+        self.retarget(forward);
+    }
+
+    pub(crate) fn spring(&self) -> Spring { self.spring }
+
+    fn retarget(&mut self, forward: bool) {
         // Keep the displayed position. Drop only the velocity pointing away
         // from the new destination so the next frame responds to the input.
         let velocity = self.spring.velocity();
         if (forward && velocity < 0) || (!forward && velocity > 0) {
             self.spring.follow(self.spring.value(), 0);
         }
-        self.spring.retarget(if forward { ONE } else { 0 }, Preset::Navigation, Mode::Full);
+        let preset = if self.layers.pagination { Preset::Layout } else { Preset::Navigation };
+        self.spring.retarget(if forward { ONE } else { 0 }, preset, Mode::Full);
     }
 
     pub(crate) unsafe fn advance(&mut self) -> bool {
@@ -65,18 +91,25 @@ impl PageTransition {
     }
 
     unsafe fn paint(&self) {
-        let frame = PagePush::at(self.spring.value());
+        let frame = if self.layers.pagination { PagePush::pagination(self.spring.value()) }
+            else { PagePush::at(self.spring.value()) };
         let b = components::backend();
-        PagePush::place(&b, self.background, frame.background_x);
-        PagePush::place(&b, self.foreground, frame.foreground_x);
-        platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
+        PagePush::place(&b, self.layers.background, frame.background_x);
+        PagePush::place(&b, self.layers.foreground, frame.foreground_x);
+        if !self.layers.clip.is_null() {
+            (b.object_set_size)(self.layers.clip, frame.foreground_x.max(1), THEME.screen_h - THEME.header_h);
+        }
+        if !self.shade.is_null() { platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0); }
     }
 
     pub(crate) unsafe fn finish(self) {
         let b = components::backend();
-        PagePush::place(&b, self.background, 0);
-        PagePush::place(&b, self.foreground, 0);
+        PagePush::place(&b, self.layers.background, 0);
+        PagePush::place(&b, self.layers.foreground, 0);
+        if !self.layers.clip.is_null() {
+            (b.object_set_size)(self.layers.clip, THEME.screen_w, THEME.screen_h - THEME.header_h);
+        }
         platform::lv_timer_del(self.timer);
-        platform::lvx_object_delete(self.shade);
+        if !self.shade.is_null() { platform::lvx_object_delete(self.shade); }
     }
 }
