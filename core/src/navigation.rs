@@ -5,6 +5,7 @@ use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
+const PRESS_LOCK: u32 = 0x2000;
 const GESTURE_BUBBLE: u32 = 0x8000;
 const SWIPE_EDGE_WIDTH: i32 = 44;
 
@@ -264,7 +265,7 @@ unsafe fn install_swipe_edge() {
     (b.object_set_size)(edge, SWIPE_EDGE_WIDTH, theme.screen_h - theme.header_h);
     (b.object_align)(edge, chaos_ui::ALIGN_TOP_LEFT, 0, theme.header_h);
     (b.object_clear_flag)(edge, platform::LV_OBJ_FLAG_SCROLLABLE | GESTURE_BUBBLE);
-    (b.object_add_flag)(edge, platform::LV_OBJ_FLAG_CLICKABLE);
+    (b.object_add_flag)(edge, platform::LV_OBJ_FLAG_CLICKABLE | PRESS_LOCK);
     for code in [1, 2, 3, 8, platform::LV_EVENT_GESTURE] {
         platform::lv_obj_add_event_cb(edge, swipe_edge as *const () as *const c_void, code, ptr::null_mut());
     }

@@ -278,6 +278,7 @@ def check_navigation(probe, n67):
     probe.frame(48)
     edge, = [handle for handle, node in probe.nodes.items()
              if node['parent'] == root and node.get('size') == (44, 400)]
+    assert probe.nodes[edge]['flags'] & 0x2000  # retain the press beyond x=44
     probe.pointer = (26, 280)
     probe.event(edge, 1, indev)
     probe.pointer = (112, 282)
