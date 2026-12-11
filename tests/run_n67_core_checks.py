@@ -78,11 +78,13 @@ class Machine:
             if self.variant=='mpu_failure':result=-4
         elif name=='mpu_release':assert a in self.regions;self.regions.remove(a)
         elif name=='cache':self.cache.append(a)
-        elif name=='screen_touch_palm_apply':
-            # Core writes palm through the firmware's own apply routine; the
-            # model records the two bytes it stores so the switch is observable.
-            uc.mem_write(0x200B5EF8,bytes([a&0xFF]))
-            uc.mem_write(0x200B5EF9,bytes([b&0xFF]))
+        elif name=='screen_touch_palm_set':
+            assert a in (0,1)
+            uc.mem_write(0x200B5CA2,bytes([a]))
+            uc.mem_write(0x200B5D86,bytes([a]))
+        elif name=='screen_touch_palm_refresh':
+            assert a == 1
+            uc.mem_write(0x200B5EF8,bytes(uc.mem_read(0x200B5CA0,2)))
         elif name=='nuttx_open':
             path=self.string(a)
             if path not in self.files and not b&2:return self.ret(-2)

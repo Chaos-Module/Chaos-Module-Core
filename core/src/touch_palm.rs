@@ -1,12 +1,8 @@
 //! Screen touch-palm ("遮盖熄屏") switch shared with Cube modules.
 //!
-//! Both targets keep the palm byte in RAM and refresh it through a firmware
-//! routine; neither writes a persist property, so Core owns the durable value.
-//!
-//! - p67 3.101.043: screen service `0x2013_F43A` (+0xD2), refresh `0x0CA7_14B4`.
-//! - n67 3.1.190: screen state `0x200B5BD0` +0x328, applied by `0x0C44B8EC`
-//!   together with +0x329 (touch_attr). That function is the same one
-//!   `screen_session_set_touch_palm` reaches, without creating a screen session.
+//! Core retains a migration-compatible preference file. P67 refreshes its RAM
+//! setting; N67 uses the native configured palm setter and persist property.
+//! Effective double-click/slide-up wake flags must never be used as palm state.
 
 use crate::platform;
 use core::sync::atomic::{AtomicU8, Ordering};
@@ -72,18 +68,20 @@ fn apply(disable: bool) {
     }
 }
 
-/// n67 applies palm and touch_attr together; keep the attribute byte the
-/// firmware already holds so the switch only changes palm rejection.
+/// N67's native setter owns configured palm and its firmware persist property.
+/// Recompute even on an unchanged palm value to restore effective wake flags
+/// corrupted by older Core versions, using the user's configured wake settings.
 #[cfg(chaos_lvgl8)]
 fn apply(disable: bool) {
     unsafe {
-        let attr = core::ptr::read_volatile(
-            crate::generated_symbols::SYMBOLS.screen_touch_attr as *const u8,
+        let set: unsafe extern "C" fn(u8) = core::mem::transmute(
+            crate::generated_symbols::SYMBOLS.screen_touch_palm_set as usize,
         );
-        let apply: unsafe extern "C" fn(u8, u8) = core::mem::transmute(
-            crate::generated_symbols::SYMBOLS.screen_touch_palm_apply as usize,
+        let refresh: unsafe extern "C" fn(u8) = core::mem::transmute(
+            crate::generated_symbols::SYMBOLS.screen_touch_palm_refresh as usize,
         );
-        apply((!disable) as u8, attr);
+        set((!disable) as u8);
+        refresh(1);
     }
 }
 

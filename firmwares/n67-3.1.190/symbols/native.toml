@@ -347,32 +347,30 @@ isa = "thumb"
 status = "static_recovered"
 evidence = "Exact AP settings main page, independent instructions audit; see abi/runtime.md"
 
-# Screen touch-palm (遮盖熄屏) state, verified against the exact 3.1.190 AP.
-# 0x0C44B8EC is the firmware's final palm apply: it compares the global byte at
-# screen state +0x328, stores the new value, notifies display clients through
-# 0x0C43466C and, when a client exists, broadcasts +0x328/+0x329 over IPC. It
-# does not write a persist property; Core owns the durable preference.
+# Configured palm rejection is independent of the double-click/slide-up wake
+# flags. Exact AP evidence and executable probes: ../abi/touch_palm.md.
 [[symbol]]
 name = "screen_touch_palm"
-address = 0x200B5EF8
+address = 0x200B5CA2
 isa = "data"
-prototype = "volatile uint8 touch_palm (screen state 0x200B5BD0 +0x328)"
+prototype = "volatile uint8 configured_touch_palm (screen state +0xD2)"
 status = "static_recovered"
-evidence = "Exact AP 3e264bc2...f82f: 0x0C44B8EC loads the 0x200B5BD0 state base, compares and stores +0x328 (palm) and +0x329 (touch_attr). 0x0C44BD10 (screen_session_set_touch_palm) writes session +0x11 then calls 0x0C44B98C, which feeds global +0xD0/+0xD1 into the same 0x0C44B8EC."
+evidence = "Exact AP 3e264bc2...f82f: C44BAB4 compares/stores base 200B5BD0 + D2, persists persist.screen.touch_palm, then refreshes. Effective palm is +1B6; +328 is effective double-click wake, not palm. See abi/touch_palm.md."
 
 [[symbol]]
-name = "screen_touch_attr"
-address = 0x200B5EF9
-isa = "data"
-prototype = "volatile uint8 touch_attr (screen state 0x200B5BD0 +0x329)"
-status = "static_recovered"
-evidence = "Exact AP 3e264bc2...f82f: second byte handled by 0x0C44B8EC, applied through 0x0C43466C(0x14,3,0) and broadcast together with palm."
-
-[[symbol]]
-name = "screen_touch_palm_apply"
-address = 0x0C44B8ED
+name = "screen_touch_palm_set"
+address = 0x0C44BAB5
 isa = "thumb"
 calling_convention = "arm-aapcs"
-prototype = "void(uint8 touch_palm, uint8 touch_attr)"
+prototype = "void(uint8 enabled)"
 status = "static_recovered"
-evidence = "Exact AP 3e264bc2...f82f: 0x0C44B8EC body (Thumb 0x0C44B8ED); reads 0x200B5BD0+0x328/0x329, stores changed values, notifies via 0x0C43466C and 0x0C37E1B4. Called by screen_session_set_touch_palm's apply path 0x0C44B9EA."
+evidence = "Exact AP C44BAB4: R0 bool, stores configured +D2, C4487E8(key from C44BADC = persist.screen.touch_palm, value), C44B98C(1). No return status. See abi/touch_palm.md."
+
+[[symbol]]
+name = "screen_touch_palm_refresh"
+address = 0x0C44B98D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint8 recompute)"
+status = "static_recovered"
+evidence = "Exact AP C44B98C(1) recomputes +1B4/+1B5/+1B6 from configured +D0/+D1/+D2 and active sessions; C44B8EC applies wake flags only. See abi/touch_palm.md."
