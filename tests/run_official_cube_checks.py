@@ -27,7 +27,8 @@ class MultiCubeProbe(MotionProbe):
             self.managed.update((base+"/.resources-stage"+entry['path'].removeprefix('resources')).encode()
                 for entry in package['resources'] if 'size_bytes' in entry)
         self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage',
-                             b'/data/chaos/disable-touch-palm.cfg.tmp'))
+                             b'/data/chaos/disable-touch-palm.cfg.tmp',
+                             b'/data/chaos/core-registration.state'))
     def open(self,pointer,flags):
         path=self.name(pointer)
         if flags==0x1c01:

@@ -91,6 +91,13 @@ fn panic(_info: &PanicInfo) -> ! {
 #[cfg(not(chaos_lvgl8))]
 static REGISTER_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
+#[cfg(not(chaos_lvgl8))]
+fn report_registration(state: &[u8]) {
+    unsafe {
+        metrics::fs_write_file(b"/data/chaos/core-registration.state\0".as_ptr(), state);
+    }
+}
+
 /// Register from an LVGL timer, never from `insmod`'s init thread.
 ///
 /// `app_install` allocates and splices into the app registry, and `app_lookup`
@@ -105,7 +112,13 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         unsafe { platform::lv_timer_del(timer) };
     }
     REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
-    if app::register() == 0 {
+    let result = app::register();
+    report_registration(match result {
+        0 => b"registered\n",
+        -2 => b"app_ids_occupied\n",
+        _ => b"registration_rejected\n",
+    });
+    if result == 0 {
         unsafe { schedule_settings_entry() };
         #[cfg(not(chaos_lvgl8))]
         touch_palm::restore();
@@ -188,8 +201,12 @@ pub extern "C" fn chaos_core_init() {
     if !platform::identity::boot_target_matches() { return; }
     #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
+    report_registration(b"waiting_ui\n");
     unsafe {
         let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());
+        if timer.is_null() {
+            report_registration(b"timer_unavailable\n");
+        }
         REGISTER_TIMER.store(timer, Ordering::Release);
     }
 }

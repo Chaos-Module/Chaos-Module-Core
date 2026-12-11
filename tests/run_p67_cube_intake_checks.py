@@ -15,7 +15,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP,
 )
 
-from run_p67_core_probe_checks import CoreProbe
+from run_p67_core_probe_checks import CoreProbe, REGISTRATION
 from run_p67_gallery_checks import Gallery
 from run_p67_stock_module_checks import SCRATCH
 
@@ -48,6 +48,7 @@ class CubeProbe(CoreProbe):
                             for key in ("stage", "status_stage", "module_stage",
                                         "load_result_stage", "enabled_stage")}
         self.write_paths.add(b"/data/chaos/disable-touch-palm.cfg.tmp")
+        self.write_paths.add(REGISTRATION)
         self.directories = {b"/data"}
         self.created_directories = []
         root = self.paths["data_directory"]
@@ -72,7 +73,9 @@ class CubeProbe(CoreProbe):
 
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
+        assert self.files[REGISTRATION] == b"waiting_ui\n"
         self.tick(50)
+        assert self.files[REGISTRATION] == b"registered\n"
         assert self.worker is not None
         assert self.advance() == 1_000_000
 
