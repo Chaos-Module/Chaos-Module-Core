@@ -34,6 +34,8 @@ class MotionProbe(CubeUiProbe):
         return len(value)
 
     def gui(self, name, a, b, c, d):
+        if name == 'lv_obj_get_scroll_bottom':
+            return self.nodes[a].get('scroll_bottom', 0)
         if name == 'lv_indev_active':
             return SCRATCH + 0x900
         if name == 'lv_indev_get_gesture_dir':
@@ -86,6 +88,8 @@ class N67MotionProbe(IntakeMachine):
         super().__init__(ap, module_path)
 
     def hook(self, cpu, address, size, data):
+        if self.functions.get(address) == 'lv_obj_get_scroll_bottom':
+            return self.ret(self.nodes[self.args()[0]].get('scroll_bottom', 0))
         if self.functions.get(address) == 'lv_indev_get_point':
             _, output, _, _ = self.args()
             cpu.mem_write(output, struct.pack('<hh', *self.pointer))
@@ -180,6 +184,7 @@ def check_navigation(probe, n67):
     swipe(4)
     assert probe.consumed_swipes == 0
     container = probe.nodes[about]['parent']
+    check_scroll_indicator(probe, container, n67)
     probe.nodes[container]['scroll_y'] = 24
     probe.event(about, 7)
     probe.frame()
@@ -237,6 +242,37 @@ def check_navigation(probe, n67):
     probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
+
+
+def check_scroll_indicator(probe, container, n67):
+    scroll = 11 if n67 else 12
+    viewport = probe.nodes[container]
+
+    def move(position, remaining):
+        viewport.update(scroll_y=position, scroll_bottom=remaining)
+        probe.event(container, scroll)
+
+    def overlays():
+        return [node for node in probe.nodes.values()
+                if node['parent'] == container and node['flags'] & 0x40000]
+
+    move(0, -20)
+    assert not overlays(), 'An unscrollable page reserves no indicator objects'
+    move(80, 320)
+    track_handle, = [handle for handle, node in probe.nodes.items()
+                     if node['parent'] == container and node['flags'] & 0x40000]
+    track = probe.nodes[track_handle]
+    thumb, = [node for node in probe.nodes.values() if node['parent'] == track_handle]
+    assert track['size'] == (11, 136) and track['style'][7] == 321
+    assert track['flags'] & (1 | 2 | 16) == 0
+    assert thumb['style'][8] == 15 and thumb['size'] == (7, 66)
+    probe.frame(520)
+    assert 0 < thumb['style'][33] < 255
+    move(424, -24)
+    assert thumb['style'][33] == 255
+    assert thumb['style'][8] == 80 and thumb['size'] == (7, 54)
+    probe.frame(640)
+    assert track['flags'] & 1
 
 
 def check_gallery(probe, n67):
@@ -409,7 +445,7 @@ def main():
     check_navigation(probe, n67)
     print(report['target_id'] + ' ARM motion: press/release/reversal, lost press, stable hit geometry, '
           'business click, pause/destroy, stale timer rejection, retained switches, selection, '
-          'progress and reduced motion passed. GUI is modeled.')
+          'navigation, scroll indicator, progress and reduced motion passed. GUI is modeled.')
 
 
 if __name__ == '__main__':
