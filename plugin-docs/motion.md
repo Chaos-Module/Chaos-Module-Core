@@ -99,10 +99,20 @@ Chaos 首页右滑返回桌面时，交给固件完成应用关闭动画。Chaos
 自身的返回层级，页面级返回再回到打开它的入口。返回按钮和右滑调用同一返回操作。
 验收覆盖列表滚动后返回、滑动取消、密集返回、输入区横向滚动和首页退回桌面。
 
-目前部分页面仍通过固件活动切换。模块管理和工具页的已有返回逻辑已从按钮事件中抽出，
-供后续统一派发使用。两款固件的手势消费和首页交接仍需在运行时验证。参考
-[Xiaomi Vela 返回事件说明](https://iot.mi.com/vela/quickapp/zh/guide/framework/script/lifecycle.html#onbackpress)
-和 [Apple Motion](https://developer.apple.com/design/human-interface-guidelines/motion)。
+主页面转场保留来路，使前景页面在来路之上展开和收回。背景渐暗，文字使用原尺寸，
+途中返回沿当前进度反向。模块的列表卡片与详情仍沿着同一卡片的位置收放。
+这套几何借鉴 Apple 对手表操作简短、动效可打断的建议，以及 iPhone、iPad 导航中保留视觉
+来路的做法。[Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) ·
+[Motion](https://developer.apple.com/design/human-interface-guidelines/motion) ·
+[Fluid transitions](https://developer.apple.com/documentation/uikit/enhancing-your-app-with-fluid-transitions)
+
+### 第三方 Cube 模块
+
+使用 `cube_ui_v1.row` 生成的行动卡、开关和单选行使用 Chaos 的共享控件和动效。
+通过宿主 `request_page` 打开子页时，Chaos 负责进出动效、右滑、返回按钮和滚动位置。
+给开关与单选行提供稳定且唯一的 `action`，在 `render` 中用 `CUBE_ROW_CHECKED` 表达已提交状态。
+开关重绘继承上一帧的拨片位置，单选在新状态标记上给出短反馈。页面变化由 UI 线程延迟一帧提交，
+现有 `cube_ui_v1` ABI 与减少动态效果设置同样适用。[Cube C SDK](../sdk/include/cube_plugin.h)
 
 表内设计已定义，实现和运行证据在后文逐项更新。静态元素跟随父布局。
 
