@@ -58,7 +58,10 @@ struct HostV1 {
     write_config:unsafe extern "C" fn(u32,*const u8,u32)->i32,
     set_system_about:unsafe extern "C" fn(u32,u32,*const u8,u32)->i32,
     request_text:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
-
+    terminal_start:extern "C" fn(u32)->i32,
+    terminal_write:unsafe extern "C" fn(u32,*const u8,u32)->i32,
+    terminal_read:unsafe extern "C" fn(u32,*mut u8,u32)->i32,
+    terminal_close:extern "C" fn(u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -69,7 +72,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
-    assert!(mem::size_of::<HostV1>() == 128);
+    assert!(mem::size_of::<HostV1>() == 144);
 };
 
 impl HostV1 {
@@ -97,7 +100,7 @@ impl HostV1 {
             input_session:crate::cube_input::generation,
             request_numeric:crate::cube_input::request_numeric,
             input_kind:crate::cube_input::kind,
-            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text,
+            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close,
         }
     }
 }
@@ -157,6 +160,25 @@ extern "C" fn set_date(owner:u32,month:u32,day:u32)->i32 {
 extern "C" fn set_time(owner:u32,hour:u32,minute:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
     platform::calendar::set_time(hour,minute)
+}
+
+extern "C" fn terminal_start(owner:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    crate::terminal::start(owner)
+}
+unsafe extern "C" fn terminal_write(owner:u32,bytes:*const u8,length:u32)->i32 {
+    if !is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
+    if bytes.is_null() || length==0 || length>512 {return -22;}
+    crate::terminal::write(owner,core::slice::from_raw_parts(bytes,length as usize))
+}
+unsafe extern "C" fn terminal_read(owner:u32,out:*mut u8,capacity:u32)->i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) {return -13;}
+    if out.is_null() || capacity==0 || capacity>1024 {return -22;}
+    crate::terminal::read(owner,core::slice::from_raw_parts_mut(out,capacity as usize))
+}
+extern "C" fn terminal_close(owner:u32)->i32 {
+    if owner_index(owner).is_none() {return -13;}
+    crate::terminal::close(owner)
 }
 
 static mut STARTING:Option<(usize,u32)>=None;
