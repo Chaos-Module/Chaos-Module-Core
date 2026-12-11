@@ -612,7 +612,7 @@ unsafe fn render_detail_cards(
             body,
             y,
             70,
-            "删除部署文件，释放空间\0".as_bytes(),
+            "删除部署文件\0".as_bytes(),
             Some(confirm),
         );
     }

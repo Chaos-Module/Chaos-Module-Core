@@ -362,7 +362,7 @@ def main():
         m.click(pointer)
         m.tick(250)
 
-    tap_label(management, '删除部署文件，释放空间')
+    tap_label(management, '删除部署文件')
     assert '确认删除吗' in names() and resource_label in names(), names()
     # The delete frame keeps its full-page coordinates: the trash button shares
     # the header row with the back button instead of being pushed down.
@@ -376,7 +376,7 @@ def main():
     assert '确认删除吗' not in names() and '开启' in names(), names()
     assert m.advance() == 1_000_000 and key(resources['published']) in m.files
 
-    tap_label(management, '删除部署文件，释放空间')
+    tap_label(management, '删除部署文件')
     pause(7)
     assert not any(timer[1] == 250 for timer in m.timers.values())
     resume(7)
@@ -384,7 +384,7 @@ def main():
 
     if not n67:
         m.fail_deactivate = True
-        tap_label(management, '删除部署文件，释放空间')
+        tap_label(management, '删除部署文件')
         tap_box(258)
         assert m.advance() == 1_000_000
         m.tick(150)
@@ -395,7 +395,7 @@ def main():
         assert m.files[key(saved)] == b'preserve'
         m.fail_deactivate = False
 
-    tap_label(management, '删除部署文件，释放空间')
+    tap_label(management, '删除部署文件')
     tap_box(258)
     assert '正在处理' in names()
     assert m.advance() == 1_000_000
