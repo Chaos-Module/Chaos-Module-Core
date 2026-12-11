@@ -121,7 +121,9 @@ pub(crate) unsafe fn take_completion()->Option<(u32,u32)> {
 }
 pub(crate) unsafe extern "C" fn kind(owner:u32)->u32 {
     if generation(owner)==0 {return u32::MAX;}
-    (&*ptr::addr_of!(SESSION)).as_ref().map_or(u32::MAX,|s|u32::from(s.numeric))
+    (&*ptr::addr_of!(SESSION)).as_ref().map_or(u32::MAX,|s| {
+        if s.numeric { 1 } else if s.completion == 11 { 2 } else { 0 }
+    })
 }
 /// Header back or a destroyed native activity cancels, without module callbacks.
 pub(crate) unsafe fn cancel() {

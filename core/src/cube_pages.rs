@@ -762,7 +762,7 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
 
 fn keyboard_edit_action(action:u16)->bool {
     (32..=126).contains(&action) || action==chaos_ui::KEYBOARD_BACKSPACE
-        || action>267 // Unicode symbols; 256..267 are candidate selections.
+        || action==chaos_ui::KEYBOARD_ENTER || action>267 // Unicode symbols; 256..267 are candidate selections.
 }
 unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*const u8)->i32 {
     if !cube_runtime::is_ui_owner() {return -13;}

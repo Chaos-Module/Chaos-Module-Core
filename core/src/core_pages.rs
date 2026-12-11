@@ -115,23 +115,17 @@ unsafe fn mount(state:&State,id:u16) {
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
         return;
     }
-    let brand=chaos_ui::card(&b,content,chaos_ui::CardSpec::at(6,11,126));
-    if !brand.is_null() {
-        ui::add_image(brand,LOGO,12,15);
-        chaos_ui::label(&b,brand,chaos_ui::LabelSpec {text:b"Chaos\0",size:40,
-            color:chaos_ui::THEME.text,x:135,y:37,centered:false});
-    }
-    for (y,title,value) in [(146,"Core版本号\0",about_data::VERSION),
-        (267,"编译时间\0",about_data::BUILD_TIME)] {
-        chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y,title:title.as_bytes(),value});
-    }
+    chaos_ui::about_brand_card(&b,&components::image_backend(),content,6,LOGO.as_ptr().cast(),
+        b"Chaos Core\0",about_data::VERSION);
+    chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y:236,
+        title:"编译时间\0".as_bytes(),value:about_data::BUILD_TIME});
     let runtime=about_data::runtime_info();
     let model=chaos_ui::wrap_words(&runtime.model,17);
     let lines=model.as_ref().map(|text|text.lines).unwrap_or(1);
     let model=model.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.model);
-    chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:388,
+    chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:357,
         title:"运行设备\0".as_bytes(),value:model},lines);
-    let firmware_y=388+chaos_ui::info_card_height(lines)+9;
+    let firmware_y=357+chaos_ui::info_card_height(lines)+9;
     let firmware=chaos_ui::wrap_text(&runtime.firmware,10);
     let fw_lines=firmware.as_ref().map(|text|text.lines).unwrap_or(1);
     let firmware=firmware.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.firmware);

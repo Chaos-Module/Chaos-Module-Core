@@ -399,7 +399,7 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     core_pages::on_resume(about_ptr);
     assert_eq!(active_timers(),1);
     let package_version = concat!("V", env!("CARGO_PKG_VERSION"));
-    for text in ["Chaos","Core版本号",package_version,"编译时间","2025-01-01 08:00","运行设备",
+    for text in ["Chaos Core",package_version,"编译时间","2025-01-01 08:00","运行设备",
         "Xiaomi Smart Band 10 Pro Ceramic","固件版本","3.101.043","参与开发的人员",
         "@IKUN_CXKPRO","@文华逸洋","@谦虚的海鸥","@lhy","@无源流沙"] {
         assert!(text_is_visible(text),"missing About runtime text: {text}");
@@ -407,6 +407,8 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     assert!(!text_is_visible("V0.0.0") && !text_is_visible("2026-01-01"));
     {
         let s=STATE.lock().unwrap();
+        let brand=s.nodes.iter().find(|n|n.text=="Chaos Core").unwrap();
+        assert_eq!(s.nodes[brand.parent-1].size,(324,221));
         let model=s.nodes.iter().find(|n|n.text=="Xiaomi Smart Band\n10 Pro Ceramic").unwrap();
         assert_eq!(model.size,(284,74),"model must occupy exactly two body lines");
         assert_eq!(model.text,"Xiaomi Smart Band\n10 Pro Ceramic");

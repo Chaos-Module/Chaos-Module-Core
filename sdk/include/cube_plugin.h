@@ -80,7 +80,8 @@ typedef struct {
      * completion_action 0 = read in render, otherwise deliver this module's
      * own event after restoring its route, on accept AND cancel. Read state
      * before applying; the normal event-owner guards apply to system setters.
-     * input_kind: 0 text, 1 numeric, UINT32_MAX unavailable/outside scope.
+     * input_kind: 0 text, 1 numeric, 2 command (English default),
+     * UINT32_MAX unavailable/outside scope.
      * Timeout accepts positive signed-32 milliseconds, uses native persistence.
      */
     int32_t (*request_numeric)(uint32_t owner, const uint8_t *initial, uint32_t length, uint32_t completion_action);
@@ -246,6 +247,7 @@ typedef struct {
     int32_t (*action_pair)(uint32_t owner,const char *left,uint32_t left_action,const char *right,uint32_t right_action);
 } cube_controls_ui_v1;
 #define CUBE_KEYBOARD_LANGUAGE 134u
+#define CUBE_KEYBOARD_ENTER 135u
 
 typedef struct {
     uint32_t size, magic, abi;
