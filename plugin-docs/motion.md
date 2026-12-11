@@ -109,7 +109,8 @@ Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距�
 [Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
 
 主界面、Core 设置和 Cube 共用内容区的右侧滚动指示器。依据 P67 系统设置参考图，
-灰色轨道为 14×86 像素，白色滑块宽 10 像素，按可见比例限制在 14–30 像素长。
+灰色轨道为 14×86 像素，白色滑块宽 10 像素，长度按可见高度与内容总高度的比例计算，
+长列表的滑块保留 14 像素最小可见长度。
 滑块跟随拖动、惯性和回弹，内容能完整显示时隐藏。滚动停下约 480 ms 后淡出，
 减少动态效果时直接隐藏。
 [Apple Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
