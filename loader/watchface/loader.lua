@@ -14,6 +14,7 @@
 
 local lvgl = require("lvgl")
 local LogView = false -- @CHAOS_LOG_VIEW@
+local StageProgress = false -- @CHAOS_STAGE_PROGRESS@
 
 local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
 local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
@@ -644,10 +645,16 @@ local function deployment_steps()
   }
 end
 
+local active_progress
+
 local function stop_runner(timer, ok, message)
   timer:delete()
   if runner == timer then runner = nil end
   active_step = nil
+  if active_progress then
+    active_progress.finish(ok)
+    active_progress = nil
+  end
   append_log((ok and "[OK] " or "[ERR] ") .. tostring(message))
   if ok then
     ui.action_label:set { text = success_message, text_color = V_TXT }
@@ -660,6 +667,7 @@ local function stop_runner(timer, ok, message)
 end
 
 local function run_next_step(timer)
+  if active_progress then active_progress.tick() end
   local item = active_pipeline[active_index]
   if not item then
     stop_runner(timer, true, "运行完成")
@@ -675,10 +683,13 @@ local function run_next_step(timer)
   if coroutine.status(active_step) ~= "dead" then return end
   active_step = nil
   if result == false then stop_runner(timer, false, tostring(why or "失败")); return end
+  if active_progress and active_index < #active_pipeline then
+    active_progress.steps(active_index, #active_pipeline)
+  end
   active_index = active_index + 1
 end
 
-local function start_runner(steps, message)
+local function start_runner(steps, message, progress)
   if runner then return false, "正在运行" end
   active_pipeline = steps
   success_message = message or "已完成"
@@ -694,6 +705,8 @@ local function start_runner(steps, message)
   }
   if not timer then return false, "无法创建定时器" end
   runner = timer
+  active_progress = progress or ui.install_progress
+  if active_progress then active_progress.begin() end
   timer:resume()
   return true
 end
@@ -834,6 +847,9 @@ local function build_ui()
   make_label(main, L.card2_sub, state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
     state.compatible and ((state.loaded or state.residency_unknown) and "更新模块" or "注入Chaos!") or "设备不支持！")
+  ui.install_progress = StageProgress(lvgl, main, {
+    x = 48, y = 382, w = 240, track = V_SW_OFF, active = V_ACC, error = V_ERR,
+  })
 
   make_hit(main, 12, 324, 312, 70, function()
     if runner then return end
@@ -959,6 +975,9 @@ local function build_ui()
     CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
     ui.auto_status = make_label(auto_page, L.auto_status,
       autostart_text())
+    local auto_progress = StageProgress(lvgl, auto_page, {
+      x = 28, y = 189, w = 240, track = V_SW_OFF, active = V_ACC, error = V_ERR,
+    })
 
     local function run_autostart(register)
       if runner then return end
@@ -999,7 +1018,8 @@ local function build_ui()
         if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
         return ok, why
       end
-      local ok, err = start_runner({ { name = "处理自启动片段", body = operation } }, "请到管理器重建")
+      local ok, err = start_runner({ { name = "处理自启动片段", body = operation } },
+        "请到管理器重建", auto_progress)
       if not ok then set_status(err, V_ERR) end
     end
     -- Latest design: explicit register and unregister actions.
