@@ -96,15 +96,6 @@ unsafe fn find(object: *mut c_void) -> Option<usize> {
     (0..OBJECTS).find(|&index| NODES[index].object == object)
 }
 
-#[cfg(feature = "cube-intake")]
-pub(crate) unsafe fn in_tree(mut object: *mut c_void, root: *mut c_void) -> bool {
-    while let Some(index) = find(object) {
-        if object == root { return true; }
-        object = NODES[index].parent;
-    }
-    false
-}
-
 pub(crate) unsafe fn register(object: *mut c_void, parent: *mut c_void) {
     if object.is_null() || parent.is_null() || find(object).is_some() { return; }
     if let Some(index) = (0..OBJECTS).find(|&index| NODES[index].object.is_null()) {
@@ -285,6 +276,26 @@ pub(crate) unsafe fn value_to(
     } else {
         apply(node.key(), target);
     }
+}
+
+pub(crate) unsafe fn enter(
+    object: *mut c_void,
+    initial: i32,
+    preset: Preset,
+    draw: unsafe fn(*mut c_void, i32),
+) -> bool {
+    let Some(index) = find(object) else { return false; };
+    (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(object as usize);
+    let node = &mut NODES[index];
+    node.paint = Paint::Value(draw);
+    node.value = if MODE == Mode::Full { initial } else { 0 };
+    node.rest = 0;
+    let node = *node;
+    apply(node.key(), node.value);
+    if node.value != 0 {
+        animate(node, 0, preset);
+    }
+    true
 }
 
 unsafe fn apply(key: Key, value: i32) {
