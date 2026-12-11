@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute original exact-AP horizontal getter/setter; model lower UI services."""
+"""Execute original exact-AP scroll getters and horizontal setter."""
 import argparse,hashlib,struct,tomllib
 from pathlib import Path
 from unicorn import Uc,UC_ARCH_ARM,UC_MODE_THUMB,UC_MODE_MCLASS,UC_HOOK_CODE
@@ -11,6 +11,7 @@ def verify(ap,target):
     assert hashlib.sha256(ap).hexdigest()==profile['ap_sha256']
     n67=target.startswith('n67')
     getter,setter=(0xc23bcc9,0xc2426b5) if n67 else (0x1c02cce9,0x1c02dfed)
+    get_y=0xc23bd03 if n67 else 0x1c02ccfd
     for current,requested in [(0,176),(93,176),(176,50),(176,176),(0,0),(93,1200)]:
         m=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
         m.mem_map(0xc080000,0x1000000);m.mem_write(0xc080000,ap)
@@ -20,7 +21,8 @@ def verify(ap,target):
         obj,attrs,stop=0x20001000,0x20002000,0x20003000
         m.mem_write(obj+8,struct.pack('<I',attrs))
         m.mem_write(attrs+(16 if n67 else 32),struct.pack('<h' if n67 else '<i',-current))
-        if not n67:m.mem_write(attrs+36,bytes(4))
+        vertical = 31 - current
+        m.mem_write(attrs+(18 if n67 else 36),struct.pack('<h' if n67 else '<i',-vertical))
         lower={};calls=[]
         cancel=0xc258710 if n67 else 0x1c059dd0
         by=0xc2425d8 if n67 else 0x1c02d708
@@ -41,6 +43,9 @@ def verify(ap,target):
             assert m.reg_read(UC_ARM_REG_PC)==stop
             return m.reg_read(UC_ARM_REG_R0)
         assert call(getter,obj)==current
+        assert call(get_y,obj)==vertical & 0xffffffff
+        # The horizontal setter expects the no-overscroll fixture below.
+        m.mem_write(attrs+(18 if n67 else 36),bytes(2 if n67 else 4))
         call(setter,obj,requested,0)
         assert calls[0][0]==cancel and calls[0][1][0]==obj
         movements=[args for address,args in calls if address==by]
@@ -49,8 +54,8 @@ def verify(ap,target):
             if not n67:delta=max(-500,delta) # lower content-extent fixture 500.
             assert movements==[(obj,delta&0xffffffff,0,0)],movements
         else:assert not movements
-        m.mem_write(obj+8,bytes(4));assert call(getter,obj)==0
-    print(target+': original AP X getter, absolute setter, animation-off and bounded movement ABI passed')
+        m.mem_write(obj+8,bytes(4));assert call(getter,obj)==0;assert call(get_y,obj)==0
+    print(target+': original AP signed X/Y getters, absolute X setter and bounded movement ABI passed')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('ap',type=Path);p.add_argument('target');a=p.parse_args();verify(a.ap.read_bytes(),a.target)
