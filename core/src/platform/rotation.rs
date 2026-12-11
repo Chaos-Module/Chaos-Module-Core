@@ -27,11 +27,13 @@ pub unsafe fn set(enabled:u32)->i32 {
         set(disp,enabled*2);
     }
     #[cfg(chaos_lvgl8)] {
-        // This AP inlines lv_disp_set_rotation into its Lua binding. The
-        // verified drv->rotated bits are also consumed by stock input mapping.
-        // 0/180 preserve width/height, so screens need only full invalidation.
-        let driver=disp.cast::<*mut u8>().read();if driver.is_null() {return -19;}
-        let flags=driver.add(16);flags.write_volatile((flags.read_volatile()&!0x30)|((enabled as u8)*2<<4));
+        // 9p's verified native display setter updates the panel path and the
+        // driver rotation bits together. The argument is the default-display
+        // slot used by the firmware's Lua binding, rather than the display
+        // object itself. This keeps the visible frame and touch mapping in
+        // the same rotation state.
+        let set:unsafe extern "C" fn(*mut c_void,u32)=core::mem::transmute(SYMBOLS.display_set_rotation_native);
+        set(SYMBOLS.display_default_slot as *mut c_void,enabled*2);
         let bytes=disp.cast::<u8>();
         ptr::write_bytes(bytes.add(0x34),0,0x120);bytes.add(0x154).cast::<u16>().write(0);
         let invalidate:unsafe extern "C" fn(*mut c_void)=core::mem::transmute(SYMBOLS.display_obj_invalidate);

@@ -14,3 +14,11 @@ prototype = "void(void*)"
 status = "static_recovered"
 evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
 
+[[symbol]]
+name = "display_set_rotation_native"
+address = 0x0C46C721
+isa = "thumb"
+prototype = "void(lv_disp_t*, uint32 rotation)"
+status = "static_recovered"
+evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
+
