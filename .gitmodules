@@ -13,10 +13,10 @@
 	url = https://github.com/Chaos-Module/Chaos-Module-ScreenCover.git
 [submodule "modules/Chaos-Module-Brightness"]
 	path = modules/Chaos-Module-Brightness
-	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-Brightness
+	url = https://github.com/Chaos-Module/Chaos-Module-Brightness
 [submodule "modules/Chaos-Module-ScreenTimeout"]
 	path = modules/Chaos-Module-ScreenTimeout
-	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-ScreenTimeout
+	url = https://github.com/Chaos-Module/Chaos-Module-ScreenTimeout
 [submodule "modules/Chaos-Module-Keyboard"]
 	path = modules/Chaos-Module-Keyboard
-	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-Keyboard
+	url = https://github.com/Chaos-Module/Chaos-Module-Keyboard
