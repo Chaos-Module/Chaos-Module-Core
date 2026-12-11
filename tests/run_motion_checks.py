@@ -145,31 +145,53 @@ def check_navigation(probe, n67):
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
+    scrim, = [handle for handle, node in probe.nodes.items()
+              if node['parent'] == root and node.get('size') == (336, 480)
+              and not node['events'] and not node['flags'] & (1 | 2)
+              and node['style'].get(33) == 0]
+    probe.frame(64)
+    assert not rows('关于') and 0 < probe.nodes[scrim]['style'][33] < 224
+    probe.frame(64)
+    assert rows('关于') and probe.nodes[scrim]['style'][33] > 180
+    probe.frame(4_000)
+    assert scrim not in probe.nodes
     about, = rows('关于')
     assert probe.navigation == baseline
     swipe(4)
     assert probe.consumed_swipes == 0
     probe.event(about, 7)
     probe.frame()
+    probe.frame(128)
     assert rows('关于') and not shown(about)
     swipe(2)
-    probe.frame()
+    probe.frame(4_000)
     assert shown(about) and probe.consumed_swipes == 1
     management, = rows('模块管理')
     probe.event(management, 7)
     probe.frame()
+    probe.frame(4_000)
     assert not shown(management) and rows('模块管理')
     swipe(2)
     probe.frame()
+    probe.frame(4_000)
     assert shown(management) and probe.consumed_swipes == 2
     # Back and another swipe in the same frame must not close the launcher.
     probe.event(header(6), 7)
     swipe(2)
     probe.frame()
+    probe.frame(4_000)
     assert probe.navigation == baseline
     assert not rows('关于')
-    assert not any(node['parent'] == root and any(f == gesture_code for _, f, _ in node['events'])
-                   for node in probe.nodes.values())
+    home, = [node for handle, node in probe.nodes.items() if node['parent'] == root and shown(handle)]
+    assert home['flags'] & 0x8000 and not home['flags'] & 2
+    probe.event(header(258), 7)
+    probe.frame()
+    probe.frame(48)
+    assert not rows('关于')
+    swipe(2)
+    probe.frame(4_000)
+    assert not rows('关于') and probe.navigation == baseline
+    assert home['flags'] & 0x8000 and not home['flags'] & 2
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 

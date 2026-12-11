@@ -1,9 +1,10 @@
 //! Chaos-owned navigation within the launcher activity.
 use crate::{app, components, homepage, platform};
-use chaos_ui::FLAG_HIDDEN;
+use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PageHandoff, FLAG_HIDDEN};
 use core::{ffi::c_void, ptr};
 
 const STACK_CAPACITY: usize = 8;
+const GESTURE_BUBBLE: u32 = 0x8000;
 
 #[derive(Clone, Copy)]
 struct Page {
@@ -44,13 +45,21 @@ enum Request {
     Back,
 }
 
+struct Transition {
+    timer: *mut c_void,
+    scrim: *mut c_void,
+    spring: Spring,
+    last_ms: Option<u32>,
+    upper_visible: bool,
+}
+
 // Only the UI owner can schedule a route or update this stack.
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut STACK: [Page; STACK_CAPACITY] = [Page::EMPTY; STACK_CAPACITY];
 static mut DEPTH: usize = 0;
 static mut PENDING: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
-static mut SCRIM: *mut c_void = ptr::null_mut();
+static mut TRANSITION: Option<Transition> = None;
 
 pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if root.is_null() { return root; }
@@ -58,12 +67,16 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if home.is_null() { return root; }
     ROOT = root;
     STACK[0] = Page { surface: home, descriptor: ptr::null_mut() };
+    bind_back_gesture(home);
     home
 }
 
 pub(crate) unsafe fn open(id: u16) -> bool {
     if ROOT.is_null() { return false; }
     if let Some(page) = app::internal_page(id) {
+        if let Some(transition) = (&*ptr::addr_of!(TRANSITION)).as_ref() {
+            if !transition.upper_visible || transition.spring.target() == 0 { return true; }
+        }
         // Page owners are singletons. An already stacked page keeps its state.
         let stack = &*ptr::addr_of!(STACK);
         if DEPTH + 1 < STACK_CAPACITY && stack[..=DEPTH].iter().all(|entry| entry.descriptor != page) {
@@ -79,6 +92,12 @@ pub(crate) unsafe fn back() -> bool {
     if ROOT.is_null() { return false; }
     if matches!(PENDING, Some(Request::Open(_))) {
         cancel();
+        return true;
+    }
+    if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
+        if transition.spring.target() == ONE {
+            transition.spring.retarget(0, Preset::Navigation, Mode::Full);
+        }
         return true;
     }
     if DEPTH == 0 { return false; }
@@ -100,18 +119,30 @@ unsafe fn cancel() {
 }
 
 unsafe fn bind_back_gesture(surface: *mut c_void) {
-    const GESTURE_BUBBLE: u32 = 0x8000;
-    platform::lv_obj_clear_flag(surface, GESTURE_BUBBLE);
-    platform::lvx_object_add_flag(surface, chaos_ui::FLAG_CLICKABLE);
     platform::lv_obj_add_event_cb(
         surface, gesture as *const () as *const c_void, platform::LV_EVENT_GESTURE, ptr::null_mut(),
     );
 }
 
+unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
+    if capture {
+        platform::lv_obj_clear_flag(surface, GESTURE_BUBBLE);
+        platform::lvx_object_add_flag(surface, chaos_ui::FLAG_CLICKABLE);
+    } else {
+        platform::lv_obj_clear_flag(surface, chaos_ui::FLAG_CLICKABLE);
+        platform::lvx_object_add_flag(surface, GESTURE_BUBBLE);
+    }
+}
+
 unsafe extern "C" fn gesture(event: *mut c_void) {
-    if event.is_null() || DEPTH == 0 || !matches!(PENDING, None)
-        || !platform::consume_right_gesture(event)
+    if event.is_null() || DEPTH == 0 || !platform::consume_right_gesture(event) {
+        return;
+    }
+    if matches!(PENDING, Some(_)) { return; }
+    if (&*ptr::addr_of!(TRANSITION)).as_ref().is_some_and(|transition|
+        !transition.upper_visible || transition.spring.target() == 0)
     {
+        back();
         return;
     }
     let id = (*STACK[DEPTH].descriptor).page_id;
@@ -128,7 +159,7 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     let request = ptr::replace(ptr::addr_of_mut!(PENDING), None);
     cancel();
     if ROOT.is_null() { return; }
-    clear_scrim();
+    finish_transition();
     match request {
         Some(Request::Open(descriptor)) => {
             let surface = chaos_ui::page_surface(&components::backend(), ROOT);
@@ -142,29 +173,105 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             }
             let previous = STACK[DEPTH];
             previous.pause();
-            platform::lvx_object_add_flag(previous.surface, FLAG_HIDDEN);
             DEPTH += 1;
             STACK[DEPTH] = next;
             bind_back_gesture(surface);
+            capture_gesture(surface, true);
+            next.resume();
+            if !start_transition(true) { set_visible(previous.surface, false); }
         }
         Some(Request::Back) if DEPTH > 0 => {
-            let outgoing = STACK[DEPTH];
-            outgoing.pause();
-            outgoing.destroy();
-            STACK[DEPTH] = Page::EMPTY;
-            DEPTH -= 1;
-            platform::lv_obj_clear_flag(STACK[DEPTH].surface, FLAG_HIDDEN);
+            if !start_transition(false) { pop(); }
         }
-        _ => return,
+        _ => {},
     }
-    let page = STACK[DEPTH];
-    page.resume();
-    SCRIM = components::reveal_content(page.surface);
 }
 
-unsafe fn clear_scrim() {
-    let scrim = ptr::replace(ptr::addr_of_mut!(SCRIM), ptr::null_mut());
-    if !scrim.is_null() { platform::lvx_object_delete(scrim); }
+unsafe fn start_transition(forward: bool) -> bool {
+    if crate::motion::reduced_motion() { return false; }
+    let scrim = chaos_ui::page_scrim(&components::backend(), ROOT);
+    if scrim.is_null() { return false; }
+    let timer = platform::lv_timer_create(animate_transition, 16, ptr::null_mut());
+    if timer.is_null() {
+        platform::lvx_object_delete(scrim);
+        return false;
+    }
+    let mut spring = Spring::new(if forward { 0 } else { ONE });
+    spring.retarget(if forward { ONE } else { 0 }, Preset::Navigation, Mode::Full);
+    let mut transition = Transition { timer, scrim, spring,
+        last_ms: platform::motion_milliseconds(), upper_visible: !forward };
+    if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
+    show_layers(!forward);
+    paint(&mut transition);
+    TRANSITION = Some(transition);
+    true
+}
+
+unsafe extern "C" fn animate_transition(timer: *mut c_void) {
+    let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() else { return; };
+    if timer != transition.timer { return; }
+    let now = platform::motion_milliseconds();
+    let elapsed = match (now, transition.last_ms) {
+        (Some(now), Some(last)) => now.wrapping_sub(last),
+        _ => 16,
+    };
+    transition.last_ms = now;
+    let position = transition.spring.advance(elapsed);
+    if (position - transition.spring.target()).abs() <= ONE / 64 || crate::motion::reduced_motion() {
+        finish_transition();
+    } else {
+        paint(transition);
+    }
+}
+
+unsafe fn paint(transition: &mut Transition) {
+    let frame = PageHandoff::at(transition.spring.value());
+    if frame.upper_visible != transition.upper_visible {
+        show_layers(frame.upper_visible);
+        transition.upper_visible = frame.upper_visible;
+    }
+    frame.draw(&components::backend(), STACK[DEPTH - usize::from(!frame.upper_visible)].surface);
+    platform::lv_obj_set_style_bg_opa(transition.scrim, frame.opacity, 0);
+}
+
+unsafe fn set_visible(surface: *mut c_void, visible: bool) {
+    if visible {
+        platform::lv_obj_clear_flag(surface, FLAG_HIDDEN);
+    } else {
+        platform::lvx_object_add_flag(surface, FLAG_HIDDEN);
+    }
+}
+
+unsafe fn show_layers(upper_visible: bool) {
+    set_visible(STACK[DEPTH].surface, upper_visible);
+    set_visible(STACK[DEPTH - 1].surface, !upper_visible);
+}
+
+unsafe fn pop() {
+    let outgoing = STACK[DEPTH];
+    outgoing.pause();
+    outgoing.destroy();
+    STACK[DEPTH] = Page::EMPTY;
+    DEPTH -= 1;
+    set_visible(STACK[DEPTH].surface, true);
+    STACK[DEPTH].resume();
+}
+
+unsafe fn finish_transition() {
+    let Some(transition) = take_transition() else { return; };
+    let target = transition.spring.target();
+    PageHandoff::at(ONE).draw(&components::backend(), STACK[DEPTH].surface);
+    PageHandoff::at(0).draw(&components::backend(), STACK[DEPTH - 1].surface);
+    show_layers(target == ONE);
+    if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
+    if target == 0 { pop(); }
+}
+
+unsafe fn take_transition() -> Option<Transition> {
+    let transition = (*ptr::addr_of_mut!(TRANSITION)).take()?;
+    platform::lv_timer_del(transition.timer);
+    platform::lvx_object_delete(transition.scrim);
+    Some(transition)
 }
 
 pub(crate) unsafe fn resume() -> bool {
@@ -175,6 +282,7 @@ pub(crate) unsafe fn resume() -> bool {
 
 pub(crate) unsafe fn pause() -> bool {
     cancel();
+    finish_transition();
     if DEPTH == 0 { return false; }
     STACK[DEPTH].pause();
     true
@@ -182,7 +290,7 @@ pub(crate) unsafe fn pause() -> bool {
 
 pub(crate) unsafe fn destroy() {
     cancel();
-    clear_scrim();
+    take_transition();
     while DEPTH > 0 {
         STACK[DEPTH].destroy();
         STACK[DEPTH] = Page::EMPTY;
