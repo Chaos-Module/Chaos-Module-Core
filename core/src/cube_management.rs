@@ -9,6 +9,8 @@ use chaos_ui::{Backend, InfoCardSpec, RetainedInfoCard};
 use core::{ffi::c_void, ptr};
 
 #[cfg(chaos_target_generated)]
+use crate::page_transition::{ContentLayer, PageTransition};
+#[cfg(chaos_target_generated)]
 mod transition;
 
 pub(crate) const PAGE_ID: u16 = 7;
@@ -55,6 +57,8 @@ struct Page {
     parked: Option<ParkedList>,
     #[cfg(chaos_target_generated)]
     transition: Option<transition::Transition>,
+    #[cfg(chaos_target_generated)]
+    paging: Option<Paging>,
     skip_transition: bool,
 }
 
@@ -74,11 +78,20 @@ struct ListRow {
 
 struct ListUi {
     content: *mut c_void,
+    #[cfg(chaos_target_generated)]
+    layer: Option<ContentLayer>,
     rows: [Option<ListRow>; ROWS],
     previous: *mut c_void,
     next: *mut c_void,
     empty: *mut c_void,
     spacer: *mut c_void,
+}
+
+#[cfg(chaos_target_generated)]
+struct Paging {
+    previous: ListUi,
+    previous_offset: usize,
+    motion: PageTransition,
 }
 
 struct DetailsUi {
@@ -124,11 +137,15 @@ impl Page {
             parked: None,
             #[cfg(chaos_target_generated)]
             transition: None,
+            #[cfg(chaos_target_generated)]
+            paging: None,
             skip_transition: false,
         }
     }
 
     unsafe fn pause(&mut self) {
+        #[cfg(chaos_target_generated)]
+        self.finish_paging();
         #[cfg(chaos_target_generated)]
         if let Some(transition) = self.transition.take() {
             self.skip_transition = transition.finish();
@@ -159,6 +176,47 @@ impl Page {
             // Defer tree changes until after the event dispatch returns.
             self.navigation_timer = platform::lv_timer_create(navigation_tick, 16, ptr::null_mut());
         }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn finish_paging(&mut self) {
+        if let Some(paging) = self.paging.take() {
+            paging.motion.finish();
+            paging.previous.delete();
+        }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn change_list_page(&mut self, from: usize, to: usize, view: View) -> bool {
+        let b = components::backend();
+        if let Some(paging) = self.paging.as_mut().filter(|paging| paging.previous_offset == to) {
+            let Some(current) = self.list.as_mut() else { return false; };
+            core::mem::swap(current, &mut paging.previous);
+            paging.previous_offset = from;
+            paging.motion.redirect(!paging.motion.going_forward());
+            current.update(&b, to, view);
+            self.view = Some(view);
+            return true;
+        }
+        self.finish_paging();
+        let Some(previous) = self.list.take() else { return false; };
+        let Some(mut incoming) = ListUi::create(self.body) else {
+            self.list = Some(previous);
+            return false;
+        };
+        incoming.update(&b, to, view);
+        let forward = to > from;
+        let motion = previous.layer.zip(incoming.layer).and_then(|(lower, upper)| {
+            PageTransition::with_layers(lower.pair(upper, forward, true), forward, None, paging_tick)
+        });
+        if let Some(motion) = motion {
+            self.paging = Some(Paging { previous, previous_offset: from, motion });
+        } else {
+            previous.delete();
+        }
+        self.list = Some(incoming);
+        self.view = Some(view);
+        true
     }
 
     unsafe fn accept_details_action(&mut self) -> bool {
@@ -269,6 +327,15 @@ unsafe extern "C" fn matched_tick(timer: *mut c_void) {
     }
 }
 
+#[cfg(chaos_target_generated)]
+unsafe extern "C" fn paging_tick(timer: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    let Some(paging) = page.paging.as_mut() else { return; };
+    if page.visible && timer == paging.motion.timer && paging.motion.advance() {
+        page.finish_paging();
+    }
+}
+
 unsafe fn refresh(page: &mut Page) {
     page.cancel_navigation();
     update_clock(page);
@@ -323,6 +390,10 @@ unsafe fn refresh(page: &mut Page) {
         return;
     }
     let old_screen = page.view.map(|old| old.screen);
+    #[cfg(chaos_target_generated)]
+    if let (Some(Screen::List(from)), Screen::List(to)) = (old_screen, view.screen) {
+        if from != to && page.change_list_page(from, to, view) { return; }
+    }
     if old_screen == Some(view.screen) {
         if let (Screen::List(offset), Some(list)) = (view.screen, page.list.as_mut()) {
             list.update(&components::backend(), offset, view);
@@ -330,6 +401,8 @@ unsafe fn refresh(page: &mut Page) {
             return;
         }
     }
+    #[cfg(chaos_target_generated)]
+    page.finish_paging();
     if let Screen::Details { index, .. } = view.screen {
         let same_details = page.view.is_some_and(|old| {
             matches!(old.screen, Screen::Details { index: current, .. } if current == index)
@@ -422,40 +495,33 @@ unsafe fn refresh(page: &mut Page) {
                 render_confirm(&b, page.body, name, state.can_remove());
             }
         }
-        screen => {
+        Screen::List(offset) => {
+            let Some(mut list) = ListUi::create(page.body) else {
+                page.view = None;
+                return;
+            };
+            list.update(&b, offset, view);
+            page.list = Some(list);
+        }
+        Screen::Details { index, .. } => {
             let content = core_pages::body(page.body);
             if content.is_null() {
                 page.view = None;
                 return;
             }
-            match screen {
-                Screen::List(offset) => {
-                    let mut list = ListUi::new(content);
-                    list.update(&b, offset, view);
-                    page.list = Some(list);
-                }
-                Screen::Details { index, .. } => {
-                    if let Some(((name, _), state)) =
-                        cube_intake::watch_module(index).zip(view.states[0])
-                    {
-                        let toggle = view.switch.map(|switch| {
-                            chaos_ui::toggle_card(
-                                &b, content, 6, "开启\0".as_bytes(),
-                                matches!(switch, Switch::On | Switch::Enabling),
-                                Some(toggle_module),
-                            )
-                        });
-                        let mut details = DetailsUi {
-                            content, toggle, info: None, cards: [ptr::null_mut(); 2],
-                        };
-                        if let Some(switch) = view.switch {
-                            details.set_switch(switch);
-                        }
-                        render_detail_cards(&b, &mut details, index, name, state);
-                        page.details = Some(details);
-                    }
-                }
-                Screen::Confirm { .. } => unreachable!(),
+            if let Some(((name, _), state)) = cube_intake::watch_module(index).zip(view.states[0]) {
+                let toggle = view.switch.map(|switch| {
+                    chaos_ui::toggle_card(
+                        &b, content, 6, "开启\0".as_bytes(),
+                        matches!(switch, Switch::On | Switch::Enabling), Some(toggle_module),
+                    )
+                });
+                let mut details = DetailsUi {
+                    content, toggle, info: None, cards: [ptr::null_mut(); 2],
+                };
+                if let Some(switch) = view.switch { details.set_switch(switch); }
+                render_detail_cards(&b, &mut details, index, name, state);
+                page.details = Some(details);
             }
         }
     }
@@ -492,15 +558,36 @@ fn clamp_offset(offset: usize, count: usize) -> usize {
 }
 
 impl ListUi {
-    fn new(content: *mut c_void) -> Self {
-        Self {
+    unsafe fn create(surface: *mut c_void) -> Option<Self> {
+        #[cfg(chaos_target_generated)]
+        let layer = ContentLayer::create(surface);
+        #[cfg(chaos_target_generated)]
+        let content = match layer {
+            Some(layer) => layer.list(),
+            None => core_pages::body(surface),
+        };
+        #[cfg(not(chaos_target_generated))]
+        let content = core_pages::body(surface);
+        if content.is_null() {
+            #[cfg(chaos_target_generated)]
+            if let Some(layer) = layer { platform::lvx_object_delete(layer.clip); }
+            return None;
+        }
+        Some(Self {
             content,
+            #[cfg(chaos_target_generated)]
+            layer,
             rows: core::array::from_fn(|_| None),
             previous: ptr::null_mut(),
             next: ptr::null_mut(),
             empty: ptr::null_mut(),
             spacer: ptr::null_mut(),
-        }
+        })
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn delete(self) {
+        platform::lvx_object_delete(self.layer.map_or(self.content, |layer| layer.clip));
     }
 
     unsafe fn update(&mut self, b: &Backend, offset: usize, view: View) {
@@ -673,6 +760,10 @@ fn status(state: ModuleState) -> &'static [u8] {
 }
 
 fn active(event: *mut c_void, page: &Page) -> bool {
+    #[cfg(chaos_target_generated)]
+    if page.paging.as_ref().is_some_and(|paging| unsafe {
+        crate::motion::in_tree(platform::motion_event_object(event), paging.previous.content)
+    }) { return false; }
     page.visible
         && page.view.is_some_and(|view| view.screen == page.screen)
         && core_pages::clicked(event)

@@ -240,6 +240,7 @@ def main():
                    for handle, node in m.nodes.items()):
                 return
             tap_label(root, '下一页')
+            m.frame(4_000)
         raise AssertionError(('module not found', title, names()))
 
     def visible_surface(root):
@@ -271,6 +272,50 @@ def main():
     pause(1)
     management = m.mount(7)
     assert {'模块管理', '已启用'} <= names()
+    manager_surface = visible_surface(management)
+    title, = (handle for handle, node in m.nodes.items()
+              if node['text'] == '模块管理' and under_root(handle, manager_surface))
+    title_y = m.nodes[title]['style'].get(8, 0)
+
+    def pagination_canvas(control):
+        label, = (node for handle, node in m.nodes.items()
+                  if node['text'] == control and under_root(handle, manager_surface))
+        row = m.nodes[label['parent']]
+        content = m.nodes[row['parent']]
+        return content['parent']
+
+    def canvas_x(handle):
+        return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][7]))[0]
+
+    first_canvas = pagination_canvas('下一页')
+    original_content = next(node for node in m.nodes.values()
+                            if node['parent'] == first_canvas and node.get('scroll_dir') == 12)
+    original_content['scroll_y'] = 64
+    tap_label(management, '下一页', period=16)
+    m.frame(64)
+    second_canvas = pagination_canvas('上一页')
+    first_x = canvas_x(first_canvas)
+    second_x = canvas_x(second_canvas)
+    assert first_x < 0 < second_x and second_x - first_x == 336
+    assert m.nodes[title]['style'].get(8, 0) == title_y
+    tap_label(second_canvas, '上一页', period=16)
+    assert canvas_x(first_canvas) == first_x and canvas_x(second_canvas) == second_x
+    m.frame(32)
+    assert canvas_x(first_canvas) > first_x
+    m.frame(4_000)
+    assert second_canvas not in m.nodes and canvas_x(first_canvas) == 0
+    assert original_content['scroll_y'] == 64 and under_root(title, manager_surface)
+
+    tap_label(management, '下一页', period=16)
+    m.frame(4_000)
+    assert first_canvas not in m.nodes
+    second_canvas = pagination_canvas('上一页')
+    tap_label(management, '上一页', period=16)
+    m.frame(64)
+    assert 0 < canvas_x(second_canvas) < 336
+    m.frame(4_000)
+    assert second_canvas not in m.nodes and under_root(title, manager_surface)
+
     resource_label = resources['name']
     find_module(management, resource_label)
     original_list = visible_surface(management)

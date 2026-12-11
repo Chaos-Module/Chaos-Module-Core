@@ -13,6 +13,46 @@ pub(crate) struct Layers {
     pub pagination: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ContentLayer {
+    pub clip: *mut c_void,
+    canvas: *mut c_void,
+}
+
+impl ContentLayer {
+    pub(crate) unsafe fn create(surface: *mut c_void) -> Option<Self> {
+        let backend = components::backend();
+        let clip = chaos_ui::content_scrim(&backend, surface);
+        if clip.is_null() { return None; }
+        platform::lv_obj_set_style_bg_opa(clip, 0, 0);
+        let canvas = chaos_ui::page_surface(&backend, clip);
+        if canvas.is_null() {
+            platform::lvx_object_delete(clip);
+            return None;
+        }
+        (backend.object_set_size)(canvas, THEME.screen_w, THEME.screen_h - THEME.header_h);
+        Some(Self { clip, canvas })
+    }
+
+    pub(crate) unsafe fn list(self) -> *mut c_void {
+        let list = crate::core_pages::body(self.canvas);
+        if !list.is_null() {
+            platform::lvx_object_align(list, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
+        }
+        list
+    }
+
+    pub(crate) fn pair(self, incoming: Self, forward: bool, pagination: bool) -> Layers {
+        if forward {
+            Layers { background: self.canvas, foreground: incoming.canvas,
+                clip: ptr::null_mut(), pagination }
+        } else {
+            Layers { background: incoming.canvas, foreground: self.canvas,
+                clip: incoming.clip, pagination }
+        }
+    }
+}
+
 pub(crate) struct PageTransition {
     pub timer: *mut c_void,
     spring: Spring,
