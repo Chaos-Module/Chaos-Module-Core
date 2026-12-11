@@ -63,6 +63,8 @@ impl Page {
     }
 
     unsafe fn pause(&mut self) {
+        #[cfg(chaos_target_generated)]
+        crate::motion::settle();
         self.visible = false;
         if !self.timer.is_null() {
             platform::lv_timer_del(self.timer);
@@ -155,6 +157,8 @@ pub extern "C" fn on_pause(page: *mut c_void) -> i32 {
 pub extern "C" fn on_destroy(page: *mut c_void) -> i32 {
     unsafe {
         if let Some((_, state)) = page_state(page) {
+            #[cfg(chaos_target_generated)]
+            crate::motion::forget_tree((*state).root);
             (*state).pause();
             state.write(Page::new());
         }

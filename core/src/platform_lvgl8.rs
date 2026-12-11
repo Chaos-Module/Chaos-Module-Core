@@ -59,7 +59,11 @@ pub unsafe fn lv_bar_create(parent:*mut c_void)->*mut c_void {
     if !object.is_null() {unary(SYMBOLS.lv_obj_class_init_obj,object);}
     object
 }
-pub unsafe fn lvx_object_delete(object:*mut c_void) {unary(SYMBOLS.lv_obj_delete,object)}
+pub unsafe fn lvx_object_delete(object:*mut c_void) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::forget_tree(object);
+    unary(SYMBOLS.lv_obj_delete,object)
+}
 pub unsafe fn lvx_label_set_text(label:*mut c_void,text:*const u8) {
     let f:unsafe extern "C" fn(*mut c_void,*const u8)=core::mem::transmute(SYMBOLS.lv_label_set_text);f(label,text)
 }
@@ -100,6 +104,20 @@ pub unsafe fn lv_obj_add_event_cb(object:*mut c_void,callback:*const c_void,filt
     let _=f(object,callback,filter,data);
 }
 pub unsafe fn lv_event_get_code(event:*mut c_void)->u32 {if event.is_null() {0}else{*event.cast::<u8>().add(8) as u32 & 0x7f}}
+
+pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
+    if event.is_null() { ptr::null_mut() } else { *event.cast::<*mut c_void>() }
+}
+
+pub unsafe fn motion_milliseconds() -> Option<u32> {
+    let call: unsafe extern "C" fn(u32, *mut Timespec) -> i32 =
+        core::mem::transmute(SYMBOLS.nuttx_clock_gettime);
+    let mut time = Timespec { seconds: 0, nanoseconds: 0 };
+    if call(0, &mut time) != 0 || time.seconds < 0 || !(0..1_000_000_000).contains(&time.nanoseconds) {
+        return None;
+    }
+    Some((time.seconds as u64).wrapping_mul(1_000).wrapping_add(time.nanoseconds as u64 / 1_000_000) as u32)
+}
 pub unsafe fn lv_timer_create(callback:LvTimerCb,period:u32,data:*mut c_void)->*mut c_void {
     let f:unsafe extern "C" fn(LvTimerCb,u32,*mut c_void)->*mut c_void=core::mem::transmute(SYMBOLS.lv_timer_create);f(callback,period,data)
 }

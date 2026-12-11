@@ -66,6 +66,8 @@ unsafe extern "C" fn tools_tick(timer:*mut c_void) {
     }
 }
 unsafe fn pause(state:&State) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::settle();
     let timer=state.timer.load(Ordering::Acquire);
     state.timer.store(ptr::null_mut(),Ordering::Release);
     if !timer.is_null() { platform::lv_timer_del(timer); }
@@ -182,6 +184,8 @@ pub extern "C" fn on_pause(page:*mut c_void)->i32 {
 }
 pub extern "C" fn on_destroy(page:*mut c_void)->i32 {
     if let Some((state,_id))=unsafe {state(page)} {
+        #[cfg(chaos_target_generated)]
+        unsafe { crate::motion::forget_tree(state.root.load(Ordering::Acquire)); }
         unsafe {pause(state);}
         #[cfg(feature="cube-intake")]
         if _id==TOOLS_ID { unsafe {crate::cube_pages::destroy();} }

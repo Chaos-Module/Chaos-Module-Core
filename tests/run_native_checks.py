@@ -72,6 +72,7 @@ def main():
         run(["clang","-Wall","-Wextra","-Werror","modules/Chaos-Module-Keyboard/tests/pinyin.c","-o",dictionary])
         run([dictionary])
         tests = [
+            ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("device_identity","tests/device_identity.rs",[]),
             ("cube_input","tests/cube_input.rs",[]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),

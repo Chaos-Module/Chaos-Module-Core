@@ -4,7 +4,12 @@ use crate::platform;
 #[cfg(not(chaos_lvgl8))]
 use crate::generated_symbols::SYMBOLS;
 
-unsafe extern "C" fn create(parent:*mut c_void)->*mut c_void { platform::object_create(parent) }
+unsafe extern "C" fn create(parent:*mut c_void)->*mut c_void {
+    let object = platform::object_create(parent);
+    #[cfg(chaos_target_generated)]
+    crate::motion::register(object, parent);
+    object
+}
 unsafe extern "C" fn label(parent:*mut c_void)->*mut c_void { platform::lvx_label_create(parent) }
 unsafe extern "C" fn text(object:*mut c_void,text:*const u8) { platform::lvx_label_set_text(object,text) }
 unsafe extern "C" fn size(object:*mut c_void,w:i32,h:i32) { platform::lvx_object_set_size(object,w,h) }
@@ -13,6 +18,8 @@ unsafe extern "C" fn add(object:*mut c_void,flags:u32) { platform::lvx_object_ad
 unsafe extern "C" fn clear(object:*mut c_void,flags:u32) { platform::lv_obj_clear_flag(object,flags) }
 unsafe extern "C" fn flatten(object:*mut c_void) { platform::object_remove_styles(object) }
 unsafe extern "C" fn background(object:*mut c_void,color:u32) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::background(object, color);
     platform::lv_obj_set_style_bg_color(object,color,0);
     platform::lv_obj_set_style_bg_opa(object,255,0);
 }
@@ -36,6 +43,8 @@ unsafe extern "C" fn font(object:*mut c_void,size:i32) {
     platform::lv_obj_clear_flag(object,platform::LV_OBJ_FLAG_CLICKABLE|platform::LV_OBJ_FLAG_SCROLLABLE);
 }
 unsafe extern "C" fn click(object:*mut c_void,cb:unsafe extern "C" fn(*mut c_void)) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::bind_press(object);
     platform::lv_obj_clear_flag(object,platform::LV_OBJ_FLAG_EVENT_BUBBLE);
     platform::lv_obj_add_event_cb(object,cb as *const () as *const c_void,7,core::ptr::null_mut());
 }

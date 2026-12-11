@@ -51,6 +51,8 @@ impl Page {
     }
 
     unsafe fn pause(&mut self) {
+        #[cfg(chaos_target_generated)]
+        crate::motion::settle();
         self.visible = false;
         if let Screen::Confirm { offset, index } = self.screen {
             self.screen = Screen::Details { offset, index };
@@ -105,6 +107,8 @@ pub(crate) extern "C" fn on_pause(_: *mut c_void) -> i32 {
 pub(crate) extern "C" fn on_destroy(page: *mut c_void) -> i32 {
     on_pause(page);
     unsafe {
+        #[cfg(chaos_target_generated)]
+        crate::motion::forget_tree((*ptr::addr_of!(PAGE)).root);
         ptr::addr_of_mut!(PAGE).write(Page::new());
     }
     0

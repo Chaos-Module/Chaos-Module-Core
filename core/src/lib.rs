@@ -19,6 +19,8 @@ mod brightness;
 #[cfg(feature = "cube-intake")]
 mod screen_timeout;
 pub mod components;
+#[cfg(chaos_target_generated)]
+pub mod motion;
 pub mod core_pages;
 #[cfg(feature = "cube-intake")]
 mod cube_abi;

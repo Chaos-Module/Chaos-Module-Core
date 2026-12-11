@@ -169,6 +169,8 @@ pub unsafe fn lvx_object_add_flag(obj: *mut c_void, flag: u32) {
 
 #[inline(always)]
 pub unsafe fn lvx_object_delete(obj: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::forget_tree(obj);
     let f: LvxDeleteFn = core::mem::transmute(SYMBOLS.lvx_object_delete);
     f(obj)
 }
@@ -313,6 +315,24 @@ pub unsafe fn realtime_seconds() -> Option<i64> {
     let f: unsafe extern "C" fn(u32, *mut Timespec) -> i32 = core::mem::transmute(SYMBOLS.nuttx_clock_gettime);
     let mut time = Timespec { seconds: 0, nanoseconds: 0 };
     if f(0, &mut time) == 0 && time.seconds > 0 { Some(time.seconds) } else { None }
+}
+
+/// LVGL input events begin with the originating/current object pointers.
+/// Motion subscriptions never enable event bubbling on a clickable surface.
+pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
+    if event.is_null() { core::ptr::null_mut() } else { *event.cast::<*mut c_void>() }
+}
+
+/// Read the already bound native clock with its subsecond precision. A clock
+/// adjustment is handled by the motion owner as suspension, avoiding replay.
+pub unsafe fn motion_milliseconds() -> Option<u32> {
+    let call: unsafe extern "C" fn(u32, *mut Timespec) -> i32 =
+        core::mem::transmute(SYMBOLS.nuttx_clock_gettime);
+    let mut time = Timespec { seconds: 0, nanoseconds: 0 };
+    if call(0, &mut time) != 0 || time.seconds < 0 || !(0..1_000_000_000).contains(&time.nanoseconds) {
+        return None;
+    }
+    Some((time.seconds as u64).wrapping_mul(1_000).wrapping_add(time.nanoseconds as u64 / 1_000_000) as u32)
 }
 
 // ---- file access -------------------------------------------------------

@@ -54,11 +54,15 @@ pub unsafe fn resume() {
     tick(ptr::null_mut());
 }
 pub unsafe fn pause() {
+    #[cfg(chaos_target_generated)]
+    crate::motion::settle();
     VISIBLE=false;
     let timer=TIMER;TIMER=ptr::null_mut();
     if !timer.is_null() {platform::lv_timer_del(timer);}
 }
 pub unsafe fn unmount() {
+    #[cfg(chaos_target_generated)]
+    crate::motion::forget_tree(ROOT);
     pause();cube_readouts::unmount();
     ROOT=ptr::null_mut();CONTENT=ptr::null_mut();CLOCK=ptr::null_mut();DIRTY=true;
 }
