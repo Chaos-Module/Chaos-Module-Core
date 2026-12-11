@@ -120,9 +120,11 @@ unsafe fn mount(state:&State,id:u16) {
     chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y:236,
         title:"编译时间\0".as_bytes(),value:about_data::BUILD_TIME});
     let runtime=about_data::runtime_info();
-    let model=chaos_ui::wrap_words(&runtime.model,17);
-    let lines=model.as_ref().map(|text|text.lines).unwrap_or(1);
-    let model=model.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.model);
+    // Fold only the About card's borrowed display text. The runtime model
+    // buffer remains the complete value returned by the platform adapter.
+    let model_display=chaos_ui::wrap_words(&runtime.model,17);
+    let lines=model_display.as_ref().map(|text|text.lines).unwrap_or(1);
+    let model=model_display.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.model);
     chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:357,
         title:"运行设备\0".as_bytes(),value:model},lines);
     let firmware_y=357+chaos_ui::info_card_height(lines)+9;
