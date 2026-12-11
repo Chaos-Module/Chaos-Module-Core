@@ -238,6 +238,9 @@ def main():
         m.tick(16)
 
     pause(0)
+    # These cases mount individual page descriptors to test their lifecycle.
+    # End the launcher activity first so the live router owns no visible page.
+    m.call(m.words(m.pages[0]+(96 if n67 else 100))[0],m.pages[0])
     settings = m.mount(1)
     tap_label(settings, '模块管理')
     assert m.navigation[-1] & 0xffff == 7

@@ -155,6 +155,13 @@ def check_navigation(probe, n67):
     swipe(2)
     probe.frame()
     assert shown(about) and probe.consumed_swipes == 1
+    management, = rows('模块管理')
+    probe.event(management, 7)
+    probe.frame()
+    assert not shown(management) and rows('模块管理')
+    swipe(2)
+    probe.frame()
+    assert shown(management) and probe.consumed_swipes == 2
     # Back and another swipe in the same frame must not close the launcher.
     probe.event(header(6), 7)
     swipe(2)
