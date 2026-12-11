@@ -176,3 +176,7 @@ pub(crate) mod calendar;
 #[cfg(feature="cube-intake")]
 #[path="platform/rotation.rs"]
 pub(crate) mod rotation;
+
+#[cfg(feature="cube-intake")]
+#[path="platform/about.rs"]
+pub(crate) mod about;
