@@ -475,6 +475,17 @@ def main():
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
 
+    browser_tap('系统关于')
+    expected = '关于信息编辑接口待 Core 提供'
+    notice, = (node for handle, node in m.nodes.items()
+               if node['text'].replace('\n', '') == expected and under_root(handle, browser))
+    card = m.nodes[notice['parent']]
+    assert len(notice['text'].splitlines()) >= 2
+    assert notice['size'][0] == 284
+    assert card['size'][0] == 324 and card['size'][1] >= notice['size'][1] + 28
+    assert not card['events'] and not card['flags'] & 2
+    browser_back()
+
     browser_tap('文件管理')
     browser_tap('刷新')
     for index in range(12):

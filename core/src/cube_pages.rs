@@ -332,8 +332,10 @@ pub(crate) unsafe fn repaint() {
             if crate::cube_input::managed_only(index) {continue;}
             if let Some((module, _)) = active_pages(index) {
                 let title = text((module.title)(0), 128).unwrap_or("功能\0".as_bytes());
-                chaos_ui::action_card(&b, content, y, title, Some(callback));
-                y += 114;
+                let (_, height) = chaos_ui::wrapping_action_card(
+                    &b, content, y, title, Some(callback),
+                );
+                y += height + 8;
             }
         }
         if y == 56 {
@@ -603,8 +605,10 @@ unsafe extern "C" fn row(
         frame.y += height + 8;
         card.surface
     } else {
-        let surface = chaos_ui::action_card(&b, frame.content, frame.y, title, button);
-        frame.y += 114;
+        let (surface, height) = chaos_ui::wrapping_action_card(
+            &b, frame.content, frame.y, title, button,
+        );
+        frame.y += height + 8;
         surface
     };
     ACTIONS[frame.count] = button.map(|_| action as u16);
