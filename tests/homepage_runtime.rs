@@ -79,10 +79,11 @@ fn existing_native_labels_resize_for_long_and_short_values_without_losing_clicks
     for title in ["小米手环11 Pro 陶瓷版","S4","小米手环10 Pro 陶瓷版"] {
         let bytes=format!("{title}\0");
         let height=unsafe {chaos_ui::fit_existing_label(&b,object,bytes.as_bytes(),chaos_ui::ExistingLabelLayout {
-            width:304,wrap_width:284,font_size:32,line_height:42,bottom_padding:8,
+            width:304,wrap_width:304,font_size:32,line_height:42,bottom_padding:8,
         })}.unwrap();
         let state=STATE.lock().unwrap();let label=&state.nodes[object as usize-1];
         assert_eq!(label.text.replace('\n',""),title);
+        if title.ends_with("陶瓷版") {assert_eq!(label.text,format!("{}\n版",title.strip_suffix("版").unwrap()));}
         assert_eq!(label.size,(304,height));assert_eq!(label.flags,2);
         assert_eq!((label.event,label.style),(0x123,77));
         assert_eq!(height,label.text.lines().count() as i32*42+8);

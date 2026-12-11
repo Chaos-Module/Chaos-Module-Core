@@ -55,7 +55,7 @@ unsafe fn apply() {
                 &VALUES[index],
                 chaos_ui::ExistingLabelLayout {
                     width: 304,
-                    wrap_width: 284,
+                    wrap_width: 304,
                     font_size: 32,
                     line_height: 42,
                     bottom_padding: 8,
