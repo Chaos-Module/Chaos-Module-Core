@@ -215,6 +215,11 @@ pub(crate) unsafe fn resume() {
     repaint();
 }
 
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe fn opened_from_manager() -> bool {
+    FROM_MANAGER
+}
+
 pub(crate) unsafe fn pause() {
     cancel_repaint();
     #[cfg(chaos_target_generated)]
@@ -504,6 +509,7 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         schedule_repaint();
         return true;
     }
+    if DEPTH == 0 && FROM_MANAGER { return false; }
     if matches!(SELECTED, None) {
         return false;
     }
@@ -521,10 +527,6 @@ pub(crate) unsafe fn back_within_tools() -> bool {
     if DEPTH == 0 {
         SELECTED = None;
         DIRTY = true;
-        if FROM_MANAGER {
-            FROM_MANAGER = false;
-            return false;
-        }
     } else {
         DEPTH -= 1;
     }
@@ -549,9 +551,15 @@ fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {
 /// Called by the Core manager on the native UI owner, outside module callbacks.
 pub(crate) unsafe fn open_module(index: usize) {
     if cube_runtime::is_ui_owner() && active_pages(index).is_some() && crate::app::registered() {
-        OPENING = Some(index);
+        #[cfg(chaos_target_generated)]
+        if crate::navigation::open_module(index) { return; }
+        prepare_opening(index);
         crate::core_pages::open(crate::core_pages::TOOLS_ID);
     }
+}
+
+pub(crate) unsafe fn prepare_opening(index: usize) {
+    OPENING = Some(index);
 }
 
 #[inline(never)]

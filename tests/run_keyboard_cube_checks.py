@@ -37,10 +37,60 @@ def verify(ap,build):
         return False
     def labels(root):return {n['text'] for h,n in m.nodes.items() if under(h,root) and n['text']}
     assert '键盘' not in labels(root),labels(root)
-    manager=m.mount(7);m.select('键盘');m.tick(250);m.frame(4_000)
-    assert '进入模块' in labels(manager),labels(manager)
-    m.select('进入模块')
-    root=m.mount(3) # native activity transition is modeled explicitly.
+    app=m.mount(0)
+
+    def visible(handle):
+        while handle in m.nodes:
+            if m.nodes[handle]['flags'] & 1:return False
+            if handle==app:return True
+            handle=m.nodes[handle]['parent']
+        return False
+
+    def visible_row(title):
+        row, = (n['parent'] for h,n in m.nodes.items()
+                if n['text']==title and visible(h) and m.nodes[n['parent']]['events'])
+        return row
+
+    def header_button(x):
+        button, = (h for h,n in m.nodes.items() if visible(h) and n['events']
+                   and n.get('size')==(72,72) and n['style'].get(7)==x)
+        return button
+
+    def tap(target):
+        m.click(target)
+        m.frame()
+
+    def entrance_proxy():
+        overlay, = (h for h,n in m.nodes.items() if n['parent']==app and n.get('size')==(336,400))
+        card, = (h for h,n in m.nodes.items() if n['parent']==overlay)
+        assert '进入模块' in labels(card)
+        return card
+
+    tap(header_button(258));m.frame(4_000)
+    tap(visible_row('模块管理'));m.frame(4_000)
+    tap(visible_row('键盘'));m.frame(4_000)
+    entry = visible_row('进入模块')
+    tap(entry)
+    proxy = entrance_proxy()
+    start_y = m.nodes[proxy]['style'][8]
+    assert m.nodes[entry]['style'][33] == 0
+    m.frame(64)
+    assert m.nodes[proxy]['style'][8] < start_y
+    m.frame(4_000)
+    assert proxy not in m.nodes
+    test_row = visible_row('测试')
+    tap(header_button(6))
+    proxy = entrance_proxy()
+    assert m.nodes[proxy]['style'][8] == 6
+    m.frame(64)
+    assert m.nodes[proxy]['style'][8] > 6
+    m.frame(4_000)
+    assert proxy not in m.nodes and test_row not in m.nodes
+    assert visible_row('进入模块') == entry and m.nodes[entry]['style'][33] == 255
+    tap(entry);m.frame(4_000)
+    root = visible_row('测试')
+    while m.nodes[root]['parent'] != app:
+        root = m.nodes[root]['parent']
     assert '测试' in labels(root) and '请输入' not in labels(root)
     test_row, = (n['parent'] for h, n in m.nodes.items() if under(h, root) and n['text'] == '测试')
     m.click(test_row)
@@ -162,7 +212,7 @@ def verify(ap,build):
     m.frame(4_000)
     assert m.files[key(item['load_result'])]==b'disabled\n'
     assert '请输入' not in labels(root) and '123' not in labels(root)
-    print(report['target_id']+': Chinese phrases/candidate pages, generation cancellation, retained letter/symbol/candidate scroll, Latin input and stop passed')
+    print(report['target_id']+': module entrance and return, keyboard panel, Chinese and Latin input, candidate paging, retained scroll and stop passed')
 
 
 if __name__=='__main__':

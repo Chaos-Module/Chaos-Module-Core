@@ -46,7 +46,7 @@ impl Page {
 
 #[derive(Clone, Copy)]
 enum Request {
-    Open(*mut app::FirmwarePageDescriptor),
+    Open(*mut app::FirmwarePageDescriptor, Option<usize>),
     Back,
     Swipe,
 }
@@ -73,6 +73,14 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
 }
 
 pub(crate) unsafe fn open(id: u16) -> bool {
+    open_route(id, None)
+}
+
+pub(crate) unsafe fn open_module(index: usize) -> bool {
+    open_route(crate::core_pages::TOOLS_ID, Some(index))
+}
+
+unsafe fn open_route(id: u16, module: Option<usize>) -> bool {
     if ROOT.is_null() { return false; }
     let Some(page) = app::internal_page(id) else { return false; };
     if matches!(PENDING, Some(Request::Back)) && STACK[DEPTH].descriptor == page {
@@ -88,25 +96,25 @@ pub(crate) unsafe fn open(id: u16) -> bool {
         } else if (&*ptr::addr_of!(STACK))[..DEPTH].iter().all(|entry| entry.descriptor != page) {
             // The current pair stays on screen until it reaches its target.
             // Retain the latest destination without cutting to a third page.
-            FOLLOW_UP = Some(Request::Open(page));
+            FOLLOW_UP = Some(Request::Open(page, module));
         }
     } else {
-        schedule_open(page);
+        schedule_open(page, module);
     }
     true
 }
 
-unsafe fn schedule_open(page: *mut app::FirmwarePageDescriptor) {
+unsafe fn schedule_open(page: *mut app::FirmwarePageDescriptor, module: Option<usize>) {
     // Page owners are singletons. An already stacked page keeps its state.
     let stack = &*ptr::addr_of!(STACK);
     if DEPTH + 1 < STACK_CAPACITY && stack[..=DEPTH].iter().all(|entry| entry.descriptor != page) {
-        enqueue(Request::Open(page));
+        enqueue(Request::Open(page, module));
     }
 }
 
 pub(crate) unsafe fn back() -> bool {
     if ROOT.is_null() { return false; }
-    if matches!(PENDING, Some(Request::Open(_))) {
+    if matches!(PENDING, Some(Request::Open(..))) {
         cancel();
         return true;
     }
@@ -133,14 +141,14 @@ unsafe fn enqueue(request: Request) {
     TIMER = platform::lv_timer_create(dispatch, 16, ptr::null_mut());
     if !TIMER.is_null() {
         PENDING = Some(request);
-        if DEPTH == 0 && matches!(request, Request::Open(_)) {
+        if DEPTH == 0 && matches!(request, Request::Open(..)) {
             capture_gesture(STACK[0].surface, true);
         }
     }
 }
 
 unsafe fn cancel() {
-    if DEPTH == 0 && matches!(PENDING, Some(Request::Open(_))) {
+    if DEPTH == 0 && matches!(PENDING, Some(Request::Open(..))) {
         capture_gesture(STACK[0].surface, false);
     }
     PENDING = None;
@@ -165,7 +173,7 @@ unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
 }
 
 unsafe extern "C" fn gesture(event: *mut c_void) {
-    if event.is_null() || (DEPTH == 0 && !matches!(PENDING, Some(Request::Open(_))))
+    if event.is_null() || (DEPTH == 0 && !matches!(PENDING, Some(Request::Open(..))))
         || !platform::consume_right_gesture(event)
     {
         return;
@@ -175,7 +183,7 @@ unsafe extern "C" fn gesture(event: *mut c_void) {
 }
 
 pub(crate) unsafe fn defer_swipe() {
-    if matches!(PENDING, Some(Request::Open(_))) {
+    if matches!(PENDING, Some(Request::Open(..))) {
         cancel();
     } else if DEPTH > 0 {
         enqueue(Request::Swipe);
@@ -207,13 +215,14 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
         return;
     }
     match request {
-        Some(Request::Open(descriptor)) => {
+        Some(Request::Open(descriptor, module)) => {
             let surface = chaos_ui::page_surface(&components::backend(), ROOT);
             if surface.is_null() {
                 if DEPTH == 0 { capture_gesture(STACK[0].surface, false); }
                 return;
             }
             let next = Page { surface, descriptor };
+            if let Some(index) = module { crate::cube_pages::prepare_opening(index); }
             if let Some(create) = (*descriptor).on_create {
                 if create(descriptor.cast(), surface, ptr::null_mut()) != 0 {
                     next.destroy();
@@ -243,11 +252,17 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 unsafe fn start_transition(forward: bool) -> bool {
     let lower = STACK[DEPTH - 1];
     let upper = STACK[DEPTH];
-    let Some(transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
-        else { return false; };
-    if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
     set_visible(lower.surface, true);
-    set_visible(STACK[DEPTH].surface, true);
+    set_visible(upper.surface, true);
+    let card = lower.descriptor.as_ref().is_some_and(|page| page.page_id == crate::cube_management::PAGE_ID)
+        && upper.descriptor.as_ref().is_some_and(|page| page.page_id == crate::core_pages::TOOLS_ID)
+        && crate::cube_pages::opened_from_manager();
+    let entrance = if card { crate::cube_management::module_source() } else { None };
+    let transition = entrance.and_then(|source| {
+        PageTransition::module_entry(ROOT, lower.surface, upper.surface, source, forward, animate_transition)
+    }).or_else(|| PageTransition::begin(lower.surface, upper.surface, forward, animate_transition));
+    let Some(transition) = transition else { return false; };
+    if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
     TRANSITION = Some(transition);
     install_swipe_edge();
     true
@@ -304,7 +319,7 @@ unsafe extern "C" fn animate_transition(timer: *mut c_void) {
     if timer == transition.timer && transition.advance() {
         finish_transition();
         match ptr::replace(ptr::addr_of_mut!(FOLLOW_UP), None) {
-            Some(Request::Open(page)) => schedule_open(page),
+            Some(Request::Open(page, module)) => schedule_open(page, module),
             Some(Request::Back) => back_by_swipe(),
             _ => {},
         }
