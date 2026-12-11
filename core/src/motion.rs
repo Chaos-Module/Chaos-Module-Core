@@ -9,13 +9,26 @@ const OBJECTS: usize = 256;
 const TRACKS: usize = 48;
 const COLOR: u8 = 0;
 
+type DrawSwitch = unsafe fn(chaos_ui::SwitchVisual, i32);
+type DrawRadio = unsafe fn(chaos_ui::RadioVisual, i32);
+
+#[derive(Clone, Copy)]
+enum Paint {
+    Press,
+    Switch(chaos_ui::SwitchVisual, DrawSwitch),
+    Radio(chaos_ui::RadioVisual, DrawRadio),
+    Value(unsafe fn(*mut c_void, i32)),
+}
+
 #[derive(Clone, Copy)]
 struct Node {
     object: *mut c_void,
     parent: *mut c_void,
     serial: u32,
     background: u32,
-    emphasis: i32,
+    value: i32,
+    rest: i32,
+    paint: Paint,
     has_background: bool,
     bound: bool,
 }
@@ -23,7 +36,8 @@ struct Node {
 impl Node {
     const EMPTY: Self = Self {
         object: ptr::null_mut(), parent: ptr::null_mut(), serial: 0,
-        background: 0, emphasis: 0, has_background: false, bound: false,
+        background: 0, value: 0, rest: 0, paint: Paint::Press,
+        has_background: false, bound: false,
     };
 
     fn key(self) -> Key {
@@ -80,8 +94,52 @@ unsafe extern "C" fn feedback(event: *mut c_void) {
     let node = NODES[index];
     let target = if pressed { ONE } else { 0 };
     let preset = if pressed { Preset::Press } else { Preset::Release };
+    animate(node, target, preset);
+}
+
+/// Apply the caller's logical state immediately and animate the retained visual.
+/// The track and its knob share both their animation and their lifetime.
+pub(crate) unsafe fn switch_to(switch: &mut chaos_ui::Switch, on: bool, draw: DrawSwitch) {
+    if switch.on == on { return; }
+    let previous = if switch.on { ONE } else { 0 };
+    let target = if on { ONE } else { 0 };
+    switch.on = on;
+    let visual = switch.visual();
+    let Some(index) = find(switch.track) else {
+        draw(visual, target);
+        return;
+    };
+    let node = &mut NODES[index];
+    if !matches!(node.paint, Paint::Switch(..)) {
+        node.value = previous;
+    }
+    node.paint = Paint::Switch(visual, draw);
+    node.rest = target;
+    let node = *node;
+    animate(node, target, Preset::Selection);
+}
+
+pub(crate) unsafe fn radio_to(radio: chaos_ui::RadioVisual, selected: bool, draw: DrawRadio) {
+    let target = if selected { ONE } else { 0 };
+    let Some(index) = find(radio.ring) else {
+        draw(radio, target);
+        return;
+    };
+    let node = &mut NODES[index];
+    if !matches!(node.paint, Paint::Radio(..)) {
+        node.rest = ONE - target;
+        node.value = node.rest;
+    }
+    if node.rest == target { return; }
+    node.paint = Paint::Radio(radio, draw);
+    node.rest = target;
+    let node = *node;
+    animate(node, target, Preset::Selection);
+}
+
+unsafe fn animate(node: Node, target: i32, preset: Preset) {
     let animations = &mut *ptr::addr_of_mut!(ANIMATIONS);
-    if !animations.animate(node.key(), node.emphasis, target, preset, MODE) {
+    if !animations.animate(node.key(), node.value, target, preset, MODE) {
         apply(node.key(), target);
         return;
     }
@@ -96,12 +154,48 @@ unsafe extern "C" fn feedback(event: *mut c_void) {
     }
 }
 
+/// Drive one retained property on a registered object. Its owner supplies the
+/// draw callback and the visible initial value when the property is attached.
+pub(crate) unsafe fn value_to(
+    object: *mut c_void,
+    initial: i32,
+    target: i32,
+    preset: Preset,
+    draw: unsafe fn(*mut c_void, i32),
+) {
+    let Some(index) = find(object) else {
+        if !object.is_null() { draw(object, target); }
+        return;
+    };
+    let node = &mut NODES[index];
+    let attached = matches!(node.paint, Paint::Value(_));
+    if attached {
+        if node.rest == target { return; }
+    } else {
+        node.value = initial;
+    }
+    node.paint = Paint::Value(draw);
+    node.rest = target;
+    let node = *node;
+    if attached || node.value != target {
+        animate(node, target, preset);
+    } else {
+        apply(node.key(), target);
+    }
+}
+
 unsafe fn apply(key: Key, value: i32) {
     let object = key.object as *mut c_void;
     let Some(index) = find(object) else { return; };
     let node = NODES[index];
     if node.serial != key.owner.generation { return; }
-    NODES[index].emphasis = value;
+    NODES[index].value = value;
+    match node.paint {
+        Paint::Switch(visual, draw) => return draw(visual, value),
+        Paint::Radio(visual, draw) => return draw(visual, value),
+        Paint::Value(draw) => return draw(object, value),
+        Paint::Press => {}
+    }
     // A local surface lift keeps text and touch geometry stable. Other motion
     // properties are added through the shared library and target adapter.
     let mut highlight = 0;
@@ -171,7 +265,7 @@ pub(crate) unsafe fn settle() {
         let node = NODES[index];
         if !node.object.is_null() {
             (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
-            if node.emphasis != 0 { apply(node.key(), 0); }
+            if node.value != node.rest { apply(node.key(), node.rest); }
         }
     }
     stop_if_idle();
@@ -180,4 +274,8 @@ pub(crate) unsafe fn settle() {
 pub unsafe fn set_reduced_motion(reduced: bool) {
     MODE = if reduced { Mode::Reduced } else { Mode::Full };
     if reduced { settle(); }
+}
+
+pub(crate) unsafe fn reduced_motion() -> bool {
+    MODE == Mode::Reduced
 }

@@ -36,6 +36,8 @@ mod cube_intake;
 #[cfg(feature = "cube-intake")]
 mod cube_management;
 #[cfg(feature = "cube-intake")]
+mod motion_gallery;
+#[cfg(feature = "cube-intake")]
 mod cube_pages;
 #[cfg(feature = "cube-intake")]
 #[cfg(feature = "cube-intake")]

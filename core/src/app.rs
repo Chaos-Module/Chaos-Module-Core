@@ -291,6 +291,17 @@ static mut CUBE_MANAGEMENT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor
     on_ui_destroy: Some(crate::cube_management::on_destroy),
     ..PAGE_TEMPLATE
 };
+#[cfg(feature = "cube-intake")]
+static mut MOTION_GALLERY_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
+    page_name: b"chaos_motion_gallery\0".as_ptr(),
+    page_id: crate::motion_gallery::PAGE_ID,
+    on_create: Some(crate::motion_gallery::on_create),
+    on_resume: Some(crate::motion_gallery::on_resume),
+    on_pause: Some(crate::motion_gallery::on_pause),
+    on_stop: Some(crate::motion_gallery::on_pause),
+    on_ui_destroy: Some(crate::motion_gallery::on_destroy),
+    ..PAGE_TEMPLATE
+};
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 const CONNECT_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_create: Some(crate::connect_ui::on_create),
@@ -354,7 +365,10 @@ pub fn register() -> i32 {
         (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id=chosen;
         (*core::ptr::addr_of_mut!(TOOLS_DESC)).app_id=chosen;
         #[cfg(feature = "cube-intake")]
-        { (*core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC)).app_id = chosen; }
+        {
+            (*core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC)).app_id = chosen;
+            (*core::ptr::addr_of_mut!(MOTION_GALLERY_DESC)).app_id = chosen;
+        }
         #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
         {
             (*core::ptr::addr_of_mut!(CONNECT_DESC)).app_id = chosen;
@@ -373,7 +387,9 @@ pub fn register() -> i32 {
             #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
             core::ptr::addr_of!(CONNECT_APPROVAL_DESC).cast::<c_void>(),
             #[cfg(feature = "cube-intake")]
-            core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>()];
+            core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>(),
+            #[cfg(feature = "cube-intake")]
+            core::ptr::addr_of!(MOTION_GALLERY_DESC).cast::<c_void>()];
         // This firmware's installer has no status return. R0 after the call
         // can be a logging result or the input pointer; neither is an errno.
         // The registry lookup below is the installation acknowledgement.

@@ -56,6 +56,31 @@ pub const fn backend()->chaos_ui::Backend {
         label_set_color:color,label_set_font_size:font,object_on_click:click }
 }
 
+pub(crate) unsafe fn switch_to(switch: &mut chaos_ui::Switch, on: bool) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::switch_to(switch, on, draw_switch);
+    #[cfg(not(chaos_target_generated))]
+    chaos_ui::switch_apply(&backend(), switch, on);
+}
+
+#[cfg(chaos_target_generated)]
+unsafe fn draw_switch(visual: chaos_ui::SwitchVisual, fraction: i32) {
+    visual.draw(&backend(), fraction);
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn radio_to(visual: chaos_ui::RadioVisual, selected: bool) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::radio_to(visual, selected, draw_radio);
+    #[cfg(not(chaos_target_generated))]
+    visual.draw(&backend(), if selected { chaos_ui::motion::ONE } else { 0 });
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn draw_radio(visual: chaos_ui::RadioVisual, fraction: i32) {
+    visual.draw(&backend(), fraction);
+}
+
 unsafe extern "C" fn image(parent:*mut c_void,source:*const c_void)->*mut c_void {
     let object=platform::lv_image_create(parent);
     if !object.is_null() {

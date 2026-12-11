@@ -109,7 +109,7 @@ class Machine:
             self.driver=b
         elif name=='app_lookup':result=self.apps.get(a,0)
         elif name=='app_install':
-            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',5)
+            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',6)
             app=bytes(uc.mem_read(a,60));app_id=struct.unpack_from('<H',app,16)[0]
             assert self.string(self.words(a+8)[0])=='chaos'
             assert self.string(self.words(a+12)[0]).startswith('/data/chaos/assets/')
@@ -250,7 +250,7 @@ def main():
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
     assert len(m.cache)==4,'both stage and resident cache publication must run'
     m.phase='ui';command=0x20003000;m.cpu.mem_write(command,b'R')
-    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,7}
+    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,7,8}
     status=0x20004000;assert m.call(m.words(m.driver+8)[0],0,status,12)==12
     assert bytes(m.cpu.mem_read(status,9))==b'CHN1'+bytes(4)+b'\1'
     timers=len(m.timers);assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert len(m.timers)==timers

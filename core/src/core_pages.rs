@@ -115,6 +115,9 @@ unsafe fn mount(state:&State,id:u16) {
             + i32::from(cfg!(feature="cube-intake")));
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
+        #[cfg(feature="cube-intake")]
+        chaos_ui::action_card(&b, content, about_y + 120, "动效预览\0".as_bytes(),
+            Some(crate::motion_gallery::open));
         return;
     }
     let brand=chaos_ui::card(&b,content,chaos_ui::CardSpec::at(6,11,126));

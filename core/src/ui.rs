@@ -161,6 +161,8 @@ unsafe extern "C" fn overlay_hit(parent: *mut c_void, x: i32, y: i32, w: i32, h:
 unsafe extern "C" fn overlay_progress(parent: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> *mut c_void {
     let bar = platform::lv_bar_create(parent);
     if !bar.is_null() {
+        #[cfg(chaos_target_generated)]
+        crate::motion::register(bar, parent);
         platform::lvx_object_set_size(bar, w, h);
         platform::lv_bar_set_range(bar, 0, 100);
         platform::lv_obj_clear_flag(bar, platform::LV_OBJ_FLAG_CLICKABLE | platform::LV_OBJ_FLAG_SCROLLABLE);
@@ -176,7 +178,20 @@ unsafe extern "C" fn overlay_progress(parent: *mut c_void, x: i32, y: i32, w: i3
 }
 
 unsafe extern "C" fn overlay_progress_set(bar: *mut c_void, percent: u32) {
-    platform::lv_bar_set_value(bar, percent.min(100) as i32, 0);
+    let percent = percent.min(100) as i32;
+    #[cfg(chaos_target_generated)]
+    {
+        use chaos_ui::motion::{ONE, Preset};
+        crate::motion::value_to(bar, 0, percent * ONE, Preset::Layout, draw_progress);
+    }
+    #[cfg(not(chaos_target_generated))]
+    platform::lv_bar_set_value(bar, percent, 0);
+}
+
+#[cfg(chaos_target_generated)]
+unsafe fn draw_progress(bar: *mut c_void, value: i32) {
+    use chaos_ui::motion::ONE;
+    platform::lv_bar_set_value(bar, ((value + ONE / 2) / ONE).clamp(0, 100), 0);
 }
 
 pub const fn overlay_backend() -> chaos_ui::OverlayBackend {

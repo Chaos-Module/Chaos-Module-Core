@@ -79,6 +79,71 @@ class N67MotionProbe(IntakeMachine):
     frame = MotionProbe.frame
 
 
+def check_gallery(probe, n67):
+    def row(label):
+        return next(node['parent'] for node in probe.nodes.values() if node['text'] == label)
+
+    def child(parent, size):
+        return next(key for key, node in probe.nodes.items()
+                    if node['parent'] == parent and node.get('size') == size)
+
+    root = probe.mount(8)
+    toggle = row('开关')
+    track = child(toggle, (76, 46))
+    knob = child(track, (36, 36))
+    initial = probe.nodes[track]['style'][32]
+    probe.event(toggle, 7)
+    assert probe.nodes[knob]['style'][7] == 5
+    probe.frame(64)
+    middle = probe.nodes[knob]['style'][7]
+    assert 5 < middle < 35 and probe.nodes[track]['style'][32] != initial
+    probe.event(toggle, 7)
+    assert probe.nodes[knob]['style'][7] == middle
+    for _ in range(80):
+        probe.frame()
+    assert probe.nodes[knob]['style'][7] == 5
+    assert probe.nodes[track]['style'][32] == initial
+
+    first = child(row('选项一'), (36, 36))
+    second = child(row('选项二'), (36, 36))
+    probe.event(row('选项二'), 7)
+    probe.frame(90)
+    assert probe.nodes[first]['size'][0] < 36
+    assert 0 < probe.nodes[second]['size'][0] < 36
+    for _ in range(80):
+        probe.frame()
+    assert probe.nodes[first]['flags'] & 1
+    assert not probe.nodes[second]['flags'] & 1
+    assert probe.nodes[second]['size'] == (36, 36)
+
+    bar = next(node for node in probe.nodes.values() if node.get('size') == (284, 13))
+    probe.event(row('推进'), 7)
+    probe.frame(64)
+    assert 0 < bar['value'] < 100
+    probe.event(row('归零'), 7)
+    for _ in range(100):
+        probe.frame()
+    assert bar['value'] == 0
+
+    probe.event(row('减少动态效果'), 7)
+    probe.event(toggle, 7)
+    assert probe.nodes[knob]['style'][7] == 35
+    assert not any(entry[1] == 16 for entry in probe.timers.values())
+    probe.event(row('减少动态效果'), 7)
+    probe.event(toggle, 7)
+    assert any(entry[1] == 16 for entry in probe.timers.values())
+    page = probe.pages[8]
+    probe.call(probe.words(page + (88 if n67 else 92))[0], page)
+    assert probe.nodes[knob]['style'][7] == 5
+    probe.call(probe.words(page + (96 if n67 else 100))[0], page)
+    if n67:
+        delete = next(address for address, name in probe.functions.items() if name == 'lv_obj_delete')
+        probe.call(delete, root)
+    else:
+        probe.gui('lvx_object_delete', root, 0, 0, 0)
+    assert track not in probe.nodes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ap', type=Path)
@@ -147,8 +212,10 @@ def main():
         probe.gui('lvx_object_delete', root, 0, 0, 0)
     probe.call(stale, timer)
     assert target not in probe.nodes
+    check_gallery(probe, n67)
     print(report['target_id'] + ' ARM motion: press/release/reversal, lost press, stable hit geometry, '
-          'business click, pause/destroy and stale timer rejection passed. GUI is modeled.')
+          'business click, pause/destroy, stale timer rejection, retained switches, selection, '
+          'progress and reduced motion passed. GUI is modeled.')
 
 
 if __name__ == '__main__':
