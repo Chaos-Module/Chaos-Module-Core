@@ -25,3 +25,12 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *object, int32_t x, uint32_t animation)"
 status = "static_recovered"
 evidence = "Exact AP native absolute-X setter; cancels X animation and uses bounded native scroll. UI owner, live page object only, animation=0. See abi/keyboard_scroll.md."
+
+[[symbol]]
+name = "lv_obj_scroll_to_y"
+address = 0x1C02E1A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t y, uint32_t animation)"
+status = "static_recovered"
+evidence = "Exact AP absolute-Y setter reads the independent signed Y coordinate, updates layout, cancels the prior axis animation and bounds movement. Verified by executing the original setter with modeled lower calls. See abi/keyboard_scroll.md."
