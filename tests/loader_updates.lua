@@ -245,6 +245,39 @@ local function scenario(options)
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
+test('installer controls cancel press feedback and reverse from the live switch position', function()
+  local s = scenario{}
+  s.click(402)
+  local hit = s.hit(89)
+  local overlay = hit.children[1]
+  local knob
+  for _, node in ipairs(hit.parent.children) do
+    if node.props.w == 78 and node.props.align.y_ofs == 101 then knob = node.children[1] end
+  end
+  assert(knob and knob.props.align.x_ofs == 4)
+  hit:send_event(1)
+  assert(overlay.props.bg_opa > 0)
+  hit:send_event(3)
+  s.drain()
+  assert(overlay.props.bg_opa == 0 and not s.api.status().inject_settings)
+  hit:click()
+  local timer = s.tree.nodes[#s.tree.nodes].timer
+  assert(timer and timer.running and s.api.status().inject_settings)
+  timer.cb(timer)
+  timer.cb(timer)
+  local intermediate = knob.props.align.x_ofs
+  assert(intermediate > 4 and intermediate < 32)
+  hit:click()
+  assert(not s.api.status().inject_settings and knob.props.align.x_ofs == intermediate)
+  assert(s.tree.nodes[#s.tree.nodes].timer == timer)
+  s.drain()
+  assert(knob.props.align.x_ofs == 4 and timer.deleted)
+  hit:click()
+  local leave_timer = s.tree.nodes[#s.tree.nodes].timer
+  s.hit(0):click()
+  assert(leave_timer.deleted and knob.props.align.x_ofs == 32)
+end)
+
 test('installation progress advances with completed stages', function()
   local function progress(s)
     for _, node in ipairs(s.tree.nodes) do

@@ -302,11 +302,12 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
                     'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home, bundled))+'}',
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
-    replacements['false -- @CHAOS_STAGE_PROGRESS@'] = (
-        '(function()\n' +
-        (ROOT / 'modules/Chaos-UI-Components/lua/stage_progress.lua').read_text(encoding='utf-8') +
-        '\nend)()'
-    )
+    for marker_name, component in {
+        'CHAOS_STAGE_PROGRESS': 'stage_progress',
+        'CHAOS_CONTROL_MOTION': 'control_motion',
+    }.items():
+        path = ROOT / 'modules/Chaos-UI-Components/lua' / f'{component}.lua'
+        replacements[f'false -- @{marker_name}@'] = '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
         source=source.replace(token,value)

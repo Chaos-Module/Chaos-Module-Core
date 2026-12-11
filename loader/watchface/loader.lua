@@ -15,6 +15,7 @@
 local lvgl = require("lvgl")
 local LogView = false -- @CHAOS_LOG_VIEW@
 local StageProgress = false -- @CHAOS_STAGE_PROGRESS@
+local ControlMotion = false -- @CHAOS_CONTROL_MOTION@
 
 local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
 local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
@@ -787,6 +788,48 @@ local function make_page(root, image_name, offset_y)
   return o
 end
 
+local controls, control_timer = {}, nil
+local pressed_control
+
+local function tick_controls(timer)
+  if timer ~= control_timer then return end
+  for track in pairs(controls) do
+    if not track.tick() then controls[track] = nil end
+  end
+  if next(controls) == nil then
+    timer:delete()
+    control_timer = nil
+  end
+end
+
+local function animate_control(track, value)
+  track.retarget(value)
+  controls[track] = true
+  if control_timer then return end
+  control_timer = lvgl.Timer { period = 16, repeat_count = -1, paused = true, cb = tick_controls }
+  if control_timer then
+    control_timer:resume()
+  else
+    track.finish()
+    controls[track] = nil
+  end
+end
+
+local function finish_controls()
+  if pressed_control then
+    pressed_control.settle(0)
+    pressed_control = nil
+  end
+  for track in pairs(controls) do
+    track.finish()
+    controls[track] = nil
+  end
+  if control_timer then
+    control_timer:delete()
+    control_timer = nil
+  end
+end
+
 local function make_hit(parent, x, y, w, h, onClicked)
   local o = lvgl.Object(parent, {
     w = w, h = h,
@@ -798,6 +841,24 @@ local function make_hit(parent, x, y, w, h, onClicked)
   o:add_flag(lvgl.FLAG.CLICKABLE)
   o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
   o:onClicked(onClicked)
+  if type(o.onevent) == "function" and lvgl.EVENT and lvgl.EVENT.PRESSED
+      and lvgl.EVENT.PRESS_LOST and lvgl.EVENT.RELEASED then
+    local track = ControlMotion.track(ControlMotion.press(lvgl, o, w, h), 0, 0.14)
+    local function release()
+      if pressed_control ~= track then return end
+      pressed_control = nil
+      animate_control(track, 0)
+    end
+    o:onevent(lvgl.EVENT.PRESSED, function()
+      if runner then return end
+      if pressed_control then pressed_control.settle(0) end
+      controls[track] = nil
+      pressed_control = track
+      track.settle(1)
+    end)
+    o:onevent(lvgl.EVENT.PRESS_LOST, release)
+    o:onevent(lvgl.EVENT.RELEASED, release)
+  end
   return o
 end
 
@@ -807,6 +868,7 @@ local visible_page, reset_pending = "main", false
 
 local function show_page(name)
   local target = views[name] or views.main
+  finish_controls()
   visible_page = views[name] and name or "main"
   -- Leaving/re-entering a page never carries a previous destructive consent.
   reset_pending = false
@@ -891,37 +953,20 @@ local function build_ui()
   -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
   local function make_switch(track_y, row_y, row_h, initial_on, onChange)
     local is_on = initial_on
-    local track = lvgl.Object(settings, {
-      w = 78, h = 50, radius = 25, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0, outline_width = 0,
-      align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = track_y },
+    local draw = ControlMotion.switch(lvgl, settings, {
+      y = track_y, track_off = V_SW_OFF, track_on = V_ACC,
+      knob_off = V_SW_OFF_KNOB, knob_on = V_TXT,
     })
-    track:clear_flag(lvgl.FLAG.SCROLLABLE)
-    track:clear_flag(lvgl.FLAG.CLICKABLE)
-    -- 只在构造 opts 里给颜色，真机上偶发不生效（第一版开关就是灰的），
-    -- 所以构造完再 set 一次。
-    track:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_ACC or V_SW_OFF })
-
-    local knob = lvgl.Object(track, {
-      w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0, outline_width = 0,
-      align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
-                x_ofs = is_on and -4 or 4, y_ofs = 0 },
-    })
-    knob:clear_flag(lvgl.FLAG.SCROLLABLE)
-    knob:clear_flag(lvgl.FLAG.CLICKABLE)
-    -- 初始颜色也要显式给：只在 apply 里设的话，首帧旋钮是主题默认色，
-    -- 关闭态（白轨道）上就成了白底白钮，等于看不见。
-    knob:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_TXT or V_SW_OFF_KNOB })
+    local track = ControlMotion.track(draw, is_on and 1 or 0, 0.22)
 
     local function apply(state_on)
       is_on = state_on
-      track:set { bg_color = is_on and V_ACC or V_SW_OFF }
-      knob:set {
-        bg_color = is_on and V_TXT or V_SW_OFF_KNOB,
-        align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
-                  x_ofs = is_on and -4 or 4, y_ofs = 0 },
-      }
+      local target = is_on and 1 or 0
+      if visible_page == "settings" then
+        animate_control(track, target)
+      else
+        track.settle(target)
+      end
     end
 
     make_hit(settings, 12, row_y, 312, row_h, function()
