@@ -71,6 +71,25 @@ fn shared_cards_accept_custom_rgb_without_changing_default_geometry() {
     assert_eq!(STATE.lock().unwrap().nodes[card as usize-1].background,0x262626);
 }
 
+#[test]
+fn existing_native_labels_resize_for_long_and_short_values_without_losing_clicks() {
+    let _guard=TEST_LOCK.lock().unwrap();let object=node("native-value");
+    mutate(object,|n|{n.flags=2|16;n.event=0x123;n.style=77;});
+    let b=components::backend();
+    for title in ["小米手环11 Pro 陶瓷版","S4","小米手环10 Pro 陶瓷版"] {
+        let bytes=format!("{title}\0");
+        let height=unsafe {chaos_ui::fit_existing_label(&b,object,bytes.as_bytes(),chaos_ui::ExistingLabelLayout {
+            width:304,wrap_width:284,font_size:32,line_height:42,bottom_padding:8,
+        })}.unwrap();
+        let state=STATE.lock().unwrap();let label=&state.nodes[object as usize-1];
+        assert_eq!(label.text.replace('\n',""),title);
+        assert_eq!(label.size,(304,height));assert_eq!(label.flags,2);
+        assert_eq!((label.event,label.style),(0x123,77));
+        assert_eq!(height,label.text.lines().count() as i32*42+8);
+        assert_eq!(height>50,title!="S4");
+    }
+}
+
 mod platform {
     use super::*;
     pub const LV_ALIGN_TOP_LEFT: u32 = 1;

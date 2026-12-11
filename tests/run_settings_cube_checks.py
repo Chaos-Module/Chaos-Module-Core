@@ -197,6 +197,7 @@ def verify(ap,build):
     assert struct.unpack_from('<I',record,signal_offset)[0]==symbols['native_about_signal']
     m.cpu.mem_write(descriptor,record)
     root=m.mount(3);tap('系统关于界面');tap('设备名称')
+    desired_name='小米手环11 Pro 陶瓷版'
     # Every long option must be fully wrapped and the next row must start
     # after its real height. Checked circles get their own horizontal space.
     cards=sorted((n['style'][8],h,n) for h,n in m.nodes.items() if under(h)
@@ -209,7 +210,7 @@ def verify(ap,build):
         card=m.nodes[legend['parent']]
         assert '\n' in legend['text'] and legend['size'][0]==236
         assert card['size'][1]>=132 and legend['size'][1]+48<=card['size'][1]
-    tap('小米手环11 Pro')
+    tap(desired_name)
     about=next(p for p in selected if p['id']=='system_about')
     assert key(about['settings_directory']+'/config.bin') in m.files
     saved=m.files[key(about['settings_directory']+'/config.bin')]
@@ -220,18 +221,39 @@ def verify(ap,build):
     assert m.words(descriptor+create_offset)[0]!=symbols['native_about_create']
     labels=[]
     native_root=m.node('native-about',0)
+    native_base=symbols['native_about_name_slot']-0x10
+    native_groups=(0x14,0x1c,0x24,0x30,0x40) if n67 else (0x14,0x2c,0x24,0x1c,0x44)
+    native_offsets=[0xc,0x10]+[offset for title in native_groups for offset in (title,title+4)]
+    if n67:native_offsets.append(0x48)
     def create_native(*_):
+        labels.clear()
         word(descriptor+(44 if n67 else 48),native_root)
-        for field in ('name','model','version')+(() if n67 else ('system',)):
+        for offset in native_offsets:
             label=m.node('native-label',native_root);labels.append(label)
-            word(symbols['native_about_'+field+'_slot'],label)
+            word(native_base+offset,label)
             m.nodes[label]['text']='stock'
+            m.nodes[label]['size']=(304,42)
+            m.nodes[label]['style'].update({7:16,8:10+len(labels)*62})
+        if n67:m.nodes[labels[-1]]['size']=(336,80)
         if n67:
             word(symbols['native_about_content_slot'],native_root)
             word(symbols['native_about_last_slot'],labels[-1])
             m.cpu.mem_write(native_root+22,struct.pack('<h',100))
-            m.cpu.mem_write(labels[-1]+26,struct.pack('<h',300))
         return 0
+    relative=[]
+    def align_native(obj,anchor,alignment,x):
+        assert alignment in (13,14) and x==0
+        gap=struct.unpack('<i',m.cpu.mem_read(m.cpu.reg_read(UC_ARM_REG_SP),4))[0]
+        relative.append((obj,anchor,alignment,gap))
+        before=m.nodes[anchor];current=m.nodes[obj]
+        y=before['style'][8]+before['size'][1]+gap
+        current['style'].update({7:before['style'][7],8:y})
+        if n67:
+            m.cpu.mem_write(obj+22,struct.pack('<h',100+y))
+            m.cpu.mem_write(obj+26,struct.pack('<h',100+y+current['size'][1]-1))
+        return 0
+    stub('native_about_align_to',align_native)
+    if n67:stub('native_about_update_layout',lambda *_:0)
     def signal_native(*_):
         for label in labels:m.nodes[label]['text']='locale'
         return 0
@@ -240,14 +262,33 @@ def verify(ap,build):
     else:m.ui_phase=True
     m.call(m.words(descriptor+create_offset)[0],descriptor,native_root,0)
     name_label=m.words(symbols['native_about_name_slot'])[0]
-    assert m.nodes[name_label]['text']=='小米手环11 Pro'
+    assert m.nodes[name_label]['text'].replace('\n','')==desired_name
+    assert m.nodes[name_label]['size'][1]>=92
+    def model_title_y():return m.nodes[m.words(native_base+0x14)[0]]['style'][8]
+    assert model_title_y()==m.nodes[name_label]['style'][8]+m.nodes[name_label]['size'][1]+(15 if n67 else 20)
     assert m.nodes[m.words(symbols['native_about_model_slot'])[0]]['text']=='M2553B1'
     assert m.nodes[m.words(symbols['native_about_version_slot'])[0]]['text']=='4.103.022'
     if n67:
-        assert any(n['text']=='HarmonyOS' and m.nodes[n['parent']]['style'].get(8)==220 for n in m.nodes.values())
+        footer=m.nodes[m.words(symbols['native_about_last_slot'])[0]]
+        brand_y=footer['style'][8]+footer['size'][1]-1+20
+        assert any(n['text']=='HarmonyOS' and m.nodes[n['parent']]['style'].get(8)==brand_y for n in m.nodes.values())
     else:assert m.nodes[m.words(symbols['native_about_system_slot'])[0]]['text']=='HarmonyOS'
     m.call(m.words(descriptor+signal_offset)[0],descriptor,0x12,0,0)
-    assert m.nodes[name_label]['text']=='小米手环11 Pro'
+    assert m.nodes[name_label]['text'].replace('\n','')==desired_name
+    long_y=model_title_y()
+    # A short value must shrink the same flow; repeated recreation and locale
+    # callbacks must not accumulate offsets or leave the old multi-line gap.
+    back();tap('设备名称');tap('三星note7')
+    if n67:m.phase='ui';m.owner(True)
+    else:m.ui_phase=True
+    m.call(m.words(descriptor+create_offset)[0],descriptor,native_root,0)
+    assert m.nodes[m.words(symbols['native_about_name_slot'])[0]]['size'][1]==50
+    assert model_title_y()<long_y
+    tap(desired_name)
+    if n67:m.phase='ui';m.owner(True)
+    else:m.ui_phase=True
+    m.call(m.words(descriptor+create_offset)[0],descriptor,native_root,0)
+    assert model_title_y()==long_y
     request('system_about','disable_request',b'disabled\n')
     assert m.words(descriptor+create_offset)[0]==symbols['native_about_create']
     assert m.words(descriptor+signal_offset)[0]==symbols['native_about_signal']
@@ -260,7 +301,7 @@ def verify(ap,build):
     if n67:m.phase='ui';m.owner(True)
     else:m.ui_phase=True
     m.call(m.words(descriptor+create_offset)[0],descriptor,native_root,0)
-    assert m.nodes[m.words(symbols['native_about_name_slot'])[0]]['text']=='小米手环11 Pro'
+    assert m.nodes[m.words(symbols['native_about_name_slot'])[0]]['text'].replace('\n','')==desired_name
     # Native task creation and PTY endpoints are explicit models. Execute the
     # real asynchronous worker and real shell adapter, with partial writes,
     # EOF, Ctrl-C, cooperative stop and restart against those boundaries.
