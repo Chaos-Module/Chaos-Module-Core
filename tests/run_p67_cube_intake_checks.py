@@ -485,19 +485,22 @@ def verify_tools(ap, package, core, contents):
     assert probe.visible("root8", "photos")
     assert not probe.visible("上一页") and not probe.visible("下一页")
     probe.select("photos")
-    assert probe.visible("/data/photos", PREVIEW_NAME, "文件") and not probe.visible("photos")
-    wrapped_title = probe.label(PREVIEW_NAME)
+    short, = (node['text'].replace("\n", "") for node in probe.nodes.values() if "…" in node["text"])
+    assert short.startswith("节日") and short.endswith(".txt") and len(short) < len(PREVIEW_NAME)
+    assert probe.visible("/data/photos", "上一级", "文件") and not probe.visible("photos")
+    wrapped_title = probe.label(short)
     assert "\n" in wrapped_title["text"]
     row = probe.nodes[wrapped_title["parent"]]
     assert row["size"][1] > 112 and row["events"]
     assert probe.label("文件")["style"][8] > 61
-    probe.select(PREVIEW_NAME)
+    probe.select(short)
+    assert probe.visible(PREVIEW_NAME)
     assert probe.visible("文件管理", "查看文件(文本)", "查看文件(HEX)", PREVIEW_PATH)
     wrapped_path = next(node for node in probe.nodes.values() if node["parent"] == probe.label("路径")["parent"] and node["text"].replace("\n", "") == PREVIEW_PATH)
     assert "\n" in wrapped_path["text"]
     path_card = probe.nodes[wrapped_path["parent"]]
     preview_card = probe.nodes[probe.label("查看文件(文本)")["parent"]]
-    assert preview_card["style"][8] >= path_card["style"][8] + path_card["size"][1]
+    assert preview_card["style"][8] < path_card["style"][8]
     probe.select("查看文件(文本)")
     assert probe.visible("文本查看", "Chaos preview")
     back, = [node for node, model in probe.nodes.items()
