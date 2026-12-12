@@ -831,6 +831,8 @@ def main() -> None:
                            help="Build installer packages for all registered targets")
     parser.add_argument("--core", action="store_true",
                         help="Build only the core module (skips the installer package)")
+    parser.add_argument("--ui-baseline", type=Path, metavar="FULL_OTA",
+                        help="Build a UI-only Lua watchface for an exact target from a verified full OTA")
     parser.add_argument("--module", metavar="ID", help="Build one independent P2 module for ABI testing")
     parser.add_argument("--module-path", type=Path, metavar="REPOSITORY",
                         help="Build and package an external plugin Git repository without adding a submodule")
@@ -846,6 +848,20 @@ def main() -> None:
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
     args = parser.parse_args()
+
+    if args.ui_baseline is not None:
+        if not args.target or any((args.core, args.module, args.module_path, args.clean,
+                                   args.approve_module, args.approve_cube, args.check_cube,
+                                   args.regen_assets, args.p2_probe)):
+            parser.error("--ui-baseline requires --target only")
+        if args.target not in {p.parent.name for p in FIRMWARES_DIR.glob("*/ui.toml")}:
+            parser.error("unknown UI baseline target")
+        from toolchain.band_ui import build
+        try:
+            print("[UI]", build(ROOT, args.target, args.ui_baseline))
+        except (OSError, ValueError, KeyError, ImportError) as exc:
+            parser.error(str(exc))
+        return
 
     if args.check_cube is not None:
         if (args.target is None or args.core or args.clean or args.module is not None
