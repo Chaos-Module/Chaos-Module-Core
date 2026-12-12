@@ -127,23 +127,24 @@ unsafe fn radio_opacity(object: *mut c_void, opacity: u8) {
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 pub(crate) unsafe fn reveal_page(surface: *mut c_void, forward: bool) {
-    use chaos_ui::motion::{Preset, ONE};
-    if crate::motion::reduced_motion() { return; }
-    let scrim = chaos_ui::page_scrim(&backend(), surface);
-    let position = if forward { 3 * ONE / 8 } else { -3 * ONE / 8 };
-    crate::motion::enter(surface, position, Preset::Layout, draw_page_reveal);
-    if !scrim.is_null() && !crate::motion::enter(scrim, 82, Preset::Layout, draw_scrim) {
-        platform::lvx_object_delete(scrim);
-    }
+    reveal(surface, surface, forward, draw_page_reveal);
 }
 
-/// A byte-range change is a content update within one reader. Keep the
-/// title still and leave the incoming controls interactive from frame one.
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-pub(crate) unsafe fn refresh_content(surface: *mut c_void) {
+pub(crate) unsafe fn reveal_content(surface: *mut c_void, content: *mut c_void, forward: bool) {
+    reveal(surface, content, forward, draw_content_reveal);
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn reveal(surface: *mut c_void, layer: *mut c_void, forward: bool,
+    draw: unsafe fn(*mut c_void, i32)) {
+    use chaos_ui::motion::{Preset, ONE};
     if crate::motion::reduced_motion() { return; }
-    let scrim = chaos_ui::content_scrim(&backend(), surface);
-    if !scrim.is_null() && !crate::motion::enter(scrim, 60, chaos_ui::motion::Preset::Text, draw_scrim) {
+    let scrim = if surface == layer { chaos_ui::page_scrim(&backend(), surface) }
+        else { chaos_ui::content_scrim(&backend(), surface) };
+    let position = if forward { 3 * ONE / 8 } else { -3 * ONE / 8 };
+    crate::motion::enter(layer, position, Preset::Layout, draw);
+    if !scrim.is_null() && !crate::motion::enter(scrim, 82, Preset::Layout, draw_scrim) {
         platform::lvx_object_delete(scrim);
     }
 }
@@ -157,6 +158,11 @@ fn reveal_frame(position: i32) -> chaos_ui::PageHandoff {
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 unsafe fn draw_page_reveal(surface: *mut c_void, position: i32) {
     reveal_frame(position).draw(&backend(), surface);
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+unsafe fn draw_content_reveal(content: *mut c_void, position: i32) {
+    reveal_frame(position).draw(&backend(), content);
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]

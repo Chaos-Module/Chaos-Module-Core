@@ -39,12 +39,14 @@ impl Drop for Retired {
 pub(super) struct Interrupted {
     previous: Key,
     forward: bool,
+    pagination: bool,
     spring: Spring,
 }
 
 struct Slide {
     previous: Key,
     forward: bool,
+    pagination: bool,
     retired: Retired,
     motion: PageTransition,
 }
@@ -52,14 +54,14 @@ struct Slide {
 static mut SLIDE: Option<Slide> = None;
 
 pub(super) unsafe fn start(old: Retired, previous: Key, target: Key, outgoing: Body, incoming: Body,
-    forward: bool, interrupted: Option<Interrupted>)
+    forward: bool, pagination: bool, interrupted: Option<Interrupted>)
 {
-    let layers = outgoing.pair(incoming, forward);
+    let layers = outgoing.pair(incoming, forward, pagination);
     let spring = interrupted.filter(|slide| slide.previous == target
-        && slide.forward != forward).map(|slide| slide.spring);
+        && slide.forward != forward && slide.pagination == pagination).map(|slide| slide.spring);
     if let Some(motion) = PageTransition::with_layers(layers, forward, spring, tick) {
         platform::lv_obj_set_style_bg_opa(SURFACE, 0, 0);
-        SLIDE = Some(Slide { previous, forward, retired: old, motion });
+        SLIDE = Some(Slide { previous, forward, pagination, retired: old, motion });
     }
 }
 
@@ -79,5 +81,5 @@ pub(super) unsafe fn finish() -> Option<Interrupted> {
     platform::lv_obj_set_style_bg_opa(SURFACE, 255, 0);
     drop(slide.retired);
     Some(Interrupted { previous: slide.previous, forward: slide.forward,
-        spring })
+        pagination: slide.pagination, spring })
 }
