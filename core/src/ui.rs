@@ -12,10 +12,10 @@ use core::ffi::c_void;
 use crate::generated_symbols::*;
 use crate::platform;
 
-pub const SCREEN_W: i32 = 336;
-pub const SCREEN_H: i32 = 480;
+pub const SCREEN_W: i32 = chaos_ui::THEME.screen_w;
+pub const SCREEN_H: i32 = chaos_ui::THEME.screen_h;
 /// Fixed header band, matching the design frame's title area.
-pub const HEADER_H: i32 = 80;
+pub const HEADER_H: i32 = chaos_ui::THEME.header_h;
 /// Scrollable region below the header.
 pub const CONTENT_H: i32 = SCREEN_H - HEADER_H;
 

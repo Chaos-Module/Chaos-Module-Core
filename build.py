@@ -366,7 +366,8 @@ def verify_assets() -> list[str]:
 
 
 def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_abi: str,
-                      probe_specs: Path | None = None, cube_approvals: Path | None = None) -> Path:
+                      probe_specs: Path | None = None, cube_approvals: Path | None = None,
+                      *, display: tuple[int, int]) -> Path:
     kind = f"{cube_approvals.parent.name}-cargo" if cube_approvals else "probe-cargo"
     cargo_dir = bindings_dir.parent / kind
     environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir,
@@ -379,6 +380,10 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
     elif cube_approvals is not None:
         features = ["--features", "cube-intake"]
         environment["CHAOS_CUBE_APPROVALS"] = str(cube_approvals)
+    if display == (432, 514):
+        features += ["--features", "display-432x514"]
+    elif display != (336, 480):
+        raise ValueError(f"Unsupported native display {display}")
     subprocess.run(
         [
             "cargo", "rustc", "-p", "chaos_core", "--release", "--locked", *features,
@@ -618,6 +623,10 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     output.mkdir(parents=True, exist_ok=True)
     from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
     from toolchain.assets import transparent_home_header, without_autostart_row
+    display = tomllib.loads((DEVICES_DIR / device_id / "device.toml").read_text())["display"]
+    wide = (display["width"], display["height"]) == (432, 514)
+    if wide and (legacy_home or ui_abi != "lvgl9"):
+        raise ValueError("Wide display requires the LVGL9 component home")
     resources = loader_resources(device_id)
     if device_id != "p67":
         (output / "loader_autostart.bin").unlink(missing_ok=True)
@@ -639,6 +648,9 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
                 rgba = transparent_home_header(rgba, width, height)
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
             assert decode_for_verify(raw) == (rgba, width, height)
+        if wide:
+            from toolchain.wide_display import reflow
+            raw = reflow(name, raw)
         (output / name).write_bytes(raw)
     # Approved packages travel verbatim; they are already device-ready archives.
     for name, body in bundled:
@@ -697,7 +709,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target,
                                        legacy_home=p2_probe, bundled=tuple(bundle_assets))
     asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe, bundled=bundled_names)
-    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals)
+    display = dev_profile["display"]
+    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals,
+                                display=(display["width"], display["height"]))
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []

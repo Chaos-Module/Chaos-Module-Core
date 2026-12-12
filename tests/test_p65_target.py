@@ -48,3 +48,31 @@ fn main() {
             fw["boot_identity"]["readable_end"] = fw["boot_identity"]["build_address"] + len(fw["firmware_build"])
             with self.assertRaisesRegex(ValueError, "identity cell"):
                 build.generate_identity(device, fw, root / "invalid.rs")
+
+    def test_wide_assets_preserve_edges_and_text(self):
+        from toolchain.imagegen import decode_for_verify
+        from toolchain.assets import transparent_home_header, without_autostart_row
+        with tempfile.TemporaryDirectory() as tmp:
+            out = build.prepare_target_assets(TARGET, "lvgl9", "p65", dist=Path(tmp))
+            self.assertFalse((out / "loader_autostart.bin").exists())
+            for name in build.loader_resources("p65") + ["home_header.bin", "scrolling_header.bin"]:
+                original, w, h = decode_for_verify((build.ASSET_SRC / name).read_bytes())
+                if name == "home_header.bin":
+                    original = transparent_home_header(original, w, h)
+                if name == "loader_settings.bin":
+                    original, w, h = without_autostart_row(original, w, h)
+                pixels, width, height = decode_for_verify((out / name).read_bytes())
+                self.assertEqual((width, height), (432, 514 if name.startswith("loader_") else h))
+                for y in range(h):
+                    before = original[y*w*4:(y+1)*w*4]
+                    after = pixels[y*width*4:(y+1)*width*4]
+                    if name == "loader_settings.bin" and 89 <= y < 250:
+                        self.assertEqual(after[:240*4], before[:240*4])
+                        self.assertEqual(after[-48*4:], before[-48*4:])
+                    if name == "home_header.bin":
+                        self.assertEqual(after[:80*4], before[:80*4])
+                        self.assertEqual(after[-80*4:], before[-80*4:])
+                    if name == "loader_main.bin" and 222 <= y <= 255:
+                        self.assertEqual(after[:316*4], before[:316*4])
+                    if name == "loader_main.bin" and 420 <= y <= 456:
+                        self.assertEqual(after[72*4:360*4], before[24*4:312*4])

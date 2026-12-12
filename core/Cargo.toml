@@ -8,6 +8,7 @@ license = "Apache-2.0"
 crate-type = ["staticlib"]
 
 [features]
+display-432x514 = ["chaos-ui/display-432x514"]
 p2-probe = ["dep:sha2", "dep:chaos-module-resource-monitor"]
 cube-intake = ["dep:sha2"]
 
