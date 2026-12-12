@@ -13,12 +13,12 @@ pub(crate) struct Layers {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct ContentLayer {
+pub(crate) struct PageLayer {
     pub clip: *mut c_void,
-    canvas: *mut c_void,
+    pub canvas: *mut c_void,
 }
 
-impl ContentLayer {
+impl PageLayer {
     pub(crate) unsafe fn create(surface: *mut c_void) -> Option<Self> {
         let backend = components::backend();
         let clip = chaos_ui::page_scrim(&backend, surface);
@@ -30,6 +30,10 @@ impl ContentLayer {
             return None;
         }
         Some(Self { clip, canvas })
+    }
+
+    pub(crate) unsafe fn delete(self) {
+        platform::lvx_object_delete(self.clip);
     }
 
     pub(crate) unsafe fn list(self) -> *mut c_void {

@@ -15,6 +15,8 @@ use core::{ffi::c_void, ptr};
 mod transition;
 mod reflow;
 use reflow::{Item as LayoutItem, Track};
+#[cfg(chaos_target_generated)]
+use crate::page_transition::{PageLayer, PageTransition};
 
 pub(crate) const PAGE_ID: u16 = 7;
 // The approved catalog is bounded at build time. Keep one scroll owner for
@@ -63,11 +65,35 @@ struct Page {
     parked: Option<ParkedList>,
     #[cfg(chaos_target_generated)]
     transition: Option<transition::Transition>,
+    #[cfg(chaos_target_generated)]
+    layer: Option<PageLayer>,
+    #[cfg(chaos_target_generated)]
+    slide: Option<Slide>,
     skip_transition: bool,
+}
+
+#[cfg(chaos_target_generated)]
+struct Retired(Option<PageLayer>);
+
+#[cfg(chaos_target_generated)]
+impl Drop for Retired {
+    fn drop(&mut self) {
+        if let Some(layer) = self.0.take() { unsafe { layer.delete(); } }
+    }
+}
+
+#[cfg(chaos_target_generated)]
+struct Slide {
+    motion: PageTransition,
+    _retired: Retired,
+    previous: Screen,
+    forward: bool,
 }
 
 struct ParkedList {
     surface: *mut c_void,
+    #[cfg(chaos_target_generated)]
+    layer: Option<PageLayer>,
     clock: *mut c_void,
     list: ListUi,
 }
@@ -158,6 +184,10 @@ impl Page {
             parked: None,
             #[cfg(chaos_target_generated)]
             transition: None,
+            #[cfg(chaos_target_generated)]
+            layer: None,
+            #[cfg(chaos_target_generated)]
+            slide: None,
             skip_transition: false,
         }
     }
@@ -169,6 +199,7 @@ impl Page {
         }
         #[cfg(chaos_target_generated)]
         {
+            self.finish_slide();
             self.stop_reflow();
             self.advance_reflow(4_000);
             if let Some(parked) = self.parked.as_mut() {
@@ -179,6 +210,7 @@ impl Page {
         crate::motion::settle_tree(self.root);
         self.visible = false;
         if let Screen::Confirm { index } = self.screen {
+            self.skip_transition = true;
             self.screen = Screen::Details { index };
         }
         if !self.timer.is_null() {
@@ -231,6 +263,37 @@ impl Page {
         if self.navigation_timer.is_null() {
             // Defer tree changes until after the event dispatch returns.
             self.navigation_timer = platform::lv_timer_create(navigation_tick, 16, ptr::null_mut());
+        }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn finish_slide(&mut self) -> Option<(Screen, bool, chaos_ui::motion::Spring)> {
+        let slide = self.slide.take()?;
+        let spring = slide.motion.spring();
+        slide.motion.finish();
+        if let Some(parked) = self.parked.as_ref() {
+            platform::lvx_object_add_flag(parked.surface, chaos_ui::FLAG_HIDDEN);
+        }
+        Some((slide.previous, slide.forward, spring))
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn start_slide(&mut self, outgoing: Option<PageLayer>, retired: Retired,
+        previous: Option<Screen>, interrupted: Option<(Screen, bool, chaos_ui::motion::Spring)>,
+        skip: bool)
+    {
+        let (Some(outgoing), Some(incoming), Some(previous)) = (outgoing, self.layer, previous)
+            else { return; };
+        if skip || previous == self.screen { return; }
+        let forward = previous.moves_forward_to(self.screen);
+        let spring = interrupted.filter(|&(target, was_forward, _)| {
+            target == self.screen && was_forward != forward
+        }).map(|(_, _, spring)| spring);
+        if let Some(motion) = PageTransition::with_layers(
+            outgoing.pair(incoming, forward), forward, spring, slide_tick)
+        {
+            platform::lv_obj_clear_flag(outgoing.canvas, chaos_ui::FLAG_HIDDEN);
+            self.slide = Some(Slide { motion, _retired: retired, previous, forward });
         }
     }
 
@@ -346,6 +409,16 @@ unsafe extern "C" fn matched_tick(timer: *mut c_void) {
 }
 
 #[cfg(chaos_target_generated)]
+unsafe extern "C" fn slide_tick(timer: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    let Some(slide) = page.slide.as_mut() else { return; };
+    if page.visible && timer == slide.motion.timer && slide.motion.advance() {
+        page.finish_slide();
+        refresh(page);
+    }
+}
+
+#[cfg(chaos_target_generated)]
 unsafe extern "C" fn reflow_tick(timer: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if !page.visible || timer.is_null() || timer != page.reflow_timer {
@@ -377,6 +450,11 @@ unsafe fn refresh(page: &mut Page) {
     if let Screen::Details { index } | Screen::Confirm { index } = page.screen {
         if !listed[..count].contains(&index) { page.screen = Screen::List; }
     }
+    #[cfg(chaos_target_generated)]
+    let interrupted = if page.slide.is_some() {
+        if page.view.is_some_and(|view| view.screen == page.screen) { return; }
+        page.finish_slide()
+    } else { None };
     let indices = match page.screen {
         Screen::List => core::array::from_fn(|row| listed[..count].get(row).copied()),
         Screen::Details { index } | Screen::Confirm { index } =>
@@ -443,6 +521,10 @@ unsafe fn refresh(page: &mut Page) {
     #[cfg(chaos_target_generated)]
     page.stop_reflow();
     let b = components::backend();
+    #[cfg(chaos_target_generated)]
+    let outgoing = page.layer.take();
+    #[cfg(chaos_target_generated)]
+    let mut retired = Retired(outgoing);
     if !page.body.is_null() {
         // Park the existing scroll container when opening a detail page.
         // Its original scroll position remains available on Back.
@@ -454,8 +536,13 @@ unsafe fn refresh(page: &mut Page) {
             #[cfg(chaos_target_generated)]
             crate::motion::settle_tree(page.body);
             (b.object_add_flag)(page.body, chaos_ui::FLAG_HIDDEN);
-            page.parked = Some(ParkedList { surface: page.body, clock: page.clock, list });
+            page.parked = Some(ParkedList {
+                surface: page.body, clock: page.clock, list,
+                #[cfg(chaos_target_generated)]
+                layer: retired.0.take(),
+            });
         } else {
+            #[cfg(not(chaos_target_generated))]
             platform::lvx_object_delete(page.body);
         }
         page.clock = ptr::null_mut();
@@ -464,6 +551,8 @@ unsafe fn refresh(page: &mut Page) {
     if let Screen::List = view.screen {
         if let Some(parked) = page.parked.take() {
             page.body = parked.surface;
+            #[cfg(chaos_target_generated)]
+            { page.layer = parked.layer; }
             page.clock = parked.clock;
             let mut list = parked.list;
             list.update(&b, view);
@@ -474,13 +563,19 @@ unsafe fn refresh(page: &mut Page) {
             #[cfg(chaos_target_generated)]
             page.schedule_reflow();
             #[cfg(chaos_target_generated)]
-            if !skip_transition { components::reveal_page(page.body, false); }
+            page.start_slide(outgoing, retired, old_screen, interrupted, skip_transition);
             return;
         }
     }
     // Each screen owns a complete shared surface, including its header. The
     // confirmation must replace the management header, not overlay it.
-    page.body = chaos_ui::page_surface(&b, page.root);
+    #[cfg(chaos_target_generated)]
+    {
+        page.layer = PageLayer::create(page.root);
+        page.body = page.layer.map_or(ptr::null_mut(), |layer| layer.canvas);
+    }
+    #[cfg(not(chaos_target_generated))]
+    { page.body = chaos_ui::page_surface(&b, page.root); }
     if page.body.is_null() {
         page.view = None;
         return;
@@ -537,13 +632,13 @@ unsafe fn refresh(page: &mut Page) {
     update_clock(page);
     page.view = Some(view);
     #[cfg(chaos_target_generated)]
-    if let Some(old) = old_screen.filter(|&old| old != view.screen) {
-        let matched = match (old, view.screen) {
-            (Screen::List, Screen::Details { index }) => page.match_card(index, true),
+    {
+        let matched = !skip_transition && match (old_screen, view.screen) {
+            (Some(Screen::List), Screen::Details { index }) => page.match_card(index, true),
             _ => false,
         };
-        if !matched && !skip_transition {
-            components::reveal_page(page.body, old.moves_forward_to(view.screen));
+        if !matched {
+            page.start_slide(outgoing, retired, old_screen, interrupted, skip_transition);
         }
     }
 }
@@ -841,6 +936,10 @@ fn status(state: ModuleState) -> &'static [u8] {
 }
 
 fn active(event: *mut c_void, page: &Page) -> bool {
+    #[cfg(chaos_target_generated)]
+    if page.slide.is_some() && !unsafe {
+        crate::motion::in_tree(platform::motion_event_object(event), page.body)
+    } { return false; }
     page.visible
         && page.view.is_some_and(|view| view.screen == page.screen)
         && core_pages::clicked(event)

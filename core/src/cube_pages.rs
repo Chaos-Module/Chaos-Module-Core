@@ -35,6 +35,8 @@ const ROW_FLAGS: u32 =
 // calling task before accessing them and are accepted only during an event.
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut SURFACE: *mut c_void = ptr::null_mut();
+#[cfg(chaos_target_generated)]
+static mut PAGE_LAYER: Option<transition::Body> = None;
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
@@ -227,8 +229,13 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     #[cfg(chaos_target_generated)]
     { keyboard_motion::reset(); transition::finish(); }
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
-    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
-    release_image();
+    #[cfg(chaos_target_generated)]
+    transition::Retired::take().discard();
+    #[cfg(not(chaos_target_generated))]
+    {
+        if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
+        release_image();
+    }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
     PRESENTED = None;
@@ -276,8 +283,13 @@ pub(crate) unsafe fn destroy() {
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
     // so no native image widget can reference a freed descriptor or pixels.
-    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
-    release_image();
+    #[cfg(chaos_target_generated)]
+    transition::Retired::take().discard();
+    #[cfg(not(chaos_target_generated))]
+    {
+        if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
+        release_image();
+    }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
     PRESENTED = None;
@@ -369,11 +381,14 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let mut retired = transition::Retired::take();
     #[cfg(chaos_target_generated)]
-    if departure.is_none()
-        && (route.input || route.owner.is_none() || crate::motion::reduced_motion()
-            || !previous.as_ref().is_some_and(|p| !p.route.input && p.route.owner == route.owner))
-    {
-        retired.discard();
+    if departure.is_none() {
+        let retain = previous.as_ref().is_some_and(|view| {
+            !view.route.input && !route.input && !crate::motion::reduced_motion()
+                && (view.route.owner == route.owner || view.route.owner.is_none()
+                    || (route.owner.is_none() && (0..COUNT).any(|index|
+                        active_pages(index).is_some_and(|(_, owner)| Some(owner) == view.route.owner))))
+        });
+        if !retain { retired.discard(); }
     }
     #[cfg(not(chaos_target_generated))]
     {
@@ -383,7 +398,13 @@ pub(crate) unsafe fn repaint() {
     CONFIRMATION=None;
     NAVIGATE=None;
     let b = components::backend();
-    SURFACE = chaos_ui::page_surface(&b, ROOT);
+    #[cfg(chaos_target_generated)]
+    {
+        PAGE_LAYER = transition::Body::create(ROOT);
+        SURFACE = PAGE_LAYER.map_or(ptr::null_mut(), |layer| layer.canvas);
+    }
+    #[cfg(not(chaos_target_generated))]
+    { SURFACE = chaos_ui::page_surface(&b, ROOT); }
     if SURFACE.is_null() {
         return;
     }
@@ -511,31 +532,24 @@ pub(crate) unsafe fn repaint() {
                 || matches!((view.list, list), (Some(old), Some(new)) if old != new))
     }) {
         let confirmation = matches!(CONFIRMATION, Some(_));
-        if was_confirmation || confirmation {
-            // A file prompt and its header share one non-scrolling surface.
-            // Retire the old view together, including on a rapid cancellation.
-            if previous.route.owner == route.owner && was_confirmation != confirmation {
-                retired.discard();
-                components::reveal_page(SURFACE, confirmation);
-            }
+        let previous_key = transition::Key { route: previous.route, list: previous.list };
+        let next_key = transition::Key { route, list };
+        if was_confirmation != confirmation || previous.route.owner != route.owner {
+            let forward = if was_confirmation != confirmation { confirmation }
+                else { route.owner.is_some() };
+            transition::start_page(retired, previous_key, next_key, forward, interrupted);
         } else if previous.route == route
             && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
         {
             components::refresh_content(SURFACE);
         } else if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
-            if route.owner.is_some() && previous.route.owner == route.owner {
-                let forward = if previous.route == route {
-                    previous.list_navigation.zip(list_navigation)
-                        .is_none_or(|(old, new)| new.depth >= old.depth)
-                } else {
-                    route.depth >= previous.route.depth
-                };
-                transition::start(retired, transition::Key { route: previous.route, list: previous.list },
-                    transition::Key { route, list }, outgoing, incoming, forward, interrupted);
+            let forward = if previous.route == route {
+                previous.list_navigation.zip(list_navigation)
+                    .is_none_or(|(old, new)| new.depth >= old.depth)
             } else {
-                // Preserve the existing entrance from the tools list.
-                components::reveal_content(SURFACE, incoming.clip, route.owner.is_some());
-            }
+                route.depth >= previous.route.depth
+            };
+            transition::start_body(retired, previous_key, next_key, outgoing, incoming, forward, interrupted);
         }
     }
     PRESENTED = Some(Presented { route, content, list, list_navigation,
@@ -549,6 +563,10 @@ pub(crate) unsafe fn repaint() {
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    if transition::active() && !crate::motion::in_tree(platform::motion_event_object(event), SURFACE) {
+        return;
+    }
     if clicked(event) && !back_within_tools() {
         ui::back_clicked(event);
     }
