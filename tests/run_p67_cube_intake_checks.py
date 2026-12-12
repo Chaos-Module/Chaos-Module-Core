@@ -632,7 +632,9 @@ def verify_phone_control(ap, package, core, contents):
     probe.files[STATUS_REQUEST] = refresh + b"\n"
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == begin + b" active\n"
-    assert probe.files[STATUS_REPLY].startswith(b"chaos-cube-status 1 " + refresh + b"\nfile_management active\n")
+    assert probe.files[STATUS_REPLY].startswith(b"chaos-cube-status 1 " + refresh + b"\n")
+    assert probe.files[STATUS_REPLY].splitlines()[1:] == probe.files[SNAPSHOT].splitlines()[1:]
+    assert b"file_management active" in probe.files[STATUS_REPLY].splitlines()[1:]
     assert STATUS_REQUEST not in probe.files
     probe.files[paths["disable_request"]] = stop + b"\n"
     probe.unlink_failures.add(paths["module_path"])
@@ -739,10 +741,9 @@ def main():
     probe.files[CATALOG] = b"previous build"
     probe.files[SNAPSHOT] = b"chaos-cube-status 1\nfile_management active\n"
     probe.boot(core)
-    assert probe.files[CATALOG].startswith(
-        f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
-        f"{package['id']} {package['package_sha256']}\n".encode()
-    )
+    expected_catalog = f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
+    expected_catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in PACKAGES)
+    assert probe.files[CATALOG] == expected_catalog.encode()
     assert b"file_management disabled\n" in probe.files[SNAPSHOT]
     assert paths["load_result"] not in probe.files
     assert paths["status"] not in probe.files and paths["published"] not in probe.files

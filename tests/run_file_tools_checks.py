@@ -89,7 +89,7 @@ def main():
     n67=report['device_id']=='n67';key=lambda s:s if n67 else s.encode()
     m=N67Files(ap,packages[0]['module_path']) if n67 else P67Files(ap,packages)
     m.symlinks=set();m.invalidated=set();m.unlink_failures=set()
-    m.worker_instruction_budget=60_000_000
+    m.worker_instruction_budget=max(60_000_000,sum(p["size_bytes"] for p in packages)*200)
     for item in packages:m.files[key(item['inbox'])]=(args.build/item['artifact']).read_bytes()
     if n67:
         assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},(args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
