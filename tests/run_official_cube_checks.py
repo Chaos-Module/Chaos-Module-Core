@@ -492,6 +492,11 @@ def main():
     assert m.advance() == 1_000_000
     m.tick(250)
     # The deleted module leaves the list; no placeholder row or page remains.
+    assert list_card in m.nodes and not m.nodes[list_card]['flags'] & 2
+    m.frame(64)
+    assert 0 < m.nodes[list_card]['style'][33] < 255
+    m.frame(4_000)
+    assert list_card not in m.nodes
     assert resource_label not in names(), names()
     assert '开启' not in names() and '模块管理' in names()
     assert visible_surface(management) == original_list
@@ -519,6 +524,7 @@ def main():
         m.unlink_failures.remove(key(resources['published']))
         assert m.advance() == 1_000_000
         m.tick(250)
+    m.frame(4_000)
     assert resource_label not in names(), names()
     assert key(resources['disable_request']) not in m.files
     assert m.files[key(resources['load_result'])] == token + b' disabled\n'
@@ -529,9 +535,46 @@ def main():
     assert m.advance() == 1_000_000
     request(resources, 'load_request', b'active\n')
     m.tick(250)
+    m.frame(4_000)
     find_module(management, resource_label)
     assert resource_label in names() and '已启用' in names(), names()
     assert m.files[key(saved)] == b'preserve'
+
+    # The module preceding this card leaves during a phone update. Observe the
+    # native card at the same pixel before the next frame, en route, and settled.
+    nsh = next(item for item in packages if item['id'] == 'nsh_terminal')
+    resource_card, = (node['parent'] for handle, node in m.nodes.items()
+                      if node['text'].replace('\n', '') == resource_label
+                      and under_root(handle, original_list))
+    previous_y = m.nodes[resource_card]['style'][8]
+    request(nsh, 'disable_request', b'disabled\n')
+    m.tick(250)
+    assert m.nodes[resource_card]['style'][8] == previous_y
+    m.frame(64)
+    partial_y = m.nodes[resource_card]['style'][8]
+    assert 6 < partial_y < previous_y
+    assert m.nodes[list_content]['scroll_y'] == 27
+    m.frame(4_000)
+    final_y = m.nodes[resource_card]['style'][8]
+    assert 6 <= final_y < partial_y
+    assert visible_surface(management) == original_list
+    assert m.nodes[list_content]['scroll_y'] == 27
+
+    put(nsh['inbox'], archives[nsh['id']])
+    assert m.advance() == 1_000_000
+    request(nsh, 'load_request', b'active\n')
+    m.tick(250)
+    assert m.nodes[resource_card]['style'][8] == final_y
+    m.frame(64)
+    assert final_y < m.nodes[resource_card]['style'][8] < previous_y
+    # Pause while moving. Resume keeps the list and doesn't replay the motion
+    # or allow an old timer to act on its retained objects.
+    pause(7)
+    assert not any(timer[1] == 16 for timer in m.timers.values())
+    assert m.nodes[resource_card]['style'][8] == previous_y
+    resume(7)
+    assert visible_surface(management) == original_list
+    assert m.nodes[list_content]['scroll_y'] == 27
 
     m.directories.add(key('/data/chaos'))
     preview = key('/data/photos/note.txt')

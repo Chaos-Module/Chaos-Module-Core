@@ -5,13 +5,18 @@ use crate::{
     cube_intake::{self, ModuleState, Switch, COUNT},
     platform, ui,
 };
-use chaos_ui::{Backend, InfoCardSpec, RetainedInfoCard};
+use chaos_ui::{
+    motion::{Mode, Preset},
+    Backend, InfoCardSpec, RetainedInfoCard,
+};
 use core::{ffi::c_void, ptr};
 
 #[cfg(chaos_target_generated)]
 use crate::page_transition::{ContentLayer, PageTransition};
 #[cfg(chaos_target_generated)]
 mod transition;
+mod reflow;
+use reflow::{Item as LayoutItem, Track};
 
 pub(crate) const PAGE_ID: u16 = 7;
 const ROWS: usize = 3;
@@ -49,6 +54,10 @@ struct Page {
     clock: *mut c_void,
     timer: *mut c_void,
     navigation_timer: *mut c_void,
+    #[cfg(chaos_target_generated)]
+    reflow_timer: *mut c_void,
+    #[cfg(chaos_target_generated)]
+    reflow_ms: Option<u32>,
     visible: bool,
     screen: Screen,
     view: Option<View>,
@@ -73,7 +82,29 @@ struct ListRow {
     index: usize,
     state: ModuleState,
     card: RetainedInfoCard,
-    y: i32,
+    position: Track,
+    opacity: Track,
+    awaiting_space: bool,
+}
+
+impl ListRow {
+    unsafe fn set_hittable(&self, b: &Backend, enabled: bool) {
+        if enabled {
+            (b.object_add_flag)(self.card.info.surface, platform::LV_OBJ_FLAG_CLICKABLE);
+        } else {
+            (b.object_clear_flag)(self.card.info.surface, platform::LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+
+    unsafe fn advance_opacity(&mut self, elapsed: u32) {
+        if self.opacity.advance(elapsed) {
+            reflow::opacity(&self.card.info, self.opacity.value());
+        }
+    }
+
+    unsafe fn delete(self) {
+        platform::lvx_object_delete(self.card.info.surface);
+    }
 }
 
 struct ListUi {
@@ -81,10 +112,11 @@ struct ListUi {
     #[cfg(chaos_target_generated)]
     layer: Option<ContentLayer>,
     rows: [Option<ListRow>; ROWS],
-    previous: *mut c_void,
-    next: *mut c_void,
+    exiting: [Option<ListRow>; ROWS],
+    previous: LayoutItem,
+    next: LayoutItem,
     empty: *mut c_void,
-    spacer: *mut c_void,
+    spacer: LayoutItem,
 }
 
 #[cfg(chaos_target_generated)]
@@ -130,6 +162,10 @@ impl Page {
             clock: ptr::null_mut(),
             timer: ptr::null_mut(),
             navigation_timer: ptr::null_mut(),
+            #[cfg(chaos_target_generated)]
+            reflow_timer: ptr::null_mut(),
+            #[cfg(chaos_target_generated)]
+            reflow_ms: None,
             visible: false,
             screen: Screen::List(0),
             view: None,
@@ -152,6 +188,14 @@ impl Page {
             self.skip_transition = transition.finish();
         }
         #[cfg(chaos_target_generated)]
+        {
+            self.stop_reflow();
+            self.advance_reflow(4_000);
+            if let Some(parked) = self.parked.as_mut() {
+                parked.list.advance_reflow(4_000);
+            }
+        }
+        #[cfg(chaos_target_generated)]
         crate::motion::settle_tree(self.root);
         self.visible = false;
         if let Screen::Confirm { offset, index } = self.screen {
@@ -169,6 +213,42 @@ impl Page {
         if !timer.is_null() {
             platform::lv_timer_del(timer);
         }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn stop_reflow(&mut self) {
+        let timer = core::mem::replace(&mut self.reflow_timer, ptr::null_mut());
+        if !timer.is_null() {
+            platform::lv_timer_del(timer);
+        }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn schedule_reflow(&mut self) {
+        let moving = self.list.as_ref().is_some_and(ListUi::reflowing)
+            || self.paging.as_ref().is_some_and(|paging| paging.previous.reflowing());
+        if !moving || !self.reflow_timer.is_null() {
+            return;
+        }
+        self.reflow_ms = platform::motion_milliseconds();
+        self.reflow_timer = platform::lv_timer_create(reflow_tick, 16, ptr::null_mut());
+        if self.reflow_timer.is_null() {
+            self.advance_reflow(4_000);
+        }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn advance_reflow(&mut self, elapsed: u32) -> bool {
+        let mut moving = false;
+        if let Some(list) = self.list.as_mut() {
+            list.advance_reflow(elapsed);
+            moving = list.reflowing();
+        }
+        if let Some(paging) = self.paging.as_mut() {
+            paging.previous.advance_reflow(elapsed);
+            moving |= paging.previous.reflowing();
+        }
+        moving
     }
 
     unsafe fn navigate(&mut self, screen: Screen) {
@@ -197,12 +277,14 @@ impl Page {
             paging.motion.redirect(!paging.motion.going_forward());
             current.update(&b, to, view);
             self.view = Some(view);
+            self.schedule_reflow();
             return true;
         }
         self.finish_paging();
         let Some(previous) = self.list.take() else { return false; };
         let Some(mut incoming) = ListUi::create(self.body) else {
             self.list = Some(previous);
+            self.schedule_reflow();
             return false;
         };
         incoming.update(&b, to, view);
@@ -217,6 +299,7 @@ impl Page {
         }
         self.list = Some(incoming);
         self.view = Some(view);
+        self.schedule_reflow();
         true
     }
 
@@ -239,7 +322,7 @@ impl Page {
             return false;
         };
         let Some(from) = transition::Endpoint::visible(
-            parked.list.content, &row.card.info, row.y, row.card.occupied_height(),
+            parked.list.content, &row.card.info, row.position.value(), row.card.occupied_height(),
         ) else { return false; };
         let Some(to) = transition::Endpoint::visible(
             details.content, &to_card.info, details.info_y(), to_card.occupied_height(),
@@ -280,6 +363,8 @@ pub(crate) extern "C" fn on_resume(_: *mut c_void) -> i32 {
                 page.timer = platform::lv_timer_create(tick, 250, ptr::null_mut());
             }
             refresh(page);
+            #[cfg(chaos_target_generated)]
+            page.schedule_reflow();
         }
     }
     0
@@ -334,6 +419,21 @@ unsafe extern "C" fn paging_tick(timer: *mut c_void) {
     let Some(paging) = page.paging.as_mut() else { return; };
     if page.visible && timer == paging.motion.timer && paging.motion.advance() {
         page.finish_paging();
+    }
+}
+
+#[cfg(chaos_target_generated)]
+unsafe extern "C" fn reflow_tick(timer: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if !page.visible || timer.is_null() || timer != page.reflow_timer {
+        return;
+    }
+    let now = platform::motion_milliseconds();
+    let elapsed = now.zip(page.reflow_ms).map_or(16, |(now, last)| now.wrapping_sub(last));
+    page.reflow_ms = now;
+    let elapsed = if crate::motion::reduced_motion() { 4_000 } else { elapsed };
+    if !page.advance_reflow(elapsed) {
+        page.stop_reflow();
     }
 }
 
@@ -401,6 +501,8 @@ unsafe fn refresh(page: &mut Page) {
         if let (Screen::List(offset), Some(list)) = (view.screen, page.list.as_mut()) {
             list.update(&components::backend(), offset, view);
             page.view = Some(view);
+            #[cfg(chaos_target_generated)]
+            page.schedule_reflow();
             return;
         }
     }
@@ -439,6 +541,8 @@ unsafe fn refresh(page: &mut Page) {
         }
     }
     page.details = None;
+    #[cfg(chaos_target_generated)]
+    page.stop_reflow();
     let b = components::backend();
     if !page.body.is_null() {
         // Park the existing scroll container when opening a detail page.
@@ -469,6 +573,8 @@ unsafe fn refresh(page: &mut Page) {
                 (b.object_clear_flag)(page.body, chaos_ui::FLAG_HIDDEN);
                 update_clock(page);
                 page.view = Some(view);
+                #[cfg(chaos_target_generated)]
+                page.schedule_reflow();
                 #[cfg(chaos_target_generated)]
                 if !skip_transition { components::reveal_page(page.body, false); }
                 return;
@@ -581,10 +687,11 @@ impl ListUi {
             #[cfg(chaos_target_generated)]
             layer,
             rows: core::array::from_fn(|_| None),
-            previous: ptr::null_mut(),
-            next: ptr::null_mut(),
+            exiting: core::array::from_fn(|_| None),
+            previous: LayoutItem::EMPTY,
+            next: LayoutItem::EMPTY,
             empty: ptr::null_mut(),
-            spacer: ptr::null_mut(),
+            spacer: LayoutItem::EMPTY,
         })
     }
 
@@ -594,46 +701,144 @@ impl ListUi {
     }
 
     unsafe fn update(&mut self, b: &Backend, offset: usize, view: View) {
+        #[cfg(chaos_target_generated)]
+        let mode = if self.spacer.object.is_null() || crate::motion::reduced_motion() {
+            Mode::Reduced
+        } else {
+            Mode::Full
+        };
+        #[cfg(not(chaos_target_generated))]
+        let mode = Mode::Reduced;
         let mut previous = core::mem::replace(&mut self.rows, core::array::from_fn(|_| None));
         let mut y = 6;
         for (slot, (index, state)) in self.rows.iter_mut().zip(view.indices.into_iter().zip(view.states)) {
             let Some((index, state)) = index.zip(state) else { continue; };
-            if let Some(old) = previous.iter_mut().find(|old| old.as_ref().is_some_and(|row| row.index == index)) {
-                *slot = old.take();
+            if let Some(row) = take_row(&mut previous, index) {
+                *slot = Some(row);
+            } else if let Some(mut row) = take_row(&mut self.exiting, index) {
+                row.opacity.to(255, Preset::Text, mode);
+                row.set_hittable(b, true);
+                *slot = Some(row);
             } else if let Some((name, _)) = cube_intake::watch_module(index) {
                 let spec = InfoCardSpec { y, title: name, value: status(state) };
-                *slot = chaos_ui::retained_info_card(b, self.content, spec, Some(choose))
-                    .map(|card| ListRow { index, state, card, y });
+                if let Some(card) = chaos_ui::retained_info_card(b, self.content, spec, Some(choose))
+                    .filter(|card| !card.info.surface.is_null())
+                {
+                    let awaiting_space = mode == Mode::Full;
+                    let opacity = if awaiting_space { 0 } else { 255 };
+                    let row = ListRow {
+                        index, state, card, position: Track::at(y),
+                        opacity: Track::at(opacity), awaiting_space,
+                    };
+                    if awaiting_space {
+                        reflow::opacity(&row.card.info, opacity);
+                        row.set_hittable(b, false);
+                    }
+                    *slot = Some(row);
+                }
             }
             if let Some(row) = slot.as_mut() {
                 if row.state != state && row.card.set_value(b, status(state)) {
                     row.state = state;
                 }
-                row.card.place(b, y);
-                row.y = y;
+                row.position.to(y, Preset::Layout, mode);
+                row.card.place(b, row.position.value());
                 y += row.card.occupied_height() + 8;
             }
         }
-        for row in previous.into_iter().flatten() {
-            if !row.card.info.surface.is_null() {
-                platform::lvx_object_delete(row.card.info.surface);
+        for mut row in previous.into_iter().flatten() {
+            if mode == Mode::Reduced || row.opacity.value() == 0 {
+                row.delete();
+                continue;
+            }
+            row.set_hittable(b, false);
+            row.opacity.to(0, Preset::Text, mode);
+            // At most one page of exits is retained even after repeated refreshes.
+            let slot = self.exiting.iter().position(Option::is_none).unwrap_or(0);
+            if let Some(row) = self.exiting[slot].replace(row) {
+                row.delete();
             }
         }
         if view.indices[0].is_none() {
             if self.empty.is_null() {
                 self.empty = chaos_ui::section_heading(b, self.content, y, "暂无可管理模块\0".as_bytes());
+                if !self.empty.is_null() && self.exiting.iter().any(Option::is_some) {
+                    (b.object_add_flag)(self.empty, chaos_ui::FLAG_HIDDEN);
+                }
             }
         } else {
             delete_handle(&mut self.empty);
         }
-        y += pager(b, self.content, &mut self.previous, y, offset > 0, "上一页\0", previous_page);
-        y += pager(b, self.content, &mut self.next, y, view.has_next, "下一页\0", next_page);
-        if self.spacer.is_null() {
-            self.spacer = chaos_ui::list_spacer(b, self.content, y, 12);
+        y += pager(b, self.content, &mut self.previous, y, mode, offset > 0, "上一页\0", previous_page);
+        y += pager(b, self.content, &mut self.next, y, mode, view.has_next, "下一页\0", next_page);
+        if self.spacer.object.is_null() {
+            self.spacer = LayoutItem::at(chaos_ui::list_spacer(b, self.content, y, 12), y);
         } else {
-            (b.object_align)(self.spacer, chaos_ui::ALIGN_TOP_LEFT, 0, y);
+            self.spacer.y.to(y, Preset::Layout, mode);
+            self.spacer.draw(b, 0);
+        }
+        if mode == Mode::Reduced {
+            self.advance_reflow(4_000);
         }
     }
+
+    #[cfg(chaos_target_generated)]
+    fn reflowing(&self) -> bool {
+        self.rows.iter().flatten().any(|row| {
+            row.position.moving() || row.opacity.moving() || row.awaiting_space
+        }) || self.exiting.iter().any(Option::is_some)
+            || self.previous.y.moving() || self.next.y.moving() || self.spacer.y.moving()
+    }
+
+    unsafe fn advance_reflow(&mut self, elapsed: u32) {
+        let b = components::backend();
+        for row in self.rows.iter_mut().flatten() {
+            if row.position.advance(elapsed) {
+                row.card.place(&b, row.position.value());
+            }
+        }
+        for slot in &mut self.exiting {
+            if let Some(row) = slot.as_mut() {
+                row.advance_opacity(elapsed);
+                if !row.opacity.moving() {
+                    slot.take().unwrap().delete();
+                }
+            }
+        }
+        let bounds = self.rows.each_ref().map(|slot| slot.as_ref().map(|row| {
+            let y = row.position.value();
+            (y, y + row.card.occupied_height())
+        }));
+        for (index, slot) in self.rows.iter_mut().enumerate() {
+            let Some(row) = slot.as_mut() else { continue; };
+            if row.awaiting_space {
+                let (top, bottom) = bounds[index].unwrap();
+                let above = bounds[..index].iter().rev().flatten().next();
+                let below = bounds[index + 1..].iter().flatten().next();
+                if above.is_none_or(|&(_, end)| end <= top + 3)
+                    && below.is_none_or(|&(start, _)| start >= bottom - 3)
+                {
+                    row.opacity.to(255, Preset::Text, Mode::Full);
+                    row.awaiting_space = false;
+                }
+            }
+            let was_visible = row.opacity.value() > 0;
+            row.advance_opacity(elapsed);
+            if !was_visible && row.opacity.value() > 0 {
+                row.set_hittable(&b, true);
+            }
+        }
+        if !self.empty.is_null() && self.exiting.iter().all(Option::is_none) {
+            (b.object_clear_flag)(self.empty, chaos_ui::FLAG_HIDDEN);
+        }
+        self.previous.advance(&b, chaos_ui::THEME.card_x, elapsed);
+        self.next.advance(&b, chaos_ui::THEME.card_x, elapsed);
+        self.spacer.advance(&b, 0, elapsed);
+    }
+}
+
+fn take_row(rows: &mut [Option<ListRow>; ROWS], index: usize) -> Option<ListRow> {
+    rows.iter_mut().find(|slot| slot.as_ref().is_some_and(|row| row.index == index))?.take()
 }
 
 unsafe fn delete_handle(handle: &mut *mut c_void) {
@@ -646,20 +851,24 @@ unsafe fn delete_handle(handle: &mut *mut c_void) {
 unsafe fn pager(
     b: &Backend,
     content: *mut c_void,
-    handle: &mut *mut c_void,
+    item: &mut LayoutItem,
     y: i32,
+    mode: Mode,
     available: bool,
     title: &str,
     action: unsafe extern "C" fn(*mut c_void),
 ) -> i32 {
     if !available {
-        delete_handle(handle);
+        item.remove();
         return 0;
     }
-    if handle.is_null() {
-        *handle = chaos_ui::action_card_with_height(b, content, y, 70, title.as_bytes(), Some(action));
+    if item.object.is_null() {
+        *item = LayoutItem::at(
+            chaos_ui::action_card_with_height(b, content, y, 70, title.as_bytes(), Some(action)), y,
+        );
     } else {
-        (b.object_align)(*handle, chaos_ui::ALIGN_TOP_LEFT, chaos_ui::THEME.card_x, y);
+        item.y.to(y, Preset::Layout, mode);
+        item.draw(b, chaos_ui::THEME.card_x);
     }
     78
 }
@@ -776,7 +985,9 @@ unsafe extern "C" fn choose(event: *mut c_void) {
         if !active(event, page) { return; }
         let object = platform::motion_event_object(event);
         let index = page.list.as_ref().and_then(|list| {
-            list.rows.iter().flatten().find(|row| row.card.info.surface == object).map(|row| row.index)
+            list.rows.iter().flatten()
+                .find(|row| row.card.info.surface == object && row.opacity.value() > 0)
+                .map(|row| row.index)
         });
         // Read the identity of the displayed row so a concurrent delivery
         // cannot change the destination under the user's finger.
