@@ -46,7 +46,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
             skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
             continue
         recipe = tomllib.loads((repository / "cube/build.toml").read_text(encoding="utf-8"))
-        if set(recipe) - {"schema", "source", "targets", "icon", "licenses"}:
+        if set(recipe) - {"schema", "source", "targets", "icon", "licenses", "blocked"}:
             raise ValueError(f"Unsupported fields in Cube build recipe: {relative}")
         if (repository / "cube/resources").exists():
             raise ValueError(f"Cube resources need an explicit packaging recipe: {relative}")
@@ -66,6 +66,12 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
         if not isinstance(identifier, str) or not PACKAGE_ID.fullmatch(identifier) or identifier in identifiers:
             raise ValueError(f"Invalid or duplicate Cube module ID: {identifier!r}")
         identifiers.add(identifier)
+        if "blocked" in recipe:
+            reason = recipe["blocked"]
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"Missing Cube development blocker: {relative}")
+            skipped.append({"repository": relative, "id": identifier, "reason": reason})
+            continue
         if target not in targets:
             skipped.append({"repository": relative, "id": identifier, "reason": f"unsupported target {target}"})
             continue
