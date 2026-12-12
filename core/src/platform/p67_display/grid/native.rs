@@ -620,11 +620,15 @@ pub(super) unsafe fn current_frame(icon: u32) -> Option<Frame> {
     if !(1..=512).contains(&width) || !(1..=1024).contains(&zoom) {
         return None;
     }
-    let x = (word(icon, 0x1c) as i32 as i64 + word(icon, 0x24) as i32 as i64 + 1) / 2
-        - word(grid, 0x1c) as i32 as i64;
-    let y = (word(icon, 0x20) as i32 as i64 + word(icon, 0x28) as i32 as i64 + 1) / 2
-        - word(grid, 0x20) as i32 as i64;
-    if x.abs() > 8192 || y.abs() > 8192 {
+    let center = |low, high| {
+        let a = word(icon, low) as i32;
+        let b = word(icon, high) as i32;
+        let sum = a.checked_add(b)?.checked_add(1)?;
+        (sum / 2).checked_sub(word(grid, low) as i32)
+    };
+    let x = center(0x1c, 0x24)?;
+    let y = center(0x20, 0x28)?;
+    if x.unsigned_abs() > 8192 || y.unsigned_abs() > 8192 {
         return None;
     }
     Some(Frame {

@@ -36,10 +36,10 @@ impl Frame {
 pub(crate) type Model = unsafe extern "C" fn(u32, u32, i32, i32, *mut Frame) -> u32;
 static mut PROVIDER: u32 = 0;
 static mut MODEL: Option<Model> = None;
-static mut CURVES: Option<[f32; 126]> = None;
+static mut CURVES: Option<[u32; 126]> = None;
 static mut APPLIED_GRID: u32 = 0;
 static mut APPLIED_MODE: u32 = 0;
-static mut ORIGINAL: [f32; 126] = [0.; 126];
+static mut ORIGINAL: [u32; 126] = [0; 126];
 static mut REFRESH: bool = false;
 
 unsafe fn send(op: u32, n: usize, x: i32, y: i32, f: *mut Frame) -> u32 {
@@ -53,7 +53,7 @@ unsafe fn control(op: u32) -> bool {
     send(op, 0, 0, 0, ptr::null_mut()) != 0
 }
 unsafe fn active() -> bool {
-    MODEL.is_some()
+    (&*ptr::addr_of!(MODEL)).is_some()
 }
 unsafe fn moving() -> bool {
     control(7) || control(13)
@@ -80,7 +80,7 @@ unsafe fn finish_return() {
 unsafe fn reset_view() {
     control(0);
 }
-unsafe fn curve_base(grid: u32) -> Option<(u32, *mut f32)> {
+unsafe fn curve_base(grid: u32) -> Option<(u32, *mut u32)> {
     if grid == 0 || !matches_grid(grid) {
         return None;
     }
@@ -90,14 +90,14 @@ unsafe fn curve_base(grid: u32) -> Option<(u32, *mut f32)> {
         0x10001 => 0x278,
         _ => return None,
     };
-    Some((mode, (grid + offset) as *mut f32))
+    Some((mode, (grid + offset) as *mut u32))
 }
 // Never restore into a recreated object or over another provider's curves.
 unsafe fn restore_curves() {
     let grid = fw::launcher();
     if grid != 0 && grid == APPLIED_GRID {
         if let Some(previous) = (&*ptr::addr_of!(CURVES)).as_ref() {
-            let base = (grid + if APPLIED_MODE == 1 { 0x80 } else { 0x278 }) as *mut f32;
+            let base = (grid + if APPLIED_MODE == 1 { 0x80 } else { 0x278 }) as *mut u32;
             if (0..126).all(|i| ptr::read_volatile(base.add(i)) == previous[i]) {
                 for i in 0..126 {
                     ptr::write_volatile(base.add(i), ORIGINAL[i]);
@@ -121,7 +121,7 @@ unsafe fn update_curves(grid: u32) {
                 // Only claim a native grid, never pre-existing custom geometry.
                 for j in 0..21 {
                     for (k, expected) in [
-                        (0, 0.),
+                        (0, 0f32),
                         (1, [54., 168., 282.][j % 3]),
                         (42, 112. / 73.),
                         (43, -46.),
@@ -129,7 +129,12 @@ unsafe fn update_curves(grid: u32) {
                         (85, 256.),
                     ] {
                         let v = ptr::read_volatile(base.add(j * 2 + k));
-                        if !v.is_finite() || (v - expected).abs() > 0.001 {
+                        // ARM soft-float host: compare IEEE words, allowing for native
+                        // rounding in the solver without pulling arithmetic helpers into the KO.
+                        if v & 0x7fff_ffff >= 0x7f80_0000
+                            || (v.abs_diff(expected.to_bits()) > 128
+                                && !(expected.to_bits() == 0 && v.wrapping_shl(1) == 0))
+                        {
                             return;
                         }
                     }
@@ -155,7 +160,11 @@ unsafe fn update_curves(grid: u32) {
         REFRESH = false;
     }
 }
-pub(crate) unsafe extern "C" fn register(owner: u32, curves: *const f32, model: Option<Model>) -> i32 {
+pub(crate) unsafe extern "C" fn register(
+    owner: u32,
+    curves: *const f32,
+    model: Option<Model>,
+) -> i32 {
     if !cube_runtime::service_owner(owner) {
         return -13;
     }
@@ -172,8 +181,8 @@ pub(crate) unsafe extern "C" fn register(owner: u32, curves: *const f32, model: 
             return -22;
         }
         for i in 0..126 {
-            let x = curves.add(i).read();
-            if !x.is_finite() || x.abs() > 4096. || (i % 2 == 0 && x.abs() > 16.) {
+            let magnitude = curves.cast::<u32>().add(i).read() & 0x7fff_ffff;
+            if magnitude > (if i % 2 == 0 { 16f32 } else { 4096f32 }).to_bits() {
                 return -22;
             }
         }
@@ -185,7 +194,7 @@ pub(crate) unsafe extern "C" fn register(owner: u32, curves: *const f32, model: 
     PROVIDER = owner;
     MODEL = model;
     if !curves.is_null() {
-        CURVES = Some((curves as *const [f32; 126]).read());
+        CURVES = Some((curves as *const [u32; 126]).read());
     }
     poll();
     0
@@ -219,7 +228,7 @@ pub(crate) unsafe fn poll() {
         return;
     }
     if !active() {
-        if CURVES.is_some() || REFRESH {
+        if (&*ptr::addr_of!(CURVES)).is_some() || REFRESH {
             update_curves(fw::launcher());
         }
     } else {
