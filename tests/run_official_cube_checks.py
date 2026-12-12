@@ -75,7 +75,7 @@ def main():
     report=json.loads((args.build/'build-report.json').read_text())
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
-    assert {item['id'] for item in packages}=={'brightness','file_management','resource_monitor','screen_cover','screen_timeout','keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal'}
+    assert {item['id'] for item in packages}=={'brightness','file_management','resource_monitor','screen_cover','screen_timeout','keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal','power_saver'}
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'

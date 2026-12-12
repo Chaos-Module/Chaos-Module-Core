@@ -35,3 +35,6 @@
 [submodule "modules/Chaos-Module-NSHTerminal"]
 	path = modules/Chaos-Module-NSHTerminal
 	url = https://github.com/Chaos-Module/Chaos-Module-NSHTerminal
+[submodule "modules/Chaos-Module-PowerSaver"]
+	path = modules/Chaos-Module-PowerSaver
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-PowerSaver
