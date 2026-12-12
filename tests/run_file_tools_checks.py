@@ -126,8 +126,11 @@ def main():
         while not m.nodes[pointer]['events']:pointer=m.nodes[pointer]['parent']
         m.click(pointer);m.tick(150);m.tick(150)
         if settle: m.frame(4000)
-    def header_back(settle=True):
-        pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==6)
+    def header_back(settle=True, surface=None):
+        pointer, = (p for p, node in nodes().items()
+                    if node['events'] and node.get('size') == (72, 72)
+                    and node['style'].get(7) == 6
+                    and (surface is None or node['parent'] == surface))
         m.click(pointer);m.tick(150);m.tick(150)
         if settle: m.frame(4000)
     def confirm():
@@ -172,29 +175,39 @@ def main():
     header_back();header_back();select('victim.txt')
     victim = key('/data/photos/victim.txt')
     detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
-    def confirmation_reveal(forward):
-        view = nodes()
-        cover, = [h for h, n in view.items()
-                  if n.get('size') == (336,480) and n['style'].get(33) == 82]
-        surface = view[view[cover]['parent']]
-        assert surface['style'][7] == 0
-        assert surface['style'][8] == (18 if forward else (-10 & 0xffffffff))
-        assert not view[cover]['flags'] & (2 | 16 | 0x4000)
-        return cover
+    def x_of(handle):
+        return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][7]))[0]
 
+    def page_of(handle):
+        while m.nodes[m.nodes[handle]['parent']]['parent'] != root:
+            handle = m.nodes[handle]['parent']
+        assert m.nodes[handle]['size'] == (336,480)
+        return handle
+
+    old_page = page_of(detail)
     select('删除文件', settle=False)
     prompt, = [h for h, n in nodes().items() if n['text'] == '确认删除吗']
-    assert detail not in nodes() and victim in m.files
-    opening = confirmation_reveal(True)
-    assert nodes()[opening]['parent'] == nodes()[prompt]['parent']
-    m.frame(40)
-    assert 0 < nodes()[opening]['style'][33] < 82
-    header_back(settle=False)
-    assert prompt not in nodes() and opening not in nodes()
-    assert '删除文件' in names() and victim in m.files
-    closing = confirmation_reveal(False)
+    confirm_page = page_of(prompt)
+    assert victim in m.files and x_of(old_page) == 0 and x_of(confirm_page) == 336
+    assert m.nodes[confirm_page]['style'][8] == 0
+    confirm_buttons = [n for n in nodes().values()
+                       if n['parent'] == confirm_page and n.get('size') == (72,72) and n['events']]
+    assert {n['style'][7] for n in confirm_buttons} == {6, 258}
+    m.frame(64)
+    forward_x = x_of(confirm_page)
+    assert -112 < x_of(old_page) < 0 < forward_x < 336
+    header_back(settle=False, surface=confirm_page)
+    assert prompt in nodes() and old_page not in nodes() and victim in m.files
+    assert x_of(confirm_page) == forward_x
+    detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
+    detail_page = page_of(detail)
+    clip = m.nodes[detail_page]['parent']
+    assert m.nodes[clip]['size'] == (forward_x, 480)
+    m.frame(80)
+    assert forward_x < x_of(confirm_page) < 336
+    assert m.nodes[clip]['size'] == (x_of(confirm_page), 480)
     m.frame(4000)
-    assert closing not in nodes()
+    assert prompt not in nodes() and x_of(detail_page) == 0 and victim in m.files
     select('删除文件', settle=False)
     m.symlinks.add(victim);confirm()
     assert victim in m.files and '删除失败，文件未移除' in names()

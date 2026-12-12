@@ -253,8 +253,8 @@ def main():
 
     def visible_surface(root):
         surface, = (handle for handle, node in m.nodes.items()
-                    if node['parent'] == root and node.get('size') == (336, 480)
-                    and under_root(handle, root))
+                    if node.get('size') == (336, 480) and node['parent'] in m.nodes
+                    and m.nodes[node['parent']]['parent'] == root and under_root(handle, root))
         return surface
 
     def matched_overlay(root):
@@ -407,13 +407,22 @@ def main():
                 and under_root(handle, management)}
 
     def tap_box(x):
+        surface = visible_surface(management)
         pointer, = (handle for handle, node in m.nodes.items()
                     if node['events'] and node.get('size') == (72, 72)
-                    and node['style'].get(7) == x and under_root(handle, management))
+                    and node['style'].get(7) == x and under_root(handle, surface))
         m.click(pointer)
         m.tick(250)
+        m.frame(4_000)
 
     tap_label(management, '删除模块')
+    prompt, = (node for node in m.nodes.values() if node['text'] == '确认删除吗')
+    confirm_surface = prompt['parent']
+    assert m.nodes[confirm_surface]['style'][7] == 336
+    assert m.nodes[confirm_surface]['style'][8] == 0
+    m.frame(80)
+    assert 0 < m.nodes[confirm_surface]['style'][7] < 336
+    m.frame(4_000)
     assert '确认删除吗' in names() and resource_label in names(), names()
     # The delete frame keeps its full-page coordinates: the trash button shares
     # the header row with the back button instead of being pushed down.
@@ -436,6 +445,7 @@ def main():
     if not n67:
         m.fail_deactivate = True
         tap_label(management, '删除模块')
+        m.frame(4_000)
         tap_box(258)
         assert m.advance() == 1_000_000
         m.tick(150)
@@ -447,6 +457,7 @@ def main():
         m.fail_deactivate = False
 
     tap_label(management, '删除模块')
+    m.frame(4_000)
     tap_box(258)
     assert detail_status('正在处理')
     assert m.advance() == 1_000_000
