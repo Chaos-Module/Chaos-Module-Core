@@ -1,6 +1,6 @@
 //! Keep both surfaces alive during navigation or pagination.
 use crate::{components, platform};
-use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, CardAnchor, CardTransition, PagePush, THEME};
+use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, THEME};
 use core::{ffi::c_void, ptr};
 
 #[derive(Clone, Copy)]
@@ -8,7 +8,7 @@ pub(crate) struct Layers {
     pub background: *mut c_void,
     pub foreground: *mut c_void,
     /// The incoming lower page is newer when a Cube view pops. Clip its
-    /// viewport to the exposed left area so the outgoing page stays above it.
+    /// viewport to the exposed area so the outgoing page stays above it.
     pub clip: *mut c_void,
     pub pagination: bool,
 }
@@ -58,28 +58,7 @@ pub(crate) struct PageTransition {
     spring: Spring,
     layers: Layers,
     shade: *mut c_void,
-    module: Option<ModuleDrawing>,
     last_ms: Option<u32>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct ModuleSource {
-    pub surface: *mut c_void,
-    pub title: *mut c_void,
-    pub anchor: CardAnchor,
-}
-
-impl ModuleSource {
-    unsafe fn show(self, show: bool) {
-        let opacity = if show { 255 } else { 0 };
-        platform::lv_obj_set_style_bg_opa(self.surface, opacity, 0);
-        platform::text_opacity(self.title, opacity);
-    }
-}
-
-struct ModuleDrawing {
-    visual: CardTransition,
-    source: ModuleSource,
 }
 
 impl PageTransition {
@@ -99,34 +78,13 @@ impl PageTransition {
             if shade.is_null() { return None; }
             shade
         };
-        Self::start(layers, shade, None, forward, interrupted, tick)
-    }
-
-    pub(crate) unsafe fn module_entry(root: *mut c_void, background: *mut c_void, foreground: *mut c_void,
-        source: ModuleSource, forward: bool, tick: platform::LvTimerCb) -> Option<Self>
-    {
-        if crate::motion::reduced_motion() { return None; }
-        let b = components::backend();
-        let visual = CardTransition::action(&b, root, "进入模块\0".as_bytes(), source.anchor.height);
-        if visual.card.is_null() {
-            if !visual.overlay.is_null() { platform::lvx_object_delete(visual.overlay); }
-            return None;
-        }
-        let layers = Layers { background, foreground, clip: ptr::null_mut(), pagination: false };
-        Self::start(layers, visual.overlay, Some(ModuleDrawing { visual, source }), forward, None, tick)
-    }
-
-    unsafe fn start(layers: Layers, shade: *mut c_void, module: Option<ModuleDrawing>, forward: bool,
-        interrupted: Option<Spring>, tick: platform::LvTimerCb) -> Option<Self>
-    {
         let timer = platform::lv_timer_create(tick, 16, core::ptr::null_mut());
         if timer.is_null() {
             if !shade.is_null() { platform::lvx_object_delete(shade); }
             return None;
         }
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
-        if let Some(module) = module.as_ref() { module.source.show(false); }
-        let mut transition = Self { timer, spring, layers, shade, module,
+        let mut transition = Self { timer, spring, layers, shade,
             last_ms: platform::motion_milliseconds() };
         transition.retarget(forward);
         transition.paint();
@@ -173,10 +131,6 @@ impl PageTransition {
     }
 
     unsafe fn paint(&self) {
-        if let Some(module) = self.module.as_ref() {
-            self.paint_module(module);
-            return;
-        }
         let frame = if self.layers.pagination { PagePush::pagination(self.spring.value()) }
             else { PagePush::at(self.spring.value()) };
         let b = components::backend();
@@ -188,32 +142,7 @@ impl PageTransition {
         if !self.shade.is_null() { platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0); }
     }
 
-    unsafe fn paint_module(&self, module: &ModuleDrawing) {
-        let fraction = self.spring.value().clamp(0, ONE);
-        let handoff = ONE / 2;
-        if fraction < handoff {
-            platform::lv_obj_clear_flag(self.layers.background, chaos_ui::FLAG_HIDDEN);
-            platform::lvx_object_add_flag(self.layers.foreground, chaos_ui::FLAG_HIDDEN);
-        } else {
-            platform::lvx_object_add_flag(self.layers.background, chaos_ui::FLAG_HIDDEN);
-            platform::lv_obj_clear_flag(self.layers.foreground, chaos_ui::FLAG_HIDDEN);
-        }
-        let target = CardAnchor { y: 6, height: 106 };
-        let shade = module.visual.draw(&components::backend(), module.source.anchor, target, fraction);
-        platform::lv_obj_set_style_bg_opa(self.shade, shade, 0);
-        let opacity = (255 * (3 * (ONE - fraction)).min(ONE) / ONE) as u8;
-        platform::lv_obj_set_style_bg_opa(module.visual.card, opacity, 0);
-        if !module.visual.title.is_null() {
-            // The destination uses its own labels. Clear the proxy title
-            // before revealing them and fade it back when returning.
-            let fade_window = ONE / 4;
-            let title_opacity = 255 * (handoff - fraction).clamp(0, fade_window) / fade_window;
-            platform::text_opacity(module.visual.title, title_opacity as u8);
-        }
-    }
-
     pub(crate) unsafe fn finish(self) {
-        if let Some(module) = self.module.as_ref() { module.source.show(true); }
         let b = components::backend();
         PagePush::place(&b, self.layers.background, 0);
         PagePush::place(&b, self.layers.foreground, 0);

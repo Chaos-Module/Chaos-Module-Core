@@ -98,7 +98,7 @@ struct DetailsUi {
     content: *mut c_void,
     toggle: Option<chaos_ui::ToggleCard>,
     info: Option<RetainedInfoCard>,
-    entry: Option<(chaos_ui::InfoCard, i32)>,
+    entry: *mut c_void,
     remove: *mut c_void,
 }
 
@@ -518,7 +518,7 @@ unsafe fn refresh(page: &mut Page) {
                     )
                 });
                 let mut details = DetailsUi {
-                    content, toggle, info: None, entry: None, remove: ptr::null_mut(),
+                    content, toggle, info: None, entry: ptr::null_mut(), remove: ptr::null_mut(),
                 };
                 if let Some(switch) = view.switch { details.set_switch(switch); }
                 render_detail_cards(&b, &mut details, index, name, state);
@@ -669,9 +669,7 @@ unsafe fn render_detail_cards(
     name: &[u8],
     state: ModuleState,
 ) {
-    if let Some((card, _)) = details.entry.take() {
-        if !card.surface.is_null() { platform::lvx_object_delete(card.surface); }
-    }
+    delete_handle(&mut details.entry);
     delete_handle(&mut details.remove);
     if let Some(info) = details.info.take() {
         if !info.info.surface.is_null() { platform::lvx_object_delete(info.info.surface); }
@@ -689,8 +687,9 @@ unsafe fn render_detail_cards(
     let mut y = top + info.occupied_height() + 8;
     details.info = Some(info);
     if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
-        let card = chaos_ui::action_card_parts(b, body, y, 70, "进入模块\0".as_bytes(), Some(enter));
-        if !card.surface.is_null() { details.entry = Some((card, y)); }
+        details.entry = chaos_ui::action_card_with_height(
+            b, body, y, 70, "进入模块\0".as_bytes(), Some(enter),
+        );
         y+=78;
     }
     if state.can_remove() && details.toggle.is_some() {
@@ -865,17 +864,4 @@ unsafe extern "C" fn enter(event:*mut c_void) {
     if let Screen::Details {index,..}=page.screen {
         if active(event,page) && page.accept_details_action() {crate::cube_pages::open_module(index);}
     }
-}
-
-#[cfg(chaos_target_generated)]
-pub(crate) unsafe fn module_source() -> Option<crate::page_transition::ModuleSource> {
-    let details = (&*ptr::addr_of!(PAGE)).details.as_ref()?;
-    let (card, y) = details.entry.as_ref()?;
-    if card.surface.is_null() || card.title.is_null() { return None; }
-    let anchor = chaos_ui::CardAnchor {
-        y: y.saturating_sub(platform::list_scroll_y(details.content)), height: 70,
-    };
-    anchor.title_visible().then_some(crate::page_transition::ModuleSource {
-        surface: card.surface, title: card.title, anchor,
-    })
 }

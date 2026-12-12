@@ -215,11 +215,6 @@ pub(crate) unsafe fn resume() {
     repaint();
 }
 
-#[cfg(chaos_target_generated)]
-pub(crate) unsafe fn opened_from_manager() -> bool {
-    FROM_MANAGER
-}
-
 pub(crate) unsafe fn pause() {
     cancel_repaint();
     #[cfg(chaos_target_generated)]

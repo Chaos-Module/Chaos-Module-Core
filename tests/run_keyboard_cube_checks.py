@@ -60,44 +60,29 @@ def verify(ap,build):
         m.click(target)
         m.frame()
 
-    def entrance_proxy():
-        overlay, = (h for h,n in m.nodes.items() if n['parent']==app and n.get('size')==(336,400))
-        card, = (h for h,n in m.nodes.items() if n['parent']==overlay)
-        title, = (h for h,n in m.nodes.items() if n['parent']==card and n['text']=='进入模块')
-        return card, title
+    def route_of(row):
+        while m.nodes[row]['parent'] != app:
+            row = m.nodes[row]['parent']
+        return row
 
     tap(header_button(258));m.frame(4_000)
     tap(visible_row('模块管理'));m.frame(4_000)
     tap(visible_row('键盘'));m.frame(4_000)
     entry = visible_row('进入模块')
     tap(entry)
-    proxy, proxy_title = entrance_proxy()
-    start_y = m.nodes[proxy]['style'][8]
-    assert m.nodes[entry]['style'][33] == 0
-    assert m.nodes[proxy_title]['style'][86] == 255
+    tools = route_of(visible_row('测试'))
+    assert m.nodes[tools]['style'][7] == 336
     m.frame(64)
-    assert m.nodes[proxy]['style'][8] < start_y
-    for _ in range(16):
-        if any(n['text']=='测试' and visible(h) for h,n in m.nodes.items()):
-            break
-        m.frame()
-    test_row = visible_row('测试')
-    assert m.nodes[proxy_title]['style'][86] == 0
+    assert 0 < m.nodes[tools]['style'][7] < 336
     m.frame(4_000)
-    assert proxy not in m.nodes
+    assert m.nodes[tools]['style'][7] == 0
     tap(header_button(6))
-    proxy, proxy_title = entrance_proxy()
-    assert m.nodes[proxy]['style'][8] == 6
-    assert m.nodes[proxy_title]['style'][86] == 0
     m.frame(64)
-    assert m.nodes[proxy]['style'][8] > 6
+    assert 0 < m.nodes[tools]['style'][7] < 336
     m.frame(4_000)
-    assert proxy not in m.nodes and test_row not in m.nodes
-    assert visible_row('进入模块') == entry and m.nodes[entry]['style'][33] == 255
+    assert tools not in m.nodes and visible_row('进入模块') == entry
     tap(entry);m.frame(4_000)
-    root = visible_row('测试')
-    while m.nodes[root]['parent'] != app:
-        root = m.nodes[root]['parent']
+    root = route_of(visible_row('测试'))
     assert '测试' in labels(root) and '请输入' not in labels(root)
     test_row, = (n['parent'] for h, n in m.nodes.items() if under(h, root) and n['text'] == '测试')
     m.click(test_row)

@@ -254,14 +254,8 @@ unsafe fn start_transition(forward: bool) -> bool {
     let upper = STACK[DEPTH];
     set_visible(lower.surface, true);
     set_visible(upper.surface, true);
-    let card = lower.descriptor.as_ref().is_some_and(|page| page.page_id == crate::cube_management::PAGE_ID)
-        && upper.descriptor.as_ref().is_some_and(|page| page.page_id == crate::core_pages::TOOLS_ID)
-        && crate::cube_pages::opened_from_manager();
-    let entrance = if card { crate::cube_management::module_source() } else { None };
-    let transition = entrance.and_then(|source| {
-        PageTransition::module_entry(ROOT, lower.surface, upper.surface, source, forward, animate_transition)
-    }).or_else(|| PageTransition::begin(lower.surface, upper.surface, forward, animate_transition));
-    let Some(transition) = transition else { return false; };
+    let Some(transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
+        else { return false; };
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
     TRANSITION = Some(transition);
     install_swipe_edge();
