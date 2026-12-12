@@ -102,6 +102,68 @@ class Theme:
         stub("type_open",create)
         stub("type_close",close)
 
+    def launcher(self):
+        m=self.m
+        s,stub,word=self.symbols,self.stub,self.word
+        display=0x3c010000
+        m.cpu.mem_map(display,0x3000)
+        stub("display_get_default",lambda:display)
+        root,grid=m.alloc(96),m.alloc(0x900)
+        image=m.alloc(160)
+        word(s["launcher_root_slot"],root)
+        word(s["launcher_grid_slot"],grid)
+        word(grid,s["launcher_grid_class"])
+        word(grid+4,root)
+        word(image,s["home_img_class"])
+        word(image+4,grid)
+        word(image+52,display+1024)
+        word(image+36,95)
+        word(image+40,95)
+        m.cpu.mem_write(s["power_state"],bytes([2]))
+        name=m.name(m.words(m.app[1]+12)[0])
+        assert len(name)>96 and name.endswith(b"/chaos_icon.bin"),name
+        m.cpu.mem_write(display+1024,name+b"\0")
+        stub("theme_app_id",lambda p:m.app[0] if p==image else 0)
+        stub("child_count",lambda p: int(p in (root,grid)))
+        stub("child_at",lambda p,i:grid if p==root else image)
+        stub("lv_obj_add_event_cb",lambda p,c,k,u:1)
+        stub("obj_remove_event_callback",lambda p,c:1)
+        stub("image_cache_drop",lambda:0)
+        stub("home_cache_clean",lambda:0)
+        stub("user_memalign",lambda align,n:m.alloc(n,align))
+        stub("user_free",lambda p:m.free(p))
+        self.frames=[]
+        self.restored=False
+        def set_src(p,src):
+            if p!=image:return m.gui("lv_image_set_src",p,src,0,0)
+            if bytes(m.cpu.mem_read(src,1))==b"/":
+                assert m.name(src)==name
+                self.restored=True
+                src=display+1024
+            else:
+                magic,wh,pitch,n,buf=struct.unpack("<5I",m.cpu.mem_read(src,20))
+                assert (magic,wh,pitch,n)==(0xa19,96<<16|96,96,10240)
+                self.frames.append(bytes(m.cpu.mem_read(buf,10240)))
+            word(image+52,src)
+            return 0
+        stub("lv_image_set_src",set_src)
+        m.tick(150)
+        for _ in range(12):
+            m.milliseconds+=35
+            m.tick(20)
+        assert len(set(self.frames))>1,len(self.frames)
+        n=len(self.frames)
+        for off,v in [(48,0x60),(44,1),(28,340)]:
+            word(image+off,v)
+            m.milliseconds+=65
+            m.tick(20)
+            word(image+off,0)
+        m.cpu.mem_write(s["power_state"],bytes([0]))
+        m.milliseconds+=90
+        m.tick(20)
+        assert len(self.frames)==n
+        print("ARM: 98-byte launcher path, real DGF frames and press/hide/sleep pause passed.")
+
     def exercise(self,tap,back,texts,click,under):
         m=self.m
         def settle():
@@ -156,8 +218,10 @@ class Theme:
         back()
         assert "重启后设置" in texts(),texts()
         assert any(delay==20 for cb,delay in m.timers.values())
+        self.launcher()
         print("ARM P67: provider links, restart bits, family ownership, cancel, stale catalog, removal passed.")
 
     def stopped(self):
+        assert self.restored
         assert not any(delay==20 for cb,delay in self.m.timers.values())
         print("Theme providers stopped and playback timer released.")

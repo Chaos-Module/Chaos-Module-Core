@@ -15,12 +15,16 @@ const ASSETS: [&[u8]; 4] = [
     b"/data/cube/icon_management/resources/assets/dark-icon.bin\0",
 ];
 const OWN: usize = STEMS.len() + RULES.len();
+// The exact-target asset directory includes a 64-character digest. The
+// 98-byte Chaos path plus its terminator exceeds the separate pack path cap.
+const SOURCE_BYTES: usize = 128;
+const _: () = assert!(crate::app::LAUNCHER_ICON.len() <= SOURCE_BYTES);
 const LIMIT: usize = 96;
 #[derive(Clone, Copy)]
 struct Binding {
     obj: u32,
     index: usize,
-    original: [u8; 96],
+    original: [u8; SOURCE_BYTES],
     descriptor: bool,
     player: *mut play::Player,
     source: u32,
@@ -29,7 +33,7 @@ struct Binding {
 const EMPTY: Binding = Binding {
     obj: 0,
     index: 0,
-    original: [0; 96],
+    original: [0; SOURCE_BYTES],
     descriptor: false,
     player: ptr::null_mut(),
     source: 0,
@@ -196,8 +200,8 @@ unsafe fn original(id: u32) -> Option<u32> {
     }
     None
 }
-unsafe fn copy_name(src: u32, out: &mut [u8; 96]) -> Option<usize> {
-    let end = src.checked_add(96)?;
+unsafe fn copy_name(src: u32, out: &mut [u8; SOURCE_BYTES]) -> Option<usize> {
+    let end = src.checked_add(out.len() as u32)?;
     if ![
         (0x20000000, 0x20160000),
         (0x38000000, 0x3a000000),
