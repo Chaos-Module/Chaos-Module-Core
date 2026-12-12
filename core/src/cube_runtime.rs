@@ -449,6 +449,7 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    crate::cube_development::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
