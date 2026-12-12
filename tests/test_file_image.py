@@ -73,6 +73,29 @@ class FileImageTests(unittest.TestCase):
             _,w,h,_=self.run_decoder(self.fixture(Image.new('RGB',size),'PNG'))
             self.assertEqual((w,h),expected)
 
+    def test_capture_stream_round_trip(self):
+        module = ROOT / "modules/Chaos-Module-ScreenCapture"
+        exe = Path(self.directory.name) / ("capture.exe" if os.name == "nt" else "capture")
+        subprocess.run(["clang", "-O1", "-D_CRT_SECURE_NO_WARNINGS", "-I", str(ROOT / "sdk/include"),
+                        str(module / "stream_test.c"), "-o", str(exe)], check=True)
+        for kind, ext in enumerate(("bmp", "png", "apng", "gif")):
+            path = exe.with_suffix("." + ext)
+            subprocess.run([str(exe), str(kind), str(path)], check=True)
+            with Image.open(path) as image:
+                self.assertEqual(image.size, (336, 480))
+                self.assertEqual(image.n_frames if hasattr(image, "n_frames") else 1,
+                                 1 if kind < 2 else 2)
+                if kind >= 2:
+                    image.seek(1)
+                    self.assertGreater(image.convert("RGB").getpixel((0, 0))[0], 220)
+                    continue
+            body = path.read_bytes()
+            self.assertGreater(len(body), 256 * 1024)
+            pixels, w, h, _ = self.run_decoder(body)
+            self.assertEqual((w, h), (284, 405))
+            self.assertEqual(pixels[:4], bytes((0, 0, 0, 255)))
+            self.assertIsNone(self.run_decoder(body.ljust(512 * 1024 + 1, b"\0"))[0])
+
     def test_invalid_limits_and_every_allocation_failure(self):
         for body in (b'',b'not an image',b'\x89PNG\r\n\x1a\n',b'x'*(256*1024+1),
                      self.fixture(Image.new('RGB',(1025,1)),'PNG'),self.fixture(Image.new('RGB',(600,600)),'PNG')):
