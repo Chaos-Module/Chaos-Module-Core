@@ -111,6 +111,18 @@ def verify(ap,build):
     assert m.nodes[editor]['style'][8] == 80
     start_y=keyboard_panel()['style'][8]
     assert start_y == 480
+    def check_thumb(reduced=False):
+        keys=viewport((330,170))
+        track, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(80,6))
+        thumb, = (n for n in m.nodes.values() if n['parent']==track)
+        for x,pos,width in [(0,0,41),(-20,0,31),(0,0,41),(311,39,41),(333,50,30),(311,39,41)]:
+            m.nodes[keys]['scroll_x']=x
+            m.event(keys,11 if n67 else 12)
+            if reduced:
+                pos,width=(0 if x<=0 else 39),41
+            assert (thumb['style'][7],thumb['size'])==(pos,(width,6)),(x,thumb)
+        m.nodes[keys]['scroll_x']=0
+    check_thumb()
     m.nodes[viewport((330,170))]['scroll_x']=176
     # Real callback bursts without ticking the repaint timer used to lose IHAO.
     def key_target(letter):
@@ -150,10 +162,24 @@ def verify(ap,build):
     panel=m.nodes[preedit['parent']]
     assert panel['style'][8]+panel['size'][1]<=231 # native viewport visibility.
     assert '输入方式' not in labels(root)
+    def expand_candidates():
+        arrow, = (h for h,n in m.nodes.items() if visible(h) and n.get('size')==(37,60) and n['events'])
+        tap(arrow)
+        assert '收起' in labels(root) and 'Q' not in labels(root)
+        assert keyboard_panel()['style'][8]==231
+    expand_candidates()
+    tap(header_button(6));assert_scroll((330,170),176)
+    assert '拼音: nihao' in labels(root)
+    expand_candidates()
     m.select('你好');assert '你好' in labels(root);assert_scroll((330,170),176)
     for letter in 'SHI':m.select(letter)
-    m.select('下一组候选');assert_scroll((330,170),176)
-    m.select('上一组候选');assert_scroll((330,170),176)
+    assert '下一组候选' not in labels(root)
+    expand_candidates()
+    first_batch = labels(root)
+    m.select('下一组');assert '收起' in labels(root) and labels(root)!=first_batch
+    m.select('上一组');assert first_batch==labels(root)
+    m.select('收起');assert_scroll((330,170),176)
+    assert_scroll((152,56),0)
     # Backspace clears composition first and then one complete Chinese scalar.
     for _ in range(4):
         targets=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(60,60)
@@ -355,6 +381,7 @@ def verify(ap,build):
         tap(visible_row(control))
         panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,height))
         assert m.nodes[panel]['style'][8] == 480-height
+        if height==249:check_thumb(True)
         tap(header_button(6))
         assert panel not in m.nodes
         if control == '对话测试':
