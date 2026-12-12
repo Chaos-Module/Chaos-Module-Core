@@ -17,6 +17,8 @@ static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
 static mut APP_TABLE: [u32;15] = [0;15];
 static mut APP_TABLE_ORIGINAL: u32 = 0;
 static mut APP_HOOKED: bool = false;
+static mut RECORD_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
+static mut RECORD_FRAME: u32 = 0;
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
 fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
@@ -44,9 +46,27 @@ unsafe fn capture_bmp()->i32 {
     let mut head=[0u8;54]; head[0]=b'B';head[1]=b'M';let total=(54+FRAME.len()) as u32;head[2..6].copy_from_slice(&total.to_le_bytes());head[10..14].copy_from_slice(&(54u32).to_le_bytes());head[14..18].copy_from_slice(&(40u32).to_le_bytes());head[18..22].copy_from_slice(&(336u32).to_le_bytes());head[22..26].copy_from_slice(&(480u32).to_le_bytes());head[26..28].copy_from_slice(&(1u16).to_le_bytes());head[28..30].copy_from_slice(&(24u16).to_le_bytes());head[34..38].copy_from_slice(&(FRAME.len() as u32).to_le_bytes());
     let ok=write_all(out,&head)&&write_all(out,&FRAME);platform::fs_close(out);if ok{0}else{-5}
 }
+unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
+    if MEDIA.load(Ordering::Acquire) & 1 == 0 { return; }
+    // Capture is performed on the LVGL timer task. The same validated fb0
+    // reader is used for screenshots, while each frame receives a stable name
+    // for the media browser and later APNG/GIF packaging.
+    if capture_bmp() == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
+}
+unsafe fn start_recording() -> i32 {
+    if !RECORD_TIMER.is_null() { return 0; }
+    RECORD_FRAME=0;
+    RECORD_TIMER=platform::lv_timer_create(record_tick, 67, ptr::null_mut());
+    if RECORD_TIMER.is_null() { -12 } else { 0 }
+}
+unsafe fn stop_recording() {
+    if !RECORD_TIMER.is_null() { platform::lv_timer_del(RECORD_TIMER); RECORD_TIMER=ptr::null_mut(); }
+}
 pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
     if !supported() || !owner(o) || a>4 { return -95; }
     if a==2 { unsafe { let rc=capture_bmp(); if rc<0{return rc;} } return 0; }
+    if a==1 { unsafe { let rc=start_recording(); if rc<0{return rc;} } }
+    if a==0 || a==4 { unsafe { stop_recording(); } }
     let old=MEDIA.load(Ordering::Acquire);
     let next=match a { 0=>old&!1, 1=>old|1, 3=>old&!2, 4=>0, _=>old };
     MEDIA.store(next,Ordering::Release); 0
