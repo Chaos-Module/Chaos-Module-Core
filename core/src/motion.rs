@@ -230,9 +230,9 @@ pub(crate) unsafe fn radio_to(radio: chaos_ui::RadioVisual, selected: bool, draw
     }
     node.paint = Paint::Radio(radio, draw);
     node.rest = target;
-    // Only the current choice is visible. Start its short fade at a readable
-    // opacity and cancel any previous track before drawing the replacement.
-    node.value = if selected && MODE == Mode::Full { ONE * 4 / 5 } else { target };
+    // On selection start with a compact, already visible mark. Hide the
+    // old mark immediately so rapid changes always show exactly one choice.
+    node.value = if selected && MODE == Mode::Full { ONE / 4 } else { target };
     let node = *node;
     (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
     apply(node.key(), node.value);
