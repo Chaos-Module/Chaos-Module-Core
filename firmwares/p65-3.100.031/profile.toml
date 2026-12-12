@@ -22,6 +22,16 @@ build_address = 0x2CC00550
 type = "nuttx-modlib-elf32-rel"
 persistent_autoload = false
 
+[loader.manual]
+entry = "chaos_core_init"
+elf_type = "ET_REL"
+load_command = "insmod <path> <name>"
+watchface_title = "Chaos 安装器 RW6 3.100.031"
+container_version = 0x00010001
+app_ids = [205, 200, 206, 207]
+status_open_flags = 0x26
+status_mode = 0o666
+
 [loader.resident_image]
 text_address_offset = 0x78
 text_size_offset = 0x84

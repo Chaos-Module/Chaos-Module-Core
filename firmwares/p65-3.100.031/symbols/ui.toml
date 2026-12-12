@@ -63,3 +63,48 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *obj, uint32_t flag)"
 status = "static_recovered"
 evidence = "Lua clear_flag AP[37BB04], CA534BE..C6 sends validated object and integer mask to the veneer."
+
+[[symbol]]
+name = "lvx_label_create"
+address = 0x0C7B0075
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "AP[37BEA4] Label wrapper loads AP[996E58] as factory. C7B0076..88 passes parent to class constructor and returns initialized object."
+
+[[symbol]]
+name = "lv_label_set_text_static"
+address = 0x0C7B0D15
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *label, const char *static_text)"
+status = "static_recovered"
+evidence = "AP[37B9D4] set_text_static, CA50ED6..DA. C7B0D36 stores borrowed pointer at +52."
+
+[[symbol]]
+name = "lv_image_create"
+address = 0x0C7AED21
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent, uint32_t options)"
+status = "static_recovered"
+evidence = "AP[37BE94] Image, CA57504..08 supplies options=0. C7AED20..38 creates image and passes options to class initialization."
+
+[[symbol]]
+name = "lv_image_set_src"
+address = 0x0C7AF0B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, const void *source)"
+status = "static_recovered"
+evidence = "AP[37B994] set_src. String path CA51D78..7E branches to CA51D58 and calls C7AF0B0."
+
+[[symbol]]
+name = "lvx_object_align"
+address = 0x0C8BD929
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t align, int32_t x, int32_t y)"
+status = "static_recovered"
+evidence = "AP[37BB8C] center, CA529F8..FE calls veneer with object,9,0,0. Only CENTER is used."

@@ -41,10 +41,18 @@ def verify(ap):
         return struct.unpack_from("<I", ap, off)[0]
     assert word(0x380958) == symbols["app_lookup"]
     assert word(0x3FF758) == symbols["app_install"]
+    assert word(0x996E58) == symbols["lvx_label_create"]
+    assert word(0x37BEA8) == 0x0CA56E4D
+    assert word(0x3CF98C+0x2FDC4) == DATA+0x380954-0x2FDC4
+    assert symbols["app_launcher_add"] == 0x0C7EC491
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
     md.detail = True
     for entry, name, call, binding in (
         (0x1D42E0, "insmod", 0x0C6011FE, "nuttx_insmod"),
+        (0x37B9D4, "set_text_static", 0x0CA50EDA, "lv_label_set_text_static"),
+        (0x37BE94, "Image", 0x0CA57508, "lv_image_create"),
+        (0x37B994, "set_src", 0x0CA51D5C, "lv_image_set_src"),
+        (0x37BB8C, "center", 0x0CA529FE, "lvx_object_align"),
         (0x37B814, "get_act", 0x0CA50462, "lv_indev_active"),
         (0x37BCE4, "get_point", 0x0CA50D94, "lv_indev_get_point"),
         (0x37BCEC, "get_gesture_dir", 0x0CA50C5C, "lv_indev_get_gesture_dir"),
@@ -66,6 +74,12 @@ def verify(ap):
         if binding.startswith(("lv_indev_", "lv_obj_", "lvx_object_")):
             veneer = symbols[binding] - 1 - XIP
             assert word(veneer) == 0xF000F85F and word(veneer+4) & 1
+
+    for call, binding in ((0x0C5FF1F8, "nuttx_open"), (0x0C5FF226, "nuttx_write"),
+                          (0x0C5FF250, "nuttx_close")):
+        ins = next(md.disasm(ap[call-XIP:call-XIP+4], call))
+        assert ins.mnemonic == "bl" and ins.operands[0].imm | 1 == symbols[binding]
+        assert word(symbols[binding]-1-XIP) == 0xF000F85F
 
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     for base in (DATA, CODE):

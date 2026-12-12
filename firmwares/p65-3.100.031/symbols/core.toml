@@ -27,3 +27,12 @@ calling_convention = "arm-aapcs"
 prototype = "void *(const char *path, const char *name)"
 status = "static_recovered"
 evidence = "AP[1D42E0] command entry, C6011F6 loads argv[1:3]. C6011FE calls C4C49EC. C4C4AC4 returns record, duplicate path C4C4ACE..AE2 returns null."
+
+[[symbol]]
+name = "app_launcher_add"
+address = 0x0C7EC491
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t app_id)"
+status = "static_recovered"
+evidence = "C7EC49A..4A2 calls registry lookup through AP[380958], then C7EBD50 reads ID +16, icon +12, hidden +60 and calls name provider +28. No defined status result."

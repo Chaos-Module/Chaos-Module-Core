@@ -1,0 +1,29 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "nuttx_open"
+address = 0x0C8BD251
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, int flags, int mode)"
+status = "static_recovered"
+evidence = "NSH cp C5FF1EA..F8 uses 0x26 and 0666 for a regular destination. C4F9AC4..C8 opens module for reading with 1."
+
+[[symbol]]
+name = "nuttx_write"
+address = 0x0C8BD9E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, const void *data, uint32_t length)"
+status = "static_recovered"
+evidence = "NSH cp C5FF220..26 passes fd, bytes, length. 1C159A46 checks bit 1 and calls file write slot."
+
+[[symbol]]
+name = "nuttx_close"
+address = 0x0C8BBC11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "NSH cp C5FF24E..50 closes write fd. Modlib C4FA4DA closes the input."
