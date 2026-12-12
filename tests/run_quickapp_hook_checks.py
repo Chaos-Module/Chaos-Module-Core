@@ -2,7 +2,7 @@
 """Execute compiled P67 callback wrappers. Lifecycle, VFS and UI leaves modeled.
 The exact AP supplies native table bytes and transition context initialization.
 """
-import argparse,hashlib,struct,subprocess,tomllib
+import argparse,hashlib,shutil,struct,subprocess,tomllib
 from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from unicorn import Uc,UC_ARCH_ARM,UC_MODE_THUMB,UC_MODE_MCLASS,UC_HOOK_CODE
@@ -14,7 +14,9 @@ def main():
  ap=a.ap.read_bytes();profile=tomllib.loads((ROOT/'firmwares/p67-3.101.043/profile.toml').read_text())
  assert hashlib.sha256(ap).hexdigest()==profile['ap_sha256']
  out=ROOT/'build/transition-probe.elf'
- subprocess.run(['ld.lld','-Ttext=0x1d000000','-Tdata=0x3d100000','-Tbss=0x3d200000','-e','chaos_core_init','-o',str(out),str(a.core)],check=True)
+ linker=shutil.which('ld.lld')
+ if not linker:p.error('ld.lld is required to link the ARM probe')
+ subprocess.run([linker,'-Ttext=0x1d000000','-Tdata=0x3d100000','-Tbss=0x3d200000','-e','chaos_core_init','-o',str(out),str(a.core)],check=True)
  m=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
  m.mem_map(0x10000,0x1000);m.mem_map(0x20000000,0x400000);m.mem_map(0x1c000000,0x2000000);m.mem_map(0x3c000000,0x2000000)
  for base in (0xc0c0000,0x2c0c0000):m.mem_map(base,(len(ap)+4095)&~4095);m.mem_write(base,ap)
