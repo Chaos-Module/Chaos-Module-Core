@@ -119,6 +119,9 @@ mod platform {
     pub unsafe fn object_create(parent:*mut c_void)->*mut c_void {
         let object=node("object");mutate(object,|n|n.parent=parent as usize);object
     }
+    pub unsafe fn lvx_object_delete(object: *mut c_void) {
+        mutate(object, |n| n.dead = true);
+    }
     pub unsafe fn object_remove_styles(object:*mut c_void) {mutate(object,|n|n.flat=true);}
     pub unsafe fn text_color(object:*mut c_void,color:u32) {mutate(object,|n|n.color=color);}
     pub unsafe fn text_opacity(object:*mut c_void,opacity:u8) {mutate(object,|n|n.opacity=opacity);}

@@ -388,7 +388,8 @@ def verify(ap,build):
         return m.sleep(us)
     stub('nuttx_usleep',sleep)
     root=m.mount(3);tap('NSH终端')
-    assert any(n.get('size')==(324,263) and n['style'].get(8)==5 for h,n in m.nodes.items() if under(h))
+    assert any(n.get('size') == (324, 263) and n['style'].get(8) == 85
+               for h, n in m.nodes.items() if under(h))
     pairs=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(157,74)]
     assert len(pairs)==10 and {(n['style'][7],n['style'][8]) for n in pairs}=={(x,y+80) for x in (6,173) for y in (276,357,438,519,600)}
     # The backend must actually apply the new font, rather than silently
