@@ -1,0 +1,63 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "type_manager"
+address = 0x20103174
+isa = "data"
+prototype = "font manager slot"
+status = "static_recovered"
+evidence = "AP 043, literal at C860394 and C860474, path manager +28. See tests/run_theme_firmware_checks.py"
+
+[[symbol]]
+name = "type_register"
+address = 0x0C86037D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char*,const char*)"
+status = "static_recovered"
+evidence = "AP 043, C86037C maps family and path to C85F524. See tests/run_theme_firmware_checks.py"
+
+[[symbol]]
+name = "type_open"
+address = 0x0C8603B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(const char*,u32,u32)"
+status = "static_recovered"
+evidence = "AP 043, C8603B0 stores name and u16 size/style, wrapper from C85F6CC. See tests/run_theme_firmware_checks.py"
+
+[[symbol]]
+name = "type_close"
+address = 0x0C860479
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "AP 043, C860478 ignores built-in fallback, releases fallback then wrapper with C85F8FC. See tests/run_theme_firmware_checks.py"
+
+[[symbol]]
+name = "theme_registry"
+address = 0x200EB640
+isa = "data"
+prototype = "app registry sentinel slot"
+status = "static_recovered"
+evidence = "AP 043, CA69934 app lookup and C513BEE literal C513CC8. See tests/run_theme_firmware_checks.py"
+
+[[symbol]]
+name = "theme_refresh"
+address = 0x0C513BC1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(u32)"
+status = "static_recovered"
+evidence = "AP 043, C513BC0 reads app_id u16, refreshes path at +12 from registry. See tests/run_theme_firmware_checks.py"
+
+[[symbol]]
+name = "theme_app_id"
+address = 0x0C51805D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "u32(void*)"
+status = "static_recovered"
+evidence = "AP 043, C51805C launcher image object to app id, original fw_api/dynamic_icon.rs. See tests/run_theme_firmware_checks.py"
