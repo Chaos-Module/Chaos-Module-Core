@@ -86,7 +86,10 @@ class StockLoader:
         self.cpu.reg_write(UC_ARM_REG_SP, SCRATCH + 0xF000)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.reg_write(UC_ARM_REG_XPSR, 0x1000000)
-        self.cpu.emu_start(function | 1, RETURN, count=3000000)
+        # The stock loader relocates every section of the enlarged Core.
+        # Keep a finite, separate budget for loading, leaving UI calls unchanged.
+        limit = 6_000_000 if function == 0x0C203A50 else 3_000_000
+        self.cpu.emu_start(function | 1, RETURN, count=limit)
         assert self.cpu.reg_read(UC_ARM_REG_PC) == RETURN, "firmware function did not return"
         return self.cpu.reg_read(UC_ARM_REG_R0)
 

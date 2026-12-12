@@ -90,7 +90,7 @@ def main():
             ("calendar","tests/calendar.rs",[]),
             ("terminal","tests/terminal.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),
-            ("cube_input","tests/cube_input.rs",[]),
+            ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
