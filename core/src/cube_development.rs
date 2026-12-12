@@ -18,6 +18,8 @@ static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
 static mut APP_TABLE: [u32;15] = [0;15];
 static mut APP_TABLE_ORIGINAL: u32 = 0;
 static mut APP_HOOKED: bool = false;
+static mut TRANSITION_OVERLAY: *mut core::ffi::c_void = core::ptr::null_mut();
+static mut TRANSITION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut MOTION_FD: i32 = -1;
 static mut MOTION_HANDLER: Option<MotionHandler> = None;
 static mut MOTION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
@@ -138,8 +140,21 @@ pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
     MEDIA.store(next,Ordering::Release); 0
 }
 pub extern "C" fn media_state(o:u32)->i32 { if !supported()||!owner(o){-95}else{MEDIA.load(Ordering::Acquire) as i32} }
+unsafe extern "C" fn transition_tick(_timer:*mut core::ffi::c_void) {
+    if !TRANSITION_OVERLAY.is_null(){platform::lvx_object_delete(TRANSITION_OVERLAY);TRANSITION_OVERLAY=ptr::null_mut();}
+    if !TRANSITION_TIMER.is_null(){platform::lv_timer_del(TRANSITION_TIMER);TRANSITION_TIMER=ptr::null_mut();}
+}
+unsafe fn start_transition(ms:u32) {
+    if !TRANSITION_OVERLAY.is_null(){platform::lvx_object_delete(TRANSITION_OVERLAY);TRANSITION_OVERLAY=ptr::null_mut();}
+    let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(0x1C02F869usize);
+    let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
+    let layer=system(display()); if layer.is_null(){return;}
+    let object=platform::object_create(layer); if object.is_null(){return;}
+    platform::lvx_object_set_size(object,336,480);platform::lvx_object_add_flag(object,1<<18);platform::lv_obj_set_style_bg_color(object,0x000000,0);platform::lv_obj_set_style_bg_opa(object,210,0);platform::lvx_object_align(object,platform::LV_ALIGN_TOP_LEFT,0,0);TRANSITION_OVERLAY=object;
+    TRANSITION_TIMER=platform::lv_timer_create(transition_tick,ms,ptr::null_mut());
+}
 unsafe fn app_ptr(id:u32)->*mut core::ffi::c_void { platform::app_lookup(id) }
-unsafe fn notify(app:u32,event:u32) { let owner=TRANSITIONS.load(Ordering::Acquire); if owner!=0 { if let Some(h)=TRANSITION_HANDLER { let _=h(app,event,platform::motion_milliseconds().unwrap_or(0)); } } }
+unsafe fn notify(app:u32,event:u32) { let owner=TRANSITIONS.load(Ordering::Acquire); if owner!=0 { if let Some(h)=TRANSITION_HANDLER { let duration=h(app,event,platform::motion_milliseconds().unwrap_or(0)); if duration!=0 {start_transition(duration);} } } }
 unsafe extern "C" fn app_create(app:*mut core::ffi::c_void,parent:u32,data:u32)->u32 { notify(app as u32,1); let stock:unsafe extern "C" fn(*mut core::ffi::c_void,u32,u32)->u32=core::mem::transmute(0x0C547699usize);stock(app,parent,data) }
 unsafe extern "C" fn app_foreground(app:*mut core::ffi::c_void) { notify(app as u32,1);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C547765usize);stock(app); }
 unsafe extern "C" fn app_hide(app:*mut core::ffi::c_void) { notify(app as u32,2);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C5475F9usize);stock(app); }
@@ -152,7 +167,7 @@ unsafe fn patch_app(id:u32) {
 unsafe extern "C" fn app_show(id:u32,arg:u32,input:u32,output:u32)->u32 {
     patch_app(id);
     let stock: unsafe extern "C" fn(u32,u32,u32,u32)->u32 = core::mem::transmute(0x0CA6CC99usize);
-    let owner=TRANSITIONS.load(Ordering::Acquire); let now=platform::motion_milliseconds().unwrap_or(0); if owner!=0 { if let Some(h)=TRANSITION_HANDLER {let _=h(id,1,now);} }
+    let owner=TRANSITIONS.load(Ordering::Acquire); let now=platform::motion_milliseconds().unwrap_or(0); if owner!=0 { if let Some(h)=TRANSITION_HANDLER {let duration=h(id,1,now);if duration!=0{start_transition(duration);}} }
     stock(id,arg,input,output)
 }
 unsafe fn install_table()->i32 {
