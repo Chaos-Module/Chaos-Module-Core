@@ -32,7 +32,7 @@ unsafe fn p67_ioctl(fd:i32, request:u32, arg:*mut u32)->i32 {
 unsafe fn write_all(fd:i32, bytes:&[u8])->bool {
     let mut at=0; while at<bytes.len() { let n=platform::fs_write(fd,bytes[at..].as_ptr().cast(),(bytes.len()-at) as u32); if n<=0{return false} at+=n as usize; } true
 }
-unsafe fn capture_bmp()->i32 {
+unsafe fn capture_bmp(path: &[u8])->i32 {
     let fb=b"/dev/fb0\0"; let fd=platform::fs_open(fb.as_ptr(),platform::O_RDONLY,0); if fd<0{return fd;}
     let mut video=[0u32;8]; if p67_ioctl(fd,0x2801,video.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
     let mut plane=[0u32;8]; if p67_ioctl(fd,0x2802,plane.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
@@ -42,7 +42,7 @@ unsafe fn capture_bmp()->i32 {
         || u16::from_le_bytes([pb[8],pb[9]])!=1008 || pb[11]!=24 {platform::fs_close(fd);return -95;}
     let mut used=0usize; while used<FRAME.len(){let n=platform::fs_read(fd,FRAME.as_mut_ptr().add(used).cast(),(FRAME.len()-used) as u32);if n<=0{platform::fs_close(fd);return -5}used+=n as usize;}
     platform::fs_close(fd);
-    let path=b"/data/chaos/media/screenshot.bmp\0"; let fallback=b"/data/offlinelog/screenshot.bmp\0"; let mut out=platform::fs_open(path.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); if out<0 { out=platform::fs_open(fallback.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); } if out<0{return out;}
+    let fallback=b"/data/offlinelog/screenshot.bmp\0"; let mut out=platform::fs_open(path.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); if out<0 { out=platform::fs_open(fallback.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); } if out<0{return out;}
     let mut head=[0u8;54]; head[0]=b'B';head[1]=b'M';let total=(54+FRAME.len()) as u32;head[2..6].copy_from_slice(&total.to_le_bytes());head[10..14].copy_from_slice(&(54u32).to_le_bytes());head[14..18].copy_from_slice(&(40u32).to_le_bytes());head[18..22].copy_from_slice(&(336u32).to_le_bytes());head[22..26].copy_from_slice(&(480u32).to_le_bytes());head[26..28].copy_from_slice(&(1u16).to_le_bytes());head[28..30].copy_from_slice(&(24u16).to_le_bytes());head[34..38].copy_from_slice(&(FRAME.len() as u32).to_le_bytes());
     let ok=write_all(out,&head)&&write_all(out,&FRAME);platform::fs_close(out);if ok{0}else{-5}
 }
@@ -51,7 +51,9 @@ unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
     // Capture is performed on the LVGL timer task. The same validated fb0
     // reader is used for screenshots, while each frame receives a stable name
     // for the media browser and later APNG/GIF packaging.
-    if capture_bmp() == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
+    let mut path=[0u8;64]; let prefix=b"/data/chaos/media/record-"; path[..prefix.len()].copy_from_slice(prefix);
+    let mut n=RECORD_FRAME; let mut digits=[b'0';8]; for i in (0..8).rev(){digits[i]=b'0'+(n%10) as u8;n/=10;} path[prefix.len()..prefix.len()+8].copy_from_slice(&digits);path[prefix.len()+8]=b'.';path[prefix.len()+9]=b'b';path[prefix.len()+10]=b'm';path[prefix.len()+11]=b'p';path[prefix.len()+12]=0;
+    if capture_bmp(&path[..prefix.len()+13]) == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
 }
 unsafe fn start_recording() -> i32 {
     if !RECORD_TIMER.is_null() { return 0; }
@@ -64,7 +66,7 @@ unsafe fn stop_recording() {
 }
 pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
     if !supported() || !owner(o) || a>4 { return -95; }
-    if a==2 { unsafe { let rc=capture_bmp(); if rc<0{return rc;} } return 0; }
+    if a==2 { unsafe { let rc=capture_bmp(b"/data/chaos/media/screenshot.bmp\0"); if rc<0{return rc;} } return 0; }
     if a==1 { unsafe { let rc=start_recording(); if rc<0{return rc;} } }
     if a==0 || a==4 { unsafe { stop_recording(); } }
     let old=MEDIA.load(Ordering::Acquire);
