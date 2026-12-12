@@ -79,7 +79,7 @@ def main():
     assert {item['id'] for item in packages} == {
         'brightness', 'date_settings', 'file_management', 'keyboard', 'nsh_terminal',
         'resource_monitor', 'screen_cover', 'screen_flip', 'screen_timeout', 'system_about',
-        'time_settings', 'power_saver',
+        'time_settings', 'ultra_power_saver',
     }
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
