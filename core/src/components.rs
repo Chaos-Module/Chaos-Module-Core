@@ -149,6 +149,17 @@ unsafe fn reveal(surface: *mut c_void, layer: *mut c_void, forward: bool,
     }
 }
 
+/// A byte-range change is a content update within one reader. Keep the
+/// title still and leave the incoming controls interactive from frame one.
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) unsafe fn refresh_content(surface: *mut c_void) {
+    if crate::motion::reduced_motion() { return; }
+    let scrim = chaos_ui::content_scrim(&backend(), surface);
+    if !scrim.is_null() && !crate::motion::enter(scrim, 60, chaos_ui::motion::Preset::Text, draw_scrim) {
+        platform::lvx_object_delete(scrim);
+    }
+}
+
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 fn reveal_frame(position: i32) -> chaos_ui::PageHandoff {
     let t = if position < 0 { -position } else { chaos_ui::motion::ONE - position };

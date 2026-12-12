@@ -356,26 +356,6 @@ def check_navigation(probe, n67):
     probe.frame()
     assert not rows('关于') and probe.nodes[home]['flags'] & 0x8000
     probe.pointer = (-1, -1)
-    # The tools index still tracks the finger, with its own moving header.
-    tools_row, = rows('更多')
-    probe.event(tools_row, 7)
-    probe.frame()
-    probe.frame(64)
-    assert shown(home_more) and not rows('关于')
-    tools, = [handle for handle, node in probe.nodes.items()
-              if node['parent'] == root and node.get('size') == (336, 480) and handle != home]
-    assert 0 < probe.nodes[tools]['style'][7] < 336
-    probe.frame(4_000)
-    probe.pointer = (20, 251)
-    probe.event(tools, 1, indev)
-    probe.pointer = (185, 251)
-    probe.event(tools, 2, indev)
-    assert abs(probe.nodes[tools]['style'][7] - 153) <= 1
-    assert shown(home_more) and shown(home_back)
-    probe.event(tools, 8, indev)
-    probe.frame(4_000)
-    assert tools not in probe.nodes and header(258) == home_more
-    probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 

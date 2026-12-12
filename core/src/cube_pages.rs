@@ -505,23 +505,20 @@ pub(crate) unsafe fn repaint() {
         keyboard_motion::return_to(departure, retired, SURFACE);
     } else if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
         && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
-        let paging = match (previous.list, list) {
-            (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
-                Some(new.offset > old.offset),
-            _ => None,
-        };
-        if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
+        if previous.route == route
+            && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
+        {
+            components::refresh_content(SURFACE);
+        } else if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
             if route.owner.is_some() && previous.route.owner == route.owner {
-                let forward = paging.unwrap_or_else(|| {
-                    if previous.route == route {
-                        if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
-                            return new.depth >= old.depth;
-                        }
-                    }
+                let forward = if previous.route == route {
+                    previous.list_navigation.zip(list_navigation)
+                        .is_none_or(|(old, new)| new.depth >= old.depth)
+                } else {
                     route.depth >= previous.route.depth
-                });
+                };
                 transition::start(retired, transition::Key { route: previous.route, list: previous.list },
-                    transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
+                    transition::Key { route, list }, outgoing, incoming, forward, interrupted);
             } else {
                 // Preserve the existing entrance from the tools list.
                 components::reveal_content(SURFACE, incoming.clip, route.owner.is_some());
@@ -542,14 +539,6 @@ unsafe extern "C" fn back(event: *mut c_void) {
     if clicked(event) && !back_within_tools() {
         ui::back_clicked(event);
     }
-}
-
-/// Only the tools index belongs directly to the launcher stack. Do not
-/// intercept drags in a module, keyboard, or in-flight local navigation.
-#[cfg(chaos_target_generated)]
-pub(crate) unsafe fn at_tools_index() -> bool {
-    VISIBLE && !DIRTY && SELECTED.is_none() && !transition::active()
-        && !keyboard_motion::closing() && matches!(INPUT_RETURN, None)
 }
 
 /// Step back within the Tools activity, without dispatching a firmware event.
