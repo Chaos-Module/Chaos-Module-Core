@@ -221,11 +221,13 @@ def verify(ap,build):
     m.frame(4_000)
     assert '数字测试' in labels(root) and numeric not in m.nodes
 
-    # Simulate the firmware pausing the app while the editor and destination
-    # coexist. A late frame must never reopen or redraw the retired keyboard.
+    # Pause during dismissal after a second Back. Neither the retired editor
+    # nor the pending return may run after the page resumes.
     tap(visible_row('数字测试'));m.frame(4_000)
     panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,218))
-    tap(header_button(6));m.frame(96)
+    back = header_button(6)
+    tap(back);m.frame(96)
+    m.click(back)
     motion_timer, = ((handle, timer[0]) for handle,timer in m.timers.items() if timer[1]==16)
     page = m.pages[0]
     if n67:
@@ -262,6 +264,26 @@ def verify(ap,build):
     assert visible_row('测试') == caller_row
     assert not any(n is entering_panel for n in m.nodes.values())
 
+    # A second Back during input dismissal should reach module details after
+    # the live panel finishes moving, without waiting for a third press.
+    for control, height in [('测试', 196), ('数字测试', 218)]:
+        tap(visible_row(control))
+        m.frame(4_000)
+        panel, = (h for h, n in m.nodes.items() if under(h, root) and n.get('size') == (336, height))
+        back = header_button(6)
+        tap(back)
+        m.frame(64)
+        offset = m.nodes[panel]['style'][8]
+        m.click(back)
+        assert m.nodes[panel]['style'][8] == offset
+        m.frame(256)
+        assert panel not in m.nodes
+        m.frame()
+        m.frame(4_000)
+        tap(visible_row('进入模块'))
+        m.frame(4_000)
+        root = route_of(visible_row(control))
+
     def toggle_motion_from_keyboard():
         # Keyboard, module details and module list each own one return step.
         for _ in range(3):
@@ -292,7 +314,7 @@ def verify(ap,build):
     m.frame(4_000)
     assert m.files[key(item['load_result'])]==b'disabled\n'
     assert '请输入' not in labels(root) and '123' not in labels(root)
-    print(report['target_id']+': keyboard handoff, pause/resume, interrupted entry, reduced motion, input, paging, retained scroll and stop passed')
+    print(report['target_id']+': keyboard handoff, fast Back, pause/resume, interrupted entry, reduced motion, input, paging, retained scroll and stop passed')
 
 
 if __name__=='__main__':

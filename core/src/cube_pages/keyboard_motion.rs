@@ -50,6 +50,7 @@ struct Handoff {
     incoming: *mut c_void,
     caller_scrim: *mut c_void,
     start_offset: i32,
+    pending_back: bool,
     _outgoing: Retired,
 }
 
@@ -84,7 +85,8 @@ pub(super) unsafe fn return_to(departure: Departure, outgoing: Retired, incoming
         return;
     }
     HANDOFF = Some(Handoff {
-        panel: departure.panel, incoming, caller_scrim, start_offset, _outgoing: outgoing,
+        panel: departure.panel, incoming, caller_scrim, start_offset, pending_back: false,
+        _outgoing: outgoing,
     });
     draw(start_offset);
 }
@@ -106,6 +108,19 @@ pub(super) unsafe fn finish_render() {
 
 pub(super) unsafe fn closing() -> bool {
     (&*ptr::addr_of!(HANDOFF)).is_some()
+}
+
+/// Keep both trees alive through the current input callback. A second Back
+/// shortens the remaining slide, then continues from the restored caller.
+pub(super) unsafe fn queue_back() -> bool {
+    let Some(handoff) = (&mut *ptr::addr_of_mut!(HANDOFF)).as_mut() else { return false; };
+    if !handoff.pending_back {
+        handoff.pending_back = true;
+        if let Some(slide) = (&mut *ptr::addr_of_mut!(SLIDE)).as_mut() {
+            slide.position.retarget(handoff.panel.travel(), Preset::Release, Mode::Full);
+        }
+    }
+    true
 }
 
 unsafe fn begin(mut position: Spring, target: i32) -> bool {
@@ -171,9 +186,13 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
         return;
     }
     draw(target);
-    if closing() {
+    if let Some(handoff) = (&*ptr::addr_of!(HANDOFF)).as_ref() {
+        let pending_back = handoff.pending_back;
         reset();
         super::repaint();
+        if pending_back && !super::back_within_tools() {
+            crate::core_pages::back();
+        }
     } else {
         stop();
     }

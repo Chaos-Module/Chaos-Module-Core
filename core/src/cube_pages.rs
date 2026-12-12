@@ -501,7 +501,7 @@ unsafe extern "C" fn back(event: *mut c_void) {
 pub(crate) unsafe fn back_within_tools() -> bool {
     if !VISIBLE { return false; }
     #[cfg(chaos_target_generated)]
-    if keyboard_motion::closing() { return true; }
+    if keyboard_motion::queue_back() { return true; }
     DELETE_PERMIT=None;
     if matches!(INPUT_RETURN,Some(_)) {
         crate::cube_input::cancel();
