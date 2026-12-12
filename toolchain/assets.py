@@ -111,6 +111,21 @@ HOME_PAGES = {
 }
 
 
+def protect_header_controls(rgba: bytes, width: int, height: int) -> bytes:
+    """Fit the original fade below the clock, title and header controls.
+
+    Use the exported gradient's rows, keeping the same 336x102 viewport.
+    The 72px controls end at y=78. Full-height lists can pass behind them.
+    """
+    if (width, height) != (SCREEN_W, 102) or len(rgba) != width * height * 4:
+        raise ValueError("unexpected scrolling header geometry")
+    stride = width * 4
+    start = HEADER_H - 16
+    return b"".join(rgba[row * stride:(row + 1) * stride] for row in (
+        max(0, y - start) * (height - 1) // (height - 1 - start) for y in range(height)
+    ))
+
+
 def transparent_home_header(rgba: bytes, width: int, height: int) -> bytes:
     """Let the fixed fade replace the black matte of the original Figma export."""
     if (width, height) != (SCREEN_W, HEADER_H) or len(rgba) != width * height * 4:
