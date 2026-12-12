@@ -76,8 +76,11 @@ class FileImageTests(unittest.TestCase):
     def test_capture_stream_round_trip(self):
         module = ROOT / "modules/Chaos-Module-ScreenCapture"
         exe = Path(self.directory.name) / ("capture.exe" if os.name == "nt" else "capture")
+        model = exe.with_suffix(".lib" if os.name == "nt" else ".a")
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-C", "panic=abort",
+                        "-C", "opt-level=2", str(module / "src/bridge.rs"), "-o", str(model)], check=True)
         subprocess.run(["clang", "-O1", "-D_CRT_SECURE_NO_WARNINGS", "-I", str(ROOT / "sdk/include"),
-                        str(module / "stream_test.c"), "-o", str(exe)], check=True)
+                        str(module / "stream_test.c"), str(model), "-o", str(exe)], check=True)
         for kind, ext in enumerate(("bmp", "png", "apng", "gif")):
             path = exe.with_suffix("." + ext)
             subprocess.run([str(exe), str(kind), str(path)], check=True)
@@ -86,6 +89,10 @@ class FileImageTests(unittest.TestCase):
                 self.assertEqual(image.n_frames if hasattr(image, "n_frames") else 1,
                                  1 if kind < 2 else 2)
                 if kind >= 2:
+                    if kind == 3:
+                        # Two identical samples followed by a changed pixel.
+                        self.assertEqual(image.info["duration"], 190)
+                        self.assertLess(path.stat().st_size, 4096)
                     image.seek(1)
                     self.assertGreater(image.convert("RGB").getpixel((0, 0))[0], 220)
                     continue

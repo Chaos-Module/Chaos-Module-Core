@@ -288,7 +288,8 @@ unsafe fn stream(encode: Encoder, kind: u32, movie: bool) -> bool {
     let start = now();
     let mut last = start;
     let mut frames = 0;
-    let bound = if kind == 3 { 190000 } else { 510000 };
+    // GIF can emit a 12-bit LZW code per pixel plus sub-block headers.
+    let bound = if kind == 3 { 250000 } else { 510000 };
     loop {
         let t = now();
         if movie
