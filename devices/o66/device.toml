@@ -9,6 +9,7 @@ height = 520
 presentation = "chaos-band"
 shape = "capsule"
 font = "MiSans-Regular"
+pixelFormat = "RGB565"
 first = 111
 gap = 11
 capWidth = 113
