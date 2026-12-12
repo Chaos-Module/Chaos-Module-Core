@@ -59,7 +59,7 @@ unsafe extern "C" fn event(event: *mut c_void) {
 
     let position = platform::list_scroll_y(object);
     let remaining = platform::list_scroll_bottom(object);
-    crate::cube_pages::scrolling::observe(object, position, remaining);
+    let (position, remaining) = crate::cube_pages::scrolling::indicator(object, position, remaining);
     let backend = components::backend();
     let viewport = LISTS[index].viewport;
     if position.saturating_add(remaining) <= 0 {

@@ -25,6 +25,7 @@ pub(super) struct Window {
     after: u16,
     pub(super) spacer: *mut c_void,
     correction: Option<i32>,
+    hidden_height: i32,
 }
 
 // Only the visible page owns these handles. A full render forgets every old
@@ -62,6 +63,13 @@ pub(super) unsafe fn register(owner: u32, before: u32, after: u32) -> i32 {
         frame.y = old.top;
         old.spacer
     } else {
+        // Data delivery must also work if all optional indicator slots are busy.
+        platform::lv_obj_add_event_cb(
+            frame.content,
+            observe as *const () as *const c_void,
+            platform::LIST_INDICATOR_EVENTS.0,
+            ptr::null_mut(),
+        );
         ITEMS = [None; CAPACITY];
         ptr::null_mut()
     };
@@ -73,6 +81,11 @@ pub(super) unsafe fn register(owner: u32, before: u32, after: u32) -> i32 {
         after: after as u16,
         spacer,
         correction: None,
+        // After navigating back into a saved window we know its absolute
+        // index, but not the wrapped heights of rows outside that window.
+        hidden_height: (list.offset as i32)
+            .saturating_mul(chaos_ui::info_card_height(1) + 8)
+            .max(0),
     });
     0
 }
@@ -154,14 +167,38 @@ impl Window {
     }
 }
 
-pub(crate) unsafe fn observe(object: *mut c_void, y: i32, bottom: i32) {
+/// Use the logical list position instead of rewinding the thumb whenever
+/// the first eight cards are recycled. Until EOF reserve one batch of travel.
+pub(crate) unsafe fn indicator(object: *mut c_void, y: i32, bottom: i32) -> (i32, i32) {
+    let Some(window) = (&*ptr::addr_of!(PRESENTED))
+        .as_ref()
+        .filter(|view| view.content == object)
+        .and_then(|view| view.window)
+    else {
+        return (y, bottom);
+    };
+    let remaining = if window.after != 0 {
+        bottom.max(PREFETCH + (CAPACITY as i32 / 3) * (chaos_ui::info_card_height(1) + 8))
+    } else {
+        bottom
+    };
+    (y.saturating_add(window.hidden_height), remaining)
+}
+
+unsafe extern "C" fn observe(event: *mut c_void) {
     if !VISIBLE || DIRTY || !TIMER.is_null() || refilling() {
         return;
     }
     let Some(view) = (&*ptr::addr_of!(PRESENTED)).as_ref() else {
         return;
     };
-    if view.content != object || view.window.and_then(|w| w.direction(y, bottom)).is_none() {
+    let object = platform::motion_event_object(event);
+    if view.content != object || view.window.is_none() {
+        return;
+    }
+    let y = platform::list_scroll_y(object);
+    let bottom = platform::list_scroll_bottom(object);
+    if view.window.and_then(|w| w.direction(y, bottom)).is_none() {
         return;
     }
     TIMER = platform::lv_timer_create(refill, 16, ptr::null_mut());
@@ -228,7 +265,7 @@ unsafe extern "C" fn refill(timer: *mut c_void) {
     let frame = (*ptr::addr_of_mut!(RENDER)).take().unwrap();
     // A provider can withdraw the window or report an error. Let the normal
     // page owner render that state, without retaining partial row handles.
-    let Some(window) = frame
+    let Some(mut window) = frame
         .window
         .filter(|_| result == 0 && frame.list.is_some_and(|new| list.same_collection(new)))
     else {
@@ -247,6 +284,11 @@ unsafe extern "C" fn refill(timer: *mut c_void) {
     }
     if !window.spacer.is_null() {
         platform::lvx_object_align(window.spacer, chaos_ui::ALIGN_TOP_LEFT, 0, frame.y);
+    }
+    if window.first != 0 {
+        if let Some(delta) = window.correction {
+            window.hidden_height = old.hidden_height.saturating_sub(delta).max(0);
+        }
     }
     if let Some(view) = (&mut *ptr::addr_of_mut!(PRESENTED)).as_mut() {
         view.list = frame.list;
