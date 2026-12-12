@@ -579,7 +579,6 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         schedule_repaint();
         return true;
     }
-    if DEPTH == 0 && FROM_MANAGER { return false; }
     if matches!(SELECTED, None) {
         return false;
     }
@@ -595,8 +594,10 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         }
     }
     if DEPTH == 0 {
+        // A provider's folder hierarchy lives inside page zero. Only leave
+        // for the manager after the provider has no local Back action.
+        if FROM_MANAGER { return false; }
         SELECTED = None;
-        DIRTY = true;
     } else {
         DEPTH -= 1;
     }
@@ -1396,6 +1397,9 @@ unsafe extern "C" fn text_panel(owner:u32,bytes:*const u8,length:u32,height:u32,
 unsafe extern "C" fn action_pair(owner:u32,left:*const u8,left_action:u32,right:*const u8,right_action:u32)->i32 {
     if !cube_runtime::is_ui_owner() {return -13;}
     let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().filter(|r|r.owner==owner) else{return -13;};
+    // Refill keeps the original prefix and its button callbacks alive.
+    #[cfg(chaos_target_generated)]
+    if scrolling::refilling() && frame.window.is_none() { return 0; }
     if frame.count+2>ACTIONS.len() || left_action>65535 || right_action>65535 {return -22;}
     let (Some(left),Some(right))=(text(left,64),text(right,64)) else{return -22;};
     let first=frame.count;
