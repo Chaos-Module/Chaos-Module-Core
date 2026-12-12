@@ -33,7 +33,9 @@ impl ContentLayer {
     }
 
     pub(crate) unsafe fn list(self) -> *mut c_void {
-        crate::core_pages::scrolling_body(self.canvas)
+        let list = crate::core_pages::scrolling_body(self.canvas);
+        crate::scroll_indicator::on_canvas(list, self.canvas);
+        list
     }
 
     pub(crate) fn pair(self, incoming: Self, forward: bool) -> Layers {

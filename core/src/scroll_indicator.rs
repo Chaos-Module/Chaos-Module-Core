@@ -13,6 +13,7 @@ const FADE_MS: u32 = 160;
 #[derive(Clone, Copy)]
 struct List {
     object: *mut c_void,
+    parent: *mut c_void,
     viewport: i32,
     visual: Option<ScrollIndicator>,
     attempted: bool,
@@ -20,7 +21,7 @@ struct List {
 
 impl List {
     const EMPTY: Self = Self {
-        object: ptr::null_mut(), viewport: THEME.screen_h - THEME.header_h,
+        object: ptr::null_mut(), parent: ptr::null_mut(), viewport: THEME.screen_h - THEME.header_h,
         visual: None, attempted: false,
     };
 }
@@ -33,9 +34,17 @@ static mut AGE: u32 = 0;
 
 pub(crate) unsafe fn attach(object: *mut c_void) {
     let Some(index) = (0..MAX_LISTS).find(|&index| LISTS[index].object.is_null()) else { return; };
-    LISTS[index] = List { object, ..List::EMPTY };
+    LISTS[index] = List { object, parent: object, ..List::EMPTY };
     for code in [platform::LIST_INDICATOR_EVENTS.0, platform::LIST_INDICATOR_EVENTS.1] {
         platform::lv_obj_add_event_cb(object, event as *const () as *const c_void, code, ptr::null_mut());
+    }
+}
+
+/// A dedicated full-screen canvas owns exactly one list and is retired
+/// with it. Late additions to the list cannot paint above its sibling.
+pub(crate) unsafe fn on_canvas(object: *mut c_void, canvas: *mut c_void) {
+    if let Some(index) = find(object) {
+        if !LISTS[index].attempted { LISTS[index].parent = canvas; }
     }
 }
 
@@ -48,12 +57,22 @@ unsafe fn find(object: *mut c_void) -> Option<usize> {
     (0..MAX_LISTS).find(|&index| LISTS[index].object == object)
 }
 
+unsafe fn detach(index: usize) {
+    LISTS[index] = List::EMPTY;
+    if ACTIVE == Some(index) { stop(); }
+}
+
+/// Release the overlay before a Core-owned ancestor is removed. The native
+/// Delete callback remains the fallback for firmware-owned destruction.
+pub(crate) unsafe fn forget_object(object: *mut c_void) {
+    if let Some(index) = find(object) { detach(index); }
+}
+
 unsafe extern "C" fn event(event: *mut c_void) {
     let object = platform::motion_event_object(event);
     let Some(index) = find(object) else { return; };
     if platform::lv_event_get_code(event) == platform::LIST_INDICATOR_EVENTS.1 {
-        LISTS[index] = List::EMPTY;
-        if ACTIVE == Some(index) { stop(); }
+        detach(index);
         return;
     }
 
@@ -69,7 +88,7 @@ unsafe extern "C" fn event(event: *mut c_void) {
 
     if !LISTS[index].attempted {
         LISTS[index].attempted = true;
-        LISTS[index].visual = ScrollIndicator::create(&backend, object, platform::LV_OBJ_FLAG_FLOATING);
+        LISTS[index].visual = ScrollIndicator::create(&backend, LISTS[index].parent, platform::LV_OBJ_FLAG_FLOATING);
     }
     let Some(visual) = LISTS[index].visual else { return; };
     if !visual.layout(&backend, viewport, position, remaining) { return; }

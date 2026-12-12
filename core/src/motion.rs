@@ -391,6 +391,8 @@ pub(crate) unsafe fn forget_tree(root: *mut c_void) {
     for (index, member) in tree_members(root).into_iter().enumerate() {
         if member {
             (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(NODES[index].object as usize);
+            #[cfg(feature = "cube-intake")]
+            crate::scroll_indicator::forget_object(NODES[index].object);
             NODES[index] = Node::EMPTY;
         }
     }

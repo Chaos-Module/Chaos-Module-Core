@@ -618,6 +618,12 @@ def main():
         assert rows == window_rows()  # Native dispatch never edits its own tree.
         m.frame()
         assert browser_content() is viewport and canvas_y(viewport['parent']) == 0
+        # New cards are appended to the list. The thumb is above the whole
+        # list, even after both directions of recycling and scroll correction.
+        siblings = [h for h, node in m.nodes.items() if node['parent'] == viewport['parent']]
+        track, = [h for h in siblings if m.nodes[h]['flags'] & 0x40000]
+        assert siblings.index(handle) < siblings.index(track)
+        assert m.nodes[track]['size'] == (14, 86)
         assert not {'上一页', '下一页'} & browser_labels()
         assert not m.handles
 
