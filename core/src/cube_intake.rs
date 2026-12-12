@@ -50,6 +50,7 @@ struct ApprovedPackage {
     bundled: Option<&'static [u8]>,
     id: &'static [u8],
     name: &'static [u8],
+    version: &'static [u8],
     #[cfg(not(chaos_lvgl8))]
     load_name: &'static [u8],
     archive: Artifact,
@@ -72,8 +73,22 @@ struct CopySpan {
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
-/// The approved catalog entry a ChaosConnect peer may ask for. The pack carries
-/// the target-neutral archive length; nothing here is UI-specific.
+/// Display version from the same verified package manifest as this catalog.
+pub(crate) fn module_version(index:usize)->Option<&'static [u8]> {
+    APPROVED_PACKAGES.get(index).map(|p|p.version)
+}
+
+/// Prepare only this approved module's private settings directory.
+pub(crate) fn prepare_configuration_directory(index:usize)->bool {
+    let Some(p)=APPROVED_PACKAGES.get(index) else{return false;};
+    [b"/data/cube\0".as_slice(),p.data_directory,p.settings_directory].iter().all(|p|platform::directory::ensure_directory(p))
+}
+
+pub(crate) fn configuration_directory(index:usize)->Option<&'static [u8]> {
+    APPROVED_PACKAGES.get(index).map(|p|p.settings_directory)
+}
+
+/// The approved catalog entry a ChaosConnect peer may ask for.
 pub(crate) fn connect_module(index: usize) -> Option<crate::connect::Module> {
     let package = APPROVED_PACKAGES.get(index)?;
     Some(crate::connect::Module {

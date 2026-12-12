@@ -24,7 +24,7 @@ struct Node {
     kind: &'static str, text: String, opacity: u8, style: usize,
     position: (u32,i32,i32), size: (i32,i32), flags: u32,
     event: usize, value: i32, scroll_dir: u32, dead: bool, parent:usize,
-    color:u32, radius:i32,flat:bool,scroll_x:i32,
+    color:u32, background:u32, radius:i32,flat:bool,scroll_x:i32,
 }
 struct Timer { callback: unsafe extern "C" fn(*mut c_void), active: bool }
 struct File { body: Vec<u8>, position: usize, flags: i32, closed: bool }
@@ -56,6 +56,40 @@ fn text_is_visible(text: &str) -> bool {
             && n.opacity > 0 && !n.dead)
 }
 fn active_timers() -> usize { STATE.lock().unwrap().timers.iter().filter(|t| t.active).count() }
+
+#[test]
+fn shared_cards_accept_custom_rgb_without_changing_default_geometry() {
+    let _guard=TEST_LOCK.lock().unwrap();
+    let b=components::backend();let root=node("color-root");
+    for rgb in [0x2478F5,0xF52427,0x19AB70] {
+        let card=unsafe {chaos_ui::card_with_background(&b,root,chaos_ui::CardSpec::at(6,12,106),rgb)};
+        let state=STATE.lock().unwrap();let card=&state.nodes[card as usize-1];
+        assert_eq!((card.background,card.size,card.radius,card.position),(rgb,(324,106),36,(1,6,12)));
+        assert_eq!(card.flags&16,0);
+    }
+    let card=unsafe {chaos_ui::card(&b,root,chaos_ui::CardSpec::at(6,12,106))};
+    assert_eq!(STATE.lock().unwrap().nodes[card as usize-1].background,0x262626);
+}
+
+#[test]
+fn existing_native_labels_resize_for_long_and_short_values_without_losing_clicks() {
+    let _guard=TEST_LOCK.lock().unwrap();let object=node("native-value");
+    mutate(object,|n|{n.flags=2|16;n.event=0x123;n.style=77;});
+    let b=components::backend();
+    for title in ["小米手环11 Pro 陶瓷版","S4","小米手环10 Pro 陶瓷版"] {
+        let bytes=format!("{title}\0");
+        let height=unsafe {chaos_ui::fit_existing_label(&b,object,bytes.as_bytes(),chaos_ui::ExistingLabelLayout {
+            width:304,wrap_width:304,font_size:32,line_height:42,bottom_padding:8,
+        })}.unwrap();
+        let state=STATE.lock().unwrap();let label=&state.nodes[object as usize-1];
+        assert_eq!(label.text.replace('\n',""),title);
+        if title.ends_with("陶瓷版") {assert_eq!(label.text,format!("{}\n版",title.strip_suffix("版").unwrap()));}
+        assert_eq!(label.size,(304,height));assert_eq!(label.flags,2);
+        assert_eq!((label.event,label.style),(0x123,77));
+        assert_eq!(height,label.text.lines().count() as i32*42+8);
+        assert_eq!(height>50,title!="S4");
+    }
+}
 
 mod platform {
     use super::*;
@@ -113,7 +147,7 @@ mod platform {
     pub unsafe fn lv_obj_clear_flag(obj: *mut c_void, flags: u32) { mutate(obj, |n| n.flags &= !flags); }
     pub unsafe fn lvx_object_add_flag(obj: *mut c_void, flags: u32) { mutate(obj, |n| n.flags |= flags); }
     pub unsafe fn lv_obj_set_style_bg_opa(obj: *mut c_void, _: u8, _: u32) { mutate(obj, |_| {}); }
-    pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, _: u32, _: u32) { mutate(obj, |_| {}); }
+    pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, color: u32, _: u32) { mutate(obj, |n|n.background=color); }
     pub unsafe fn lv_obj_set_style_radius(obj: *mut c_void, radius: i32, _: u32) { mutate(obj, |n|n.radius=radius); }
     pub unsafe fn lv_obj_add_event_cb(obj: *mut c_void, cb: *const c_void, code: u32, _: *mut c_void) {
         assert_eq!(code, 7);
@@ -365,8 +399,8 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     core_pages::on_resume(about_ptr);
     core_pages::on_resume(about_ptr);
     assert_eq!(active_timers(),1);
-    let package_version = concat!("V", env!("CARGO_PKG_VERSION"));
-    for text in ["Chaos","Core版本号",package_version,"编译时间","2025-01-01 08:00","运行设备",
+    let package_version = env!("CARGO_PKG_VERSION");
+    for text in ["Chaos Core",package_version,"编译时间","2025-01-01 08:00","运行设备",
         "Xiaomi Smart Band 10 Pro Ceramic","固件版本","3.101.043","参与开发的人员",
         "@IKUN_CXKPRO","@文华逸洋","@谦虚的海鸥","@lhy","@无源流沙"] {
         assert!(text_is_visible(text),"missing About runtime text: {text}");
@@ -374,6 +408,8 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     assert!(!text_is_visible("V0.0.0") && !text_is_visible("2026-01-01"));
     {
         let s=STATE.lock().unwrap();
+        let brand=s.nodes.iter().find(|n|n.text=="Chaos Core").unwrap();
+        assert_eq!(s.nodes[brand.parent-1].size,(324,221));
         let model=s.nodes.iter().find(|n|n.text=="Xiaomi Smart Band\n10 Pro Ceramic").unwrap();
         assert_eq!(model.size,(284,74),"model must occupy exactly two body lines");
         assert_eq!(model.text,"Xiaomi Smart Band\n10 Pro Ceramic");

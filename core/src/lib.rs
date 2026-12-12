@@ -18,6 +18,8 @@ pub mod about_data;
 mod brightness;
 #[cfg(feature = "cube-intake")]
 mod screen_timeout;
+#[cfg(feature="cube-intake")]
+mod terminal;
 pub mod components;
 #[cfg(chaos_target_generated)]
 pub mod motion;

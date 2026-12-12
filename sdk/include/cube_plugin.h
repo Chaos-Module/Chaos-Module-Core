@@ -80,13 +80,64 @@ typedef struct {
      * completion_action 0 = read in render, otherwise deliver this module's
      * own event after restoring its route, on accept AND cancel. Read state
      * before applying; the normal event-owner guards apply to system setters.
-     * input_kind: 0 text, 1 numeric, UINT32_MAX unavailable/outside scope.
+     * input_kind: 0 text, 1 numeric, 2 command (English default),
+     * UINT32_MAX unavailable/outside scope.
      * Timeout accepts positive signed-32 milliseconds, uses native persistence.
      */
     int32_t (*request_numeric)(uint32_t owner, const uint8_t *initial, uint32_t length, uint32_t completion_action);
     uint32_t (*input_kind)(uint32_t owner);
     int32_t (*set_screen_timeout_ms)(uint32_t owner, uint32_t milliseconds);
 } cube_host_v1;
+/* Optional system-calendar extension. Unchanged 92-byte host prefix.
+ * Get is render/event only. Setters are current-owner event only.
+ * Date changes MM/DD in the current local year; time changes HH:MM.
+ * Setters preserve the other current fields, including keyboard elapsed time.
+ */
+typedef struct { uint32_t year,month,day,hour,minute,second; } cube_datetime_v1;
+typedef struct {
+    cube_host_v1 host;
+    int32_t (*get_datetime)(uint32_t owner, cube_datetime_v1 *output);
+    int32_t (*set_date)(uint32_t owner,uint32_t month,uint32_t day);
+    int32_t (*set_time)(uint32_t owner,uint32_t hour,uint32_t minute);
+} cube_calendar_host_v1;
+/* Optional display extension, preserving calendar host prefix. Rotation is
+ * 0 normal, 1 180deg; other native rotations are reported unavailable.
+ * Session-only override. Host restores prior native rotation on disable.
+ */
+typedef struct {
+    cube_calendar_host_v1 calendar;
+    int32_t (*get_screen_flip)(uint32_t owner);
+    int32_t (*set_screen_flip)(uint32_t owner,uint32_t enabled);
+} cube_display_host_v1;
+/* Module-private configuration blob (<=512 bytes), atomically replaced.
+ * read is allowed during activate/render/event; write is event-only.
+ * Errors never silently truncate. Content/version belongs to the module.
+ */
+typedef struct {
+    cube_display_host_v1 display;
+    int32_t (*read_config)(uint32_t owner,uint8_t *out,uint32_t capacity);
+    int32_t (*write_config)(uint32_t owner,const uint8_t *bytes,uint32_t length);
+    /* 0 device name, 1 hardware model, 2 OS branding, 3 OS version.
+     * UTF-8 <=63 bytes; zero length clears this owner's override. Only affects
+     * native About presentation, never hardware identity/firmware gating.
+     * activate/event only, restored on disable. Reopen native About to apply.
+     */
+    int32_t (*set_system_about)(uint32_t owner,uint32_t field,const uint8_t *text,uint32_t length);
+    int32_t (*request_text)(uint32_t owner,const uint8_t *initial,uint32_t length,uint32_t completion_action);
+} cube_settings_host_v1;
+/* Optional async local-terminal host; 128-byte settings prefix unchanged.
+ * One owner. All UI calls bounded; native IO/spawn/reap runs on Core worker.
+ * close returns -16 while cooperative exit is pending; retry after exit.
+ * P67 Ctrl-C uses PTY foreground signaling. N67 adapts its owned console
+ * foreground callbacks to deliver SIGINT to that console's current child.
+ */
+typedef struct {
+    cube_settings_host_v1 settings;
+    int32_t (*terminal_start)(uint32_t owner);
+    int32_t (*terminal_write)(uint32_t owner,const uint8_t *bytes,uint32_t length);
+    int32_t (*terminal_read)(uint32_t owner,uint8_t *out,uint32_t capacity);
+    int32_t (*terminal_close)(uint32_t owner);
+} cube_terminal_host_v1;
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u
@@ -143,7 +194,7 @@ typedef struct {
     int32_t (*show_image)(uint32_t owner, const uint8_t *path, uint32_t length);
     int32_t (*confirm_delete)(uint32_t owner, const uint8_t *path, uint32_t length, uint32_t action);
     int32_t (*remove_file)(uint32_t owner, const uint8_t *path, uint32_t length);
-    /* mode 1 = back one module page; mode 2 = return to module root. */
+    /* mode 1 = back one module page; mode 2 = module root; mode 3 = leave module. Available to every page, without filesystem access. */
     int32_t (*navigate)(uint32_t owner, uint32_t mode);
 } cube_file_tools_ui_v1;
 /* Common optional UI tail after the unchanged 48-byte file-tools prefix.
@@ -189,18 +240,29 @@ typedef struct {
     cube_chinese_ui_v1 chinese;
     int32_t (*input_preview)(uint32_t owner, const uint8_t *committed, const uint8_t *composing);
 } cube_input_ui_v1;
+/* Optional 72-byte controls UI, preserving the complete input UI prefix.
+ * text_panel: borrowed UTF-8 <=1024 bytes, height 60..480, top_offset -6..64.
+ * action_pair: <=63-byte NUL-terminated titles; row height74 and gap7.
+ */
+typedef struct {
+    cube_input_ui_v1 input;
+    int32_t (*text_panel)(uint32_t owner,const uint8_t *text,uint32_t length,uint32_t height,int32_t top_offset);
+    int32_t (*action_pair)(uint32_t owner,const char *left,uint32_t left_action,const char *right,uint32_t right_action);
+} cube_controls_ui_v1;
 #define CUBE_KEYBOARD_LANGUAGE 134u
+#define CUBE_KEYBOARD_ENTER 135u
 
-/* Optional 68-byte UI tail. Identify the committed list within a native page
+/* Optional 76-byte UI tail after the existing 72-byte controls UI.
+ * Identify the committed list within a native page
  * once per render. The token and offset describe content within this owner.
  * Reuse them for refresh and read failures. The host owns the scroll position. */
 typedef struct {
-    cube_input_ui_v1 input;
+    cube_controls_ui_v1 controls;
     int32_t (*identify_list)(uint32_t owner, uint32_t token_low,
                              uint32_t token_high, uint32_t offset);
 } cube_list_ui_v1;
 
-/* Optional 72-byte tail for a nested list inside a single native page.
+/* Optional 80-byte tail for a nested list inside a single native page.
  * Report depth on each render. back_action is an existing nonzero row action
  * for one level up, or zero to leave normal native back behavior in place.
  * The host uses depth for the direction of navigation within the collection.
@@ -225,14 +287,20 @@ extern const cube_plugin_v1 cube_plugin;
 _Static_assert(offsetof(cube_host_v1, get_brightness)==36,"Cube brightness tail offset");
 _Static_assert(offsetof(cube_host_v1, get_screen_timeout_ms)==52,"Cube timeout tail offset");
 _Static_assert(sizeof(cube_host_v1)==92,"Cube host ABI");
+_Static_assert(sizeof(cube_calendar_host_v1)==104,"Cube calendar ABI");
+_Static_assert(sizeof(cube_display_host_v1)==112,"Cube display ABI");
+_Static_assert(sizeof(cube_settings_host_v1)==128,"Cube settings ABI");
+_Static_assert(sizeof(cube_terminal_host_v1)==144,"Cube terminal ABI");
+_Static_assert(offsetof(cube_terminal_host_v1,terminal_start)==128,"Cube terminal tail");
+_Static_assert(sizeof(cube_controls_ui_v1)==72,"Cube controls ABI");
 _Static_assert(offsetof(cube_host_v1,request_numeric)==80,"Cube numeric tail offset");
 _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
 _Static_assert(sizeof(cube_input_ui_v1)==64,"Cube input preview UI ABI");
-_Static_assert(offsetof(cube_list_ui_v1, identify_list)==64,"Cube list identity tail offset");
-_Static_assert(sizeof(cube_list_ui_v1)==68,"Cube list identity UI ABI");
-_Static_assert(sizeof(cube_list_navigation_ui_v1)==72,"Cube nested list UI ABI");
+_Static_assert(offsetof(cube_list_ui_v1, identify_list)==72,"Cube list identity tail offset");
+_Static_assert(sizeof(cube_list_ui_v1)==76,"Cube list identity UI ABI");
+_Static_assert(sizeof(cube_list_navigation_ui_v1)==80,"Cube nested list UI ABI");
 _Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");

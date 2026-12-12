@@ -1,0 +1,27 @@
+[[symbol]]
+name = "calendar_localtime"
+address = 0x0C1F49AD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "tm*(const int64_t*, tm*)"
+status = "static_recovered"
+evidence = "Exact target date command and RTC dispatcher independently disassembled; see abi/calendar.md. 44-byte tm and aligned 64-bit epoch."
+
+[[symbol]]
+name = "calendar_gmtime"
+address = 0x0C1F4A71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "tm*(const int64_t*, tm*)"
+status = "static_recovered"
+evidence = "Exact target date command and RTC dispatcher independently disassembled; see abi/calendar.md. 44-byte tm and aligned 64-bit epoch."
+
+[[symbol]]
+name = "nuttx_ioctl"
+address = 0x0C1D01A5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, unsigned request, uintptr_t arg)"
+status = "static_recovered"
+evidence = "Exact target date command and RTC dispatcher independently disassembled; see abi/calendar.md. 44-byte tm and aligned 64-bit epoch."
+

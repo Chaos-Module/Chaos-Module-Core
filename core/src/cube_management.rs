@@ -132,6 +132,7 @@ struct DetailsUi {
     info: Option<RetainedInfoCard>,
     entry: *mut c_void,
     remove: *mut c_void,
+    spacer: *mut c_void,
 }
 
 impl DetailsUi {
@@ -591,7 +592,8 @@ unsafe fn refresh(page: &mut Page) {
     }
     let title = match view.screen {
         Screen::Confirm { .. } => "删除模块\0",
-        _ => "模块管理\0",
+        Screen::Details { .. } => "插件管理\0",
+        Screen::List(_) => "模块管理\0",
     };
     ui::add_image(page.body, BACK_ICON, 6, 6);
     page.clock = chaos_ui::titled_header(
@@ -627,6 +629,7 @@ unsafe fn refresh(page: &mut Page) {
                 });
                 let mut details = DetailsUi {
                     content, toggle, info: None, entry: ptr::null_mut(), remove: ptr::null_mut(),
+                    spacer: ptr::null_mut(),
                 };
                 if let Some(switch) = view.switch { details.set_switch(switch); }
                 render_detail_cards(&b, &mut details, index, name, state);
@@ -882,15 +885,17 @@ unsafe fn render_detail_cards(
 ) {
     delete_handle(&mut details.entry);
     delete_handle(&mut details.remove);
+    delete_handle(&mut details.spacer);
     if let Some(info) = details.info.take() {
         if !info.info.surface.is_null() { platform::lvx_object_delete(info.info.surface); }
     }
     let body = details.content;
     let top = details.info_y();
+    let mut summary=[0;128];
     let spec = InfoCardSpec {
         y: top,
         title: name,
-        value: status(state),
+        value: detail_status(index,state,&mut summary),
     };
     let Some(info) = chaos_ui::retained_info_card(b, body, spec, None) else {
         return;
@@ -898,21 +903,39 @@ unsafe fn render_detail_cards(
     let mut y = top + info.occupied_height() + 8;
     details.info = Some(info);
     if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
-        details.entry = chaos_ui::action_card_with_height(
-            b, body, y, 70, "进入模块\0".as_bytes(), Some(enter),
-        );
-        y+=78;
+        details.entry = chaos_ui::action_card_with_background(b,body,y,106,"进入插件页面\0".as_bytes(),
+            chaos_ui::THEME.accent,Some(enter));
+        y+=114;
     }
     if state.can_remove() && details.toggle.is_some() {
-        details.remove = chaos_ui::action_card_with_height(
+        details.remove = chaos_ui::action_card_with_background(
             b,
             body,
             y,
-            70,
-            "删除部署文件\0".as_bytes(),
+            106,
+            "删除模块\0".as_bytes(),
+            chaos_ui::THEME.danger,
             Some(confirm),
         );
+        y+=114;
     }
+    details.spacer = chaos_ui::list_spacer(b, body, y, 12);
+}
+
+fn detail_status<'a>(index:usize,state:ModuleState,out:&'a mut [u8;128])->&'a [u8] {
+    let label=match state {
+        ModuleState::Active=>"启用\0".as_bytes(),
+        ModuleState::Installed=>"未启用\0".as_bytes(),
+        _=>status(state),
+    };
+    let version=cube_intake::module_version(index).unwrap_or(b"?\0");
+    let mut offset=0;
+    for part in [label," 版本号: ".as_bytes(),version] {
+        let length=part.iter().position(|&b|b==0).unwrap_or(part.len());
+        if offset+length>=out.len() {return status(state);}
+        out[offset..offset+length].copy_from_slice(&part[..length]);offset+=length;
+    }
+    out[offset]=0;&out[..offset+1]
 }
 
 unsafe fn update_clock(page: &Page) {

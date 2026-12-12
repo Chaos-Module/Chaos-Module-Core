@@ -1,0 +1,48 @@
+[[symbol]]
+name = "terminal_console_new"
+address = 0x0C238E29
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_session"
+address = 0x0C23DDAD
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_exit_offset"
+address = 0x0000002C
+isa = "data"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_attr_init"
+address = 0x0C1EA725
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_task_spawn"
+address = 0x0C209771
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_stack_offset"
+address = 0x0000000C
+isa = "data"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."
+
+[[symbol]]
+name = "terminal_waitpid"
+address = 0x0C2063C5
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact target stock system/NSH console/spawn/task wait path independently disassembled; see abi/terminal.md. Not hardware validation."

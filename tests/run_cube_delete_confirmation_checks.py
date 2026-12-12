@@ -48,8 +48,13 @@ def verify(ap, build):
         return handle
 
     select("文件管理")
+    assert probe.visible("插件管理")
+    assert any("未启用 版本号:" in n['text'].replace('\n','') and package['version'] in n['text'].replace('\n','')
+               for n in probe.nodes.values())
+    red=probe.nodes[probe.label("删除模块")['parent']]
+    assert red['size']==(324,106) and red['style'][32]==0xFFF52427
     before = dict(probe.files)
-    title = "删除部署文件"
+    title = "删除模块"
     label = probe.label(title)
     card = probe.nodes[label["parent"]]
     assert len(title) * 32 <= card["size"][0] - 40
@@ -62,7 +67,7 @@ def verify(ap, build):
     assert probe.nodes[trash]["style"][32] == 0xFFF52427
     probe.click(back)
     probe.tick(250)
-    assert visible("模块管理", title)
+    assert visible("插件管理", title)
     assert probe.files == before
     select(title)
     trash = button(258)
@@ -70,11 +75,12 @@ def verify(ap, build):
     # A second event before the timer redraw must not submit another request.
     probe.click(trash)
     probe.tick(250)
-    assert visible("模块管理") and not visible("确认删除吗")
+    assert visible("插件管理") and not visible("确认删除吗")
     probe.advance_ui()
     probe.tick(250)
     assert probe.paths["published"] not in probe.files
     assert probe.paths["module_path"] not in probe.files
+    probe.frame(4_000)
     assert visible("暂无可管理模块")
     # Timer updates after deleting the old header must reference a live clock.
     probe.tick(250)

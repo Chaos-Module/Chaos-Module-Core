@@ -49,6 +49,19 @@ struct HostV1 {
     request_numeric:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
     input_kind:unsafe extern "C" fn(u32)->u32,
     set_screen_timeout_ms:extern "C" fn(u32,u32)->i32,
+    get_datetime:unsafe extern "C" fn(u32,*mut platform::calendar::DateTime)->i32,
+    set_date:extern "C" fn(u32,u32,u32)->i32,
+    set_time:extern "C" fn(u32,u32,u32)->i32,
+    get_screen_flip:extern "C" fn(u32)->i32,
+    set_screen_flip:extern "C" fn(u32,u32)->i32,
+    read_config:unsafe extern "C" fn(u32,*mut u8,u32)->i32,
+    write_config:unsafe extern "C" fn(u32,*const u8,u32)->i32,
+    set_system_about:unsafe extern "C" fn(u32,u32,*const u8,u32)->i32,
+    request_text:unsafe extern "C" fn(u32,*const u8,u32,u32)->i32,
+    terminal_start:extern "C" fn(u32)->i32,
+    terminal_write:unsafe extern "C" fn(u32,*const u8,u32)->i32,
+    terminal_read:unsafe extern "C" fn(u32,*mut u8,u32)->i32,
+    terminal_close:extern "C" fn(u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -59,7 +72,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
-    assert!(mem::size_of::<HostV1>() == 92);
+    assert!(mem::size_of::<HostV1>() == 144);
 };
 
 impl HostV1 {
@@ -87,7 +100,7 @@ impl HostV1 {
             input_session:crate::cube_input::generation,
             request_numeric:crate::cube_input::request_numeric,
             input_kind:crate::cube_input::kind,
-            set_screen_timeout_ms,
+            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close,
         }
     }
 }
@@ -133,6 +146,110 @@ extern "C" fn get_screen_timeout_ms(_owner: u32) -> i32 {
 extern "C" fn set_screen_timeout_ms(owner:u32,milliseconds:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
     crate::screen_timeout::set_ms(milliseconds)
+}
+
+unsafe extern "C" fn get_datetime(owner:u32,out:*mut platform::calendar::DateTime)->i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) {return -13;}
+    if out.is_null() || !out.is_aligned() {return -22;}
+    match platform::calendar::now() {Some(value)=>{out.write(value);0},None=>-5}
+}
+extern "C" fn set_date(owner:u32,month:u32,day:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    platform::calendar::set_date(month,day)
+}
+extern "C" fn set_time(owner:u32,hour:u32,minute:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    platform::calendar::set_time(hour,minute)
+}
+
+extern "C" fn terminal_start(owner:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    crate::terminal::start(owner)
+}
+unsafe extern "C" fn terminal_write(owner:u32,bytes:*const u8,length:u32)->i32 {
+    if !is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
+    if bytes.is_null() || length==0 || length>512 {return -22;}
+    crate::terminal::write(owner,core::slice::from_raw_parts(bytes,length as usize))
+}
+unsafe extern "C" fn terminal_read(owner:u32,out:*mut u8,capacity:u32)->i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) {return -13;}
+    if out.is_null() || capacity==0 || capacity>1024 {return -22;}
+    crate::terminal::read(owner,core::slice::from_raw_parts_mut(out,capacity as usize))
+}
+extern "C" fn terminal_close(owner:u32)->i32 {
+    if owner_index(owner).is_none() {return -13;}
+    crate::terminal::close(owner)
+}
+
+static mut STARTING:Option<(usize,u32)>=None;
+fn owner_index(owner:u32)->Option<usize> {
+    if !is_ui_owner() {return None;}
+    unsafe {
+        if let Some((index,id))=STARTING {if owner==id {return Some(index);}}
+        (0..COUNT).find(|&i|active(i).is_some_and(|(_,id)|id==owner))
+    }
+}
+unsafe fn config_path(owner:u32,suffix:&[u8])->Option<[u8;160]> {
+    let directory=crate::cube_intake::configuration_directory(owner_index(owner)?)?;
+    let length=directory.len().checked_sub(1)?;
+    if length+suffix.len()+1>160 {return None;}
+    let mut path=[0;160];path[..length].copy_from_slice(&directory[..length]);
+    path[length..length+suffix.len()].copy_from_slice(suffix);Some(path)
+}
+unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
+    let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
+    if out.is_null() || capacity==0 || capacity>512 {return -22;}
+    let fd=platform::fs_open(path.as_ptr(),platform::O_RDONLY|crate::generated_symbols::FS_O_NOFOLLOW,0);
+    if fd<0 {return if platform::native_modules::missing_file(fd) {-2}else{-5};}
+    let mut bytes=[0;513];let mut count=0;
+    while count<bytes.len() {
+        let got=platform::fs_read(fd,bytes.as_mut_ptr().add(count).cast(),(bytes.len()-count) as u32);
+        if got<0 || got as usize>bytes.len()-count {platform::fs_close(fd);return -5;}
+        if got==0 {break;}count+=got as usize;
+    }
+    if platform::fs_close(fd)!=0 {return -5;}
+    if count as u32>capacity {return -28;}
+    ptr::copy_nonoverlapping(bytes.as_ptr(),out,count);count as i32
+}
+unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
+    if !is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
+    if bytes.is_null() || length==0 || length>512 {return -22;}
+    let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
+    let stage=config_path(owner,b"/config.new").unwrap();
+    if !crate::cube_intake::prepare_configuration_directory(owner_index(owner).unwrap()) {return -5;}
+    let flags=platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC|crate::generated_symbols::FS_O_NOFOLLOW;
+    let fd=platform::fs_open(stage.as_ptr(),flags,0o600);if fd<0 {return -5;}
+    let wrote=crate::io::fs_write_all(fd,core::slice::from_raw_parts(bytes,length as usize));
+    let closed=platform::fs_close(fd)==0;
+    if !wrote || !closed || !platform::native_modules::rename_path(&stage,&path) {return -5;}
+    0
+}
+unsafe extern "C" fn set_system_about(owner:u32,field:u32,text:*const u8,length:u32)->i32 {
+    if owner_index(owner).is_none() || !STARTING.is_some_and(|(_,id)|id==owner) && !cube_pages::event_owner(owner) {return -13;}
+    if length>63 || length!=0 && text.is_null() {return -22;}
+    let bytes=if length==0 {&[]}else{core::slice::from_raw_parts(text,length as usize)};
+    platform::about::set(owner,field,bytes)
+}
+
+static mut ROTATION_OWNER:Option<(u32,u32)>=None;
+extern "C" fn get_screen_flip(owner:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::callback_owner(owner)} {return -13;}
+    unsafe {platform::rotation::get()}
+}
+extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
+    if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    unsafe {
+        if ROTATION_OWNER.is_some_and(|(other,_)|other!=owner) {return -16;}
+        let original=platform::rotation::get();if original<0 {return original;}
+        let status=platform::rotation::set(enabled);
+        if status==0 && ROTATION_OWNER.is_none() {ROTATION_OWNER=Some((owner,original as u32));}
+        status
+    }
+}
+unsafe fn release_system(owner:u32) {
+    if let Some((other,original))=ROTATION_OWNER {
+        if other==owner && platform::rotation::set(original)==0 {ROTATION_OWNER=None;}
+    }
 }
 
 extern "C" fn open_page(owner: u32, page: u32) -> i32 {
@@ -281,6 +398,8 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
             crate::cube_input::remove(index,(*host).owner);
             cube_readouts::remove(index);
+            release_system((*host).owner);
+            platform::about::remove((*host).owner);
             slot.write(Slot::Disabled);
             cube_pages::mark_changed(index);
             Outcome::Disabled
@@ -293,11 +412,15 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             };
             let host = ptr::addr_of_mut!(HOSTS).cast::<HostV1>().add(index);
             host.write(HostV1::new(owner, resident.resource_sampler));
-            if crate::cube_input::activate(index,owner,resident,|| cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast()))) == 0 {
+            STARTING=Some((index,owner));
+            let activated=crate::cube_input::activate(index,owner,resident,|| cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast())));
+            STARTING=None;
+            if activated == 0 {
                 slot.write(Slot::Active(resident));
                 cube_pages::mark_changed(index);
                 return Outcome::Active;
             }
+            platform::about::remove(owner);
             if (resident.deactivate)() != 0 {
                 slot.write(Slot::CleanupFailed);
                 return Outcome::RestartRequired;

@@ -48,6 +48,10 @@ pub(crate) unsafe extern "C" fn request_numeric(owner:u32,initial:*const u8,leng
     if completion>u16::MAX as u32 {return -22;}
     request_session(owner,initial,length,true,completion)
 }
+pub(crate) unsafe extern "C" fn request_text(owner:u32,initial:*const u8,length:u32,completion:u32)->i32 {
+    if completion>u16::MAX as u32 {return -22;}
+    request_session(owner,initial,length,false,completion)
+}
 unsafe fn request_session(owner:u32,initial:*const u8,length:u32,numeric:bool,completion:u32)->i32 {
     if !cube_runtime::is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
     let Some(provider)=PROVIDER else{return -19;};
@@ -117,7 +121,9 @@ pub(crate) unsafe fn take_completion()->Option<(u32,u32)> {
 }
 pub(crate) unsafe extern "C" fn kind(owner:u32)->u32 {
     if generation(owner)==0 {return u32::MAX;}
-    (&*ptr::addr_of!(SESSION)).as_ref().map_or(u32::MAX,|s|u32::from(s.numeric))
+    (&*ptr::addr_of!(SESSION)).as_ref().map_or(u32::MAX,|s| {
+        if s.numeric { 1 } else if s.completion == 11 { 2 } else { 0 }
+    })
 }
 /// Header back or a destroyed native activity cancels, without module callbacks.
 pub(crate) unsafe fn cancel() {

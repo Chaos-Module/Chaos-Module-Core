@@ -515,6 +515,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         module_digest = list(bytes.fromhex(deployment["sha256"]))
         load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
         display_name = "".join(f"\\x{byte:02x}" for byte in metadata["name"].encode("utf-8"))
+        display_version = "".join(f"\\x{byte:02x}" for byte in metadata["version"].encode("utf-8"))
         # A bundled package ships inside the installer as an immutable asset, so
         # a fresh install can deploy and start it without a phone delivery.
         bundled_asset = f"cube-{identifier}.cube" if bundled else None
@@ -531,7 +532,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '
             f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
-            f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0" }},\n'
+            f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0", version: b"{display_version}\\0" }},\n'
         )
         packages.append({**metadata, **paths, "artifact": artifact,
                          "bundled_asset": bundled_asset, "default_enabled": bool(bundled_asset)})

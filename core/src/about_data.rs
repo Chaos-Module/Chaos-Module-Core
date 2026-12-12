@@ -1,5 +1,5 @@
 //! Core-owned package metadata. Device properties are supplied by Platform.
-pub const VERSION: &[u8] = concat!("V", env!("CARGO_PKG_VERSION"), "\0").as_bytes();
+pub const VERSION: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
 include!(concat!(env!("OUT_DIR"), "/build_info.rs"));
 
 pub const CONTRIBUTORS: [&[u8]; 5] = [

@@ -186,7 +186,7 @@ def verify_container(target_dir: Path) -> None:
     core = next((r for r in records if r["name"] == "_lua/_Lua/chaos_core.bin"), None)
     if core:
         check(core["payload"][:4] == b"\x7fELF", "packaged core is not an ELF")
-        check(("V" + core_version + "\0").encode() in core["payload"],
+        check((core_version + "\0").encode() in core["payload"],
               "packaged Core About page has a different version")
         marker = "插件管理\0" if probe else "模块管理\0"
         check(marker.encode() in core["payload"],

@@ -28,7 +28,7 @@ Core 在成功渲染后添加现有返回图标，插件不硬编码 Core 资源
 
 | API / 组件 | 使用与 Demo 覆盖 |
 |---|---|
-| `THEME` / Theme | 336×480，页头80；卡片宽324/x6/r36/#262626；24/28/32/40字体；不使用未支持字号 |
+| `THEME` / Theme | 336×480，页头80；卡片宽324/x6/r36/#262626；20/24/26/28/32/40字体；不使用未支持字号 |
 | `page_surface` | 全屏黑色容器，可由宿主单独删除；Demo 最外层 |
 | `page_content` | y80 / 336×400 内容区；调用 configure_content |
 | `page_header` / PageHeader | 时钟+72×72返回命中区；TitledHeader内部调用，不重复创建两个 header |
@@ -36,6 +36,8 @@ Core 在成功渲染后添加现有返回图标，插件不硬编码 Core 资源
 | `label` / LabelSpec | 文本、字号、颜色、坐标、居中；Demo状态文字 |
 | `label_set_text` / `label_set_color` | 点击更新状态和变色 |
 | `card` / CardSpec | 圆角表面；`CardSpec::at(x,y,h)` 默认宽324 |
+| `card_with_background` / `action_card_with_background` | 任意不透明0xRRGGBB；例如THEME.accent=0x2478F5、THEME.danger=0xF52427；原card/action_card默认色不变，Backend ABI不变 |
+| `fit_existing_label` / `ExistingLabelLayout` | 对宿主已有标签复用完整UTF-8折行并设置明确宽高；保留字体、颜色和点击处理；Adapter负责相邻对象的重新定位 |
 | `card_title` / `card_value` | 卡片内标题20/14，副行20/61；传 NUL 结尾静态字节串 |
 | `section_heading` | 左20、白色32；Demo分组标题 |
 | `action_card` | 324×106单行入口；Some回调可点、None不可点，两种均覆盖 |
@@ -68,3 +70,16 @@ Core 在成功渲染后添加现有返回图标，插件不硬编码 Core 资源
 组件不创建 timer，不持有页面外的对象，不包含固件地址。所有对象归父页。
 插件不要 delete 固件 root；Core 删自己的子树。若自己引入无法撤销的回调、Hook或
 线程，会破坏这个生命周期契约，不应把 deactivate 返回0冒充已安全清理。
+
+自定义背景示例（父对象和回调归当前页面所有）：
+
+```rust
+chaos_ui::action_card_with_background(
+    backend, content, y, 106, "进入插件页面\0".as_bytes(),
+    chaos_ui::THEME.accent, Some(open),
+);
+```
+
+插件详情Figma130:934采用灰色开关/信息、蓝色进入、红色删除卡；高度106/112/106/106，间隔8。
+状态行读取批准包版本号。用户明确删除文案为“删除模块”，该措辞优先于设计示例“删除插件”。
+新背景API直接调用现有Backend颜色原语，不扩展跨模块ABI，也没有增加图形资源。

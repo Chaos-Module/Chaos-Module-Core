@@ -1,0 +1,65 @@
+[[symbol]]
+name = "native_about_descriptor"
+address = 0x200D2030
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+[[symbol]]
+name = "native_about_create"
+address = 0x0C54D635
+isa = "thumb"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+[[symbol]]
+name = "native_about_page_id"
+address = 0x00000018
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+[[symbol]]
+name = "native_about_name_slot"
+address = 0x20111C30
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+[[symbol]]
+name = "native_about_model_slot"
+address = 0x20111C38
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+[[symbol]]
+name = "native_about_system_slot"
+address = 0x20111C50
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+[[symbol]]
+name = "native_about_version_slot"
+address = 0x20111C48
+isa = "data"
+status = "static_recovered"
+evidence = "Exact AP native About descriptor and original create label stores. 0 system slot denotes native field absent; see abi/about.md."
+
+
+[[symbol]]
+name = "native_about_signal"
+address = 0x0C54D5A1
+isa = "thumb"
+status = "static_recovered"
+evidence = "Native descriptor on_signal; both repopulate About labels for locale event 0x12. See abi/about.md."
+
+[[symbol]]
+name = "native_about_align_to"
+address = 0x0C588EF1
+isa = "thumb"
+status = "static_recovered"
+calling_convention = "arm-aapcs"
+prototype = "void(object*, base*, unsigned align, int x, int y)"
+evidence = "Original native About field population calls this with relative anchors and y on stack: P67 C54D2F2..4AC, N67 C2CFDB8..EF4. See abi/about.md and run_about_layout_firmware_checks."

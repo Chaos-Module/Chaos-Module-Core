@@ -64,8 +64,8 @@ class MultiCubeProbe(MotionProbe):
         return count
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
-        # Core always publishes the timeout tail, and numeric/timeout tails, so every module sees 92.
-        self.expected_host_size=92
+        # Core publishes every optional service tail; the 92-byte prefix stays intact.
+        self.expected_host_size=144
         return super().on_activate(cpu,address,size,data)
 
 
@@ -106,6 +106,8 @@ def main():
     m.worker_instruction_budget=max(60_000_000,sum(p['size_bytes'] for p in packages)*200)
     def key(text):return text if n67 else text.encode()
     def names():return {node['text'] for node in m.nodes.values() if node['text']}
+    def detail_status(value):
+        return any(text.replace('\n','').startswith(value+' 版本号: ') for text in names())
     def put(path,body):m.files[key(path)]=body
     def request(item,operation,expected):
         put(item[operation],b'1')
@@ -397,7 +399,7 @@ def main():
         m.tick(150)
         assert m.advance() == 1_000_000
         m.tick(250)
-        assert '停用失败，可重试' in names()
+        assert detail_status('停用失败，可重试')
         m.frame(4_000)
         assert m.nodes[track]['style'][32] == enabled_color
         assert m.nodes[toggle]['flags'] & 2
@@ -406,14 +408,14 @@ def main():
     # Closing from the watch keeps the verified deployment so the same switch
     # can turn the module back on without a phone delivery.
     tap_label(management, '开启')
-    assert '正在处理' in names()
+    assert detail_status('正在处理')
     m.frame(64)
     assert m.nodes[track]['style'][32] != enabled_color
     assert m.advance() == 1_000_000
     m.tick(150)
     assert m.advance() == 1_000_000
     m.tick(250)
-    assert '已投递，未启用' in names(), names()
+    assert detail_status('未启用'), names()
     m.frame(4_000)
     disabled_color = m.nodes[track]['style'][32]
     assert disabled_color != enabled_color and m.nodes[toggle]['flags'] & 2
@@ -423,16 +425,16 @@ def main():
     assert m.files[key(saved)] == b'preserve'
 
     tap_label(management, '开启')
-    assert '正在处理' in names()
+    assert detail_status('正在处理')
     assert m.advance() == 1_000_000
     # A worker tick may arrive before the UI owner applies the queued activation.
     # The switch must not treat its own request as cancelled.
     assert m.advance() == 1_000_000
-    assert '正在处理' in names(), names()
+    assert detail_status('正在处理'), names()
     m.tick(150)
     assert m.advance() == 1_000_000
     m.tick(250)
-    assert '已启用' in names(), names()
+    assert detail_status('启用'), names()
     m.frame(4_000)
     assert m.nodes[track]['style'][32] == enabled_color
     assert b'resource_monitor active' in m.files[key('/data/chaos/cube.status')]
@@ -451,7 +453,7 @@ def main():
         m.click(pointer)
         m.tick(250)
 
-    tap_label(management, '删除部署文件')
+    tap_label(management, '删除模块')
     assert '确认删除吗' in names() and resource_label in names(), names()
     # The delete frame keeps its full-page coordinates: the trash button shares
     # the header row with the back button instead of being pushed down.
@@ -465,7 +467,7 @@ def main():
     assert '确认删除吗' not in names() and '开启' in names(), names()
     assert m.advance() == 1_000_000 and key(resources['published']) in m.files
 
-    tap_label(management, '删除部署文件')
+    tap_label(management, '删除模块')
     pause(7)
     assert not any(timer[1] == 250 for timer in m.timers.values())
     resume(7)
@@ -473,20 +475,20 @@ def main():
 
     if not n67:
         m.fail_deactivate = True
-        tap_label(management, '删除部署文件')
+        tap_label(management, '删除模块')
         tap_box(258)
         assert m.advance() == 1_000_000
         m.tick(150)
         assert m.advance() == 1_000_000
         m.tick(250)
-        assert '停用失败，可重试' in names()
+        assert detail_status('停用失败，可重试')
         assert key(resources['published']) in m.files
         assert m.files[key(saved)] == b'preserve'
         m.fail_deactivate = False
 
-    tap_label(management, '删除部署文件')
+    tap_label(management, '删除模块')
     tap_box(258)
-    assert '正在处理' in names()
+    assert detail_status('正在处理')
     assert m.advance() == 1_000_000
     m.tick(150)
     assert m.advance() == 1_000_000

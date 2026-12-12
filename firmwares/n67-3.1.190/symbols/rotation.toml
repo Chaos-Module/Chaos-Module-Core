@@ -1,0 +1,16 @@
+[[symbol]]
+name = "display_default_slot"
+address = 0x200B3750
+isa = "data"
+prototype = "lv_disp_t* slot"
+status = "static_recovered"
+evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
+
+[[symbol]]
+name = "display_obj_invalidate"
+address = 0x0C23B38B
+isa = "thumb"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "Exact AP display binding and native rotation field/refresh path; see abi/rotation.md."
+

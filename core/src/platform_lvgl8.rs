@@ -98,9 +98,9 @@ pub unsafe fn text_opacity(object:*mut c_void,opacity:u8) {style(object,86,opaci
 
 // Native font objects are cached for the resident image lifetime. No allocator
 // ownership crosses into the shared component library. UI thread only.
-static mut FONTS:[*mut c_void;5]=[ptr::null_mut();5];
+static mut FONTS:[*mut c_void;7]=[ptr::null_mut();7];
 pub unsafe fn lvx_style_apply(object:*mut c_void,size:usize,opacity:u8,selector:u32)->i32 {
-    let index=match size {24=>0,28=>1,32=>2,40=>3,26=>4,_=>return -1};
+    let index=match size {24=>0,28=>1,32=>2,40=>3,26=>4,20=>5,36=>6,_=>return -1};
     let cached=ptr::addr_of_mut!(FONTS).cast::<*mut c_void>().add(index);
     if (*cached).is_null() {
         let make:unsafe extern "C" fn(*const u8,i16,i16)->*mut c_void=core::mem::transmute(SYMBOLS.lvx_font_create);
@@ -237,3 +237,19 @@ pub unsafe fn keyboard_scroll_to_x(object:*mut c_void,x:i32) {
     let call:unsafe extern "C" fn(*mut c_void,i32,u32)=core::mem::transmute(SYMBOLS.lv_obj_scroll_to_x);
     call(object,x,0);
 }
+
+#[cfg(feature="cube-intake")]
+#[path="platform/calendar.rs"]
+pub(crate) mod calendar;
+
+#[cfg(feature="cube-intake")]
+#[path="platform/rotation.rs"]
+pub(crate) mod rotation;
+
+#[cfg(feature="cube-intake")]
+#[path="platform/about.rs"]
+pub(crate) mod about;
+
+#[cfg(feature="cube-intake")]
+#[path="platform/terminal.rs"]
+pub(crate) mod terminal;
