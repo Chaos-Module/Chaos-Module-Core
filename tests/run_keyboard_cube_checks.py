@@ -79,7 +79,7 @@ def verify(ap,build):
         assert card['events']
     entry = visible_row('进入插件页面')
     tap(entry)
-    tools = route_of(visible_row('测试'))
+    tools = route_of(visible_row('混合输入测试'))
     assert m.nodes[tools]['style'][7] == 336
     m.frame(64)
     assert 0 < m.nodes[tools]['style'][7] < 336
@@ -91,9 +91,9 @@ def verify(ap,build):
     m.frame(4_000)
     assert tools not in m.nodes and visible_row('进入插件页面') == entry
     tap(entry);m.frame(4_000)
-    root = route_of(visible_row('测试'))
-    assert '测试' in labels(root) and '请输入' not in labels(root)
-    test_row, = (n['parent'] for h, n in m.nodes.items() if under(h, root) and n['text'] == '测试')
+    root = route_of(visible_row('混合输入测试'))
+    assert '混合输入测试' in labels(root) and '请输入' not in labels(root)
+    test_row, = (n['parent'] for h, n in m.nodes.items() if under(h, root) and n['text'] == '混合输入测试')
     m.click(test_row)
     assert '请输入拼音' not in labels(root)
     m.frame()
@@ -104,14 +104,14 @@ def verify(ap,build):
         return values[0]
     def assert_scroll(size,x):assert m.nodes[viewport(size)].get('scroll_x',0)==x
     def keyboard_panel():
-        return next(n for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,196))
+        return next(n for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,249))
     editor, = (h for h,n in m.nodes.items() if under(h,root)
-               and n['parent']==keyboard_panel()['parent'] and n.get('size')==(336,204)
+               and n['parent']==keyboard_panel()['parent'] and n.get('size')==(336,151)
                and n.get('scroll_dir') is None and n['style'].get(33)==144)
     assert m.nodes[editor]['style'][8] == 80
     start_y=keyboard_panel()['style'][8]
     assert start_y == 480
-    m.nodes[viewport((324,133))]['scroll_x']=176
+    m.nodes[viewport((330,169))]['scroll_x']=176
     # Real callback bursts without ticking the repaint timer used to lose IHAO.
     def key_target(letter):
         nodes=[n['parent'] for h,n in m.nodes.items() if under(h,root) and n['text']==letter and m.nodes[n['parent']]['events']]
@@ -120,14 +120,14 @@ def verify(ap,build):
     def raw_key(letter):
         m.click(key_target(letter))
     letter = key_target('N')
-    fill, = (h for h, n in m.nodes.items() if n['parent'] == letter and n.get('size') == (43,43))
+    fill, = (h for h, n in m.nodes.items() if n['parent'] == letter and n.get('size') == (54,50))
     base_color = m.nodes[fill]['style'][32]
     m.event(letter, 1)
     assert m.nodes[fill]['style'][32] != base_color
-    assert m.nodes[letter]['size'] == (47,47)
+    assert m.nodes[letter]['size'] == (58,54)
     m.event(letter, 3)
     m.frame(200)
-    assert 284 < keyboard_panel()['style'][8] < start_y
+    assert 231 < keyboard_panel()['style'][8] < start_y
     assert m.nodes[editor]['style'][33] < 144
     assert m.nodes[fill]['style'][32] == base_color
     assert '拼音: n' not in labels(root)
@@ -136,104 +136,135 @@ def verify(ap,build):
     m.frame()
     assert '拼音: n' in labels(root)
     m.frame(4_000)
-    assert keyboard_panel()['style'][8] == 284 and editor not in m.nodes
+    assert keyboard_panel()['style'][8] == 231 and editor not in m.nodes
     for letter in 'I':raw_key(letter)
-    m.frame();assert_scroll((324,133),176)
-    m.nodes[viewport((167,43))]['scroll_x']=80
+    m.frame();assert_scroll((330,169),176)
+    m.nodes[viewport((152,57))]['scroll_x']=80
     for letter in 'HAO':raw_key(letter)
     # The still-visible ni candidate must not select index zero from new nihao.
     stale,=[n['parent'] for h,n in m.nodes.items() if under(h,root) and n['text']=='你' and m.nodes[n['parent']]['events']]
     m.click(stale)
-    m.frame();assert_scroll((324,133),176);assert_scroll((167,43),80)
+    m.frame();assert_scroll((330,169),176);assert_scroll((152,57),80)
     assert '拼音: nihao' in labels(root) and '你好' in labels(root)
     preedit,=[n for h,n in m.nodes.items() if under(h,root) and n['text']=='拼音: nihao']
     panel=m.nodes[preedit['parent']]
-    assert panel['style'][8]+panel['size'][1]<=284 # native viewport visibility.
+    assert panel['style'][8]+panel['size'][1]<=231 # native viewport visibility.
     assert '输入方式' not in labels(root)
-    m.select('你好');assert '你好' in labels(root);assert_scroll((324,133),176)
+    m.select('你好');assert '你好' in labels(root);assert_scroll((330,169),176)
     for letter in 'SHI':m.select(letter)
-    m.select('下一组候选');assert_scroll((324,133),176)
-    m.select('上一组候选');assert_scroll((324,133),176)
+    m.select('下一组候选');assert_scroll((330,169),176)
+    m.select('上一组候选');assert_scroll((330,169),176)
     # Backspace clears composition first and then one complete Chinese scalar.
     for _ in range(4):
-        targets=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(47,47)
-                 and n['style'].get(7)==283 and n['style'].get(8)==6 and n['events']]
-        assert len(targets)==1;m.click(targets[0]);m.tick(150);assert_scroll((324,133),176)
+        targets=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(60,61)
+                 and n['style'].get(7)==270 and n['style'].get(8)==0 and n['events']]
+        assert len(targets)==1;m.click(targets[0]);m.tick(150);assert_scroll((330,169),176)
     assert '你' in labels(root) and '你好' not in labels(root)
     # Cancel this test and start a clean generation; no spelling/candidate leaks.
-    back,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(72,72) and n['events']]
-    m.click(back);m.frame();m.frame(4_000);m.select('测试');m.frame()
+    back=header_button(6)
+    m.click(back);m.frame();m.frame(4_000);m.select('混合输入测试');m.frame()
     assert 'nihao' not in labels(root) and 'shi' not in labels(root)
-    m.select('EN') # Chinese -> English.
-    m.nodes[viewport((324,133))]['scroll_x']=176
-    language,=[n for h,n in m.nodes.items() if under(h,root) and n['text']=='中']
+    m.select('中') # Chinese -> English.
+    m.nodes[viewport((330,169))]['scroll_x']=176
+    language,=[n for h,n in m.nodes.items() if under(h,root) and n['text']=='EN']
     button=m.nodes[language['parent']]
-    assert button['size']==(47,47) and button['style'][7]==57 and button['style'][8]==6
-    m.select('中');m.select('EN') # direct Chinese/English, no symbol cycle.
-    assert_scroll((324,133),176)
+    assert button['size']==(60,61) and button['style'][7]==6 and button['style'][8]==0
+    m.select('EN');m.select('中') # direct Chinese/English, no symbol cycle.
+    assert_scroll((330,169),176)
     if n67:
-        assert 0x3c600000+26*64 in {n['style'].get(87) for h,n in m.nodes.items() if under(h,root)}
+        assert 0x3c600000+32*64 in {n['style'].get(87) for h,n in m.nodes.items() if under(h,root)}
     def keycap(x,y,viewport=False):
-        candidates=[h for h,n in m.nodes.items() if under(h,root) and n['events'] and n.get('size')==(47,47)
+        candidates=[h for h,n in m.nodes.items() if under(h,root) and n['events'] and n.get('size')==(58,54)
                     and n['style'].get(7)==x and n['style'].get(8)==y]
         if viewport:
-            candidates=[h for h in candidates if m.nodes[m.nodes[h]['parent']].get('size') in [(500,133),(600,133)]]
+            candidates=[h for h in candidates if m.nodes[m.nodes[h]['parent']].get('size') in [(630,169),(816,169)]]
         assert len(candidates)==1,(x,y,candidates)
         m.click(candidates[0]);m.tick(150)
     for letter in 'QW':raw_key(letter)
-    m.tick(150);assert_scroll((324,133),176)
+    m.tick(150);assert_scroll((330,169),176)
     assert 'qw' in labels(root)
     # Caps, space, Unicode symbols and whole-codepoint backspace.
-    shift,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(83,47) and n['style'].get(7)==108]
-    m.click(shift);m.tick(150);assert_scroll((324,133),176);m.select('E');assert_scroll((324,133),176)
+    shift,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(92,61) and n['style'].get(7)==72]
+    m.click(shift);m.tick(150);assert_scroll((330,169),176);m.select('E');assert_scroll((330,169),176)
     assert 'qwE' in labels(root)
-    keycap(402,86,True)
+    keycap(501,114,True)
     assert 'qwE ' in labels(root)
-    m.select('123');m.nodes[viewport((324,133))]['scroll_x']=240
-    m.select('“');m.select('。');assert_scroll((324,133),240)
+    m.select('123');m.nodes[viewport((330,169))]['scroll_x']=240
+    m.select('“');m.select('。');assert_scroll((330,169),240)
     assert 'qwE “。' in labels(root)
-    backspace,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(47,47) and n['style'].get(7)==283]
-    m.click(backspace);m.tick(150);assert_scroll((324,133),240)
+    backspace,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(60,61) and n['style'].get(7)==270]
+    m.click(backspace);m.tick(150);assert_scroll((330,169),240)
     assert 'qwE “' in labels(root)
-    english,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(171,47) and n['style'].get(7)==108]
-    m.click(english);m.tick(150);assert_scroll((324,133),176)
+    english,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(190,61) and n['style'].get(7)==72]
+    m.click(english);m.tick(150);assert_scroll((330,169),176)
     m.frame(4_000)
-    keycap(6,6)
-    caller, = (h for h,n in m.nodes.items() if under(h,root) and n['text']=='测试')
+    m.click(header_button(258));m.tick(150)
+    caller, = (h for h,n in m.nodes.items() if under(h,root) and n['text']=='混合输入测试')
     assert not visible(caller)
     m.frame(64)
-    assert 310 < keyboard_panel()['style'][8] < 480
+    first = keyboard_panel()['style'][8]
+    assert 231 + 249 // 8 < first < 480,first
     m.frame(128)
-    assert 420 < keyboard_panel()['style'][8] < 480
+    last = keyboard_panel()['style'][8]
+    assert max(first,231 + 249 * 2 // 3) < last < 480,last
     assert visible(caller)
     m.frame(4_000)
-    assert '测试' in labels(root) and 'qwE “' in labels(root)
-    m.select('测试');m.tick(150)
-    m.select('EN');m.select('R')
+    assert '混合输入测试' in labels(root) and 'qwE “' in labels(root)
+    m.select('混合输入测试');m.tick(150)
+    m.select('中');m.select('R')
     # Header back cancels edits and restores prior accepted test value.
-    back,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(72,72) and n['events']]
+    back=header_button(6)
     m.click(back);m.tick(150);m.frame(4_000)
-    assert '测试' in labels(root) and 'qwE “' in labels(root) and 'qwE “r' not in labels(root)
+    assert '混合输入测试' in labels(root) and 'qwE “' in labels(root) and 'qwE “r' not in labels(root)
     tap(visible_row('数字测试'))
-    numeric, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,218))
+    numeric, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,271))
     numeric_editor, = (h for h,n in m.nodes.items() if n['parent']==m.nodes[numeric]['parent']
-                       and n.get('size')==(336,182) and n['style'].get(33)==144)
+                       and n.get('size')==(336,129) and n['style'].get(33)==144)
     assert m.nodes[numeric]['style'][8] == 480
     m.frame(112)
-    assert 262 < m.nodes[numeric]['style'][8] < 480
+    assert 209 < m.nodes[numeric]['style'][8] < 480
     assert m.nodes[numeric_editor]['style'][33] < 144
     m.frame(4_000)
-    assert m.nodes[numeric]['style'][8] == 262 and numeric_editor not in m.nodes
+    assert m.nodes[numeric]['style'][8] == 209 and numeric_editor not in m.nodes
     tap(header_button(6))
     m.frame(160)
-    assert 262 < m.nodes[numeric]['style'][8] < 480 and visible_row('数字测试')
+    assert 209 < m.nodes[numeric]['style'][8] < 480 and visible_row('数字测试')
     m.frame(4_000)
     assert '数字测试' in labels(root) and numeric not in m.nodes
+
+    # The demo opts into a percent suffix. The accepted bytes stay numeric.
+    tap(visible_row('数字测试'));m.frame(4_000)
+    assert {'数字输入','调整至','12%'} <= labels(root),labels(root)
+    tap(header_button(258));m.frame(4_000)
+    assert '12' in labels(root) and '12%' not in labels(root)
+    # Collapsing a conversation keeps the draft and does not accept it.
+    tap(visible_row('对话测试'));m.frame(4_000)
+    assert {'对话','输入消息'} <= labels(root),labels(root)
+    tap(header_button(258));m.frame(4_000)
+    assert {'切换语言','取消输入'} <= labels(root),labels(root)
+    tap(visible_row('切换语言'));m.frame(4_000)
+    assert '123' in labels(root) and '取消输入' not in labels(root)
+    raw_key('A');m.frame(4_000)
+    assert 'a' in labels(root)
+    tap(header_button(6));m.frame(4_000)
+    assert 'a' in labels(root) and 'Q' not in labels(root),labels(root)
+    reopen, = (h for h,n in m.nodes.items() if visible(h) and n['events']
+               and n.get('size')==(256,60) and n['style'][8]==406)
+    tap(reopen);m.frame(4_000)
+    assert 'Q' in labels(root) and 'a' in labels(root)
+    send, = (h for h,n in m.nodes.items() if visible(h) and n['events']
+             and n.get('size')==(60,60) and n['style'][7]==270 and n['style'][8]==166)
+    tap(send);m.frame(4_000)
+    assert {'对话测试','a','12','qwE “'} <= labels(root),labels(root)
+    tap(visible_row('对话测试'));m.frame(4_000)
+    tap(header_button(258));m.frame(4_000)
+    tap(visible_row('取消输入'));m.frame(4_000)
+    assert '对话测试' in labels(root) and 'a' in labels(root)
 
     # Pause during dismissal after a second Back. Neither the retired editor
     # nor the pending return may run after the page resumes.
     tap(visible_row('数字测试'));m.frame(4_000)
-    panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,218))
+    panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,271))
     back = header_button(6)
     tap(back);m.frame(96)
     m.click(back)
@@ -255,27 +286,27 @@ def verify(ap,build):
 
     # Leaving while the panel is still entering must start at its displayed
     # position. The returning page keeps its new widgets through the handoff.
-    tap(visible_row('测试'))
+    tap(visible_row('混合输入测试'))
     m.frame(112)
     entering_panel = keyboard_panel()
     interrupted_y = entering_panel['style'][8]
-    assert 284 < interrupted_y < 480
+    assert 231 < interrupted_y < 480
     m.click(header_button(6))
     m.frame(0)
     assert keyboard_panel() is entering_panel
     assert entering_panel['style'][8] == interrupted_y
     for _ in range(24):
         m.frame()
-        if any(n['text']=='测试' and visible(h) for h,n in m.nodes.items()):
+        if any(n['text']=='混合输入测试' and visible(h) for h,n in m.nodes.items()):
             break
-    caller_row = visible_row('测试')
+    caller_row = visible_row('混合输入测试')
     m.frame(4_000)
-    assert visible_row('测试') == caller_row
+    assert visible_row('混合输入测试') == caller_row
     assert not any(n is entering_panel for n in m.nodes.values())
 
     # A second Back during input dismissal should reach module details after
     # the live panel finishes moving, without waiting for a third press.
-    for control, height in [('测试', 196), ('数字测试', 218)]:
+    for control, height in [('混合输入测试', 249), ('数字测试', 271)]:
         tap(visible_row(control))
         m.frame(4_000)
         panel, = (h for h, n in m.nodes.items() if under(h, root) and n.get('size') == (336, height))
@@ -303,27 +334,32 @@ def verify(ap,build):
         tap(visible_row('模块管理'));m.frame(4_000)
         tap(visible_row('键盘'));m.frame(4_000)
         tap(visible_row('进入插件页面'));m.frame(4_000)
-        return route_of(visible_row('测试'))
+        return route_of(visible_row('混合输入测试'))
 
     # Exercise the production reduced-motion toggle before opening either
     # editor again. Return should commit in one repaint without a retire timer.
     root = toggle_motion_from_keyboard()
-    for control, height in [('测试',196),('数字测试',218)]:
+    for control, height in [('混合输入测试',249),('数字测试',271),('对话测试',249)]:
         tap(visible_row(control))
         panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,height))
         assert m.nodes[panel]['style'][8] == 480-height
         tap(header_button(6))
-        assert panel not in m.nodes and visible_row(control)
+        assert panel not in m.nodes
+        if control == '对话测试':
+            # The first down arrow collapses the keys without cancelling.
+            assert '对话' in labels(root)
+            tap(header_button(6))
+        assert visible_row(control)
         assert not any(timer[1]==16 for timer in m.timers.values())
 
     root = toggle_motion_from_keyboard()
-    m.select('测试');m.tick(150)
+    m.select('混合输入测试');m.tick(150)
     m.files[key(item['disable_request'])]=b'1'
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000
     m.frame(4_000)
     assert m.files[key(item['load_result'])]==b'disabled\n'
     assert '请输入' not in labels(root) and '123' not in labels(root)
-    print(report['target_id']+': keyboard handoff, fast Back, pause/resume, interrupted entry, reduced motion, input, paging, retained scroll and stop passed')
+    print(report['target_id']+': dialog collapse, draft, More and send, mixed and numeric handoff, fast Back, pause/resume, interrupted entry, reduced motion, input, paging, retained scroll and stop passed')
 
 
 if __name__=='__main__':
