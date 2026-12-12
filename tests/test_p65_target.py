@@ -76,3 +76,16 @@ fn main() {
                         self.assertEqual(after[:316*4], before[:316*4])
                     if name == "loader_main.bin" and 420 <= y <= 456:
                         self.assertEqual(after[72*4:360*4], before[24*4:312*4])
+
+    def test_wrong_ota_is_rejected_before_rendering(self):
+        from unittest.mock import Mock
+        from toolchain.installer_preview import build_preview
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ota = Path(tmp) / "wrong.bin"
+            ota.write_bytes(b"not the registered full OTA")
+            render, assets = Mock(), Mock()
+            with self.assertRaisesRegex(ValueError, "Wrong full OTA"):
+                build_preview(build.ROOT, TARGET, ota, render, assets)
+            render.assert_not_called()
+            assets.assert_not_called()
