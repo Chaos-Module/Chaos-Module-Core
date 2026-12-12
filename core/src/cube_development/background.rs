@@ -9,6 +9,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 mod controls;
+mod surfaces;
 type Obj = *mut c_void;
 pub(crate) type Filter = unsafe extern "C" fn(*mut u8, u32, u32) -> i32;
 pub(crate) type Configure =
@@ -144,6 +145,7 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
 unsafe fn reset() {
     SETTINGS = None;
     controls::clear();
+    surfaces::reset();
     for i in 0..5 {
         let p = LAYERS[i].parent;
         dispose(i);
@@ -263,7 +265,12 @@ pub(crate) unsafe fn tick() {
     if !(&*ptr::addr_of!(CACHE)).settled(now) {
         return;
     }
-    if roots[..4].iter().any(|&v| v != 0) {
+    if roots.iter().enumerate().any(|(i, &v)| {
+        v != 0
+            && (cfg.flags & (1 << i.min(3)) != 0
+                || i == 0 && cfg.flags & 32 != 0
+                || i == 1 && cfg.flags & 16 != 0)
+    }) {
         update(cfg, now);
     }
     let texture = if CACHE.ready && cfg.back.is_some() {
@@ -279,6 +286,14 @@ pub(crate) unsafe fn tick() {
             dirty |= 1 << i;
         }
     }
+    let parents = core::array::from_fn(|i| {
+        if transparent || LAYERS[i].view != 0 {
+            LAYERS[i].parent
+        } else {
+            0
+        }
+    });
+    dirty |= surfaces::update(now, parents, transparent);
     if cfg.glass.is_some() && CACHE.ready {
         dirty |= controls::update(
             roots,

@@ -215,6 +215,16 @@ def check(ap, build, identifier="system_appearance"):
     control = panel(20, "home_control_root")
     widget = panel(0, "home_widget_root")
     notice = panel(60, "home_notice_root")
+    widget_card = native(widget, "home_page_class")
+    widget_detail = native(widget_card, "home_page_class")
+    notice_card = native(notice, "home_page_class")
+    notice_icon = native(notice_card, "home_img_class")
+    notice_path = b"/resource/app/notifications/no_message.bin"
+    address = 0x3C010800
+    word(notice_icon + 52, address)
+    m.files[notice_path] = bytes(
+        [25, 10, 0, 0, 96, 0, 96, 0, 96, 0, 0, 0, 0, 0, 0, 255, 0, 1, 0, 255]
+    ) + bytes(10232)
     button = native(control, "home_button_class", 14, 100, 156, 128)
     m.nodes[button]["style"][12] = 36
     grid = m.alloc(0x900)
@@ -271,6 +281,9 @@ def check(ap, build, identifier="system_appearance"):
         return view
 
     def set_src(p, src):
+        if p == notice_icon:
+            word(p + 52, src)
+            return 0
         if m.nodes[p]["parent"] in (launcher, control, widget, notice, button):
             m.nodes[p]["descriptor"] = src
             return 0
@@ -288,6 +301,7 @@ def check(ap, build, identifier="system_appearance"):
     stub("obj_remove_event_callback", unlisten)
     display = 0x3C010000
     m.cpu.mem_map(display, 4096)
+    m.cpu.mem_write(address, notice_path + bytes(1))
     stub("display_get_default", lambda: display)
     m.cpu.mem_write(symbols["power_state"], bytes([2]))
     m.tick(150)
@@ -366,6 +380,14 @@ def check(ap, build, identifier="system_appearance"):
     assert texture(launcher) == texture(widget) == texture(control) and not texture(
         notice
     )
+    assert (
+        m.nodes[widget_card]["style"][29] == 150
+        and m.nodes[widget_detail]["style"][29] == 0
+    )
+    assert m.nodes[notice_card]["style"][29] == 255
+    m.nodes[widget_card]["style"][29] = 67
+    m.event(widget_detail, 36)
+    del m.nodes[widget_detail]
     assert texture(button) and m.nodes[button]["style"][29] == 97
     first = texture(launcher)
     wait()
@@ -386,6 +408,7 @@ def check(ap, build, identifier="system_appearance"):
     word(image + 8, 1008)
     tap("静态背景")
     wait()
+    assert m.nodes[widget_card]["style"][29] == 67
     assert not texture(button) and m.nodes[button]["style"][29] == 255
     n = len(borrowed)
     color((0, 0, 255))
@@ -438,13 +461,31 @@ def check(ap, build, identifier="system_appearance"):
     tap("实时模糊")
     wait()
     assert texture(notice) and texture(control) and texture(button)
+    assert m.nodes[notice_card]["style"][29] == 150
+    icon = m.words(notice_icon + 52)[0]
+    assert m.words(icon)[0] == 0xA19
+    palette = m.words(icon + 16)[0]
+    assert bytes(m.cpu.mem_read(palette, 8)) == bytes([0, 0, 0, 0, 0, 1, 0, 255])
+    assert m.files[notice_path][15] == 255
     request("disable_request", b"disabled\n")
     assert table() == planes
     assert (
         m.nodes[layout_button]["style"][95] == 255
         and m.nodes[layout_button]["flags"] & 2
     )
-    for p in [launcher, control, widget, notice, button, layout_button]:
+    assert m.name(m.words(notice_icon + 52)[0]) == notice_path
+    assert m.nodes[notice_card]["style"][29] == 255
+    for p in [
+        launcher,
+        control,
+        widget,
+        notice,
+        button,
+        layout_button,
+        notice_icon,
+        notice_card,
+        widget_card,
+    ]:
         assert not texture(p) and not m.nodes[p]["events"]
     print(
         "ARM P67: layout selector order, region change and full disable restored all owned objects."
