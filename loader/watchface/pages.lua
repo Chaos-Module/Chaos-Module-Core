@@ -194,6 +194,8 @@ local function build_ui()
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
   make_label(main, L.card2_sub, (state.preview_action and "目标 " or "") .. state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
+    state.manual_only and state.compatible and (state.loaded and "Core 已驻留" or
+      state.residency_unknown and "驻留状态未知" or "注入 Chaos") or
     state.preview_action or state.compatible and ((state.loaded or state.residency_unknown) and "更新模块" or "注入Chaos!") or "设备不支持！")
   ui.install_progress = StageProgress(lvgl, main, {
     x = 48, y = 382, w = SCREEN_W - 96, track = V_SW_OFF, active = V_ACC, error = V_ERR,
@@ -205,81 +207,89 @@ local function build_ui()
     if not state.compatible then return end
     install_core()
   end)
-  make_hit(main, 12, 402, SCREEN_W - 24, 70, function() show_page("settings") end)
+  if state.manual_only then
+    make_label(main, {mid = true, y = 414, size = 32, color = V_TXT}, "注入日志")
+  end
+  make_hit(main, 12, 402, SCREEN_W - 24, 70, function()
+    show_page(state.manual_only and "log" or "settings")
+  end)
 
   -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
-  local settings = lvgl.Object(root, {
-    w = SCREEN_W, h = SCREEN_H,
-    outline_width = 0, border_width = 0, pad_all = 0,
-    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
-    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = OFF_Y },
-  })
-  settings:add_flag(lvgl.FLAG.CLICKABLE)
-  settings:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-  local ok_img, settings_img = pcall(function()
-    return lvgl.Image(settings, {
-      x = 0, y = 0,
-      src = SCRIPT_PATH .. "loader_settings.bin",
-      zoom = lvgl.IMG_ZOOM_NONE,
+  local settings, apply_settings_switch, apply_launcher_switch
+  if not state.manual_only then
+    settings = lvgl.Object(root, {
+      w = SCREEN_W, h = SCREEN_H,
       outline_width = 0, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0,
+      bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
+      align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = OFF_Y },
     })
-  end)
-  if ok_img and settings_img then
-    settings_img:add_flag(lvgl.FLAG.CLICKABLE)
-  end
-  views.settings = settings
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
+    settings:add_flag(lvgl.FLAG.CLICKABLE)
+    settings:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+    local ok_img, settings_img = pcall(function()
+      return lvgl.Image(settings, {
+        x = 0, y = 0,
+        src = SCRIPT_PATH .. "loader_settings.bin",
+        zoom = lvgl.IMG_ZOOM_NONE,
+        outline_width = 0, border_width = 0, pad_all = 0,
+        shadow_width = 0, shadow_opa = 0,
+      })
+    end)
+    if ok_img and settings_img then
+      settings_img:add_flag(lvgl.FLAG.CLICKABLE)
+    end
+    views.settings = settings
+    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
 
-  -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
-  -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
-  local function make_switch(track_y, row_y, row_h, initial_on, onChange)
-    local is_on = initial_on
-    local draw = ControlMotion.switch(lvgl, settings, {
-      screen_w = SCREEN_W, y = track_y, track_off = V_SW_OFF, track_on = V_ACC,
-      knob_off = V_SW_OFF_KNOB, knob_on = V_TXT,
-    })
-    local track = ControlMotion.track(draw, is_on and 1 or 0, 0.22)
+    -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
+    -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
+    local function make_switch(track_y, row_y, row_h, initial_on, onChange)
+      local is_on = initial_on
+      local draw = ControlMotion.switch(lvgl, settings, {
+        screen_w = SCREEN_W, y = track_y, track_off = V_SW_OFF, track_on = V_ACC,
+        knob_off = V_SW_OFF_KNOB, knob_on = V_TXT,
+      })
+      local track = ControlMotion.track(draw, is_on and 1 or 0, 0.22)
 
-    local function apply(state_on)
-      is_on = state_on
-      local target = is_on and 1 or 0
-      if visible_page == "settings" then
-        animate_control(track, target)
-      else
-        track.settle(target)
+      local function apply(state_on)
+        is_on = state_on
+        local target = is_on and 1 or 0
+        if visible_page == "settings" then
+          animate_control(track, target)
+        else
+          track.settle(target)
+        end
       end
+
+      make_hit(settings, 12, row_y, SCREEN_W - 24, row_h, function()
+        if runner then return end
+        apply(not is_on)
+        onChange(is_on)
+      end)
+      return apply
     end
 
-    make_hit(settings, 12, row_y, SCREEN_W - 24, row_h, function()
-      if runner then return end
-      apply(not is_on)
-      onChange(is_on)
+    apply_settings_switch = make_switch(101, 89, 74, state.inject_settings, function(v)
+      settings_dirty = true
+      state.inject_settings = v
+      append_log("[CFG] 注入到设置=" .. tostring(v))
+      refresh_log_label()
     end)
-    return apply
-  end
+    apply_launcher_switch = make_switch(187, 175, 74, state.inject_launcher, function(v)
+      state.inject_launcher = v
+      append_log("[CFG] 注册到启动器=" .. tostring(v))
+      refresh_log_label()
+    end)
 
-  local apply_settings_switch = make_switch(101, 89, 74, state.inject_settings, function(v)
-    settings_dirty = true
-    state.inject_settings = v
-    append_log("[CFG] 注入到设置=" .. tostring(v))
-    refresh_log_label()
-  end)
-  local apply_launcher_switch = make_switch(187, 175, 74, state.inject_launcher, function(v)
-    state.inject_launcher = v
-    append_log("[CFG] 注册到启动器=" .. tostring(v))
-    refresh_log_label()
-  end)
-
-  if AUTOSTART_SUPPORTED then
-    make_hit(settings, 12, 263, SCREEN_W - 24, 70, function() show_page("auto") end)
+    if AUTOSTART_SUPPORTED then
+      make_hit(settings, 12, 263, SCREEN_W - 24, 70, function() show_page("auto") end)
+    end
+    make_hit(settings, 12, AUTOSTART_SUPPORTED and 347 or 263, SCREEN_W - 24, 70, function()
+      if runner then return end
+      show_page("reset")
+      reset_pending = true
+    end)
+    make_hit(settings, 12, AUTOSTART_SUPPORTED and 429 or 345, SCREEN_W - 24, 70, function() show_page("log") end)
   end
-  make_hit(settings, 12, AUTOSTART_SUPPORTED and 347 or 263, SCREEN_W - 24, 70, function()
-    if runner then return end
-    show_page("reset")
-    reset_pending = true
-  end)
-  make_hit(settings, 12, AUTOSTART_SUPPORTED and 429 or 345, SCREEN_W - 24, 70, function() show_page("log") end)
 
   -- ---- 注入日志 ----
   local log_page = make_page(root, "loader_log.bin")
@@ -311,21 +321,23 @@ local function build_ui()
     make_hit(auto_page, 12, 319, SCREEN_W - 24, 106, function() run_autostart(false, auto_progress, visible_page) end)
   end
 
-  -- ---- 清除重置：设计页118:875，左上返回，右上红色按钮确认 ----
-  local reset_page = make_page(root, "loader_reset.bin")
-  views.reset = reset_page
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, os.date("%H:%M"))
-  if state.preview_action then
-    make_label(reset_page, {mid = true, y = 400, size = 24, color = V_TXT2}, "仅预览，不清除数据")
+  if not state.manual_only then
+    -- ---- 清除重置：设计页118:875，左上返回，右上红色按钮确认 ----
+    local reset_page = make_page(root, "loader_reset.bin")
+    views.reset = reset_page
+    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, os.date("%H:%M"))
+    if state.preview_action then
+      make_label(reset_page, {mid = true, y = 400, size = 24, color = V_TXT2}, "仅预览，不清除数据")
+    end
+    make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
+    make_hit(reset_page, SCREEN_W - 78, 6, 72, 72, function()
+      if runner or visible_page ~= "reset" or not reset_pending then return end
+      -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
+      reset_pending = false
+      show_page("main")
+      reset_data(apply_settings_switch, apply_launcher_switch)
+    end)
   end
-  make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
-  make_hit(reset_page, SCREEN_W - 78, 6, 72, 72, function()
-    if runner or visible_page ~= "reset" or not reset_pending then return end
-    -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
-    reset_pending = false
-    show_page("main")
-    reset_data(apply_settings_switch, apply_launcher_switch)
-  end)
 
   -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
   for _, page in pairs({ settings, log_page, auto_page }) do

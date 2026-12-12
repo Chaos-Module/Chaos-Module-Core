@@ -13,19 +13,20 @@ from toolchain.preview import decode_preview, encode_preview
 def verify_firmware(ota, profile):
     with ota.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != profile["ota_sha256"]:
-            raise ValueError("Wrong full OTA for installer preview")
+            raise ValueError("Wrong full OTA for selected target")
         with zipfile.ZipFile(stream) as archive:
             ap = archive.read("vela_ap.bin")
     if (len(ap) != profile["ap_size_bytes"]
             or hashlib.sha256(ap).hexdigest() != profile["ap_sha256"]
             or b"miwear.watch." + profile["device_id"].encode() + b"\0" not in ap):
-        raise ValueError("Wrong preview AP identity")
+        raise ValueError("Wrong installer AP identity")
     cells = profile["boot_identity"]
     for key, prefix in (("version", b"ro.build.version="), ("build", b"REV_INFO=")):
         offset = cells[key + "_address"] - cells["readable_start"]
         record = prefix + profile["firmware_" + key].encode() + b"\n"
         if offset < len(prefix) or not ap.startswith(record, offset - len(prefix)):
             raise ValueError(f"Wrong AP {key} record")
+    return ap
 
 
 def build_preview(root: Path, target: str, ota: Path, render, prepare_assets) -> Path:

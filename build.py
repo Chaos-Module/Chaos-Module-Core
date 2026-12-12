@@ -903,6 +903,8 @@ def main() -> None:
                            help="Build installer packages for all registered targets")
     parser.add_argument("--core", action="store_true",
                         help="Build only the core module (skips the installer package)")
+    parser.add_argument("--manual-core", type=Path, metavar="FULL_OTA",
+                        help="Build and test the RW6 manual Core installer against the exact full OTA")
     parser.add_argument("--ui-baseline", type=Path, metavar="FULL_OTA",
                         help="Build a UI-only Lua watchface for an exact target from a verified full OTA")
     parser.add_argument("--module", metavar="ID", help="Build one independent P2 module for ABI testing")
@@ -920,6 +922,18 @@ def main() -> None:
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
     args = parser.parse_args()
+
+    if args.manual_core is not None:
+        if not args.target or args.ui_baseline is not None or any((
+                args.core, args.module, args.module_path, args.clean, args.approve_module,
+                args.approve_cube, args.check_cube, args.regen_assets, args.p2_probe)):
+            parser.error("--manual-core requires --target only")
+        from toolchain.manual_core import build_manual
+        try:
+            print("[manual]", build_manual(sys.modules[__name__], args.target, args.manual_core))
+        except (OSError, ValueError, KeyError, ImportError, subprocess.CalledProcessError) as exc:
+            parser.error(str(exc))
+        return
 
     if args.ui_baseline is not None:
         if not args.target or any((args.core, args.module, args.module_path, args.clean,
@@ -972,7 +986,9 @@ def main() -> None:
         for t in discover_targets():
             print(t)
         for t in discover_targets(pending=True):
-            print(f"{t} (native ABI pending)")
+            profile = tomllib.loads((FIRMWARES_DIR / t / "profile.toml").read_text())
+            mode = "manual Core via --manual-core, full native ABI pending" if "manual" in profile.get("loader", {}) else "native ABI pending"
+            print(f"{t} ({mode})")
         return
 
     available = discover_targets()
