@@ -98,14 +98,22 @@ pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
     MEDIA.store(next,Ordering::Release); 0
 }
 pub extern "C" fn media_state(o:u32)->i32 { if !supported()||!owner(o){-95}else{MEDIA.load(Ordering::Acquire) as i32} }
+unsafe fn app_ptr(id:u32)->*mut core::ffi::c_void { platform::app_lookup(id) }
+unsafe fn notify(app:u32,event:u32) { let owner=TRANSITIONS.load(Ordering::Acquire); if owner!=0 { if let Some(h)=TRANSITION_HANDLER { let _=h(app,event,platform::motion_milliseconds().unwrap_or(0)); } } }
+unsafe extern "C" fn app_create(app:*mut core::ffi::c_void,parent:u32,data:u32)->u32 { notify(app as u32,1); let stock:unsafe extern "C" fn(*mut core::ffi::c_void,u32,u32)->u32=core::mem::transmute(0x0C547699usize);stock(app,parent,data) }
+unsafe extern "C" fn app_foreground(app:*mut core::ffi::c_void) { notify(app as u32,1);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C547765usize);stock(app); }
+unsafe extern "C" fn app_hide(app:*mut core::ffi::c_void) { notify(app as u32,2);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C5475F9usize);stock(app); }
+unsafe extern "C" fn app_destroy(app:*mut core::ffi::c_void) { notify(app as u32,2);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C54751Dusize);stock(app); }
+unsafe fn patch_app(id:u32) {
+    let app=app_ptr(id);if app.is_null(){return;}
+    let p=app.cast::<u32>();let create=ptr::read_volatile(p.add(0x4c/4));let front=ptr::read_volatile(p.add(0x50/4));let hide=ptr::read_volatile(p.add(0x5c/4));let destroy=ptr::read_volatile(p.add(0x64/4));
+    if create==0x0C547699 {ptr::write_volatile(p.add(0x4c/4),app_create as *const () as u32)} if front==0x0C547765 {ptr::write_volatile(p.add(0x50/4),app_foreground as *const () as u32)} if hide==0x0C5475F9 {ptr::write_volatile(p.add(0x5c/4),app_hide as *const () as u32)} if destroy==0x0C54751D {ptr::write_volatile(p.add(0x64/4),app_destroy as *const () as u32)}
+}
 unsafe extern "C" fn app_show(id:u32,arg:u32,input:u32,output:u32)->u32 {
+    patch_app(id);
     let stock: unsafe extern "C" fn(u32,u32,u32,u32)->u32 = core::mem::transmute(0x0CA6CC99usize);
-    let owner=TRANSITIONS.load(Ordering::Acquire);
-    let now=platform::motion_milliseconds().unwrap_or(0);
-    let duration=if owner!=0 { TRANSITION_HANDLER.map(|h| h(id,1,now)).unwrap_or(0) } else { 0 };
-    let result=stock(id,arg,input,output);
-    let _=duration;
-    result
+    let owner=TRANSITIONS.load(Ordering::Acquire); let now=platform::motion_milliseconds().unwrap_or(0); if owner!=0 { if let Some(h)=TRANSITION_HANDLER {let _=h(id,1,now);} }
+    stock(id,arg,input,output)
 }
 unsafe fn install_table()->i32 {
     let slot=0x200EB688usize as *mut u32; let current=ptr::read_volatile(slot); if current==0{return -95;}
