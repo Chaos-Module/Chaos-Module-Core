@@ -51,8 +51,19 @@ typedef struct {
     /* Three ordered action IDs copied while this owner configures the dot. */
     int32_t (*slots)(uint32_t owner, uint32_t top, uint32_t middle, uint32_t bottom);
 } cube_overlay_host;
+/* UI-thread callback. Storage is borrowed for this call only. The host
+ * supplies a downsampled watch face, never arbitrary application content.
+ * BGRA8888 with tightly packed rows. */
+typedef int32_t (*cube_background_filter)(uint8_t *bgra,uint32_t width,uint32_t height);
+typedef struct {
+    cube_overlay_host overlay;
+    /* NULL removes this owner's background. A nonzero interval allows
+     * resampling when the dial is visible. Zero keeps a static snapshot. */
+    int32_t (*background)(uint32_t owner,cube_background_filter filter,uint32_t interval_ms);
+} cube_background_host;
 #if defined(__arm__)
 _Static_assert(sizeof(cube_surface_host)==192,"surface ABI");
+_Static_assert(sizeof(cube_background_host)==200,"background ABI");
 #endif
 #if defined(__arm__)
 _Static_assert(offsetof(cube_development_host,motion)==sizeof(cube_radio_host_v1),"radio prefix");

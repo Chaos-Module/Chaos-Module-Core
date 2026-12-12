@@ -50,6 +50,8 @@ pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) mod dot;
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) mod background;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
 pub use dot::{overlay,shortcut};
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
 pub extern "C" fn overlay(_:u32,_:u32,_:u32,_:Option<unsafe extern "C" fn(u32)>)->i32{-95}

@@ -160,3 +160,90 @@ isa = "data"
 prototype = "return home service pointer"
 status = "static_recovered"
 evidence = "AP 564b50 dispatches slot +10 after preparing the panels."
+
+[[symbol]]
+name = "launcher_root_slot"
+address = 0x201102F4
+isa = "data"
+prototype = "launcher root pointer"
+status = "static_recovered"
+evidence = "AP 457d74 root slot literal."
+
+[[symbol]]
+name = "launcher_grid_slot"
+address = 0x201102EC
+isa = "data"
+prototype = "launcher grid pointer"
+status = "static_recovered"
+evidence = "AP 457d7c grid slot literal."
+
+[[symbol]]
+name = "launcher_grid_class"
+address = 0x2CD2024C
+isa = "data"
+prototype = "launcher grid class"
+status = "static_recovered"
+evidence = "AP 455cf0 and 4560ec class reference."
+
+[[symbol]]
+name = "dial_snapshot"
+address = 0x0C5F3771
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void)"
+status = "static_recovered"
+evidence = "AP 533770 acquires a shared image, requests format 15, releases on failure."
+
+[[symbol]]
+name = "dial_snapshot_return"
+address = 0x0C4B6B35
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void*)"
+status = "static_recovered"
+evidence = "AP 3f6b34 checks three buffer slots before releasing a borrow."
+
+[[symbol]]
+name = "child_count"
+address = 0x0C5881D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void*)"
+status = "static_recovered"
+evidence = "AP 4c81d8 thunk to 1c02f1a0. Reads child count from extra data at offset 48."
+
+[[symbol]]
+name = "child_at"
+address = 0x0C5886E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void*,int32_t)"
+status = "static_recovered"
+evidence = "AP 4c86e0 thunk to 1c02f108. Index checked against child count."
+
+[[symbol]]
+name = "child_move"
+address = 0x0C589551
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,int32_t)"
+status = "static_recovered"
+evidence = "AP 4c9550 thunk to 1c02ef48. Searches parent child array and moves item to index R1."
+
+[[symbol]]
+name = "image_pivot"
+address = 0x0C587BC1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,int32_t,int32_t)"
+status = "static_recovered"
+evidence = "AP 4c7bc0 thunk to 1c06cc6c image transform origin."
+
+[[symbol]]
+name = "image_scale"
+address = 0x1C06C971
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,int32_t,int32_t)"
+status = "static_recovered"
+evidence = "AP b9db0 RAM text. Image horizontal and vertical scale, 256 is unity."

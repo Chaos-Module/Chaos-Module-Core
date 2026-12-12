@@ -79,6 +79,8 @@ struct HostV1 {
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     slots: extern "C" fn(u32,u32,u32,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    background: extern "C" fn(u32,Option<crate::cube_development::background::Filter>,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -92,7 +94,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 196);
+    assert!(mem::size_of::<HostV1>() == 200);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -144,6 +146,8 @@ impl HostV1 {
             register_encoder: crate::cube_development::capture::register,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             slots: crate::cube_development::dot::slots,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            background: crate::cube_development::background::register,
         }
     }
 }
@@ -484,6 +488,8 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     crate::cube_development::capture::refresh();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    crate::cube_development::background::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
