@@ -57,8 +57,8 @@ writing a resident image. The format is internal, not a frozen SDK/module ABI.
 
 Lua verifies a closed UpVal/TString, roots a 4160-byte holder and selects an
 aligned 4096-byte span within that allocation. Stage0 runs there temporarily;
-stage1 and its input are kernel-heap temporaries, and Core remains in aligned
-user heap. Stage1 uses RX; unified Core contains data/BSS and requires RWX.
+stage1 is a small kernel-heap temporary. Its complete input bundle and the
+resident Core use user heap. Stage1 uses RX; unified Core contains data/BSS and requires RWX.
 Stage0 reserves rounded MPU coverage plus alignment padding, not just code size.
 
 The explicit native entry checks version 3.1.190 before invoking any
@@ -247,3 +247,64 @@ cache publication and barriers; this is still shared-address-space RWX, not
 isolation or hardware cache proof. Six current official Cubes need two arenas.
 The integration regression reserves four firmware regions before Core, enables
 all six simultaneously, tests allocation/MPU failure rollback and reactivation.
+
+## 2026-12-13: injection reset from Core bundle Kmem exhaustion
+
+Exact AP SHA-256 remains `3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f`.
+The user-provided Mirage console ends the failed operation at line 10780,
+`exec 0x3d08db41`, then reports `Crash happened from board_crashdump` at
+10822. This alone does not locate the fault inside Stage0/Stage1/Core.
+The inspected console SHA-256 was
+`07114551e0fb6a211789a323aeddd810acaf4bc68163f318032a6cdb90608bda`.
+Original device images, logs and firmware were only read. Debugging used the
+previous session's project-local NAND/NOR copies under ignored `build/`.
+
+Continuous debugger stepping and an assertion breakpoint on that copy showed:
+
+- Stage0 allocation, complete Stage1 read/checksum, MPU configuration and
+  cache calls succeed. Stage1's version/request checks also succeed.
+- Stage1 calls `0x0C0F11F5` with R0=`0x37ECC` (229068 bytes) to hold the
+  complete Core bundle. The previous model's unlimited Kmem hid this problem.
+- Captured assertion PC `0x0C0E4B8A`, LR `0x0C0F0C07`, R0 points to
+  `mm_heap/mm_malloc.c`, R1=`0x136` (310), R2 points to `panic`.
+  Its allocation size including allocator rounding is `0x37ED0`.
+  Kmem mallinfo in the saved frame: total 452064, free 279600,
+  largest block 172464 bytes. Total free space does not imply a sufficiently
+  large contiguous allocation.
+- Exact AP `0x0C0F0C22..0C9A` has no suitable block, logs allocator statistics
+  and calls the assertion entry. This firmware can panic on Kmem exhaustion;
+  checking the returned pointer cannot catch that path.
+
+`adae5eb` allocates the bundle through the already verified user-heap
+`memalign(8, size)` and frees it through matching `ufree`. Only the small
+Stage1 executable stays in Kmem. The data-only bundle gains no executable
+mapping. Identity, file length/checksum, relocation and callback checks remain
+in the original execution path.
+
+Validation:
+
+- The old packaged ARM stages actually request Kmem sizes 1311 and 229068;
+  the new regression rejects the second request. The fixed stages request
+  only their small executable from Kmem and both large buffers from user heap.
+- `tests/run_n67_core_checks.py <AP> dist/n67-3.1.190/cube-intake --loader-only`
+  passes 9 checks, including bundle/resident allocation-failure cleanup,
+  target/corruption/truncation/MPU refusal and successful driver publication.
+  Allocator failure returns are modeled; this is not hardware OOM recovery.
+- `python -m unittest tests.test_n67_loader`: 8 pass.
+  `tests/verify_artifacts.py n67-3.1.190 --cube-intake`: pass.
+- On the isolated Mirage copy, the debugger substituted the compiled 1272-byte
+  fixed Stage1 into the existing, owned 1280-byte Stage1 allocation immediately
+  before its call. All subsequent bundle validation/materialization and Core
+  execution used the copy's original inputs and stock firmware functions.
+  Stage1 returned 0, with resident base `0x3D0C69C0`, size `0x311D4`, MPU
+  region 6. Lua then completed its original receipt cleanup and control-node
+  registration, displaying `已注入Chaos`. Screenshot and raw captures remain
+  local in `build/n67-crash-probe/`.
+
+This isolates and verifies the allocator fix; it is not a fresh end-to-end
+import of the rebuilt installer or physical-device acceptance. One broader
+Core/UI model invocation reaches an existing homepage coordinate assertion
+(`tools` expected x20/y6) with the current full Cube catalog; it is outside
+this loader correction and was not reported as passing. Loader-only and
+artifact checks above passed. No default production backend, cache/MPU
+concurrency, persistent recovery or hardware validation gate is promoted.
