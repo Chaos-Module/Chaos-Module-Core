@@ -95,6 +95,10 @@ unsafe fn capture_bmp(path: &[u8])->i32 {
     let pb=core::slice::from_raw_parts(plane.as_ptr().cast::<u8>(),32);
     if vb[0]!=12 || u16::from_le_bytes([vb[2],vb[3]])!=336 || u16::from_le_bytes([vb[4],vb[5]])!=480
         || u16::from_le_bytes([pb[8],pb[9]])!=1008 || pb[11]!=24 {platform::fs_close(fd);return -95;}
+    let seek:unsafe extern "C" fn(i32,i64,u32)->i64=core::mem::transmute(0x0C1D0525usize);
+    let x=plane[5] as u64; let y=plane[6] as u64; let offset=y*1008+x*3;
+    if x!=0 || offset+(FRAME.len() as u64)>plane[1] as u64 {platform::fs_close(fd);return -95;}
+    if seek(fd,offset as i64,0)!=offset as i64 {platform::fs_close(fd);return -5;}
     let mut used=0usize; while used<FRAME.len(){let n=platform::fs_read(fd,FRAME.as_mut_ptr().add(used).cast(),(FRAME.len()-used) as u32);if n<=0{platform::fs_close(fd);return -5}used+=n as usize;}
     platform::fs_close(fd);
     let fallback=b"/data/offlinelog/screenshot.bmp\0"; let mut out=platform::fs_open(path.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); if out<0 { out=platform::fs_open(fallback.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); } if out<0{return out;}
