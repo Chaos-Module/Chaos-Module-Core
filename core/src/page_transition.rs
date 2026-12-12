@@ -141,27 +141,38 @@ impl PageTransition {
     }
 
     unsafe fn paint(&self) {
-        let b = components::backend();
-        let clip = self.layers.clip;
-        let content_height = THEME.screen_h - THEME.header_h;
-        if let Some([previous_clip, next_clip]) = self.layers.pagination_clips {
-            let frame = PageStep::at(self.spring.value());
-            (b.object_set_size)(previous_clip, THEME.screen_w, frame.split_y.max(1));
-            (b.object_set_size)(next_clip, THEME.screen_w, (content_height - frame.split_y).max(1));
-            (b.object_align)(next_clip, chaos_ui::ALIGN_TOP_LEFT, 0, THEME.header_h + frame.split_y);
-            (b.object_align)(self.layers.background, chaos_ui::ALIGN_TOP_LEFT, 0, frame.previous_y);
-            (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y - frame.split_y);
-            platform::lv_obj_set_style_bg_opa(self.shade, frame.previous_shade, 0);
-            platform::lv_obj_set_style_bg_opa(self.next_shade, frame.next_shade, 0);
+        if let Some(clips) = self.layers.pagination_clips {
+            self.paint_pagination(clips);
         } else {
-            let frame = PagePush::at(self.spring.value());
-            PagePush::place(&b, self.layers.background, frame.background_x);
-            PagePush::place(&b, self.layers.foreground, frame.foreground_x);
-            if !clip.is_null() {
-                (b.object_set_size)(clip, frame.foreground_x.max(1), content_height);
-            }
-            platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
+            self.paint_push();
         }
+    }
+
+    #[inline(never)]
+    unsafe fn paint_push(&self) {
+        let b = components::backend();
+        let frame = PagePush::at(self.spring.value());
+        PagePush::place(&b, self.layers.background, frame.background_x);
+        PagePush::place(&b, self.layers.foreground, frame.foreground_x);
+        let clip = self.layers.clip;
+        if !clip.is_null() {
+            (b.object_set_size)(clip, frame.foreground_x.max(1), THEME.screen_h - THEME.header_h);
+        }
+        platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
+    }
+
+    #[inline(never)]
+    unsafe fn paint_pagination(&self, [previous_clip, next_clip]: [*mut c_void; 2]) {
+        let b = components::backend();
+        let frame = PageStep::at(self.spring.value());
+        let content_height = THEME.screen_h - THEME.header_h;
+        (b.object_set_size)(previous_clip, THEME.screen_w, frame.split_y.max(1));
+        (b.object_set_size)(next_clip, THEME.screen_w, (content_height - frame.split_y).max(1));
+        (b.object_align)(next_clip, chaos_ui::ALIGN_TOP_LEFT, 0, THEME.header_h + frame.split_y);
+        (b.object_align)(self.layers.background, chaos_ui::ALIGN_TOP_LEFT, 0, frame.previous_y);
+        (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y - frame.split_y);
+        platform::lv_obj_set_style_bg_opa(self.shade, frame.previous_shade, 0);
+        platform::lv_obj_set_style_bg_opa(self.next_shade, frame.next_shade, 0);
     }
 
     pub(crate) unsafe fn finish(self) {

@@ -100,7 +100,8 @@ pub(super) unsafe fn attach(page: *mut c_void, object: *mut c_void, rest_y: i32)
 }
 
 pub(super) unsafe fn finish_render() {
-    if PANEL.is_none() && !closing() { reset(); }
+    let panel = PANEL;
+    if panel.is_none() && !closing() { reset(); }
 }
 
 pub(super) unsafe fn closing() -> bool {
