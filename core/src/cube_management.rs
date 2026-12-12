@@ -20,7 +20,6 @@ use reflow::{Item as LayoutItem, Track};
 
 pub(crate) const PAGE_ID: u16 = 7;
 const ROWS: usize = 3;
-const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -108,6 +107,7 @@ impl ListRow {
 }
 
 struct ListUi {
+    host: *mut c_void,
     content: *mut c_void,
     #[cfg(chaos_target_generated)]
     layer: Option<ContentLayer>,
@@ -137,7 +137,7 @@ struct DetailsUi {
 
 impl DetailsUi {
     fn info_y(&self) -> i32 {
-        if self.toggle.is_none() { 6 } else { 120 }
+        ui::HEADER_H + if self.toggle.is_none() { 6 } else { 120 }
     }
 
     unsafe fn set_switch(&mut self, state: Switch) {
@@ -283,7 +283,7 @@ impl Page {
         }
         self.finish_paging();
         let Some(previous) = self.list.take() else { return false; };
-        let Some(mut incoming) = ListUi::create(self.body) else {
+        let Some(mut incoming) = ListUi::create(previous.host) else {
             self.list = Some(previous);
             self.schedule_reflow();
             return false;
@@ -323,10 +323,11 @@ impl Page {
             return false;
         };
         let Some(from) = transition::Endpoint::visible(
-            parked.list.content, &row.card.info, row.position.value(), row.card.occupied_height(),
+            parked.list.content, &row.card.info,
+            row.position.value() - ui::HEADER_H, row.card.occupied_height(),
         ) else { return false; };
         let Some(to) = transition::Endpoint::visible(
-            details.content, &to_card.info, details.info_y(), to_card.occupied_height(),
+            details.content, &to_card.info, details.info_y() - ui::HEADER_H, to_card.occupied_height(),
         ) else { return false; };
         let Some((name, state)) = cube_intake::watch_module(index) else { return false; };
         self.transition = transition::Transition::begin(
@@ -595,35 +596,38 @@ unsafe fn refresh(page: &mut Page) {
         Screen::Details { .. } => "插件管理\0",
         Screen::List(_) => "模块管理\0",
     };
-    ui::add_image(page.body, BACK_ICON, 6, 6);
-    page.clock = chaos_ui::titled_header(
-        &b, &ui::overlay_backend(), page.body, title.as_bytes(), back,
-    ).clock;
-    update_clock(page);
     match view.screen {
         Screen::Confirm { index, .. } => {
+            page.clock = components::titled_header(page.body, title.as_bytes(), back).clock;
             if let Some((name, state)) = cube_intake::watch_module(index) {
                 render_confirm(&b, page.body, name, state.can_remove());
             }
         }
         Screen::List(offset) => {
-            let Some(mut list) = ListUi::create(page.body) else {
+            let list_host = chaos_ui::page_surface(&b, page.body);
+            if list_host.is_null() {
+                page.view = None;
+                return;
+            }
+            let Some(mut list) = ListUi::create(list_host) else {
                 page.view = None;
                 return;
             };
             list.update(&b, offset, view);
             page.list = Some(list);
+            page.clock = components::titled_header(page.body, title.as_bytes(), back).clock;
         }
         Screen::Details { index, .. } => {
-            let content = core_pages::body(page.body);
+            let content = core_pages::scrolling_body(page.body);
             if content.is_null() {
                 page.view = None;
                 return;
             }
+            page.clock = components::titled_header(page.body, title.as_bytes(), back).clock;
             if let Some(((name, _), state)) = cube_intake::watch_module(index).zip(view.states[0]) {
                 let toggle = view.switch.map(|switch| {
                     chaos_ui::toggle_card(
-                        &b, content, 6, "开启\0".as_bytes(),
+                        &b, content, ui::HEADER_H + 6, "开启\0".as_bytes(),
                         matches!(switch, Switch::On | Switch::Enabling), Some(toggle_module),
                     )
                 });
@@ -637,6 +641,7 @@ unsafe fn refresh(page: &mut Page) {
             }
         }
     }
+    update_clock(page);
     page.view = Some(view);
     #[cfg(chaos_target_generated)]
     if let Some(old) = old_screen.filter(|&old| old != view.screen) {
@@ -676,16 +681,17 @@ impl ListUi {
         #[cfg(chaos_target_generated)]
         let content = match layer {
             Some(layer) => layer.list(),
-            None => core_pages::body(surface),
+            None => core_pages::scrolling_body(surface),
         };
         #[cfg(not(chaos_target_generated))]
-        let content = core_pages::body(surface);
+        let content = core_pages::scrolling_body(surface);
         if content.is_null() {
             #[cfg(chaos_target_generated)]
             if let Some(layer) = layer { platform::lvx_object_delete(layer.clip); }
             return None;
         }
         Some(Self {
+            host: surface,
             content,
             #[cfg(chaos_target_generated)]
             layer,
@@ -713,7 +719,7 @@ impl ListUi {
         #[cfg(not(chaos_target_generated))]
         let mode = Mode::Reduced;
         let mut previous = core::mem::replace(&mut self.rows, core::array::from_fn(|_| None));
-        let mut y = 6;
+        let mut y = ui::HEADER_H + 6;
         for (slot, (index, state)) in self.rows.iter_mut().zip(view.indices.into_iter().zip(view.states)) {
             let Some((index, state)) = index.zip(state) else { continue; };
             if let Some(row) = take_row(&mut previous, index) {

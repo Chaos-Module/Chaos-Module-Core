@@ -165,7 +165,8 @@ def check_navigation(probe, n67):
     def shade_of(page):
         scrim, = [handle for handle, node in probe.nodes.items()
                   if node['parent'] == page and node.get('size') == (336, 480)
-                  and not node['events'] and not node['flags'] & (1 | 2)]
+                  and not node['events'] and not node['flags'] & (1 | 2)
+                  and not any(child['parent'] == handle for child in probe.nodes.values())]
         return scrim
 
     scrim = shade_of(home)
@@ -194,7 +195,7 @@ def check_navigation(probe, n67):
                if node['parent'] == root and node.get('size') == (336, 480)
                and handle not in (home, settings)]
     probe.frame(128)
-    assert rows('Core版本号') and shown(about)
+    assert rows('Chaos Core') and shown(about)
     in_progress = probe.nodes[detail]['style'][7]
     swipe(2, detail)
     assert probe.nodes[detail]['style'][7] == in_progress
@@ -257,10 +258,10 @@ def check_navigation(probe, n67):
     fast_about, = rows('关于')
     probe.event(fast_about, 7)
     probe.frame(64)
-    assert not rows('Core版本号')
+    assert not rows('Chaos Core')
     probe.frame(4_000)
     probe.frame()
-    assert rows('Core版本号')
+    assert rows('Chaos Core')
     probe.frame(4_000)
     # Two actual return requests can queue before the first redraw. The
     # second accelerates the active pair, without skipping its visual state.
@@ -268,9 +269,9 @@ def check_navigation(probe, n67):
     swipe(2)
     probe.frame()
     probe.frame(64)
-    assert rows('Core版本号') and rows('关于')
+    assert rows('Chaos Core') and rows('关于')
     probe.frame(192)
-    assert not rows('Core版本号') and rows('关于')
+    assert not rows('Chaos Core') and rows('关于')
     probe.frame()
     probe.frame(4_000)
     assert not rows('关于') and probe.navigation == baseline
@@ -368,14 +369,14 @@ def check_scroll_indicator(probe, container, n67):
                      if node['parent'] == container and node['flags'] & 0x40000]
     track = probe.nodes[track_handle]
     thumb, = [node for node in probe.nodes.values() if node['parent'] == track_handle]
-    assert track['size'] == (14, 86) and track['style'][7] == 315 and track['style'][8] == 117
+    assert track['size'] == (14, 86) and track['style'][7] == 315 and track['style'][8] == 157
     assert track['flags'] & (1 | 2 | 16) == 0
-    assert thumb['style'][8] == 10 and thumb['size'] == (10, 41)
+    assert thumb['style'][8] == 9 and thumb['size'] == (10, 44)
     probe.frame(520)
     assert 0 < thumb['style'][33] < 255
     move(424, -24)
     assert thumb['style'][33] == 255
-    assert thumb['style'][8] == 55 and thumb['size'] == (10, 29)
+    assert thumb['style'][8] == 52 and thumb['size'] == (10, 32)
     probe.frame(640)
     assert track['flags'] & 1
 

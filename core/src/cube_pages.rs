@@ -9,7 +9,6 @@ mod keyboard_motion;
 #[cfg(chaos_target_generated)]
 mod transition;
 
-const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
 const ROWS: usize = 32;
@@ -132,6 +131,7 @@ struct Render {
     title: *mut c_void,
     directory: bool,
     count: usize,
+    content_top: i32,
     y: i32,
     keyboard:bool,
     list: Option<ListIdentity>,
@@ -343,30 +343,22 @@ pub(crate) unsafe fn repaint() {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
         None => "更多\0".as_bytes(),
     };
-    // Keep the same fixed header and scrolling surface as the core pages.
     #[cfg(chaos_target_generated)]
-    {
-        let header_background = chaos_ui::page_scrim(&b, SURFACE);
-        if !header_background.is_null() {
-            (b.object_set_size)(header_background, chaos_ui::THEME.screen_w, chaos_ui::THEME.header_h);
-        }
-    }
-    ui::add_image(SURFACE, BACK_ICON, 6, 6);
-    let header = chaos_ui::titled_header(&b, &ui::overlay_backend(), SURFACE, title, back);
-    CLOCK = header.clock;
-    clock();
-    #[cfg(chaos_target_generated)]
-    let body = transition::Body::create(SURFACE);
+    let body = if route.input { None } else { transition::Body::create(SURFACE) };
     #[cfg(chaos_target_generated)]
     let content = match body {
         Some(body) => body.list(),
-        None => crate::core_pages::body(SURFACE),
+        None => crate::core_pages::scrolling_body(SURFACE),
     };
     #[cfg(not(chaos_target_generated))]
-    let content = crate::core_pages::body(SURFACE);
+    let content = crate::core_pages::scrolling_body(SURFACE);
     if content.is_null() {
         return;
     }
+    let header = components::titled_header(SURFACE, title, back);
+    CLOCK = header.clock;
+    clock();
+    let top = ui::HEADER_H;
 
     let (list, list_navigation) = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
@@ -376,7 +368,8 @@ pub(crate) unsafe fn repaint() {
             title: header.title,
             directory: resident.directory,
             count: 0,
-            y: 6,
+            content_top: top,
+            y: top + 6,
             keyboard:false,
             list: None,
             list_navigation: None,
@@ -421,8 +414,8 @@ pub(crate) unsafe fn repaint() {
         chaos_ui::list_spacer(&b, content, y, 20);
         if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
-        chaos_ui::section_heading(&b, content, 6, "工具\0".as_bytes());
-        let mut y = 56;
+        chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
+        let mut y = top + 56;
         for (index, callback) in CLICK.iter().copied().take(COUNT).enumerate() {
             if crate::cube_input::managed_only(index) {continue;}
             if let Some((module, _)) = active_pages(index) {
@@ -433,7 +426,7 @@ pub(crate) unsafe fn repaint() {
                 y += height + 8;
             }
         }
-        if y == 56 {
+        if y == top + 56 {
             chaos_ui::label(
                 &b,
                 content,
@@ -808,7 +801,7 @@ unsafe extern "C" fn configure_page(owner: u32, title_x: i32, top_gap: u32) -> i
         return -22;
     }
     chaos_ui::header_title_offset(&components::backend(), frame.title, title_x);
-    frame.y = 6 + top_gap as i32;
+    frame.y = frame.content_top + 6 + top_gap as i32;
     0
 }
 
@@ -991,7 +984,7 @@ unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u
     absolute[..6].copy_from_slice(b"/data/");absolute[6..6+path.len()].copy_from_slice(path);
     if let Some(text)=chaos_ui::wrap_text(&absolute,12) {
         chaos_ui::label(&components::backend(),SURFACE,chaos_ui::LabelSpec {text:text.as_bytes(),size:24,x:20,y:354,..Default::default()});
-        frame.y=274+i32::from(text.lines)*32+20;
+        frame.y=frame.content_top+274+i32::from(text.lines)*32+20;
     }
     0
 }
@@ -1087,11 +1080,12 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     if frame.owner!=owner || frame.keyboard {return -22;}
     frame.keyboard=true;
     let b=components::backend();
-    // Fixed 196px input panel below 204px scrollable content and 80px header.
+    // The editor scrolls under the header. Its viewport ends at the keyboard.
     let height=if mode==4 {chaos_ui::NUMERIC_KEYBOARD_HEIGHT}else{196};
-    (b.object_set_size)(frame.content,336,400-height);
+    let viewport_height = ui::SCREEN_H - height;
+    (b.object_set_size)(frame.content, ui::SCREEN_W, viewport_height);
     #[cfg(chaos_target_generated)]
-    crate::scroll_indicator::resize(frame.content, 400 - height);
+    crate::scroll_indicator::resize(frame.content, viewport_height);
     macro_rules! icon {($name:literal)=>{concat!(env!("CHAOS_ASSET_DIR"),"/keyboard_",$name,".bin\0").as_ptr().cast()};}
     let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
         backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};

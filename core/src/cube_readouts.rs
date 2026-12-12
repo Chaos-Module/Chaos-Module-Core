@@ -72,16 +72,16 @@ pub(crate) unsafe fn remove(index:usize) {
 pub(crate) unsafe fn unmount() {
     for card in (&mut *ptr::addr_of_mut!(CARDS)).iter_mut().flatten() {card.view=None;}
 }
-pub(crate) unsafe fn mount(parent:*mut c_void)->i32 {
+pub(crate) unsafe fn mount(parent:*mut c_void, top:i32)->i32 {
     let b=crate::components::backend();let overlay=crate::ui::overlay_backend();
-    let mut y=12;
+    let mut y=top+12;
     for slot in &mut *ptr::addr_of_mut!(CARDS) {
         let Some(card)=slot else{continue;};
         let progress=card.spec.progress==1;
         card.view=Some(chaos_ui::home_readout_card(&b,&overlay,parent,y,&card.spec.title,progress));
         y+=chaos_ui::home_readout_height(progress)+12;
     }
-    if y==12 {6}else{y+3}
+    if y==top+12 {top+6}else{y+3}
 }
 pub(crate) unsafe fn refresh() {
     let b=crate::ui::overlay_backend();

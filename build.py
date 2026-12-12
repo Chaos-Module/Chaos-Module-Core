@@ -46,8 +46,8 @@ LOADER_RESOURCES = [
 
 # Resources Chaos Core reads at runtime from /data/chaos/assets/.
 CORE_RESOURCES = [
-    "home_header.bin",
     "nav_back.bin",
+    "scrolling_header.bin",
     "about_logo.bin",
     "chaos_icon.bin",
     # 设置页行图标：系统设置列表的行高比应用列表小，112 的图标会被裁。
@@ -265,7 +265,7 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
 
 
 def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> list[str]:
-    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else []) + list(bundled)
+    return CORE_RESOURCES + (["home_header.bin", "home_content.bin"] if legacy_home else []) + list(bundled)
 
 
 def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False,
@@ -591,6 +591,7 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     if device_id != "p67":
         (output / "loader_autostart.bin").unlink(missing_ok=True)
     if not legacy_home:
+        (output / "home_header.bin").unlink(missing_ok=True)
         (output / "home_content.bin").unlink(missing_ok=True)
     for name in resources + core_resources(legacy_home):
         raw = (ASSET_SRC / name).read_bytes()

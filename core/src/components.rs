@@ -4,6 +4,37 @@ use crate::platform;
 #[cfg(not(chaos_lvgl8))]
 use crate::generated_symbols::SYMBOLS;
 
+const SCROLLING_HEADER: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/scrolling_header.bin\0").as_bytes();
+const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
+
+/// Call after creating the body and before drawing the fixed header controls.
+unsafe fn header_backdrop(root: *mut c_void) {
+    let b = backend();
+    let backdrop = (b.object_create)(root);
+    if backdrop.is_null() {
+        return;
+    }
+    (b.object_flatten)(backdrop);
+    (b.object_clear_flag)(backdrop, chaos_ui::FLAG_SCROLLABLE | chaos_ui::FLAG_CLICKABLE | chaos_ui::FLAG_EVENT_BUBBLE);
+    (b.object_align)(backdrop, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
+    platform::lv_obj_set_style_bg_opa(backdrop, 0, 0);
+    if !chaos_ui::scrolling_header_fade(
+        &b, &image_backend(), backdrop, SCROLLING_HEADER.as_ptr().cast(),
+    ) {
+        platform::lvx_object_delete(backdrop);
+    }
+}
+
+pub(crate) unsafe fn titled_header(
+    root: *mut c_void,
+    title: &[u8],
+    on_back: unsafe extern "C" fn(*mut c_void),
+) -> chaos_ui::PageHeader {
+    header_backdrop(root);
+    crate::ui::add_image(root, BACK_ICON, 6, 6);
+    chaos_ui::titled_header(&backend(), &crate::ui::overlay_backend(), root, title, on_back)
+}
+
 unsafe extern "C" fn create(parent:*mut c_void)->*mut c_void {
     let object = platform::object_create(parent);
     #[cfg(chaos_target_generated)]
@@ -131,7 +162,7 @@ unsafe fn draw_page_reveal(surface: *mut c_void, position: i32) {
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 unsafe fn draw_content_reveal(content: *mut c_void, position: i32) {
-    reveal_frame(position).draw_content(&backend(), content);
+    reveal_frame(position).draw(&backend(), content);
 }
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]

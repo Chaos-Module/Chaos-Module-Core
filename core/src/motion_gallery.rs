@@ -4,7 +4,6 @@ use chaos_ui::{ButtonKind, ButtonSpec, RadioVisual, Switch};
 use core::{ffi::c_void, ptr};
 
 pub(crate) const PAGE_ID: u16 = 8;
-const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 
 struct Gallery {
     root: *mut c_void,
@@ -36,35 +35,33 @@ impl Gallery {
     unsafe fn mount(&mut self) {
         let b = components::backend();
         let overlay = ui::overlay_backend();
-        ui::add_image(self.root, BACK_ICON, 6, 6);
-        self.clock = chaos_ui::titled_header(
-            &b, &overlay, self.root, "动效预览\0".as_bytes(), ui::back_clicked,
-        ).clock;
-        let body = core_pages::body(self.root);
+        let body = core_pages::scrolling_body(self.root);
+        self.clock = components::titled_header(self.root, "动效预览\0".as_bytes(), ui::back_clicked).clock;
         if body.is_null() { return; }
+        let top = ui::HEADER_H;
         self.switch = chaos_ui::compact_toggle_card(
-            &b, body, 6, "开关\0".as_bytes(), false, Some(toggle),
+            &b, body, top + 6, "开关\0".as_bytes(), false, Some(toggle),
         ).switch;
         self.choices = Some([
-            chaos_ui::retained_radio_card(&b, body, 91, "选项一\0".as_bytes(), true, select::<0>),
-            chaos_ui::retained_radio_card(&b, body, 207, "选项二\0".as_bytes(), false, select::<1>),
+            chaos_ui::retained_radio_card(&b, body, top + 91, "选项一\0".as_bytes(), true, select::<0>),
+            chaos_ui::retained_radio_card(&b, body, top + 207, "选项二\0".as_bytes(), false, select::<1>),
         ]);
-        chaos_ui::section_heading(&b, body, 329, "进度\0".as_bytes());
-        self.progress = (overlay.progress_create)(body, 26, 385, 284, 13);
+        chaos_ui::section_heading(&b, body, top + 329, "进度\0".as_bytes());
+        self.progress = (overlay.progress_create)(body, 26, top + 385, 284, 13);
         chaos_ui::button(
-            &b, body, ButtonSpec::new(416, ButtonKind::Primary, "推进\0".as_bytes()), progress::<100>,
+            &b, body, ButtonSpec::new(top + 416, ButtonKind::Primary, "推进\0".as_bytes()), progress::<100>,
         );
         chaos_ui::button(
-            &b, body, ButtonSpec::new(498, ButtonKind::Secondary, "归零\0".as_bytes()), progress::<0>,
+            &b, body, ButtonSpec::new(top + 498, ButtonKind::Secondary, "归零\0".as_bytes()), progress::<0>,
         );
         #[cfg(chaos_target_generated)]
         {
             self.reduced = chaos_ui::compact_toggle_card(
-                &b, body, 580, "减少动态效果\0".as_bytes(),
+                &b, body, top + 580, "减少动态效果\0".as_bytes(),
                 crate::motion::reduced_motion(), Some(toggle_reduced),
             ).switch;
         }
-        chaos_ui::list_spacer(&b, body, 664, 12);
+        chaos_ui::list_spacer(&b, body, top + 664, 12);
     }
 }
 

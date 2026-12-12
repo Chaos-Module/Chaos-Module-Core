@@ -75,7 +75,7 @@ def verify(ap,build):
         legend,=[n for h,n in m.nodes.items() if under(h,manager) and n['text']==title]
         card=m.nodes[legend['parent']]
         assert card['size']==(324,106) and card['style'][32]==color
-        assert (card['style'][7],card['style'][8],card['style'][11])==(6,y,36)
+        assert (card['style'][7],card['style'][8],card['style'][11])==(6,y+80,36)
         assert card['events']
     entry = visible_row('进入插件页面')
     tap(entry)
@@ -148,7 +148,7 @@ def verify(ap,build):
     assert '拼音: nihao' in labels(root) and '你好' in labels(root)
     preedit,=[n for h,n in m.nodes.items() if under(h,root) and n['text']=='拼音: nihao']
     panel=m.nodes[preedit['parent']]
-    assert panel['style'][8]+panel['size'][1]<=204 # native viewport visibility.
+    assert panel['style'][8]+panel['size'][1]<=284 # native viewport visibility.
     assert '输入方式' not in labels(root)
     m.select('你好');assert '你好' in labels(root);assert_scroll((324,133),176)
     for letter in 'SHI':m.select(letter)
@@ -289,7 +289,7 @@ def verify(ap,build):
         assert panel not in m.nodes
         m.frame()
         m.frame(4_000)
-        tap(visible_row('进入模块'))
+        tap(visible_row('进入插件页面'))
         m.frame(4_000)
         root = route_of(visible_row(control))
 
@@ -302,7 +302,7 @@ def verify(ap,build):
         tap(header_button(6));m.frame(4_000)
         tap(visible_row('模块管理'));m.frame(4_000)
         tap(visible_row('键盘'));m.frame(4_000)
-        tap(visible_row('进入模块'));m.frame(4_000)
+        tap(visible_row('进入插件页面'));m.frame(4_000)
         return route_of(visible_row('测试'))
 
     # Exercise the production reduced-motion toggle before opening either

@@ -22,7 +22,7 @@ pub(crate) struct ContentLayer {
 impl ContentLayer {
     pub(crate) unsafe fn create(surface: *mut c_void) -> Option<Self> {
         let backend = components::backend();
-        let clip = chaos_ui::content_scrim(&backend, surface);
+        let clip = chaos_ui::page_scrim(&backend, surface);
         if clip.is_null() { return None; }
         platform::lv_obj_set_style_bg_opa(clip, 0, 0);
         let canvas = chaos_ui::page_surface(&backend, clip);
@@ -30,16 +30,11 @@ impl ContentLayer {
             platform::lvx_object_delete(clip);
             return None;
         }
-        (backend.object_set_size)(canvas, THEME.screen_w, THEME.screen_h - THEME.header_h);
         Some(Self { clip, canvas })
     }
 
     pub(crate) unsafe fn list(self) -> *mut c_void {
-        let list = crate::core_pages::body(self.canvas);
-        if !list.is_null() {
-            platform::lvx_object_align(list, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
-        }
-        list
+        crate::core_pages::scrolling_body(self.canvas)
     }
 
     pub(crate) fn pair(self, incoming: Self, forward: bool, pagination: bool) -> Layers {
@@ -183,7 +178,7 @@ impl PageTransition {
         PagePush::place(&b, self.layers.foreground, frame.foreground_x);
         let clip = self.layers.clip;
         if !clip.is_null() {
-            (b.object_set_size)(clip, frame.foreground_x.max(1), THEME.screen_h - THEME.header_h);
+            (b.object_set_size)(clip, frame.foreground_x.max(1), THEME.screen_h);
         }
         platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
     }
@@ -193,11 +188,12 @@ impl PageTransition {
         let b = components::backend();
         let frame = PageStep::at(self.spring.value());
         let content_height = THEME.screen_h - THEME.header_h;
-        (b.object_set_size)(previous_clip, THEME.screen_w, frame.split_y.max(1));
+        let split = THEME.header_h + frame.split_y;
+        (b.object_set_size)(previous_clip, THEME.screen_w, split);
         (b.object_set_size)(next_clip, THEME.screen_w, (content_height - frame.split_y).max(1));
-        (b.object_align)(next_clip, chaos_ui::ALIGN_TOP_LEFT, 0, THEME.header_h + frame.split_y);
+        (b.object_align)(next_clip, chaos_ui::ALIGN_TOP_LEFT, 0, split);
         (b.object_align)(self.layers.background, chaos_ui::ALIGN_TOP_LEFT, 0, frame.previous_y);
-        (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y - frame.split_y);
+        (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y - split);
         platform::lv_obj_set_style_bg_opa(self.shade, frame.previous_shade, 0);
         platform::lv_obj_set_style_bg_opa(self.next_shade, frame.next_shade, 0);
     }
@@ -207,12 +203,12 @@ impl PageTransition {
         PagePush::place(&b, self.layers.background, 0);
         PagePush::place(&b, self.layers.foreground, 0);
         if !self.layers.clip.is_null() {
-            (b.object_set_size)(self.layers.clip, THEME.screen_w, THEME.screen_h - THEME.header_h);
+            (b.object_set_size)(self.layers.clip, THEME.screen_w, THEME.screen_h);
         }
         if let Some(clips) = self.layers.pagination_clips {
             for clip in clips {
-                (b.object_set_size)(clip, THEME.screen_w, THEME.screen_h - THEME.header_h);
-                (b.object_align)(clip, chaos_ui::ALIGN_TOP_LEFT, 0, THEME.header_h);
+                (b.object_set_size)(clip, THEME.screen_w, THEME.screen_h);
+                (b.object_align)(clip, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
             }
             platform::lvx_object_delete(self.next_shade);
         }

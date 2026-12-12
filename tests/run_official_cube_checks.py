@@ -290,19 +290,20 @@ def main():
         node = m.nodes[handle]
         clip = m.nodes[node['parent']]
         offset = struct.unpack('<i', struct.pack('<I', node['style'][8]))[0]
-        return offset + clip['style'][8] - 80
+        return offset + clip['style'][8]
 
     def assert_page_overlap(previous, following):
         previous_clip = m.nodes[m.nodes[previous]['parent']]
         next_clip = m.nodes[m.nodes[following]['parent']]
-        split = previous_clip['size'][1]
+        split = previous_clip['size'][1] - 80
         assert 0 < split < 400 and next_clip['size'] == (336, 400 - split)
         assert next_clip['style'][8] == split + 80
         assert canvas_y(previous) < 0 < canvas_y(following) < split
         assert canvas_y(previous) + 400 >= split
         for canvas in (previous, following):
             scrim, = (node for node in m.nodes.values()
-                       if node['parent'] == canvas and node.get('size') == (336, 480))
+                       if node['parent'] == canvas and node.get('size') == (336, 480)
+                       and node.get('scroll_dir') is None)
             assert 0 < scrim['style'][33] < 142
 
     first_canvas = pagination_canvas('下一页')
@@ -343,7 +344,7 @@ def main():
                   and under_root(handle, original_list))
     list_content = m.nodes[list_card]['parent']
     m.nodes[list_content]['scroll_y'] = 27
-    original_y = m.nodes[list_card]['style'][8] - 27
+    original_y = m.nodes[list_card]['style'][8] - 27 - 80
     tap_label(management, resource_label, period=16)
     overlay, proxy = matched_overlay(management)
     assert visible_surface(management) == original_list
@@ -554,11 +555,11 @@ def main():
     assert m.nodes[resource_card]['style'][8] == previous_y
     m.frame(64)
     partial_y = m.nodes[resource_card]['style'][8]
-    assert 6 < partial_y < previous_y
+    assert 86 < partial_y < previous_y
     assert m.nodes[list_content]['scroll_y'] == 27
     m.frame(4_000)
     final_y = m.nodes[resource_card]['style'][8]
-    assert 6 <= final_y < partial_y
+    assert 86 <= final_y < partial_y
     assert visible_surface(management) == original_list
     assert m.nodes[list_content]['scroll_y'] == 27
 
@@ -609,6 +610,7 @@ def main():
                    if node.get('size') == (336, 480)
                    and node.get('scroll_dir') is None
                    and node['style'].get(33) in range(149)
+                   and not any(child['parent'] == handle for child in m.nodes.values())
                    and m.nodes[node['parent']]['style'].get(33) == 255
                    and under_root(handle, browser))
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
@@ -679,13 +681,27 @@ def main():
     browser_tap('查看文件(文本)')
     assert scrim not in m.nodes
     assert any(label.startswith('偏移 0x') for label in browser_labels()), browser_labels()
+    content = browser_content()
+    canvas = m.nodes[content['parent']]
+    clip = m.nodes[canvas['parent']]
+    assert content['size'] == canvas['size'] == clip['size'] == (336, 480)
+    assert content['style'][8] == clip['style'][8] == 0
+    siblings = [handle for handle, node in m.nodes.items() if node['parent'] == clip['parent']]
+    fade, = (handle for handle in siblings if m.nodes[handle].get('size') == (336, 102))
+    assert m.nodes[fade]['style'][33] == 0
+    assert not m.nodes[fade]['flags'] & (2 | 16 | 0x4000)
+    image, = (node for node in m.nodes.values() if node['parent'] == fade)
+    assert not image['flags'] & (2 | 16 | 0x4000)
+    back, = (handle for handle in siblings if m.nodes[handle].get('size') == (72, 72)
+             and m.nodes[handle]['events'])
+    assert siblings.index(canvas['parent']) < siblings.index(fade) < siblings.index(back)
     browser_tap('下一页')
     assert any('0x00000100' in label for label in browser_labels()), browser_labels()
     browser_tap('上一页', settle=False)
     current = browser_content()['parent']
-    assert m.nodes[m.nodes[current]['parent']]['size'] == (336, 1)
+    assert m.nodes[m.nodes[current]['parent']]['size'] == (336, 80)
     m.frame(80)
-    assert 1 < m.nodes[m.nodes[current]['parent']]['size'][1] < 400
+    assert 80 < m.nodes[m.nodes[current]['parent']]['size'][1] < 480
     m.frame(4_000)
     browser_back()
     assert browser_content()['scroll_y'] == 206

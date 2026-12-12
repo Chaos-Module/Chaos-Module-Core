@@ -173,8 +173,9 @@ def verify_container(target_dir: Path) -> None:
     # the runtime looks there. A bare name is a container the device will load
     # but never run.
     for required in ("_lua/_Lua/loader.lua", "_lua/_Lua/chaos_core.bin",
-                     "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
+                     "_lua/_Lua/loader_main.bin",
                      "_lua/_Lua/nav_back.bin", "_lua/_Lua/about_logo.bin",
+                     "_lua/_Lua/scrolling_header.bin",
                      "_lua/_Lua/chaos_icon.bin", "_lua/_Lua/loader_reset.bin"):
         check(required in names, f"container missing '{required}'")
     check(all(n.startswith("_lua/_Lua/") for n in names),

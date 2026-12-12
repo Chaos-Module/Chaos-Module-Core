@@ -5,7 +5,6 @@ use crate::{about_data, app, components, platform, ui};
 pub const SETTINGS_ID:u16=1;
 pub const ABOUT_ID:u16=2;
 pub const TOOLS_ID:u16=3;
-const BACK_ICON:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const LOGO:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes();
 
 struct State {
@@ -96,36 +95,49 @@ pub(crate) unsafe fn body(root:*mut c_void)->*mut c_void {
     object
 }
 
+/// The first element is placed at HEADER_H in this viewport. As the list
+/// scrolls, the fixed header shades it instead of clipping it at that line.
+pub(crate) unsafe fn scrolling_body(root: *mut c_void) -> *mut c_void {
+    let list = body(root);
+    if !list.is_null() {
+        platform::lvx_object_set_size(list, ui::SCREEN_W, ui::SCREEN_H);
+        platform::lvx_object_align(list, platform::LV_ALIGN_TOP_LEFT, 0, 0);
+        #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+        crate::scroll_indicator::resize(list, ui::SCREEN_H);
+    }
+    list
+}
+
 unsafe fn mount(state:&State,id:u16) {
     #[cfg(feature="cube-intake")]
     if id==TOOLS_ID { return; }
     let root=state.root.load(Ordering::Acquire);
     let b=components::backend();
     let title=match id { SETTINGS_ID|TOOLS_ID=>"更多\0",_=>"关于\0" };
-    ui::add_image(root,BACK_ICON,6,6);
-    let header=chaos_ui::titled_header(&b,&ui::overlay_backend(),root,title.as_bytes(),ui::back_clicked);
+    let content = scrolling_body(root);
+    let header = components::titled_header(root, title.as_bytes(), ui::back_clicked);
     state.clock.store(header.clock,Ordering::Release);
-    let content=body(root);
     if content.is_null() { return; }
+    let top = ui::HEADER_H;
     if id==TOOLS_ID {
-        chaos_ui::section_heading(&b,content,6,"工具\0".as_bytes());
+        chaos_ui::section_heading(&b,content,top+6,"工具\0".as_bytes());
         chaos_ui::label(&b,content,chaos_ui::LabelSpec {
-            text:"暂无已启用功能\0".as_bytes(),x:20,y:56,..Default::default()
+            text:"暂无已启用功能\0".as_bytes(),x:20,y:top+56,..Default::default()
         });
         return;
     }
     if id==SETTINGS_ID {
         const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
         #[cfg(feature="p2-probe")]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="cube-intake"))),
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="cube-intake"))),
             title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
         #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6,
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6,
             title:b"ChaosConnect\0",value:"连接安卓同步器\0".as_bytes()},crate::connect_ui::open);
         #[cfg(feature = "cube-intake")]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:6 + 120 * i32::from(HAS_CONNECT),
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * i32::from(HAS_CONNECT),
             title:"模块管理\0".as_bytes(),value:"管理 Cube 功能包\0".as_bytes()},crate::cube_management::open);
-        let about_y = 6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="p2-probe"))
+        let about_y = top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="p2-probe"))
             + i32::from(cfg!(feature="cube-intake")));
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);
@@ -134,9 +146,9 @@ unsafe fn mount(state:&State,id:u16) {
             Some(crate::motion_gallery::open));
         return;
     }
-    chaos_ui::about_brand_card(&b,&components::image_backend(),content,6,LOGO.as_ptr().cast(),
+    chaos_ui::about_brand_card(&b,&components::image_backend(),content,top+6,LOGO.as_ptr().cast(),
         b"Chaos Core\0",about_data::VERSION);
-    chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y:236,
+    chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y:top+236,
         title:"编译时间\0".as_bytes(),value:about_data::BUILD_TIME});
     let runtime=about_data::runtime_info();
     // Fold only the About card's borrowed display text. The runtime model
@@ -144,9 +156,9 @@ unsafe fn mount(state:&State,id:u16) {
     let model_display=chaos_ui::wrap_words(&runtime.model,17);
     let lines=model_display.as_ref().map(|text|text.lines).unwrap_or(1);
     let model=model_display.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.model);
-    chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:357,
+    chaos_ui::info_card_lines(&b,content,chaos_ui::InfoCardSpec {y:top+357,
         title:"运行设备\0".as_bytes(),value:model},lines);
-    let firmware_y=357+chaos_ui::info_card_height(lines)+9;
+    let firmware_y=top+357+chaos_ui::info_card_height(lines)+9;
     let firmware=chaos_ui::wrap_text(&runtime.firmware,10);
     let fw_lines=firmware.as_ref().map(|text|text.lines).unwrap_or(1);
     let firmware=firmware.as_ref().map(|text|text.as_bytes()).unwrap_or(&runtime.firmware);

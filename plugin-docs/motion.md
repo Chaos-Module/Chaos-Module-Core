@@ -119,12 +119,23 @@ Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距�
 减少动态效果时直接隐藏。
 [Apple Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
 
+### 固定标题栏的渐变
+
+主页、更多、关于、ChaosConnect、模块管理、Cube 页面、输入页和动效预览共用
+336×102 的黑色透明遮罩。样本来自用户指定的即时设计「全屏文本工具栏」1× 导出，
+资源转换保持透明度。正文视口从屏幕顶部开始，静止时首行仍放在 80 px 页头之后。
+滚动经过标题时，正文逐渐淡出，时钟、标题与按钮保持在遮罩上方。
+Cube 和模块管理的双向分页沿用同一遮罩上方的固定标题，两层内容在标题下方交接。
+[即时设计参考稿](https://js.design/f/a3pnSZ?p=3Qw_8jbwL0&mode=programmer)
+
 ### 第三方 Cube 模块
 
 使用 `cube_ui_v1.row` 生成的行动卡、开关和单选行使用 Chaos 的共享控件和动效。
 通过宿主 `request_page` 打开子页时，Chaos 负责进出动效、右滑、返回按钮和滚动位置。
 模块可用 `identify_list` 提交稳定的内容标识和页码。同一标识的页码变化触发双向分页，
 同页刷新保持阅读位置。嵌套列表可用可选的 `list_navigation` 提交目录深度及已有的上一级动作。
+合并主线公开的终端控件后，两项列表回调从 72 字节控件表之后开始。动效开发分支原先
+使用这一位置之前的实验尾表，使用该实验版 SDK 编译的包须按现行头文件重新构建。
 给开关与单选行提供稳定且唯一的 `action`，在 `render` 中用 `CUBE_ROW_CHECKED` 表达已提交状态。
 开关重绘继承上一帧的拨片位置，单选在新状态标记上给出短反馈。页面变化由 UI 线程延迟一帧提交，
 现有 `cube_ui_v1` ABI 与减少动态效果设置同样适用。[Cube C SDK](../sdk/include/cube_plugin.h)
