@@ -27,6 +27,8 @@
 #define CUBE_ROW_PANEL 512u
 /* INFO|GAP: action is 0..=64 pixels of vertical space, never a click ID. */
 #define CUBE_ROW_GAP 1024u
+/* Optional 76-byte UI. Override trailing gap on ordinary cards, 1..15px. */
+#define CUBE_ROW_AFTER(px) ((uint32_t)(px) << 12)
 #define CUBE_FILE_VIEW_PAGE_BYTES 256u
 #define CUBE_FILE_LIMIT (1024u * 1024u)
 
@@ -255,6 +257,16 @@ typedef struct {
     int32_t (*text_panel)(uint32_t owner,const uint8_t *text,uint32_t length,uint32_t height,int32_t top_offset);
     int32_t (*action_pair)(uint32_t owner,const char *left,uint32_t left_action,const char *right,uint32_t right_action);
 } cube_controls_ui_v1;
+/* The second label is NULL for a switch. For two choices, actions are
+ * consecutive and selected=1 selects the second label. All strings borrowed. */
+typedef struct {
+    cube_controls_ui_v1 controls;
+    int32_t (*preference)(uint32_t owner,const char *title,const char *detail,
+                          const char *first,const char *second,uint32_t action,uint32_t selected);
+} cube_preference_ui_v1;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_preference_ui_v1)==76,"Cube preference UI ABI");
+#endif
 #define CUBE_KEYBOARD_LANGUAGE 134u
 #define CUBE_KEYBOARD_ENTER 135u
 

@@ -89,6 +89,7 @@ struct FileUiV1 {
     input_preview:unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
     text_panel:unsafe extern "C" fn(u32,*const u8,u32,u32,i32)->i32,
     action_pair:unsafe extern "C" fn(u32,*const u8,u32,*const u8,u32)->i32,
+    preference: unsafe extern "C" fn(u32,*const u8,*const u8,*const u8,*const u8,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -96,7 +97,7 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 72);
+    assert!(mem::size_of::<FileUiV1>() == 76);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -228,7 +229,7 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,preference,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -430,7 +431,10 @@ unsafe extern "C" fn row(
     let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else {
         return 0;
     };
-    if frame.content as u32 != parent || frame.count == ROWS || flags & !ROW_FLAGS != 0 {
+    let after = ((flags >> 12) & 15) as i32;
+    let flags = flags & !0xf000;
+    let gap = |default| if after == 0 { default } else { after };
+    if frame.content as u32 != parent || frame.count >= ROWS || flags & !ROW_FLAGS != 0 {
         return 0;
     }
     if flags==ROW_INFO|ROW_GAP {
@@ -467,7 +471,7 @@ unsafe extern "C" fn row(
             flags & ROW_CHECKED != 0,
             button,
         );
-        frame.y += chaos_ui::radio_card_height(title)+10;
+        frame.y += chaos_ui::radio_card_height(title)+gap(10);
         surface
     } else if flags & ROW_SWITCH != 0 {
         let surface = chaos_ui::toggle_card(
@@ -479,7 +483,7 @@ unsafe extern "C" fn row(
             button,
         )
         .surface;
-        frame.y += 114;
+        frame.y += 106 + gap(8);
         surface
     } else if let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) {
         let spec = chaos_ui::InfoCardSpec {
@@ -491,11 +495,11 @@ unsafe extern "C" fn row(
         else {
             return 0;
         };
-        frame.y += height + 8;
+        frame.y += height + gap(8);
         card.surface
     } else {
         let surface = chaos_ui::action_card(&b, frame.content, frame.y, title, button);
-        frame.y += 114;
+        frame.y += 106 + gap(8);
         surface
     };
     ACTIONS[frame.count] = button.map(|_| action as u16);
@@ -800,4 +804,34 @@ unsafe extern "C" fn action_pair(owner:u32,left:*const u8,left_action:u32,right:
     if buttons.iter().any(|b|b.obj.is_null()) {return -12;}
     ACTIONS[first]=(left_action!=0).then_some(left_action as u16);ACTIONS[first+1]=(right_action!=0).then_some(right_action as u16);
     frame.count+=2;frame.y+=81;0
+}
+
+unsafe extern "C" fn preference(
+    owner: u32, title: *const u8, detail: *const u8, first: *const u8,
+    second: *const u8, action: u32, selected: u32,
+) -> i32 {
+    if !cube_runtime::is_ui_owner() { return -13; }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut().filter(|r| r.owner == owner)
+        else { return -13; };
+    let (Some(title), Some(detail), Some(first)) = (text(title, 63), text(detail, 192), text(first, 32))
+        else { return -22; };
+    let second = if second.is_null() { None } else {
+        let Some(value) = text(second, 32) else { return -22; };
+        Some(value)
+    };
+    let index = frame.count;
+    let count = 1 + usize::from(second.is_some());
+    if selected > 1 || action == 0 || action > 65536 - count as u32 || index + count > ROWS {
+        return -22;
+    }
+    let spec = chaos_ui::Preference {
+        title, detail, first, second, selected: selected != 0,
+        click: [CLICK[index], CLICK[index + count - 1]],
+    };
+    let Some((_, height)) = chaos_ui::preference_card(&components::backend(), frame.content, frame.y, spec)
+        else { return -12; };
+    for offset in 0..count { ACTIONS[index + offset] = Some((action + offset as u32) as u16); }
+    frame.count += count;
+    frame.y += height + if height == 229 { 6 } else { 7 };
+    0
 }
