@@ -259,6 +259,13 @@ pub(crate) unsafe fn destroy() {
     DIRTY = true;
 }
 
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) unsafe fn refresh_owner(owner: u32) {
+    if VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_, id)| id == owner) {
+        DIRTY = true;
+    }
+}
+
 pub(crate) unsafe fn mark_changed(index: usize) {
     if SELECTED == Some(index) && cube_runtime::active(index).is_none() {
         SELECTED = None;

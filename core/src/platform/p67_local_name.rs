@@ -39,6 +39,12 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
+    pub(crate) const fn new() -> Self {
+        Self {
+            original: None,
+            applied: None,
+        }
+    }
     pub(crate) fn held(&self) -> bool {
         self.original.is_some()
     }

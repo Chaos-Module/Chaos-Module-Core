@@ -160,6 +160,18 @@ typedef struct {
 #if defined(__arm__)
 _Static_assert(sizeof(cube_maintenance_host_v1)==152,"Cube maintenance ABI");
 #endif
+/* P67 only. Read during render/event (capacity >=64). First read starts a
+ * worker, -11 means pending. Rename accepts <=31 UTF-8 bytes, zero restores
+ * the pre-override name. Zero means queued. Completion redraws the owner;
+ * read again for the actual name or error. Disable waits for restoration. */
+typedef struct {
+    cube_maintenance_host_v1 base;
+    int32_t (*local_name)(uint32_t owner,uint8_t *out,uint32_t capacity);
+    int32_t (*rename_local)(uint32_t owner,const uint8_t *text,uint32_t length);
+} cube_radio_host_v1;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_radio_host_v1)==160,"Cube radio ABI");
+#endif
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u

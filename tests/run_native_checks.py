@@ -90,6 +90,7 @@ def main():
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("calendar","tests/calendar.rs",[]),
             ("terminal","tests/terminal.rs",[]),
+            ("bluetooth_name","tests/bluetooth_name.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),
             ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),

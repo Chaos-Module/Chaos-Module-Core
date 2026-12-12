@@ -20,6 +20,7 @@ const IDLE: u8 = 0;
 const QUEUED: u8 = 1;
 const RUNNING: u8 = 2;
 const FINISHED: u8 = 3;
+const RELEASING: u8 = 4;
 
 #[repr(C)]
 struct HostV1 {
@@ -64,6 +65,8 @@ struct HostV1 {
     terminal_close:extern "C" fn(u32)->i32,
     request_styled_input: unsafe extern "C" fn(u32, *const u8, u32, u32, u32) -> i32,
     idle_backoff: extern "C" fn(u32, u32) -> i32,
+    local_name: Option<unsafe extern "C" fn(u32, *mut u8, u32) -> i32>,
+    rename_local: Option<unsafe extern "C" fn(u32, *const u8, u32) -> i32>,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -75,7 +78,8 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
-    assert!(mem::size_of::<HostV1>() == 152);
+    assert!(mem::offset_of!(HostV1, local_name) == 152);
+    assert!(mem::size_of::<HostV1>() == 160);
 };
 
 impl HostV1 {
@@ -105,6 +109,14 @@ impl HostV1 {
             input_kind:crate::cube_input::kind,
             set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close,
             request_styled_input: crate::cube_input::request_styled_input, idle_backoff,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            local_name: Some(local_name),
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            rename_local: Some(rename_local),
+            #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+            local_name: None,
+            #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+            rename_local: None,
         }
     }
 }
@@ -250,6 +262,22 @@ extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
         status
     }
 }
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+unsafe extern "C" fn local_name(owner: u32, out: *mut u8, capacity: u32) -> i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) { return -13; }
+    if out.is_null() || capacity < 64 { return -22; }
+    crate::local_name::snapshot(owner, out)
+}
+
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+unsafe extern "C" fn rename_local(owner: u32, text: *const u8, length: u32) -> i32 {
+    if owner_index(owner).is_none() || !(STARTING.is_some_and(|(_, id)| id == owner)
+        || cube_pages::event_owner(owner)) { return -13; }
+    if length > 31 || (length != 0 && text.is_null()) { return -22; }
+    let name = if length == 0 { &[] } else { core::slice::from_raw_parts(text, length as usize) };
+    crate::local_name::request(owner, name)
+}
+
 static BACKOFF_OWNER: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn idle_backoff_requested() -> bool {
@@ -394,13 +422,34 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    if let Some(owner) = crate::local_name::poll() {
+        cube_pages::refresh_owner(owner);
+    }
     for (index, mailbox) in MAILBOXES.iter().enumerate() {
-        if mailbox
+        if mailbox.state.load(Ordering::Acquire)==RELEASING || mailbox
             .state
             .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
             let action = mailbox.action.get().read();
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            if matches!(action, Action::Disable) {
+                if let Some((_, owner)) = active(index) {
+                    match crate::local_name::release(owner) {
+                        None => {
+                            mailbox.state.store(RELEASING, Ordering::Release);
+                            continue;
+                        }
+                        Some(false) => {
+                            mailbox.outcome.get().write(Outcome::DeactivationFailed);
+                            mailbox.state.store(FINISHED, Ordering::Release);
+                            continue;
+                        }
+                        Some(true) => {}
+                    }
+                }
+            }
             mailbox.outcome.get().write(transition(index, action));
             mailbox.state.store(FINISHED, Ordering::Release);
         }

@@ -20,6 +20,8 @@ mod brightness;
 mod screen_timeout;
 #[cfg(feature="cube-intake")]
 mod terminal;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+mod local_name;
 pub mod components;
 #[cfg(chaos_target_generated)]
 pub mod motion;

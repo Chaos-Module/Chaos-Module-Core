@@ -65,7 +65,7 @@ class MultiCubeProbe(MotionProbe):
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
         # Core publishes every optional service tail; the 92-byte prefix stays intact.
-        self.expected_host_size=152
+        self.expected_host_size=160
         return super().on_activate(cpu,address,size,data)
 
 
