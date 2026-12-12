@@ -13,6 +13,7 @@ static MOTION: AtomicU32=AtomicU32::new(0);
 static OVERLAY: AtomicU32=AtomicU32::new(0);
 static MEDIA: AtomicU32=AtomicU32::new(0);
 static TRANSITIONS: AtomicU32=AtomicU32::new(0);
+static mut TRANSITION_HANDLER: Option<TransitionHandler> = None;
 static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
 static mut APP_TABLE: [u32;15] = [0;15];
 static mut APP_TABLE_ORIGINAL: u32 = 0;
@@ -99,8 +100,12 @@ pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
 pub extern "C" fn media_state(o:u32)->i32 { if !supported()||!owner(o){-95}else{MEDIA.load(Ordering::Acquire) as i32} }
 unsafe extern "C" fn app_show(id:u32,arg:u32,input:u32,output:u32)->u32 {
     let stock: unsafe extern "C" fn(u32,u32,u32,u32)->u32 = core::mem::transmute(0x0CA6CC99usize);
-    let owner=TRANSITIONS.load(Ordering::Acquire); let _=owner;
-    stock(id,arg,input,output)
+    let owner=TRANSITIONS.load(Ordering::Acquire);
+    let now=platform::motion_milliseconds().unwrap_or(0);
+    let duration=if owner!=0 { TRANSITION_HANDLER.map(|h| h(id,1,now)).unwrap_or(0) } else { 0 };
+    let result=stock(id,arg,input,output);
+    let _=duration;
+    result
 }
 unsafe fn install_table()->i32 {
     let slot=0x200EB688usize as *mut u32; let current=ptr::read_volatile(slot); if current==0{return -95;}
@@ -109,4 +114,4 @@ unsafe fn install_table()->i32 {
     APP_TABLE[6]=app_show as *const () as u32; ptr::write_volatile(slot,APP_TABLE.as_mut_ptr() as u32); APP_HOOKED=true;0
 }
 unsafe fn uninstall_table()->i32 { if !APP_HOOKED{return 0;} ptr::write_volatile(0x200EB688usize as *mut u32,APP_TABLE_ORIGINAL);APP_HOOKED=false;0 }
-pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if h.is_some(){let rc=install_table();if rc<0{return rc} TRANSITIONS.store(o,Ordering::Release)}else if TRANSITIONS.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16}else{uninstall_table();} } 0 }
+pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if h.is_some(){let rc=install_table();if rc<0{return rc} TRANSITION_HANDLER=h; TRANSITIONS.store(o,Ordering::Release)}else if TRANSITIONS.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16}else{TRANSITION_HANDLER=None;uninstall_table();} } 0 }
