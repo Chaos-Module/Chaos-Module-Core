@@ -2,7 +2,7 @@
 #ifndef CHAOS_CUBE_DEVELOPMENT_H
 #define CHAOS_CUBE_DEVELOPMENT_H
 #include "cube_plugin.h"
-/* Host-test contract only. Production Core does not advertise these callbacks.
+/* Optional native services. Check host size before accessing any tail.
  * Each provider copies inputs before returning. Events run on the UI task.
  * Unsubscribe must quiesce callbacks before returning success. */
 typedef struct {
@@ -33,6 +33,22 @@ typedef struct {
     /* Event 1 create/show/foreground, 2 hide/destroy. Return duration in ms. */
     int32_t (*transitions)(uint32_t,uint32_t (*)(uint32_t app,uint32_t event,uint32_t now));
 } cube_development_host;
+/* P67 surface extension. Encoders run on the capture worker. Sink and pixels
+ * are borrowed only for the duration of the callback. Offset UINT32_MAX
+ * appends, otherwise it patches previously emitted bytes on finalization. */
+typedef int32_t (*cube_sink)(const uint8_t *,uint32_t,uint32_t);
+typedef int32_t (*cube_encoder)(uint32_t command,const uint8_t *bgr,
+                                uint32_t delay_ms,cube_sink sink);
+typedef struct {
+    cube_development_host base;
+    /* -1 read; 0 icons, 1 list, 2 icons with text. Returns current layout. */
+    int32_t (*launcher)(uint32_t owner,int32_t preference);
+    /* 0..3 begin BMP, PNG, APNG, GIF. 4 frame, 5 finish. */
+    int32_t (*register_encoder)(uint32_t owner,cube_encoder encoder);
+} cube_surface_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_surface_host)==192,"surface ABI");
+#endif
 #if defined(__arm__)
 _Static_assert(offsetof(cube_development_host,motion)==sizeof(cube_radio_host_v1),"radio prefix");
 _Static_assert(sizeof(cube_development_host)==184,"development ABI");

@@ -73,6 +73,10 @@ struct HostV1 {
     media: extern "C" fn(u32,u32,u32,u32) -> i32,
     media_state: extern "C" fn(u32) -> i32,
     transitions: extern "C" fn(u32,Option<crate::cube_development::TransitionHandler>) -> i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    launcher: extern "C" fn(u32, i32) -> i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -85,6 +89,9 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    assert!(mem::size_of::<HostV1>() == 192);
+    #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
 
@@ -129,6 +136,10 @@ impl HostV1 {
             media: crate::cube_development::media,
             media_state: crate::cube_development::media_state,
             transitions: crate::cube_development::transitions,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            launcher: crate::platform::p67_display::launcher,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            register_encoder: crate::cube_development::capture::register,
         }
     }
 }
@@ -210,6 +221,21 @@ extern "C" fn terminal_close(owner:u32)->i32 {
 }
 
 static mut STARTING:Option<(usize,u32)>=None;
+static mut ACTIVATING_IMAGE: Option<Resident> = None;
+static mut STOPPING: u32 = 0;
+
+pub(crate) unsafe fn service_owner(owner:u32) -> bool {
+    owner != 0 && is_ui_owner() && (cube_pages::callback_owner(owner) ||
+        STOPPING == owner || STARTING.is_some_and(|(_,id)| id==owner))
+}
+pub(crate) unsafe fn valid_handler(owner:u32, address:usize)->bool {
+    if !service_owner(owner) {return false;}
+    if STARTING.is_some_and(|(_,id)| id==owner) {
+        return ACTIVATING_IMAGE.is_some_and(|image|image.contains_callback(address));
+    }
+    owner_index(owner).and_then(|index|active(index))
+        .is_some_and(|(image,_)|image.contains_callback(address))
+}
 fn owner_index(owner:u32)->Option<usize> {
     if !is_ui_owner() {return None;}
     unsafe {
@@ -450,6 +476,8 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    crate::cube_development::capture::refresh();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
     }
@@ -492,7 +520,10 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
         (Slot::Active(_), Action::Enable(_)) => Outcome::Active,
         (Slot::Disabled, Action::Disable) => Outcome::Disabled,
         (Slot::Active(resident), Action::Disable) => {
-            if (resident.deactivate)() != 0 {
+            STOPPING=(*ptr::addr_of!(HOSTS).cast::<HostV1>().add(index)).owner;
+            let status=(resident.deactivate)();
+            STOPPING=0;
+            if status != 0 {
                 return Outcome::DeactivationFailed;
             }
             let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
@@ -513,8 +544,10 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             let host = ptr::addr_of_mut!(HOSTS).cast::<HostV1>().add(index);
             host.write(HostV1::new(owner, resident.resource_sampler));
             STARTING=Some((index,owner));
+            ACTIVATING_IMAGE=Some(resident);
             let activated=crate::cube_input::activate(index,owner,resident,|| cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast())));
             STARTING=None;
+            ACTIVATING_IMAGE=None;
             if activated == 0 {
                 slot.write(Slot::Active(resident));
                 cube_pages::mark_changed(index);
@@ -522,7 +555,10 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             }
             release_system(owner);
             platform::about::remove(owner);
-            if (resident.deactivate)() != 0 {
+            STOPPING=owner;
+            let stopped=(resident.deactivate)();
+            STOPPING=0;
+            if stopped != 0 {
                 slot.write(Slot::CleanupFailed);
                 return Outcome::RestartRequired;
             }
