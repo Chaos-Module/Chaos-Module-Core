@@ -90,6 +90,9 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
                             "supported_targets": supported})
             continue
         source = source_file(repository, recipe["source"])
+        model = source_file(repository, recipe["rust_model"]) if "rust_model" in recipe else None
+        if model and (model.suffix != ".rs" or source.suffix != ".c"):
+            raise ValueError(f"Invalid Cube Rust model in {relative}")
         if source.suffix not in (".rs", ".c"):
             raise ValueError(f"Unsupported Cube source language: {source.name}")
         icon = recipe.get("icon")
@@ -101,7 +104,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
                 raise ValueError(f"Unknown shared Cube icon: {value!r}")
         else:
             source_file(repository, value)
-        selected.append({"repository": repository, "relative": relative, "revision": revision,
+        selected.append({"repository": repository, "relative": relative, "revision": revision, "rust_model": model,
                          "metadata": metadata, "supported_targets": supported, "source": source, "icon": icon,"licenses":licenses})
     return sorted(selected, key=lambda item: item["metadata"]["id"]), skipped
 
@@ -145,7 +148,7 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
                 icon = icon_path.read_bytes()
             else:
                 icon = shared_icon(root) if kind == "shared" else source_file(repository, value).read_bytes()
-            native = native_archive(module["source"], work, firmware, symbols)
+            native = native_archive(module["source"], work, firmware, symbols, module.get("rust_model"))
             staged = work / (identifier + ".cube")
             resources={"resources/licenses/"+name:source_file(repository,name).read_bytes() for name in module["licenses"]}
             if resources:package(staged, metadata, firmware, native, icon,resources=resources)
