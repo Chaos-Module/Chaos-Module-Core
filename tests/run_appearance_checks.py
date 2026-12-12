@@ -173,6 +173,10 @@ def check(ap, build, identifier="system_appearance"):
     assert {"通知列表", "启动器", "控制中心", "控制中心按钮", "小部件"} <= texts(), (
         texts()
     )
+    # Legacy defaults have messages enabled and CC glass disabled.
+    assert struct.unpack_from("<4H", m.files[config], 26) == (1, 1, 1, 0)
+    tap("通知列表")
+    tap("控制中心按钮")
     back()
     tap("模糊参数")
     assert {
@@ -180,6 +184,9 @@ def check(ap, build, identifier="system_appearance"):
         "按钮模糊",
         "状态底色不透明度",
         "背景采集间隔",
+        "按钮采集间隔",
+        "恢复背景默认参数",
+        "恢复按钮默认参数",
         "恢复默认参数",
     } <= texts(), texts()
     back()
