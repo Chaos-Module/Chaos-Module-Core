@@ -22,25 +22,39 @@ static mut MOTION_FD: i32 = -1;
 static mut MOTION_HANDLER: Option<MotionHandler> = None;
 static mut MOTION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut MOTION_CURSOR: *mut core::ffi::c_void = core::ptr::null_mut();
+static mut MOTION_INPUT: u32 = 0;
+static mut MOTION_RESULT: PointerResult = PointerResult{x:168,y:240,progress:0,gesture:0};
 static mut RECORD_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut RECORD_FRAME: u32 = 0;
 static mut OVERLAY_ROOT: *mut core::ffi::c_void = core::ptr::null_mut();
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
 fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
+unsafe extern "C" fn motion_read(input:u32,data:*mut u8) {
+    if input==0 || data.is_null() || MOTION_INPUT!=input{return;}
+    core::ptr::write_bytes(data,0,20);
+    let x=MOTION_RESULT.x.to_le_bytes();let y=MOTION_RESULT.y.to_le_bytes();
+    core::ptr::copy_nonoverlapping(x.as_ptr(),data,4);core::ptr::copy_nonoverlapping(y.as_ptr(),data.add(4),4);
+    *data.add(16)=if MOTION_RESULT.gesture==1{1}else{0};*data.add(18)=0;*data.add(19)=0;
+}
+unsafe fn motion_input_create()->u32 {
+    let create:unsafe extern "C" fn()->u32=core::mem::transmute(0x0CAC0C91usize);let input=create();if input==0{return 0;}
+    let set_type:unsafe extern "C" fn(u32,u32)=core::mem::transmute(0x1C050799usize);let set_read:unsafe extern "C" fn(u32,u32)=core::mem::transmute(0x1C0507B1usize);set_type(input,1);set_read(input,motion_read as *const () as u32);MOTION_INPUT=input;input
+}
+unsafe fn motion_input_delete(){if MOTION_INPUT!=0{let reset:unsafe extern "C" fn(u32,u32)=core::mem::transmute(0x0C587DC9usize);let delete:unsafe extern "C" fn(u32)=core::mem::transmute(0x1C0506D5usize);reset(MOTION_INPUT,0);delete(MOTION_INPUT);MOTION_INPUT=0;}}
 unsafe extern "C" fn motion_tick(_timer:*mut core::ffi::c_void) {
     if MOTION_FD < 0 { return; }
     let mut event=[0u8;24]; let n=platform::fs_read(MOTION_FD,event.as_mut_ptr().cast(),24); if n!=24{return;}
     let now=platform::motion_milliseconds().unwrap_or(0); let dx=i32::from_le_bytes([event[8],event[9],event[10],event[11]]); let dy=i32::from_le_bytes([event[12],event[13],event[14],event[15]]);
-    if let Some(handler)=MOTION_HANDLER { let sample=MotionSample{ms:now,page:0,dx,dy,contact:0,valid:1};let mut result=PointerResult{x:168,y:240,progress:0,gesture:0};handler(&sample,&mut result);
+    if let Some(handler)=MOTION_HANDLER { let sample=MotionSample{ms:now,page:0,dx,dy,contact:0,valid:1};let mut result=PointerResult{x:168,y:240,progress:0,gesture:0};handler(&sample,&mut result);MOTION_RESULT=result;
         if !MOTION_CURSOR.is_null() { platform::lvx_object_align(MOTION_CURSOR,platform::LV_ALIGN_TOP_LEFT,result.x-24,result.y-24); }
     }
 }
-pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if let Some(handler)=h { if MOTION_FD<0 { MOTION_FD=platform::fs_open(b"/dev/uorb/sensor_gyro0\0".as_ptr(),platform::O_RDONLY|0x40,0); if MOTION_FD<0{return -5;} let f:unsafe extern "C" fn(i32,u32,usize)->i32=core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl); if f(MOTION_FD,0x0A81,20000)<0{return -5;} MOTION_HANDLER=Some(handler);
+pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if let Some(handler)=h { if MOTION_FD<0 { MOTION_FD=platform::fs_open(b"/dev/uorb/sensor_gyro0\0".as_ptr(),platform::O_RDONLY|0x40,0); if MOTION_FD<0{return -5;} let f:unsafe extern "C" fn(i32,u32,usize)->i32=core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl); if f(MOTION_FD,0x0A81,20000)<0{return -5;} MOTION_HANDLER=Some(handler); if motion_input_create()==0{return -5;}
             let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(crate::generated_symbols::SYMBOLS.display_get_default);
             let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
             let layer=system(display()); if !layer.is_null(){ MOTION_CURSOR=platform::object_create(layer); if !MOTION_CURSOR.is_null(){platform::lvx_object_set_size(MOTION_CURSOR,48,48);platform::lvx_object_add_flag(MOTION_CURSOR,1<<18);platform::lv_obj_set_style_bg_color(MOTION_CURSOR,0x32D583,0);platform::lv_obj_set_style_bg_opa(MOTION_CURSOR,220,0);platform::lv_obj_set_style_radius(MOTION_CURSOR,24,0);platform::lvx_object_align(MOTION_CURSOR,platform::LV_ALIGN_TOP_LEFT,144,216);} }
-            MOTION_TIMER=platform::lv_timer_create(motion_tick,20,ptr::null_mut()); if MOTION_TIMER.is_null(){return -12;} } MOTION.store(o,Ordering::Release); } else { if MOTION_TIMER.is_null(){return -16;} platform::lv_timer_del(MOTION_TIMER);MOTION_TIMER=ptr::null_mut(); if !MOTION_CURSOR.is_null(){platform::lvx_object_delete(MOTION_CURSOR);MOTION_CURSOR=ptr::null_mut();} if MOTION_FD>=0{platform::fs_close(MOTION_FD);MOTION_FD=-1;} MOTION_HANDLER=None; if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16;} } } 0 }
+            MOTION_TIMER=platform::lv_timer_create(motion_tick,20,ptr::null_mut()); if MOTION_TIMER.is_null(){return -12;} } MOTION.store(o,Ordering::Release); } else { if MOTION_TIMER.is_null(){return -16;} platform::lv_timer_del(MOTION_TIMER);MOTION_TIMER=ptr::null_mut(); motion_input_delete(); if !MOTION_CURSOR.is_null(){platform::lvx_object_delete(MOTION_CURSOR);MOTION_CURSOR=ptr::null_mut();} if MOTION_FD>=0{platform::fs_close(MOTION_FD);MOTION_FD=-1;} MOTION_HANDLER=None; if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16;} } } 0 }
 pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)->i32 {
     if !supported()||!owner(o)||d>256||a>100{return -95}
     unsafe {
