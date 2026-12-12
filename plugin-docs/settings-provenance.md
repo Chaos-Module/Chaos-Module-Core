@@ -48,3 +48,20 @@ Figma只读查看44:1021/1037/1063/1079/1107/1143/1172/1201及85:28的布局、�
 不能接收原生display指针。C46C7F8..800通过driver+0x44调用更新回调，R0为driver。
 删除6255b8e引入的错误绑定，适配器独立实现0/180方向位、失效区和驱动更新。
 原始资料保持只读，不纳入构建和发行。
+
+## 2026-12-12 六项 Cube
+
+[构建和适配范围](cube-targets.md)列出旧版 ID 与 Figma 节点。只读查看 Figma 文件 `cZNPeF8Yc7roQqrffOHXr7` 和本地设计 PNG，未引入旧版代码、素材或字体。以下为本轮接触的 AGPL 旧 Chaos 行为说明、配置和调用边界资料。参考基线及同一开发者接触限制与上文一致。独立实现使用 Apache-2.0。原始 AP 不参与正式构建。P67 名称读写实测范围见 `tests/run_bluetooth_name_firmware_checks.py`。
+
+| 相对旧版快照的文件 | SHA-256 |
+|---|---|
+| docs/GYRO-POINTER.md | `092ac57fbc926047f84a69f1cb87dc554abcfd01b623dccb3d2e673ef7da4869` |
+| docs/FLOATING-BALL.md | `3bed3ba1f12cbf49c54840958e55cd08350a67a2f0f37e2fba30b8f6803a4add` |
+| docs/CAPTURE.md | `0db2fc232b7fc3f738eb86605ea6856b345121222fd34235527b7d41281a9ae5` |
+| docs/BTPAN-ABI.md | `1d1c8f62caeb848802c6ffa5594db3e159734f79922e755f3efec3b43361d2d4` |
+| supervisor/src/power_mode.rs | `3dec3cb66f95f8888cc95a316de8c52500b286d463af651a5414ad2ec37ab922` |
+| supervisor/src/bt_name.rs | `e0c84047f9a2329d59367e7bc071117be901508ef354c9953ed60d5906f0b540` |
+| supervisor/src/device_name.rs | `63a807d1f060328b07427d1f10bc99a731db434989b05e2c1ab6c352c60411c6` |
+| supervisor/network/src/bt_probe.c | `51113c5a37d11e0038f403b7cee66983d0dd1370bf85c234a08fea4045cf8050` |
+| supervisor/src/quickapp_animation.rs | `cac3981b7ad80668a0054705cb72d2778a9a2dfb5428f4de919a19d610ec558c` |
+| supervisor/src/quickapp_splash.rs | `4fe4a1a04457e6de6fecdf5027fa2dd8456faaeec74314b44f2f558741813ab9` |
