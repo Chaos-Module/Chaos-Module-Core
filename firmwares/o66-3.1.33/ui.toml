@@ -1,0 +1,17 @@
+# UI-only, separate from native profile.toml discovery.
+schema = 1
+target_id = "o66-3.1.33"
+device_id = "o66"
+firmware_version = "3.1.33"
+ota_sha256 = "1426746fd27162496363d7a80b1a7b0ff803db71a719089f9de9c66ec75c1b2f"
+ap_sha256 = "f8d5e314c6297e43d24078c5dc1f3b7205612d9a49f8d29d2ec45a2f959b9df7"
+ap_size_bytes = 7522928
+
+[installer]
+container_version = 0x00010000
+container_flags = 0x00000800
+watchface_id = "990000000066"
+watchface_style = "样式1"
+watchface_title = "Chaos UI"
+preview_width = 134
+preview_height = 328

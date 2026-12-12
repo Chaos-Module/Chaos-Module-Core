@@ -1,0 +1,20 @@
+schema = 1
+device_id = "o66"
+device_name = "Xiaomi Smart Band 10"
+device_family = "xiaomi-smart-band"
+
+[display]
+width = 212
+height = 520
+presentation = "chaos-band"
+shape = "capsule"
+font = "MiSans-Regular"
+first = 111
+gap = 11
+capWidth = 113
+capHeight = 80
+capTop = 7
+capBottom = 7
+
+[loader]
+family = "watchface-lua-ui"
