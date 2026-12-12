@@ -7,7 +7,7 @@ Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [
 Chaos-UI-Components 是 Core 的强制编译依赖，不是需要启用的业务包。
 主页资源卡片由资源监测模块激活时注册；未启用时没有预留统计卡片，停用成功后自动移除。
 
-编译所有目标及其兼容的官方业务Cube包：
+编译已开放原生构建的目标及其兼容的官方业务 Cube 包：
 
 ```sh
 python3 build.py --all --approve-cube all
@@ -24,12 +24,26 @@ python3 build.py --all --approve-cube all
 |---|---|---|
 | Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
 | Xiaomi Smart Band 9 Pro / N67 | `n67-3.1.190` | 主机、静态检查通过；分阶段加载器为内部实验，真机未测 |
+| Redmi Watch 6 / P65 | `p65-3.100.031` | 适配中。仅提供 432×514 安装器界面预览，原生 ABI 待核验 |
+
+### Redmi Watch 6 界面预览
+
+使用对应版本的完整 OTA 生成预览。构建器会核对 OTA 和 AP 的 SHA-256、机型、版本及构建标识。
+
+```sh
+python3 build.py --target p65-3.100.031 --ui-baseline /path/to/miwear.watch.p65_v3.100.031_full_29136140.bin
+python3 tests/verify_p65_preview.py --lua lua
+```
+
+输出为 `dist/p65-3.100.031/chaos-ui.bin` 和 `ui-report.json`。预览与 10 Pro 共用 Lua 页面和控件，
+可查看主页、设置、日志和重置页。开关和重置仅影响预览内存，不写入设备设置。包内没有 Core 或 Cube。
+验证脚本使用本机 Lua 和模拟 LVGL 操作包内脚本。原生进度与复核命令见 [RW6 ABI 记录](firmwares/p65-3.100.031/abi/runtime.md)。
 
 ## 当前实现
 
 P0 文档与功能基线已建立；P1 已有 Core、精确目标配置、构建链及安装测试包。当前包含原生应用注册、主页与页面生命周期、资源指标采样，以及设置入口注入代码。注入卡死已定位并修正为 ARM 内存辅助函数递归问题；ARM 指令测试通过，用户已真机确认开启设置注入后正常、设置入口可打开。
 
-Core 全量编译（全部已登记目标）：
+Core 全量编译（已开放原生构建的目标）：
 
 ```sh
 python3 build.py --all
@@ -59,7 +73,7 @@ python3 build.py --target p67-3.101.043 --core
 python3 build.py --target n67-3.1.190
 ```
 
-完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--all` 自动发现 `firmwares/*/profile.toml`，依次构建所有已登记目标，安装包分别位于 `dist/<target>/chaos-installer.bin`；某个目标失败即停止并返回失败。`--all`、`--target`、`--list-targets` 互斥。`--core` 只生成 Core 及构建报告；`--clean` 只清理已登记目标，`--all --clean` 清理全部已登记目标但不构建，附加 `--core` 则清理后构建 Core。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
+完整构建输出 `dist/p67-3.101.043/chaos_core.{elf,ko}`、`chaos-installer.bin`、资源和 `build-report.json`。`--all` 自动发现 `firmwares/*/profile.toml`，跳过原生 ABI 待核验的目标，依次构建已开放的目标，安装包分别位于 `dist/<target>/chaos-installer.bin`；某个目标失败即停止并返回失败。`--all`、`--target`、`--list-targets` 互斥。`--core` 只生成 Core 及构建报告；`--clean` 只清理已开放原生构建的目标，`--all --clean` 清理全部已开放原生构建的目标但不构建，附加 `--core` 则清理后构建 Core。普通构建使用仓库内已提交的资源，不依赖 `Research/` 或本地设计稿。`--regen-assets` 才需要 `design/Chaos/` 与 Pillow。
 
 N67 对应输出在 `dist/n67-3.1.190/`，默认安装包同名 `chaos-installer.bin`。还需要带 ARM 后端的 Clang/LLD（本轮为 Homebrew LLVM 23.1.0）。N67 原厂 NSH 没有 insmod/rmmod，因此参考 MC 的加载行为独立实现 Lua 持有缓冲与两级原生加载，不执行 p67 KO 安装命令；`chaos_core.ko` 仅为中间检查产物，实际加载 `chaos_core.n67b`。构建报告记录源码 Commit、工具链、AP 身份与各载荷摘要。
 
