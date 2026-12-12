@@ -30,3 +30,11 @@
 公共组件库 `0625fb4` 含本轮 `4b5b403` 的说明开关卡和同卡双选。资源监测 `6d2ab16` 补齐机型。六个新仓只使用项目内唯一工作副本，尚无可供他人克隆的远端。未推送。
 
 主机检查包括 `tests/run_native_checks.py`、`tests/run_bluetooth_name_firmware_checks.py <P67 AP>`、`modules/Chaos-Module-ScreenCapture/test_encoder.py`。每个目标使用 `tests/verify_artifacts.py <target> --cube-intake`、`tests/run_official_cube_checks.py <AP> dist/<target>/cube-intake` 和设置桥模拟。P67 读写 wrapper 执行原始指令，客户端、IPC 和字符串原语由模型提供。蓝牙页桥测试执行实际 ARM 模块及 Core 任务，固件叶函数由模型提供。未宣称真机通过。
+
+## 2026-12-12 快应用后续修正
+
+CH-QUICK-001/002 已由 QuickAppAnimation Cube 和独立 P67 过渡适配器接通。
+当前 P67 全量实际纳入该 Cube，N67 排除。上文最初阶段的排除与占位描述仅为历史状态。
+第二次打开的自递归、首帧过早撤罩、退出参数混用、双定时器和截图提前释放已修正。
+状态机和真实编译 ARM 各覆盖 50 轮，精确 AP 验证 IN/OUT 配方。
+证据、构建命令和实际渲染待验范围见 [过渡接口记录](../firmwares/p67-3.101.043/abi/transitions.md)。
