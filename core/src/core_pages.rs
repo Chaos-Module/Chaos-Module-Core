@@ -115,6 +115,8 @@ unsafe fn mount(state:&State,id:u16) {
     let b=components::backend();
     let title=match id { SETTINGS_ID|TOOLS_ID=>"更多\0",_=>"关于\0" };
     let content = scrolling_body(root);
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    let root = crate::navigation::header_host(root, root);
     let header = components::titled_header(root, title.as_bytes(), ui::back_clicked);
     state.clock.store(header.clock,Ordering::Release);
     if content.is_null() { return; }

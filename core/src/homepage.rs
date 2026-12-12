@@ -41,6 +41,8 @@ pub unsafe fn mount(root:*mut c_void) {
     if root.is_null() {return;}
     ROOT=root;CONTENT=ptr::null_mut();DIRTY=true;
     BODY_ROOT=chaos_ui::page_surface(&components::backend(),root);
+    #[cfg(chaos_target_generated)]
+    let root=crate::navigation::header_host(root,root);
     components::header_backdrop(root);
     ui::add_image(root,ui::ASSET_HEADER,0,0);
     let overlay=ui::overlay_backend();

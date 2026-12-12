@@ -361,8 +361,17 @@ pub(crate) unsafe fn repaint() {
     if content.is_null() {
         return;
     }
+    #[cfg(chaos_target_generated)]
+    let header_root = if route.owner.is_none() && !route.input {
+        crate::navigation::header_host(ROOT, SURFACE)
+    } else {
+        crate::navigation::clear_header(ROOT);
+        SURFACE
+    };
+    #[cfg(not(chaos_target_generated))]
+    let header_root = SURFACE;
     let header = if route.input { input_header(SURFACE) } else {
-        components::titled_header(SURFACE, title, back)
+        components::titled_header(header_root, title, back)
     };
     CLOCK = header.clock;
     clock();
@@ -503,6 +512,14 @@ unsafe extern "C" fn back(event: *mut c_void) {
     if clicked(event) && !back_within_tools() {
         ui::back_clicked(event);
     }
+}
+
+/// Only the tools index belongs directly to the launcher stack. Do not
+/// intercept drags in a module, keyboard, or in-flight local navigation.
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe fn at_tools_index() -> bool {
+    VISIBLE && !DIRTY && SELECTED.is_none() && !transition::active()
+        && !keyboard_motion::closing() && matches!(INPUT_RETURN, None)
 }
 
 /// Step back within the Tools activity, without dispatching a firmware event.
