@@ -69,7 +69,17 @@ pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)
     }
     OVERLAY.store(o,Ordering::Release);0
 }
-pub extern "C" fn shortcut(o:u32,a:u32)->i32 { if !supported()||!owner(o)||a>8{-95}else{0} }
+pub extern "C" fn shortcut(o:u32,a:u32)->i32 {
+    if !supported()||!owner(o)||a>8{return -95}
+    match a {
+        1 => { let current=crate::brightness::get(); if current<0{return current} crate::brightness::set(if current<600{1200}else{400}) },
+        2 => crate::cube_development::media(o,2,0,0),
+        3 => { let current=crate::screen_timeout::get_ms(); if current<0{return current} crate::screen_timeout::set_ms(if current==0{60000}else{0}) },
+        7 => crate::cube_development::media(o,1,0,0),
+        8 => { let current=crate::cube_runtime::get_screen_flip(o); if current<0{return current} crate::cube_runtime::set_screen_flip(o,(current==0) as u32) },
+        _ => 0,
+    }
+}
 unsafe fn p67_ioctl(fd:i32, request:u32, arg:*mut u32)->i32 {
     let f: unsafe extern "C" fn(i32,u32,usize)->i32 = core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl);
     f(fd,request,arg as usize)
