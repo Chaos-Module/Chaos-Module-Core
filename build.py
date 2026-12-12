@@ -46,6 +46,7 @@ LOADER_RESOURCES = [
 
 # Resources Chaos Core reads at runtime from /data/chaos/assets/.
 CORE_RESOURCES = [
+    "home_header.bin",
     "nav_back.bin",
     "scrolling_header.bin",
     "about_logo.bin",
@@ -265,7 +266,7 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
 
 
 def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> list[str]:
-    return CORE_RESOURCES + (["home_header.bin", "home_content.bin"] if legacy_home else []) + list(bundled)
+    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else []) + list(bundled)
 
 
 def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False,
@@ -586,20 +587,22 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
     output.mkdir(parents=True, exist_ok=True)
     from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
-    from toolchain.assets import without_autostart_row
+    from toolchain.assets import transparent_home_header, without_autostart_row
     resources = loader_resources(device_id)
     if device_id != "p67":
         (output / "loader_autostart.bin").unlink(missing_ok=True)
     if not legacy_home:
-        (output / "home_header.bin").unlink(missing_ok=True)
         (output / "home_content.bin").unlink(missing_ok=True)
     for name in resources + core_resources(legacy_home):
         raw = (ASSET_SRC / name).read_bytes()
         trim_settings = device_id != "p67" and name == "loader_settings.bin"
-        if ui_abi == "lvgl8" or trim_settings:
+        composite_header = not legacy_home and name == "home_header.bin"
+        if ui_abi == "lvgl8" or trim_settings or composite_header:
             rgba, width, height = decode_for_verify(raw)
             if trim_settings:
                 rgba, width, height = without_autostart_row(rgba, width, height)
+            if composite_header:
+                rgba = transparent_home_header(rgba, width, height)
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
             assert decode_for_verify(raw) == (rgba, width, height)
         (output / name).write_bytes(raw)

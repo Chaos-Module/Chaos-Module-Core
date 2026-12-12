@@ -41,9 +41,10 @@ pub unsafe fn mount(root:*mut c_void) {
     if root.is_null() {return;}
     ROOT=root;CONTENT=ptr::null_mut();DIRTY=true;
     BODY_ROOT=chaos_ui::page_surface(&components::backend(),root);
-    CLOCK=components::titled_header(root,b"Chaos\0",ui::back_clicked).clock;
+    components::header_backdrop(root);
+    ui::add_image(root,ui::ASSET_HEADER,0,0);
     let overlay=ui::overlay_backend();
-    chaos_ui::header_more(&components::backend(), root);
+    CLOCK=chaos_ui::page_header(&overlay,root,ui::back_clicked).clock;
     (overlay.hit_create)(root,258,6,72,72,crate::core_pages::open_settings);
     resume();
 }

@@ -111,6 +111,17 @@ HOME_PAGES = {
 }
 
 
+def transparent_home_header(rgba: bytes, width: int, height: int) -> bytes:
+    """Let the fixed fade replace the black matte of the original Figma export."""
+    if (width, height) != (SCREEN_W, HEADER_H) or len(rgba) != width * height * 4:
+        raise ValueError("unexpected homepage header geometry")
+    chrome = bytearray(rgba)
+    for offset in range(0, len(chrome), 4):
+        if rgba[offset:offset + 3] == b"\0\0\0":
+            chrome[offset + 3] = 0
+    return bytes(chrome)
+
+
 def without_autostart_row(rgba: bytes, width: int, height: int) -> tuple[bytes, int, int]:
     """Remove the settings page's autostart row plus its 14px inter-row gap."""
     if (width, height) != (336, 517) or len(rgba) != width * height * 4:

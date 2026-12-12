@@ -8,7 +8,7 @@ const SCROLLING_HEADER: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/scrolling_hea
 const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 
 /// Call after creating the body and before drawing the fixed header controls.
-unsafe fn header_backdrop(root: *mut c_void) {
+pub(crate) unsafe fn header_backdrop(root: *mut c_void) {
     let b = backend();
     let backdrop = (b.object_create)(root);
     if backdrop.is_null() {
