@@ -54,7 +54,7 @@ pub(crate) extern "C" fn register(owner: u32, filter: Option<Filter>, interval: 
             if !cube_runtime::valid_handler(owner, f as usize) {
                 return -13;
             }
-            if interval != 0 && !(500..=5000).contains(&interval) {
+            if interval != 0 && !(100..=5000).contains(&interval) {
                 return -22;
             }
         }
