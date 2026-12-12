@@ -12,26 +12,27 @@ use chaos_ui::{
 use core::{ffi::c_void, ptr};
 
 #[cfg(chaos_target_generated)]
+use crate::page_transition::{ContentLayer, PageTransition};
+#[cfg(chaos_target_generated)]
 mod transition;
 mod reflow;
 use reflow::{Item as LayoutItem, Track};
 
 pub(crate) const PAGE_ID: u16 = 7;
-// The approved catalog is bounded at build time. Keep one scroll owner for
-// the complete visible subset, even while its detail view is parked.
-const ROWS: usize = if COUNT == 0 { 1 } else { COUNT };
+const ROWS: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
-    List,
-    Details { index: usize },
-    Confirm { index: usize },
+    List(usize),
+    Details { offset: usize, index: usize },
+    Confirm { offset: usize, index: usize },
 }
 
 impl Screen {
     fn moves_forward_to(self, next: Self) -> bool {
         match (self, next) {
-            (Self::List, Self::Details { .. }) | (Self::Details { .. }, Self::Confirm { .. }) => true,
+            (Self::List(old), Self::List(new)) => new > old,
+            (Self::List(_), Self::Details { .. }) | (Self::Details { .. }, Self::Confirm { .. }) => true,
             _ => false,
         }
     }
@@ -43,6 +44,7 @@ struct View {
     indices: [Option<usize>; ROWS],
     states: [Option<ModuleState>; ROWS],
     switch: Option<Switch>,
+    has_next: bool,
 }
 
 struct Page {
@@ -63,12 +65,15 @@ struct Page {
     parked: Option<ParkedList>,
     #[cfg(chaos_target_generated)]
     transition: Option<transition::Transition>,
+    #[cfg(chaos_target_generated)]
+    paging: Option<Paging>,
     skip_transition: bool,
 }
 
 struct ParkedList {
     surface: *mut c_void,
     clock: *mut c_void,
+    offset: usize,
     list: ListUi,
 }
 
@@ -102,11 +107,23 @@ impl ListRow {
 }
 
 struct ListUi {
+    host: *mut c_void,
     content: *mut c_void,
-    rows: &'static mut [Option<ListRow>; ROWS],
-    exiting: &'static mut [Option<ListRow>; ROWS],
+    #[cfg(chaos_target_generated)]
+    layer: Option<ContentLayer>,
+    rows: [Option<ListRow>; ROWS],
+    exiting: [Option<ListRow>; ROWS],
+    previous: LayoutItem,
+    next: LayoutItem,
     empty: *mut c_void,
     spacer: LayoutItem,
+}
+
+#[cfg(chaos_target_generated)]
+struct Paging {
+    previous: ListUi,
+    previous_offset: usize,
+    motion: PageTransition,
 }
 
 struct DetailsUi {
@@ -151,18 +168,22 @@ impl Page {
             #[cfg(chaos_target_generated)]
             reflow_ms: None,
             visible: false,
-            screen: Screen::List,
+            screen: Screen::List(0),
             view: None,
             details: None,
             list: None,
             parked: None,
             #[cfg(chaos_target_generated)]
             transition: None,
+            #[cfg(chaos_target_generated)]
+            paging: None,
             skip_transition: false,
         }
     }
 
     unsafe fn pause(&mut self) {
+        #[cfg(chaos_target_generated)]
+        self.finish_paging();
         #[cfg(chaos_target_generated)]
         if let Some(transition) = self.transition.take() {
             self.skip_transition = transition.finish();
@@ -178,8 +199,8 @@ impl Page {
         #[cfg(chaos_target_generated)]
         crate::motion::settle_tree(self.root);
         self.visible = false;
-        if let Screen::Confirm { index } = self.screen {
-            self.screen = Screen::Details { index };
+        if let Screen::Confirm { offset, index } = self.screen {
+            self.screen = Screen::Details { offset, index };
         }
         if !self.timer.is_null() {
             platform::lv_timer_del(self.timer);
@@ -205,7 +226,8 @@ impl Page {
 
     #[cfg(chaos_target_generated)]
     unsafe fn schedule_reflow(&mut self) {
-        let moving = self.list.as_ref().is_some_and(ListUi::reflowing);
+        let moving = self.list.as_ref().is_some_and(ListUi::reflowing)
+            || self.paging.as_ref().is_some_and(|paging| paging.previous.reflowing());
         if !moving || !self.reflow_timer.is_null() {
             return;
         }
@@ -223,6 +245,10 @@ impl Page {
             list.advance_reflow(elapsed);
             moving = list.reflowing();
         }
+        if let Some(paging) = self.paging.as_mut() {
+            paging.previous.advance_reflow(elapsed);
+            moving |= paging.previous.reflowing();
+        }
         moving
     }
 
@@ -232,6 +258,50 @@ impl Page {
             // Defer tree changes until after the event dispatch returns.
             self.navigation_timer = platform::lv_timer_create(navigation_tick, 16, ptr::null_mut());
         }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn finish_paging(&mut self) {
+        if let Some(paging) = self.paging.take() {
+            paging.motion.finish();
+            paging.previous.delete();
+        }
+    }
+
+    #[cfg(chaos_target_generated)]
+    unsafe fn change_list_page(&mut self, from: usize, to: usize, view: View) -> bool {
+        let b = components::backend();
+        if let Some(paging) = self.paging.as_mut().filter(|paging| paging.previous_offset == to) {
+            let Some(current) = self.list.as_mut() else { return false; };
+            core::mem::swap(current, &mut paging.previous);
+            paging.previous_offset = from;
+            paging.motion.redirect(!paging.motion.going_forward());
+            current.update(&b, to, view);
+            self.view = Some(view);
+            self.schedule_reflow();
+            return true;
+        }
+        self.finish_paging();
+        let Some(previous) = self.list.take() else { return false; };
+        let Some(mut incoming) = ListUi::create(previous.host) else {
+            self.list = Some(previous);
+            self.schedule_reflow();
+            return false;
+        };
+        incoming.update(&b, to, view);
+        let forward = to > from;
+        let motion = previous.layer.zip(incoming.layer).and_then(|(lower, upper)| {
+            PageTransition::with_layers(lower.pair(upper, forward, true), forward, None, paging_tick)
+        });
+        if let Some(motion) = motion {
+            self.paging = Some(Paging { previous, previous_offset: from, motion });
+        } else {
+            previous.delete();
+        }
+        self.list = Some(incoming);
+        self.view = Some(view);
+        self.schedule_reflow();
+        true
     }
 
     unsafe fn accept_details_action(&mut self) -> bool {
@@ -346,6 +416,15 @@ unsafe extern "C" fn matched_tick(timer: *mut c_void) {
 }
 
 #[cfg(chaos_target_generated)]
+unsafe extern "C" fn paging_tick(timer: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    let Some(paging) = page.paging.as_mut() else { return; };
+    if page.visible && timer == paging.motion.timer && paging.motion.advance() {
+        page.finish_paging();
+    }
+}
+
+#[cfg(chaos_target_generated)]
 unsafe extern "C" fn reflow_tick(timer: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if !page.visible || timer.is_null() || timer != page.reflow_timer {
@@ -365,7 +444,7 @@ unsafe fn refresh(page: &mut Page) {
     update_clock(page);
     #[cfg(chaos_target_generated)]
     if let Some(transition) = page.transition.as_mut() {
-        if matches!(page.screen, Screen::List) {
+        if matches!(page.screen, Screen::List(_)) {
             transition.reverse();
         }
         return;
@@ -374,18 +453,34 @@ unsafe fn refresh(page: &mut Page) {
     // A module without a deployment is not part of the list. A detail page for
     // one that just lost it (delete, phone stop) returns to the list instead of
     // showing a placeholder that cannot be used.
-    if let Screen::Details { index } | Screen::Confirm { index } = page.screen {
-        if !listed[..count].contains(&index) { page.screen = Screen::List; }
-    }
+    page.screen = match page.screen {
+        Screen::List(offset) => Screen::List(clamp_offset(offset, count)),
+        Screen::Details { offset, index } if listed[..count].contains(&index) => {
+            Screen::Details {
+                offset: clamp_offset(offset, count),
+                index,
+            }
+        }
+        Screen::Confirm { offset, index } if listed[..count].contains(&index) => {
+            Screen::Confirm {
+                offset: clamp_offset(offset, count),
+                index,
+            }
+        }
+        Screen::Details { offset, .. } | Screen::Confirm { offset, .. } => {
+            Screen::List(clamp_offset(offset, count))
+        }
+    };
+    // Identity matters even if newly inserted/replaced rows have the same
+    // states as the old rows. Otherwise a restored module stays invisible.
     let indices = match page.screen {
-        Screen::List => core::array::from_fn(|row| listed[..count].get(row).copied()),
-        Screen::Details { index } | Screen::Confirm { index } =>
-            core::array::from_fn(|row| (row == 0).then_some(index)),
+        Screen::List(offset) => core::array::from_fn(|row| listed[..count].get(offset + row).copied()),
+        Screen::Details { index, .. } | Screen::Confirm { index, .. } => [Some(index), None, None],
     };
     let states = indices.map(|index| index.and_then(cube_intake::watch_module).map(|(_, state)| state));
     let switch = match page.screen {
-        Screen::List => None,
-        Screen::Details { index } | Screen::Confirm { index } => {
+        Screen::List(_) => None,
+        Screen::Details { index, .. } | Screen::Confirm { index, .. } => {
             cube_intake::watch_switch(index)
         }
     };
@@ -394,21 +489,28 @@ unsafe fn refresh(page: &mut Page) {
         indices,
         states,
         switch,
+        has_next: matches!(page.screen, Screen::List(offset) if offset + ROWS < count),
     };
     if page.view == Some(view) {
         return;
     }
     let old_screen = page.view.map(|old| old.screen);
+    #[cfg(chaos_target_generated)]
+    if let (Some(Screen::List(from)), Screen::List(to)) = (old_screen, view.screen) {
+        if from != to && page.change_list_page(from, to, view) { return; }
+    }
     if old_screen == Some(view.screen) {
-        if let (Screen::List, Some(list)) = (view.screen, page.list.as_mut()) {
-            list.update(&components::backend(), view);
+        if let (Screen::List(offset), Some(list)) = (view.screen, page.list.as_mut()) {
+            list.update(&components::backend(), offset, view);
             page.view = Some(view);
             #[cfg(chaos_target_generated)]
             page.schedule_reflow();
             return;
         }
     }
-    if let Screen::Details { index } = view.screen {
+    #[cfg(chaos_target_generated)]
+    page.finish_paging();
+    if let Screen::Details { index, .. } = view.screen {
         let same_details = page.view.is_some_and(|old| {
             matches!(old.screen, Screen::Details { index: current, .. } if current == index)
                 && old.switch.is_some() == view.switch.is_some()
@@ -431,8 +533,9 @@ unsafe fn refresh(page: &mut Page) {
     let skip_transition = core::mem::take(&mut page.skip_transition);
     #[cfg(chaos_target_generated)]
     if !skip_transition {
-        if let (Some(Screen::Details { index }), Screen::List) = (old_screen, view.screen) {
+        if let (Some(Screen::Details { index, .. }), Screen::List(offset)) = (old_screen, view.screen) {
             if view.indices.contains(&Some(index))
+                && page.parked.as_ref().is_some_and(|parked| parked.offset == offset)
                 && page.match_card(index, false)
             {
                 return;
@@ -446,36 +549,39 @@ unsafe fn refresh(page: &mut Page) {
     if !page.body.is_null() {
         // Park the existing scroll container when opening a detail page.
         // Its original scroll position remains available on Back.
-        if let (Some(Screen::List), true, Some(list)) = (
+        if let (Some(Screen::List(offset)), true, Some(list)) = (
             old_screen,
-            !matches!(view.screen, Screen::List),
+            !matches!(view.screen, Screen::List(_)),
             page.list.take(),
         ) {
             #[cfg(chaos_target_generated)]
             crate::motion::settle_tree(page.body);
             (b.object_add_flag)(page.body, chaos_ui::FLAG_HIDDEN);
-            page.parked = Some(ParkedList { surface: page.body, clock: page.clock, list });
+            page.parked = Some(ParkedList { surface: page.body, clock: page.clock, offset, list });
         } else {
             platform::lvx_object_delete(page.body);
         }
         page.clock = ptr::null_mut();
         page.body = ptr::null_mut();
     }
-    if let Screen::List = view.screen {
+    if let Screen::List(offset) = view.screen {
         if let Some(parked) = page.parked.take() {
-            page.body = parked.surface;
-            page.clock = parked.clock;
-            let mut list = parked.list;
-            list.update(&b, view);
-            page.list = Some(list);
-            (b.object_clear_flag)(page.body, chaos_ui::FLAG_HIDDEN);
-            update_clock(page);
-            page.view = Some(view);
-            #[cfg(chaos_target_generated)]
-            page.schedule_reflow();
-            #[cfg(chaos_target_generated)]
-            if !skip_transition { components::reveal_page(page.body, false); }
-            return;
+            if offset == parked.offset {
+                page.body = parked.surface;
+                page.clock = parked.clock;
+                let mut list = parked.list;
+                list.update(&b, offset, view);
+                page.list = Some(list);
+                (b.object_clear_flag)(page.body, chaos_ui::FLAG_HIDDEN);
+                update_clock(page);
+                page.view = Some(view);
+                #[cfg(chaos_target_generated)]
+                page.schedule_reflow();
+                #[cfg(chaos_target_generated)]
+                if !skip_transition { components::reveal_page(page.body, false); }
+                return;
+            }
+            platform::lvx_object_delete(parked.surface);
         }
     }
     // Each screen owns a complete shared surface, including its header. The
@@ -487,16 +593,16 @@ unsafe fn refresh(page: &mut Page) {
     }
     let title = match view.screen {
         Screen::Confirm { .. } => "删除模块\0",
-        Screen::List | Screen::Details { .. } => "模块管理\0",
+        Screen::List(_) | Screen::Details { .. } => "模块管理\0",
     };
     match view.screen {
-        Screen::Confirm { index } => {
+        Screen::Confirm { index, .. } => {
             page.clock = components::titled_header(page.body, title.as_bytes(), back).clock;
             if let Some((name, state)) = cube_intake::watch_module(index) {
                 render_confirm(&b, page.body, name, state.can_remove());
             }
         }
-        Screen::List => {
+        Screen::List(offset) => {
             let list_host = chaos_ui::page_surface(&b, page.body);
             if list_host.is_null() {
                 page.view = None;
@@ -506,11 +612,11 @@ unsafe fn refresh(page: &mut Page) {
                 page.view = None;
                 return;
             };
-            list.update(&b, view);
+            list.update(&b, offset, view);
             page.list = Some(list);
             page.clock = components::titled_header(page.body, title.as_bytes(), back).clock;
         }
-        Screen::Details { index } => {
+        Screen::Details { index, .. } => {
             let content = core_pages::scrolling_body(page.body);
             if content.is_null() {
                 page.view = None;
@@ -539,7 +645,7 @@ unsafe fn refresh(page: &mut Page) {
     #[cfg(chaos_target_generated)]
     if let Some(old) = old_screen.filter(|&old| old != view.screen) {
         let matched = match (old, view.screen) {
-            (Screen::List, Screen::Details { index }) => page.match_card(index, true),
+            (Screen::List(_), Screen::Details { index, .. }) => page.match_card(index, true),
             _ => false,
         };
         if !matched && !skip_transition {
@@ -562,26 +668,47 @@ fn listed_modules() -> ([usize; COUNT], usize) {
     (listed, count)
 }
 
+fn clamp_offset(offset: usize, count: usize) -> usize {
+    let last = count.saturating_sub(1) / ROWS * ROWS;
+    offset.min(last) / ROWS * ROWS
+}
+
 impl ListUi {
     unsafe fn create(surface: *mut c_void) -> Option<Self> {
+        #[cfg(chaos_target_generated)]
+        let layer = ContentLayer::create(surface);
+        #[cfg(chaos_target_generated)]
+        let content = match layer {
+            Some(layer) => layer.list(),
+            None => core_pages::scrolling_body(surface),
+        };
+        #[cfg(not(chaos_target_generated))]
         let content = core_pages::scrolling_body(surface);
-        if content.is_null() { return None; }
-        // The singleton page moves its only list into ParkedList and back.
-        // These bounded arrays must never be copied onto the UI task stack.
-        static mut LIVE: [Option<ListRow>; ROWS] = [const { None }; ROWS];
-        static mut EXITING: [Option<ListRow>; ROWS] = [const { None }; ROWS];
-        let rows = &mut *ptr::addr_of_mut!(LIVE);
-        let exiting = &mut *ptr::addr_of_mut!(EXITING);
-        rows.fill_with(|| None);
-        exiting.fill_with(|| None);
+        if content.is_null() {
+            #[cfg(chaos_target_generated)]
+            if let Some(layer) = layer { platform::lvx_object_delete(layer.clip); }
+            return None;
+        }
         Some(Self {
-            content, rows, exiting,
+            host: surface,
+            content,
+            #[cfg(chaos_target_generated)]
+            layer,
+            rows: core::array::from_fn(|_| None),
+            exiting: core::array::from_fn(|_| None),
+            previous: LayoutItem::EMPTY,
+            next: LayoutItem::EMPTY,
             empty: ptr::null_mut(),
             spacer: LayoutItem::EMPTY,
         })
     }
 
-    unsafe fn update(&mut self, b: &Backend, view: View) {
+    #[cfg(chaos_target_generated)]
+    unsafe fn delete(self) {
+        platform::lvx_object_delete(self.layer.map_or(self.content, |layer| layer.clip));
+    }
+
+    unsafe fn update(&mut self, b: &Backend, offset: usize, view: View) {
         #[cfg(chaos_target_generated)]
         let mode = if self.spacer.object.is_null() || crate::motion::reduced_motion() {
             Mode::Reduced
@@ -590,48 +717,32 @@ impl ListUi {
         };
         #[cfg(not(chaos_target_generated))]
         let mode = Mode::Reduced;
-        // Park removed rows before reordering survivors by stable module ID.
-        for slot in self.rows.iter_mut() {
-            if slot.as_ref().is_none_or(|row| view.indices.contains(&Some(row.index))) { continue; }
-            let mut row = slot.take().unwrap();
-            if mode == Mode::Reduced || row.opacity.value() == 0 {
-                row.delete();
-            } else {
-                row.set_hittable(b, false);
-                row.opacity.to(0, Preset::Text, mode);
-                let index = row.index;
-                self.exiting[index] = Some(row);
-            }
-        }
+        let mut previous = core::mem::replace(&mut self.rows, core::array::from_fn(|_| None));
         let mut y = ui::HEADER_H + 6;
-        for (position, (index, state)) in view.indices.into_iter().zip(view.states).enumerate() {
+        for (slot, (index, state)) in self.rows.iter_mut().zip(view.indices.into_iter().zip(view.states)) {
             let Some((index, state)) = index.zip(state) else { continue; };
-            let source = self.rows.iter().position(|slot| slot.as_ref().is_some_and(|row| row.index == index))
-                .or_else(|| self.rows.iter().position(Option::is_none)).unwrap();
-            self.rows.swap(position, source);
-            let slot = &mut self.rows[position];
-            if slot.is_none() {
-                if let Some(mut row) = self.exiting[index].take() {
-                    row.opacity.to(255, Preset::Text, mode);
-                    row.set_hittable(b, true);
-                    *slot = Some(row);
-                } else if let Some((name, _)) = cube_intake::watch_module(index) {
-                    let spec = InfoCardSpec { y, title: name, value: status(state) };
-                    if let Some(card) = chaos_ui::retained_info_card(b, self.content, spec, Some(choose))
-                        .filter(|card| !card.info.surface.is_null())
-                    {
-                        let awaiting_space = mode == Mode::Full;
-                        let opacity = if awaiting_space { 0 } else { 255 };
-                        let row = ListRow {
-                            index, state, card, position: Track::at(y),
-                            opacity: Track::at(opacity), awaiting_space,
-                        };
-                        if awaiting_space {
-                            reflow::opacity(&row.card.info, opacity);
-                            row.set_hittable(b, false);
-                        }
-                        *slot = Some(row);
+            if let Some(row) = take_row(&mut previous, index) {
+                *slot = Some(row);
+            } else if let Some(mut row) = take_row(&mut self.exiting, index) {
+                row.opacity.to(255, Preset::Text, mode);
+                row.set_hittable(b, true);
+                *slot = Some(row);
+            } else if let Some((name, _)) = cube_intake::watch_module(index) {
+                let spec = InfoCardSpec { y, title: name, value: status(state) };
+                if let Some(card) = chaos_ui::retained_info_card(b, self.content, spec, Some(choose))
+                    .filter(|card| !card.info.surface.is_null())
+                {
+                    let awaiting_space = mode == Mode::Full;
+                    let opacity = if awaiting_space { 0 } else { 255 };
+                    let row = ListRow {
+                        index, state, card, position: Track::at(y),
+                        opacity: Track::at(opacity), awaiting_space,
+                    };
+                    if awaiting_space {
+                        reflow::opacity(&row.card.info, opacity);
+                        row.set_hittable(b, false);
                     }
+                    *slot = Some(row);
                 }
             }
             if let Some(row) = slot.as_mut() {
@@ -641,6 +752,19 @@ impl ListUi {
                 row.position.to(y, Preset::Layout, mode);
                 row.card.place(b, row.position.value());
                 y += row.card.occupied_height() + 8;
+            }
+        }
+        for mut row in previous.into_iter().flatten() {
+            if mode == Mode::Reduced || row.opacity.value() == 0 {
+                row.delete();
+                continue;
+            }
+            row.set_hittable(b, false);
+            row.opacity.to(0, Preset::Text, mode);
+            // At most one page of exits is retained even after repeated refreshes.
+            let slot = self.exiting.iter().position(Option::is_none).unwrap_or(0);
+            if let Some(row) = self.exiting[slot].replace(row) {
+                row.delete();
             }
         }
         if view.indices[0].is_none() {
@@ -653,6 +777,8 @@ impl ListUi {
         } else {
             delete_handle(&mut self.empty);
         }
+        y += pager(b, self.content, &mut self.previous, y, mode, offset > 0, "上一页\0", previous_page);
+        y += pager(b, self.content, &mut self.next, y, mode, view.has_next, "下一页\0", next_page);
         if self.spacer.object.is_null() {
             self.spacer = LayoutItem::at(chaos_ui::list_spacer(b, self.content, y, 12), y);
         } else {
@@ -669,7 +795,7 @@ impl ListUi {
         self.rows.iter().flatten().any(|row| {
             row.position.moving() || row.opacity.moving() || row.awaiting_space
         }) || self.exiting.iter().any(Option::is_some)
-            || self.spacer.y.moving()
+            || self.previous.y.moving() || self.next.y.moving() || self.spacer.y.moving()
     }
 
     unsafe fn advance_reflow(&mut self, elapsed: u32) {
@@ -679,7 +805,7 @@ impl ListUi {
                 row.card.place(&b, row.position.value());
             }
         }
-        for slot in self.exiting.iter_mut() {
+        for slot in &mut self.exiting {
             if let Some(row) = slot.as_mut() {
                 row.advance_opacity(elapsed);
                 if !row.opacity.moving() {
@@ -713,8 +839,14 @@ impl ListUi {
         if !self.empty.is_null() && self.exiting.iter().all(Option::is_none) {
             (b.object_clear_flag)(self.empty, chaos_ui::FLAG_HIDDEN);
         }
+        self.previous.advance(&b, chaos_ui::THEME.card_x, elapsed);
+        self.next.advance(&b, chaos_ui::THEME.card_x, elapsed);
         self.spacer.advance(&b, 0, elapsed);
     }
+}
+
+fn take_row(rows: &mut [Option<ListRow>; ROWS], index: usize) -> Option<ListRow> {
+    rows.iter_mut().find(|slot| slot.as_ref().is_some_and(|row| row.index == index))?.take()
 }
 
 unsafe fn delete_handle(handle: &mut *mut c_void) {
@@ -722,6 +854,31 @@ unsafe fn delete_handle(handle: &mut *mut c_void) {
         platform::lvx_object_delete(*handle);
         *handle = ptr::null_mut();
     }
+}
+
+unsafe fn pager(
+    b: &Backend,
+    content: *mut c_void,
+    item: &mut LayoutItem,
+    y: i32,
+    mode: Mode,
+    available: bool,
+    title: &str,
+    action: unsafe extern "C" fn(*mut c_void),
+) -> i32 {
+    if !available {
+        item.remove();
+        return 0;
+    }
+    if item.object.is_null() {
+        *item = LayoutItem::at(
+            chaos_ui::action_card_with_height(b, content, y, 70, title.as_bytes(), Some(action)), y,
+        );
+    } else {
+        item.y.to(y, Preset::Layout, mode);
+        item.draw(b, chaos_ui::THEME.card_x);
+    }
+    78
 }
 
 unsafe fn render_detail_cards(
@@ -841,6 +998,10 @@ fn status(state: ModuleState) -> &'static [u8] {
 }
 
 fn active(event: *mut c_void, page: &Page) -> bool {
+    #[cfg(chaos_target_generated)]
+    if page.paging.as_ref().is_some_and(|paging| unsafe {
+        crate::motion::in_tree(platform::motion_event_object(event), paging.previous.content)
+    }) { return false; }
     page.visible
         && page.view.is_some_and(|view| view.screen == page.screen)
         && core_pages::clicked(event)
@@ -848,7 +1009,7 @@ fn active(event: *mut c_void, page: &Page) -> bool {
 
 unsafe extern "C" fn choose(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
-    if let Screen::List = page.screen {
+    if let Screen::List(offset) = page.screen {
         if !active(event, page) { return; }
         let object = platform::motion_event_object(event);
         let index = page.list.as_ref().and_then(|list| {
@@ -859,14 +1020,33 @@ unsafe extern "C" fn choose(event: *mut c_void) {
         // Read the identity of the displayed row so a concurrent delivery
         // cannot change the destination under the user's finger.
         if let Some(index) = index.filter(|&index| cube_intake::deployed_module(index)) {
-            page.navigate(Screen::Details { index });
+            page.navigate(Screen::Details { offset, index });
+        }
+    }
+}
+
+unsafe extern "C" fn previous_page(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::List(offset) = page.screen {
+        if offset >= ROWS && active(event, page) {
+            page.navigate(Screen::List(offset - ROWS));
+        }
+    }
+}
+
+unsafe extern "C" fn next_page(event: *mut c_void) {
+    let page = &mut *ptr::addr_of_mut!(PAGE);
+    if let Screen::List(offset) = page.screen {
+        let (_, count) = listed_modules();
+        if offset + ROWS < count && active(event, page) {
+            page.navigate(Screen::List(offset + ROWS));
         }
     }
 }
 
 unsafe extern "C" fn toggle_module(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
-    if let Screen::Details { index } = page.screen {
+    if let Screen::Details { index, .. } = page.screen {
         if !active(event, page) || !page.accept_details_action() { return; }
         let submitted = match cube_intake::watch_switch(index) {
             Some(Switch::On) => cube_intake::request_watch_stop(index),
@@ -879,23 +1059,23 @@ unsafe extern "C" fn toggle_module(event: *mut c_void) {
 
 unsafe extern "C" fn confirm(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
-    if let Screen::Details { index } = page.screen {
+    if let Screen::Details { offset, index } = page.screen {
         if active(event, page)
             && cube_intake::watch_module(index).is_some_and(|(_, state)| state.can_remove())
             && page.accept_details_action()
         {
-            page.navigate(Screen::Confirm { index });
+            page.navigate(Screen::Confirm { offset, index });
         }
     }
 }
 
 unsafe extern "C" fn remove(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(PAGE);
-    if let Screen::Confirm { index } = page.screen {
+    if let Screen::Confirm { offset, index } = page.screen {
         if active(event, page) {
             // Stay on confirmation if a concurrent request made it ineligible.
             if cube_intake::request_watch_remove(index) {
-                page.navigate(Screen::Details { index });
+                page.navigate(Screen::Details { offset, index });
             }
         }
     }
@@ -912,9 +1092,9 @@ pub(crate) unsafe fn back_within_management() -> bool {
     let page = &mut *ptr::addr_of_mut!(PAGE);
     if !page.visible { return false; }
     let previous = match page.screen {
-        Screen::List => return false,
-        Screen::Details { .. } => Screen::List,
-        Screen::Confirm { index } => Screen::Details { index },
+        Screen::List(_) => return false,
+        Screen::Details { offset, .. } => Screen::List(offset),
+        Screen::Confirm { offset, index } => Screen::Details { offset, index },
     };
     page.navigate(previous);
     true

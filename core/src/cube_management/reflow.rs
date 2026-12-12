@@ -42,7 +42,7 @@ impl Track {
     }
 }
 
-/// The end spacer follows the cards without rebuilding the
+/// The shared pager buttons and spacer follow the cards without rebuilding the
 /// native scroll container or shortening its extent in a single frame.
 pub(super) struct Item {
     pub(super) object: *mut c_void,
@@ -54,6 +54,13 @@ impl Item {
 
     pub(super) const fn at(object: *mut c_void, y: i32) -> Self {
         Self { object, y: Track::at(y) }
+    }
+
+    pub(super) unsafe fn remove(&mut self) {
+        if !self.object.is_null() {
+            platform::lvx_object_delete(self.object);
+        }
+        *self = Self::EMPTY;
     }
 
     pub(super) unsafe fn advance(&mut self, b: &Backend, x: i32, elapsed: u32) {
