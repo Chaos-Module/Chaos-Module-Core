@@ -298,13 +298,11 @@ def main():
         split = previous_clip['size'][1] - 80
         assert 0 < split < 400 and next_clip['size'] == (336, 400 - split)
         assert next_clip['style'][8] == split + 80
-        assert canvas_y(previous) < 0 < canvas_y(following) < split
-        assert canvas_y(previous) + 400 >= split
+        assert canvas_y(previous) == split - 400
+        assert canvas_y(following) == split
         for canvas in (previous, following):
-            scrim, = (node for node in m.nodes.values()
-                       if node['parent'] == canvas and node.get('size') == (336, 480)
-                       and node.get('scroll_dir') is None)
-            assert 0 < scrim['style'][33] < 142
+            assert not any(node['parent'] == canvas and node.get('size') == (336, 480)
+                           and node.get('scroll_dir') is None for node in m.nodes.values())
 
     first_canvas = pagination_canvas('下一页')
     original_content = next(node for node in m.nodes.values()
@@ -321,6 +319,7 @@ def main():
     tap_label(second_canvas, '上一页', period=16)
     assert canvas_y(first_canvas) == first_y and canvas_y(second_canvas) == second_y
     m.frame(32)
+    assert_page_overlap(first_canvas, second_canvas)
     assert canvas_y(first_canvas) > first_y
     m.frame(4_000)
     assert second_canvas not in m.nodes and canvas_y(first_canvas) == 0
@@ -633,7 +632,7 @@ def main():
     assert browser_content().get('scroll_y', 0) == 0
     assert m.nodes[old_body]['style'][7] == 0
     assert m.nodes[new_body]['style'][7] == 0
-    assert canvas_y(new_body) == 276 and canvas_y(old_body) == 0
+    assert canvas_y(new_body) == 400 and canvas_y(old_body) == 0
     m.frame(80)
     assert_page_overlap(old_body, new_body)
     m.frame(4_000)
