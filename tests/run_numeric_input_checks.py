@@ -81,24 +81,24 @@ def verify(ap, build):
         m.click(button);m.tick(150);m.frame(4_000)
     def erase(count):
         for _ in range(count):
-            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,63)
+            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,64)
                      and n['style'].get(7)==224 and n['style'].get(8)==201]
             m.click(button);m.tick(150)
     def numeric():
         assert {'1','2','3','4','5','6','7','8','9','0','调整至'}<=texts()
         assert not {'EN','中','123','Q','拼音'} & texts()
-        buttons=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,63)]
+        buttons=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,64)]
         assert len(buttons)==10
         assert {(n['style'][7],n['style'][8]) for n in buttons}=={
             (6+109*c,67*r) for c in range(3) for r in range(3)} | {(224,201)}
-        zero,=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(215,63)]
+        zero,=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(215,64)]
         assert (zero['style'][7],zero['style'][8])==(6,201)
         assert not any('%' in t for t in texts())
         panel=m.nodes[next(h for h,n in m.nodes.items() if under(h) and n.get('size')==(336,271))]
         assert 430 < panel['style'][8] <= 480
         m.frame(4_000)
         assert panel['style'][8]==209
-        assert any(n.get('size')==(324,112) for h,n in m.nodes.items() if under(h))
+        assert any(n.get('size')==(324,115) for h,n in m.nodes.items() if under(h))
     m.select('亮度');m.select('自定义');numeric();erase(3)
     for digit in '888':m.select(digit)
     assert not writes

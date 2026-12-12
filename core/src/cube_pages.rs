@@ -1231,7 +1231,7 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
         chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
             frame.content, composer_y, keyboard_icon!("send"), submit_keyboard);
         if DIALOG_COLLAPSED {
-            (ui::overlay_backend().hit_create)(frame.content, 6, composer_y, 256, 60, toggle_keyboard);
+            (ui::overlay_backend().hit_create)(frame.content, 6, composer_y, 258, 60, toggle_keyboard);
         }
         if DIALOG_OPTIONS {
             chaos_ui::action_pair(&b, frame.content, 86, "切换语言\0".as_bytes(),
@@ -1241,7 +1241,7 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
     frame.y = match editor {
         chaos_ui::KeyboardEditor::Dialog => if DIALOG_COLLAPSED { 460 } else { 228 },
         chaos_ui::KeyboardEditor::Mixed => 224,
-        chaos_ui::KeyboardEditor::Numeric { .. } => 200,
+        chaos_ui::KeyboardEditor::Numeric { .. } => 201,
     };
     frame.count += 1;
     0

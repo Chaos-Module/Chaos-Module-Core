@@ -101,7 +101,7 @@ def verify(ap,build):
         m.click(button);m.tick(150);m.frame(4_000)
     def erase(count):
         for _ in range(count):
-            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,63)
+            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,64)
                      and n['style'].get(7)==224 and n['style'].get(8)==201]
             m.click(button);m.tick(150);m.frame(4_000)
     # RTC file does not exist in ordinary VFS; model only that fd's native IO.
