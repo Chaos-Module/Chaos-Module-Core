@@ -260,11 +260,11 @@ unsafe extern "C" fn set_system_about(owner:u32,field:u32,text:*const u8,length:
 }
 
 static mut ROTATION_OWNER:Option<(u32,u32)>=None;
-extern "C" fn get_screen_flip(owner:u32)->i32 {
+pub(crate) extern "C" fn get_screen_flip(owner:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::callback_owner(owner)} {return -13;}
     unsafe {platform::rotation::get()}
 }
-extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
+pub(crate) extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
     unsafe {
         if ROTATION_OWNER.is_some_and(|(other,_)|other!=owner) {return -16;}
