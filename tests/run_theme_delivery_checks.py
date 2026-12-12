@@ -1,0 +1,148 @@
+"""P67 packer and Lua integration with real files in a disposable directory."""
+
+import sys
+import tempfile
+from pathlib import Path
+
+from lupa import LuaRuntime
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from toolchain.theme_icons import decode_cipk, encode_cipk, validate_animation
+from toolchain.theme_pack import delivery, font, icon_files
+
+MOCK = r"""
+local function path(p)
+    assert(p:sub(1,12)=="/data/chaos/" or p=="/data/chaos" or p:sub(1,7)=="/asset/")
+    assert(not p:find("..",1,true))
+    return sandbox..p
+end
+local open,remove,rename=io.open,os.remove,os.rename
+io.open=function(p,mode) return open(path(p),mode) end
+os.remove=function(p) return remove(path(p)) end
+os.rename=function(a,b)
+    if fail_commit and b:sub(-9)=="index.txt" then return nil end
+    return replace(path(a),path(b))
+end
+os.execute=function(cmd)
+    if cmd:sub(1,6)=="rmdir " then return rmdir(path(cmd:sub(7))) end
+    assert(cmd:sub(1,6)=="mkdir ")
+    return mkdir(path(cmd:sub(7)))
+end
+SCRIPT_PATH="/asset/"
+local widget={clear_flag=function()end,add_flag=function()end,
+  onClicked=function(self,cb) click=cb end,set=function(self,t) message=t.text end}
+local function view() return widget end
+local timer={resume=function() running=true end,pause=function() running=false end,ready=function()end}
+local function make(t) timer.cb=t.cb return timer end
+package.preload.lvgl=function() return {Object=view,Label=view,Font=view,Timer=make,
+ OPA=view,FLAG={},ALIGN={},HOR_RES=function()return 336 end,VER_RES=function()return 480 end} end
+function run()
+ click()
+ for i=1,30000 do if not running then return message end timer.cb(timer) end
+ error("delivery did not terminate")
+end
+"""
+
+
+def run(root, script, broken=False):
+    lua = LuaRuntime()
+    lua.globals().sandbox = root.as_posix()
+
+    def mkdir(p):
+        try:
+            Path(p).mkdir()
+        except FileExistsError:
+            return False
+        return True
+
+    lua.globals().replace = lambda a, b: bool(Path(a).replace(b))
+    lua.globals().mkdir = mkdir
+    lua.globals().rmdir = lambda p: Path(p).rmdir()
+    lua.globals().fail_commit = broken
+    lua.execute(MOCK)
+    lua.execute(script)
+    return lua.globals().run()
+
+
+def exercise(kind, label, source):
+    script, data = delivery(kind, label, source)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "data").mkdir()
+        (root / "asset").mkdir()
+        asset = root / "asset" / ("font.ttf" if kind == "font" else "pack.bin")
+        directory = root / "data/chaos" / kind
+        index = directory / "index.txt"
+        asset.write_bytes(data[:-1])
+        assert "已安装" not in run(root, script) and not index.exists()
+        asset.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        assert "校验失败" in run(root, script) and not index.exists()
+        asset.write_bytes(data)
+        assert "清单保存失败" in run(root, script, True) and not index.exists()
+        assert not list(directory.iterdir())
+        index.write_bytes(b"02 Kept        \n" + b" " * 112)
+        msg = run(root, script)
+        assert "已安装" in msg, msg
+        expected = (
+            b"02 Kept        \n01 " + label.encode().ljust(12) + b"\n" + b" " * 96
+        )
+        assert index.read_bytes() == expected
+        assert "同名" in run(root, script) and index.read_bytes() == expected
+        if kind == "font":
+            assert (directory / "st1.ttf").read_bytes() == data
+        else:
+            for name, body in decode_cipk(data):
+                assert (directory / "01" / name).read_bytes() == body
+        full = b"".join(b"0%d Other       \n" % i for i in range(1, 9))
+        index.write_bytes(full)
+        assert "空闲" in run(root, script) and index.read_bytes() == full
+
+
+def rejects(f, *args):
+    try:
+        f(*args)
+    except ValueError:
+        return
+    raise AssertionError(f.__name__)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "src"
+        d.mkdir()
+        first = Image.new("RGB", (96, 96), "red")
+        second = Image.new("RGB", (96, 96), "yellow")
+        first.save(
+            d / "settings.gif",
+            save_all=True,
+            append_images=[second],
+            duration=[60, 40],
+            loop=0,
+        )
+        second.save(d / "alarm.png")
+        entries = icon_files(d)
+        assert validate_animation(dict(entries)["settings_anim.bin"])["cycle_ms"] == 100
+        exercise("icons", "Demo", d)
+        f = root / "test.cipk"
+        f.write_bytes(encode_cipk(entries))
+        assert icon_files(f) == entries
+        rejects(decode_cipk, f.read_bytes()[:-1])
+        rejects(encode_cipk, [("../x.bin", b"x")])
+        f.write_bytes(encode_cipk([("other.bin", b"o")]))
+        rejects(icon_files, f)
+        f.write_bytes(encode_cipk([("alarm.bin", dict(entries)["alarm.bin"])]))
+        exercise("icons", "Classic", f)
+        rejects(font, f)
+        rejects(delivery, "font", "超过十二个字节", f)
+    if len(sys.argv) > 1:
+        exercise("font", "文楷", Path(sys.argv[1]))
+    print(
+        "Passed Lua install, readback, rollback, collision, full catalog, standalone and mixed CIPK tests."
+    )
+
+
+if __name__ == "__main__":
+    main()
