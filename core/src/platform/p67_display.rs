@@ -52,13 +52,12 @@ pub(crate) unsafe fn page() -> u32 {
     (get() as u32).wrapping_add(ptr::read_volatile(SYMBOLS.dial_visible as *const u8) as u32)
 }
 pub(crate) unsafe fn battery() -> u32 {
+    battery_reading().unwrap_or(0)
+}
+pub(crate) unsafe fn battery_reading() -> Option<u32> {
     let get: unsafe extern "C" fn() -> u32 = mem::transmute(SYMBOLS.battery_level);
     let n = get();
-    if n <= 100 {
-        n
-    } else {
-        0
-    }
+    (n <= 100).then_some(n)
 }
 pub(crate) unsafe fn seek(fd: i32, offset: u32) -> bool {
     let f: unsafe extern "C" fn(i32, i64, u32) -> i64 = mem::transmute(SYMBOLS.capture_lseek);
@@ -174,14 +173,17 @@ pub(crate) unsafe fn fit_backdrop(image: *mut c_void) {
     fit_image(image, 1024);
 }
 pub(crate) unsafe fn fit_image(image: *mut c_void, zoom: i32) {
-    let pivot: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_pivot);
-    let scale: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_scale);
     let order: unsafe extern "C" fn(*mut c_void, i32) = mem::transmute(SYMBOLS.child_move);
     platform::lvx_object_add_flag(image, 1 << 18);
     platform::lvx_object_align(image, platform::LV_ALIGN_TOP_LEFT, 0, 0);
+    scale_corner(image, zoom);
+    order(image, 0);
+}
+pub(crate) unsafe fn scale_corner(image: *mut c_void, zoom: i32) {
+    let pivot: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_pivot);
+    let scale: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_scale);
     pivot(image, 0, 0);
     scale(image, zoom, zoom);
-    order(image, 0);
 }
 
 // Borrow the stock watch-face draw buffer for a single UI turn. Never retain

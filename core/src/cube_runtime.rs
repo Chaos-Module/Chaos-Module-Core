@@ -91,6 +91,10 @@ struct HostV1 {
     legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     scene: crate::cube_development::background::Configure,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    fan: extern "C" fn(u32,Option<crate::cube_development::dot::Fan>)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    media_defaults: extern "C" fn(u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -104,7 +108,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 220);
+    assert!(mem::size_of::<HostV1>() == 228);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -168,6 +172,10 @@ impl HostV1 {
             legacy_slot,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             scene: crate::cube_development::background::configure,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            fan: crate::cube_development::dot::fan,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            media_defaults: crate::cube_development::capture::defaults,
         }
     }
 }
