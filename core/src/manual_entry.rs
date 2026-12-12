@@ -3,11 +3,15 @@
 #![allow(dead_code)]
 use core::{ffi::c_void, ptr};
 mod app;
-mod mem;
 #[path = "platform/identity.rs"]
 mod identity;
-mod generated_identity { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/identity.rs")); }
-mod generated_symbols { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/manual.rs")); }
+mod mem;
+mod generated_identity {
+    include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/identity.rs"));
+}
+mod generated_symbols {
+    include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/manual.rs"));
+}
 #[path = "platform/manual.rs"]
 mod platform;
 
@@ -15,18 +19,27 @@ mod homepage {
     use super::*;
     pub unsafe fn mount(root: *mut c_void) {
         let backend = chaos_ui::IdentityBackend {
-            image: platform::image, text: platform::text, align: platform::align,
+            image: platform::image,
+            text: platform::text,
+            align: platform::align,
         };
         chaos_ui::identity_stack(
-            &backend, root, concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes(),
-            [concat!("Chaos Core ", env!("CHAOS_VERSION"), "\0").as_bytes(),
-             generated_identity::DEVICE_NAME, generated_identity::FIRMWARE_VERSION],
+            &backend,
+            root,
+            concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes(),
+            [
+                concat!("Chaos Core ", env!("CHAOS_VERSION"), "\0").as_bytes(),
+                generated_identity::DEVICE_NAME,
+                generated_identity::FIRMWARE_VERSION,
+            ],
         );
     }
 }
 
 extern "C" fn register_on_ui_thread(timer: *mut c_void) {
-    if timer.is_null() { return; }
+    if timer.is_null() {
+        return;
+    }
     unsafe { platform::delete_timer(timer) };
     let status: &[u8] = match app::register() {
         0 => b"registered\n",
@@ -41,9 +54,13 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
 /// A negative return must never leave a callback in the scheduler.
 #[no_mangle]
 pub extern "C" fn chaos_core_init(info: *mut c_void) -> i32 {
-    if info.is_null() || !identity::boot_target_matches() { return -19; }
+    if info.is_null() || !identity::boot_target_matches() {
+        return -19;
+    }
     unsafe {
-        if !platform::report(b"waiting_ui\n") { return -5; }
+        if !platform::report(b"waiting_ui\n") {
+            return -5;
+        }
         if platform::schedule(register_on_ui_thread, 100, ptr::null_mut()).is_null() {
             platform::report(b"timer_unavailable\n");
             return -12;
@@ -54,5 +71,7 @@ pub extern "C" fn chaos_core_init(info: *mut c_void) -> i32 {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop { core::hint::spin_loop() }
+    loop {
+        core::hint::spin_loop()
+    }
 }
