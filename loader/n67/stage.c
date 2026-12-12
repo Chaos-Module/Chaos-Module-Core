@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Experimental exact-AP loader stages. ROPI, no writable globals, no libc.
  * Stage 0 executes only within a Lua-owned, temporarily executable span.
- * Stage 1 and its input are kernel-heap temporaries; Core is user-heap resident.
+ * Stage 1 is a small kernel-heap temporary; its input and Core use user heap.
  */
 #include "bundle.h"
 
@@ -113,7 +113,10 @@ int chaos_n67_stage1(struct request *request) {
     if (result) return result;
     if (!request || request->magic != 0x314E4843 || request->bundle_size < 80 ||
         request->bundle_size > 4 * 1024 * 1024) return -11;
-    uint8_t *bundle = KMALLOC(request->bundle_size);
+    /* Kmem exhaustion panics on this exact firmware. A complete Core bundle
+     * can exceed its largest free block; keep only the small stage in Kmem.
+     * This temporary is data, not executable, and needs no MPU mapping. */
+    uint8_t *bundle = MEMALIGN(8, request->bundle_size);
     if (!bundle) return -30;
     result = file_into("/data/chaos/chaos_core.n67b", bundle, request->bundle_size, request->bundle_adler);
     uint8_t *resident = 0;
@@ -136,7 +139,7 @@ int chaos_n67_stage1(struct request *request) {
         else result = MPU_CONFIG(region, (uint32_t)(uintptr_t)resident, (size + 31) & ~31u, 0, 1);
     }
     if (!result) { sync_code(); result = ((int (*)(void))(uintptr_t)entry)(); }
-    KFREE(bundle);
+    UFREE(bundle);
     if (result) {
         if (region < 8) disable_region(region);
         if (resident) UFREE(resident);

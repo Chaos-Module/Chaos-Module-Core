@@ -4,6 +4,7 @@
 Requires the exact AP path and a completed n67 build. GUI rendering, cache,
 MPU enforcement, VFS/allocators are explicit model boundaries, not device proof.
 """
+import argparse
 import hashlib
 import struct
 import sys
@@ -25,6 +26,7 @@ class Machine:
         self.cpu.mem_map(0xe000e000,0x2000)
         self.stop=0x20001000;self.kernel=0x200f1000;self.user=0x3cf90000
         self.allocations={};self.freed=[];self.regions={7};self.cache=[];self.mpu=[]
+        self.allocation_requests=[]
         self.handles={};self.files={'/data/chaos/settings.cfg':b'\1'};self.next_fd=3
         self.driver=None;self.apps={};self.pages={};self.nodes={};self.timers={};self.nextnode=0x3c400000
         self.next_timer = 0x3c700000
@@ -62,9 +64,18 @@ class Machine:
         if not name:return
         a,b,c,d=self.args();result=0
         if name=='kmalloc':
+            self.allocation_requests.append(('kernel',a))
+            # Unlike the old unlimited model, reject bundle-sized Kmem use.
+            # Mirage reached mm_malloc.c:310 panic for a 229068-byte request.
+            assert a <= 16384+63, 'oversized Kmem request would risk firmware panic'
             if self.variant=='no_memory':return self.ret(0)
             result=self.allocate('kernel',a)
-        elif name=='memalign':result=self.allocate('user',b,a)
+        elif name=='memalign':
+            self.allocation_requests.append(('user',b))
+            count=sum(kind=='user' for kind,_ in self.allocation_requests)
+            if self.variant=='bundle_no_memory' and count==1:return self.ret(0)
+            if self.variant=='resident_no_memory' and count==2:return self.ret(0)
+            result=self.allocate('user',b,a)
         elif name in ('kfree','ufree'):
             assert a in self.allocations,(name,hex(a));assert self.allocations[a][0]==('kernel' if name=='kfree' else 'user')
             self.freed.append(a);del self.allocations[a]
@@ -210,7 +221,12 @@ class Machine:
         return root
 
 def main():
-    ap=Path(sys.argv[1]).read_bytes()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ap',type=Path)
+    parser.add_argument('directory',type=Path,nargs='?',default=ROOT/'dist/n67-3.1.190')
+    parser.add_argument('--loader-only',action='store_true',help='Check staged loading and allocation cleanup without UI layout assertions')
+    args=parser.parse_args()
+    ap=args.ap.read_bytes()
     assert hashlib.sha256(ap).hexdigest()=='3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f'
     # Use exact firmware class data and real bar constructor/setter instructions.
     # Previously these calls were mocked by name, hiding a LED/bar type mismatch.
@@ -242,9 +258,10 @@ def main():
     assert bytes(widget.cpu.mem_read(led+led_size,16))!=canary,'old symbol did not reproduce its bounds violation'
     print('N67 native bar constructor/setters: 96-byte bar guarded; former 44-byte LED binding reproduced overrun')
     resources,_=build_runtime(ROOT/'build/n67-3.1.190/loader')
-    bundle,_=build_bundle((ROOT/'dist/n67-3.1.190/chaos_core.elf').read_bytes(),'chaos_n67_load')
+    directory=args.directory
+    bundle,_=build_bundle((directory/'chaos_core.elf').read_bytes(),'chaos_n67_load')
     checks=1
-    for variant in ('no_memory','mpu_failure','wrong_identity','corrupt_file','short_file'):
+    for variant in ('no_memory','bundle_no_memory','resident_no_memory','mpu_failure','wrong_identity','corrupt_file','short_file'):
         m=Machine(ap,variant);result=m.stage(resources,bundle)
         assert result[0]!=0 and not m.driver and not m.apps;assert not m.allocations;assert m.regions=={7};assert not m.handles
         checks+=1
@@ -254,6 +271,12 @@ def main():
     assert not m.handles;assert len(m.allocations)==1;assert m.regions=={7,result[3]}
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
     assert len(m.cache)==4,'both stage and resident cache publication must run'
+    assert m.allocation_requests==[
+        ('kernel',((len(resources['n67-stage1.bin'])+31)&~31)+31),
+        ('user',len(bundle)),('user',(result[2]+31)&~31)], 'temporary bundle must use user heap'
+    if args.loader_only:
+        print(f'N67 ARM loader checks passed: {checks+1}; temporary bundle uses user heap; firmware services remain modeled')
+        return
     m.phase='ui';command=0x20003000;m.cpu.mem_write(command,b'R')
     assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,7,8}
     status=0x20004000;assert m.call(m.words(m.driver+8)[0],0,status,12)==12
