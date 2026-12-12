@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+// Original Chaos authors, reused by permission. WenHuaYiYang/Chaos-Module
+// b2dcd6b9315552d5becce52a2181cc322f8f9a51 supervisor/src/fw_api/home.rs and fw_api/honeycomb.rs (panel identity and selector anchor)
+
+//! Resolve every native panel independently. Never walk an old panel pointer
+//! after teardown. Scene views are children of verified P67 containers only.
+use super::data_range;
+use crate::{generated_symbols::SYMBOLS as S, platform};
+use core::{mem::transmute, ptr};
+fn valid(p: u32) -> bool {
+    data_range(p as usize, 64)
+}
+unsafe fn word(p: u32, off: u32) -> u32 {
+    ptr::read_volatile((p + off) as *const u32)
+}
+pub(crate) unsafe fn count(p: u32) -> u32 {
+    let f: unsafe extern "C" fn(u32) -> u32 = transmute(S.child_count);
+    if !valid(p) {
+        return 0;
+    }
+    let n = f(p);
+    if n > 128 {
+        0
+    } else {
+        n
+    }
+}
+pub(crate) unsafe fn child(p: u32, i: u32) -> u32 {
+    let f: unsafe extern "C" fn(u32, u32) -> u32 = transmute(S.child_at);
+    let c = f(p, i);
+    if valid(c) && word(c, 4) == p {
+        c
+    } else {
+        0
+    }
+}
+pub(crate) unsafe fn contains(p: u32, c: u32) -> bool {
+    c != 0 && (0..count(p)).any(|i| child(p, i) == c)
+}
+pub(crate) unsafe fn button(p: u32) -> bool {
+    valid(p) && word(p, 0) == S.home_button_class as u32
+}
+pub(crate) unsafe fn object(p: u32) -> bool {
+    valid(p) && word(p, 0) == S.home_page_class as u32
+}
+pub(crate) unsafe fn dial_id() -> u32 {
+    word(S.home_dial_id as u32, 0)
+}
+pub(crate) unsafe fn style(p: u32, prop: u32) -> u32 {
+    let f: unsafe extern "C" fn(u32, u32, u32) -> u32 = transmute(S.obj_get_style_value);
+    f(p, 0, prop)
+}
+pub(crate) unsafe fn set(p: u32, prop: u32, val: u32) {
+    let f: unsafe extern "C" fn(u32, u32, u32, u32) = transmute(S.home_style_set);
+    f(p, prop, val, 0);
+}
+pub(crate) unsafe fn flags(p: u32) -> u32 {
+    word(p, 0x2c)
+}
+pub(crate) unsafe fn rect(p: u32) -> (i32, i32, i32, i32) {
+    let x = word(p, 0x1c) as i32;
+    let y = word(p, 0x20) as i32;
+    (
+        x,
+        y,
+        (word(p, 0x24) as i32).wrapping_sub(x).wrapping_add(1),
+        (word(p, 0x28) as i32).wrapping_sub(y).wrapping_add(1),
+    )
+}
+unsafe fn page(desc: u32, key: u32) -> u32 {
+    let p = word(desc, 0x30);
+    if word(desc, 0x14) == key && word(desc, 0x28) & 255 != 4 && valid(p) {
+        p
+    } else {
+        0
+    }
+}
+pub(crate) unsafe fn roots() -> [u32; 5] {
+    let mut out = [0; 5];
+    out[4] = page(S.home_notifications as u32, 0x140001);
+    let desc = S.home_scene as u32;
+    let home = page(desc, 0x100000);
+    if home == 0 || word(desc, 0x28) >> 16 & 255 != 2 || word(desc, 0x24) != 0 {
+        return out;
+    }
+    for (i, slot) in [
+        S.launcher_root_slot,
+        S.home_control_root,
+        S.home_widget_root,
+        S.home_notice_root,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let record = S.home_panel_table as u32 + [40, 20, 0, 60][i];
+        let panel = word(record, 0);
+        let content = word(record, 12);
+        if !valid(panel) || !valid(content) || word(content, 4) != panel {
+            continue;
+        }
+        let mut ancestor = panel;
+        for _ in 0..5 {
+            if ancestor == home || !object(ancestor) {
+                break;
+            }
+            ancestor = word(ancestor, 4);
+        }
+        if ancestor != home {
+            continue;
+        }
+        let fixed = word(slot as u32, 0);
+        let matches = |item: u32| {
+            valid(item) && word(item, 0) == S.home_box_class as u32 && word(item, 4) == content
+        };
+        if matches(fixed) && contains(content, fixed) {
+            out[i] = fixed;
+        } else if let Some(found) = (0..count(content).min(16))
+            .map(|j| child(content, j))
+            .find(|&o| matches(o))
+        {
+            out[i] = found;
+        }
+    }
+    out
+}
+pub(crate) unsafe fn style_button(root: u32) -> u32 {
+    if root == 0 || super::launcher_root() as u32 != root {
+        return 0;
+    }
+    let grid = word(S.launcher_grid_slot as u32, 0);
+    if word(grid, 0) != S.launcher_grid_class as u32 || !matches!(word(grid, 0x89c), 1..=3) {
+        return 0;
+    }
+    let btn = word(grid, 0x5c);
+    if contains(root, btn) && button(btn) {
+        btn
+    } else {
+        0
+    }
+}
+pub(crate) unsafe fn preference() -> u32 {
+    let get: unsafe extern "C" fn() -> u32 = transmute(S.launcher_layout_get);
+    get()
+}
+pub(crate) unsafe fn select(choice: u32) -> bool {
+    let f: unsafe extern "C" fn(u32, u32) -> u32 = transmute(S.launcher_layout_set);
+    choice <= 2 && (preference() == choice || f(choice, 1) == 1 && preference() == choice)
+}
+pub(crate) unsafe fn clean<T>(p: *const T) {
+    let f: unsafe extern "C" fn(u32, *const u8, u32) -> i32 = transmute(S.home_cache_clean);
+    f(1, p.cast(), core::mem::size_of::<T>() as u32);
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+}
+pub(crate) unsafe fn drop_image(p: u32) {
+    let invalidate: unsafe extern "C" fn(u32) = transmute(S.image_cache_drop);
+    invalidate(p);
+}
+pub(crate) unsafe fn stable() -> bool {
+    ptr::read_volatile(S.launcher_transition_slot as *const u8) == 0
+        && platform::p67_transitions::frame_idle()
+}
+pub(crate) unsafe fn refresh(i: usize, root: u32) {
+    if root == 0 || !(1..=3).contains(&i) {
+        return;
+    }
+    let slot = [
+        S.home_cc_preview,
+        S.home_widget_preview,
+        S.home_notice_preview,
+    ][i - 1];
+    let image = word(slot as u32, 0);
+    if !contains(word(root, 4), image) || word(image, 0) != S.home_img_class as u32 {
+        return;
+    }
+    let buffer = word(image, 0x34);
+    if !data_range(buffer as usize, 28)
+        || word(buffer, 0) & 65535 != 0x0f19
+        || word(buffer, 4) != (480 << 16 | 336)
+        || word(buffer, 8) & 65535 != 1008
+        || !(483840..=1048576).contains(&word(buffer, 12))
+        || !data_range(word(buffer, 16) as usize, 483840)
+    {
+        return;
+    }
+    if i < 3 && word(slot as u32, 4) != buffer {
+        return;
+    }
+    let capture: unsafe extern "C" fn(u32, u32, u32) -> u32 = transmute(S.home_redraw);
+    if capture(root, 15, buffer) == 1 {
+        drop_image(buffer);
+        platform::lv_image_set_src(image as _, buffer as _);
+    }
+}
+
+type Callback = unsafe extern "C" fn(*mut core::ffi::c_void);
+pub(crate) unsafe fn listen(p: u32, cb: Callback, event: u32) -> bool {
+    let add: unsafe extern "C" fn(u32, Callback, u32, u32) -> u32 =
+        transmute(S.lv_obj_add_event_cb);
+    add(p, cb, event, 0) != 0
+}
+pub(crate) unsafe fn unlisten(p: u32, cb: Callback) {
+    let remove: unsafe extern "C" fn(u32, Callback) -> u32 = transmute(S.obj_remove_event_callback);
+    remove(p, cb);
+}
+pub(crate) unsafe fn moving(roots: &[u32; 5]) -> bool {
+    for &p in &roots[..4] {
+        if p == 0 {
+            continue;
+        }
+        let (x, y, _, _) = rect(p);
+        if x.unsigned_abs() < 336 && y.unsigned_abs() < 480 && (x != 0 || y != 0) {
+            return true;
+        }
+    }
+    false
+}

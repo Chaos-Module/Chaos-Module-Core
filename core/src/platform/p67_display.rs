@@ -1,4 +1,6 @@
 //! 3.101.043 only. UI owner except the read-only screen-state byte and VFS.
+pub(crate) mod grid;
+pub(crate) mod home;
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
@@ -50,13 +52,12 @@ pub(crate) unsafe fn page() -> u32 {
     (get() as u32).wrapping_add(ptr::read_volatile(SYMBOLS.dial_visible as *const u8) as u32)
 }
 pub(crate) unsafe fn battery() -> u32 {
+    battery_reading().unwrap_or(0)
+}
+pub(crate) unsafe fn battery_reading() -> Option<u32> {
     let get: unsafe extern "C" fn() -> u32 = mem::transmute(SYMBOLS.battery_level);
     let n = get();
-    if n <= 100 {
-        n
-    } else {
-        0
-    }
+    (n <= 100).then_some(n)
 }
 pub(crate) unsafe fn seek(fd: i32, offset: u32) -> bool {
     let f: unsafe extern "C" fn(i32, i64, u32) -> i64 = mem::transmute(SYMBOLS.capture_lseek);
@@ -161,7 +162,7 @@ pub(crate) unsafe fn launcher_root() -> *mut c_void {
     let n = count(root);
     if n > 64
         || !(0..n).any(|i| at(root, i) == grid)
-        || ptr::read_volatile(grid as *const usize) != SYMBOLS.launcher_grid_class
+        || !grid::matches_grid(grid as u32)
         || ptr::read_volatile((grid + 4) as *const usize) != root
     {
         return ptr::null_mut();
@@ -169,14 +170,20 @@ pub(crate) unsafe fn launcher_root() -> *mut c_void {
     root as *mut c_void
 }
 pub(crate) unsafe fn fit_backdrop(image: *mut c_void) {
-    let pivot: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_pivot);
-    let scale: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_scale);
+    fit_image(image, 1024);
+}
+pub(crate) unsafe fn fit_image(image: *mut c_void, zoom: i32) {
     let order: unsafe extern "C" fn(*mut c_void, i32) = mem::transmute(SYMBOLS.child_move);
     platform::lvx_object_add_flag(image, 1 << 18);
     platform::lvx_object_align(image, platform::LV_ALIGN_TOP_LEFT, 0, 0);
-    pivot(image, 0, 0);
-    scale(image, 1024, 1024);
+    scale_corner(image, zoom);
     order(image, 0);
+}
+pub(crate) unsafe fn scale_corner(image: *mut c_void, zoom: i32) {
+    let pivot: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_pivot);
+    let scale: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_scale);
+    pivot(image, 0, 0);
+    scale(image, zoom, zoom);
 }
 
 // Borrow the stock watch-face draw buffer for a single UI turn. Never retain

@@ -20,6 +20,38 @@ static STATE: AtomicU32 = AtomicU32::new(IDLE);
 static RESULT: AtomicU32 = AtomicU32::new(0);
 static CHANGED: AtomicU32 = AtomicU32::new(0);
 static mut PROVIDER: u32 = 0;
+static mut DEFAULTS: u32 = 15;
+pub(crate) extern "C" fn defaults(owner: u32, options: u32) -> i32 {
+    unsafe {
+        if !cube_runtime::service_owner(owner) || owner != PROVIDER {
+            return -13;
+        }
+        if options > 15 {
+            return -22;
+        }
+        DEFAULTS = options;
+        0
+    }
+}
+pub(super) fn shortcut(movie: bool) -> i32 {
+    let value = unsafe { DEFAULTS };
+    if movie {
+        run(
+            if recording() { 0 } else { 1 },
+            value >> 3,
+            (value >> 2) & 1,
+        )
+    } else {
+        run(5, value & 1, (value >> 1) & 1)
+    }
+}
+pub(super) fn busy() -> bool {
+    STATE.load(Acquire) != IDLE
+}
+pub(super) fn success() -> bool {
+    RESULT.load(Acquire) == 0
+}
+
 static mut CODEC: Option<Encoder> = None;
 static mut JOB: (u32, u32) = (0, 0);
 static mut BUFFER: [u8; display::FRAME_SIZE] = [0; display::FRAME_SIZE];
@@ -88,6 +120,7 @@ pub(crate) extern "C" fn register(o: u32, cb: Option<Encoder>) -> i32 {
                 return -13;
             }
         }
+        DEFAULTS = 15;
         CODEC = cb;
         PROVIDER = if cb.is_some() { o } else { 0 };
         RESULT.store(0, Relaxed);
@@ -240,17 +273,17 @@ unsafe fn create(dir: &[u8], kind: u32) -> Option<(i32, [u8; 64], [u8; 64])> {
     let end = prefix + 7 + 13;
     name[end..end + ext.len()].copy_from_slice(ext);
     let stamp = u32::try_from(platform::realtime_seconds()?).ok()?;
-    let millis = now()%1000;
+    let millis = now() % 1000;
     for id in 0..64 {
-        let mut seconds = stamp.checked_add((millis+id)/1000)?;
-        let mut sub = (millis+id)%1000;
-        for c in name[prefix + 7..end-3].iter_mut().rev() {
+        let mut seconds = stamp.checked_add((millis + id) / 1000)?;
+        let mut sub = (millis + id) % 1000;
+        for c in name[prefix + 7..end - 3].iter_mut().rev() {
             *c = b'0' + (seconds % 10) as u8;
             seconds /= 10;
         }
-        for c in name[end-3..end].iter_mut().rev(){
-            *c=b'0'+(sub%10) as u8;
-            sub/=10;
+        for c in name[end - 3..end].iter_mut().rev() {
+            *c = b'0' + (sub % 10) as u8;
+            sub /= 10;
         }
         let mut temp = name;
         temp[end + ext.len()..end + ext.len() + 5].copy_from_slice(b".part");

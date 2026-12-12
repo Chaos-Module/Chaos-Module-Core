@@ -399,6 +399,9 @@ pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
     0
 }
 
+pub(crate) unsafe fn frame_idle() -> bool {
+    Native::idle()
+}
 struct Native;
 impl Native {
     unsafe fn display() -> u32 {

@@ -77,6 +77,65 @@ typedef struct {
     /* Points pack X low, Y high. Callback on release supplies the snapped target. */
     int32_t (*dock)(uint32_t owner,uint32_t anchor,cube_dock_callback release);
 } cube_model_host;
+/* Native launcher layout service. All calls and callbacks run on the UI task.
+ * Curves: three planes (X, Y, magnification), 7 rows x 3 columns,
+ * each cell = [slope, intercept]. Inputs are row coordinate, row coordinate,
+ * rendered Y. The host copies all 126 floats. Pass NULL for both to release.
+ * A frame contains local center and pixel diameter, no handles or user data. */
+typedef struct { int32_t x, y, diameter; uint32_t visible; } cube_grid_frame;
+enum cube_grid_op {
+    CUBE_GRID_RESET, CUBE_GRID_PRESS, CUBE_GRID_DRAG, CUBE_GRID_RELEASE,
+    CUBE_GRID_CANCEL, CUBE_GRID_CLICKABLE, CUBE_GRID_TICK, CUBE_GRID_MOVING,
+    CUBE_GRID_ROUTE, CUBE_GRID_FRAME, CUBE_GRID_RETURN_FROM,
+    CUBE_GRID_RETURN_BEGIN, CUBE_GRID_RETURN_CANCEL, CUBE_GRID_RETURN_ACTIVE,
+    CUBE_GRID_RETURN_TICK
+};
+/* op, index/count or timestamp, x/dx or count, y/dy, optional borrowed frame.
+ * DRAG and TICK report changes. ROUTE returns 0 local, 1 horizontal, 2 vertical. */
+typedef uint32_t (*cube_grid_model)(uint32_t, uint32_t, int32_t, int32_t, cube_grid_frame *);
+typedef struct {
+    cube_model_host base;
+    int32_t (*grid)(uint32_t owner, const float *curves, cube_grid_model model);
+    /* Activation only. Slots are assigned in the bundled catalog,
+     * never filenames supplied by a Cube. */
+    int32_t (*legacy_slot)(uint32_t owner, uint32_t slot, uint8_t *bytes, uint32_t capacity);
+} cube_grid_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_grid_host)==216,"grid ABI");
+#endif
+/* Optional scene provider. Bits 0..3 launcher, controls, widgets, messages;
+ * bit 4 controls glass, bit 5 launcher glass, bit 6 transparent roots,
+ * bit 7 native layout selector. No flags and NULL filters release all layers.
+ * Both filters receive separate copies of the same dial thumbnail. */
+typedef struct {
+    cube_grid_host base;
+    int32_t (*scene)(uint32_t owner, uint32_t flags, uint32_t interval_ms,
+                     cube_background_filter backdrop, cube_background_filter buttons,
+                     uint32_t active_opacity);
+} cube_scene_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_scene_host)==220,"scene ABI");
+#endif
+/* The overlay owner draws premultiplied BGRA into a synchronous borrow.
+ * op 0 ball 64x64, op 1..3 menu/interval/slider 128x128.
+ * Output size is in the low byte, bits 8/9 mean extend left/up.
+ * op 4 hit testing, 5/6/7/8 press/move/hold/release, 9 cancel.
+ * A NULL pixel buffer is used for all input operations. */
+typedef struct {
+    uint32_t op, value, preset;
+    int32_t x, y;
+    uint8_t clock[8];
+} cube_fan_request;
+typedef uint32_t (*cube_fan_model)(const cube_fan_request *, uint8_t *);
+typedef struct {
+    cube_scene_host base;
+    int32_t (*fan)(uint32_t owner, cube_fan_model model);
+    /* Capture provider only. Bits 0..3 = still path, still format, movie format, movie path. */
+    int32_t (*media_defaults)(uint32_t owner, uint32_t options);
+} cube_fan_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_fan_host)==228 && sizeof(cube_fan_request)==28,"fan ABI");
+#endif
 static inline int32_t cube_previous(const cube_host_v1 *h,uint8_t *bytes,uint32_t capacity) {
     const cube_model_host *model=(const void*)h;
     if(!h || h->size<sizeof(*model) || !model->read_legacy)return -2;

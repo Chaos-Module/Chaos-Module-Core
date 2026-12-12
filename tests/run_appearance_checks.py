@@ -1,0 +1,569 @@
+"""Production ARM Core and SystemAppearance with modeled P67 panel tree, VFS and GPU."""
+
+import hashlib
+import json
+import struct
+import sys
+import tomllib
+from pathlib import Path
+
+from run_official_cube_checks import MultiCubeProbe
+from unicorn import UC_HOOK_CODE
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(ap, build, identifier="system_appearance"):
+    report = json.loads((build / "build-report.json").read_text())
+    assert (
+        report["target_id"] == "p67-3.101.043"
+        and hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
+    )
+    packages = report["cube_intake"]["packages"]
+    pkg = next(p for p in packages if p["id"] == identifier)
+    m = MultiCubeProbe(ap, packages)
+    symbols = {
+        s["name"]: s["address"]
+        for path in (ROOT / "firmwares" / report["target_id"] / "symbols").glob(
+            "*.toml"
+        )
+        for s in tomllib.loads(path.read_text()).get("symbol", [])
+    }
+
+    def word(p, v):
+        m.cpu.mem_write(p, struct.pack("<I", v))
+
+    def stub(name, callback):
+        addr = symbols[name] & ~1
+        if addr not in m.services:
+            m.cpu.hook_add(UC_HOOK_CODE, m.run_service, begin=addr, end=addr)
+        m.services[addr] = callback
+
+    m.boot((build / "chaos_core.ko").read_bytes())
+    m.worker_instruction_budget = 300_000_000
+    config = (pkg["settings_directory"] + "/config.bin").encode()
+    stage = (pkg["settings_directory"] + "/config.new").encode()
+    m.managed.add(stage)
+
+    def config_open(pointer, flags, mode):
+        path = m.name(pointer)
+        if path not in (config, stage):
+            return m.open(pointer, flags)
+        if flags & 2:
+            m.files[path] = b""
+        if path not in m.files:
+            return -2
+        m.handles[71] = (path, 0)
+        return 71
+
+    def mkdir(pointer, mode):
+        if not m.ui_phase:
+            return m.mkdir(pointer, mode)
+        name = m.name(pointer)
+        if name in m.directories:
+            word(0x21000200, 17)
+            return -1
+        m.directories.add(name)
+        return 0
+
+    def rename(source, target):
+        if m.name(source) == stage:
+            assert m.name(target) == config
+            m.files[config] = m.files.pop(stage)
+            return 0
+        return m.rename(source, target)
+
+    stub("nuttx_open", config_open)
+    stub("nuttx_mkdir", mkdir)
+    stub("nuttx_rename", rename)
+
+    def request(action, status):
+        m.files[pkg[action].encode()] = b"1"
+        assert m.advance() == 1_000_000
+        m.tick(150)
+        assert m.advance() == 1_000_000
+        assert m.files[pkg["load_result"].encode()] == status
+
+    m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
+    assert m.advance() == 1_000_000
+    request("load_request", b"active\n")
+    root = m.mount(3)
+
+    def under(h):
+        while h in m.nodes:
+            if m.nodes[h]["flags"] & 1:
+                return False
+            if h == root:
+                return True
+            h = m.nodes[h]["parent"]
+        return False
+
+    def texts():
+        return {n["text"].replace("\n", "") for h, n in m.nodes.items() if under(h)}
+
+    def card(title):
+        rows = [
+            n["parent"]
+            for h, n in m.nodes.items()
+            if under(h)
+            and n["text"].replace("\n", "") == title
+            and m.nodes[n["parent"]]["events"]
+        ]
+        assert len(rows) == 1, (title, texts())
+        return rows[0]
+
+    def click(h):
+        m.click(h)
+        m.tick(150)
+        m.frame(4000)
+        assert "设置未更改" not in texts(), texts()
+
+    def tap(title):
+        click(card(title))
+
+    def back():
+        (button,) = [
+            h
+            for h, n in m.nodes.items()
+            if under(h)
+            and n["events"]
+            and n.get("size") == (72, 72)
+            and n["style"].get(7) == 6
+        ]
+        click(button)
+
+    if identifier == "floating_dot":
+        return dot(m, stub, symbols, word, tap, request)
+    tap("系统美化")
+    tap("应用列表设置")
+    labels = ["蜂窝视图", "缩放同RW6", "排距同RW6", "内缩同RW6"]
+    assert not texts().intersection({"纯图标", "图标文字", "列表"})
+    for i, title in enumerate(labels):
+        c = card(title)
+        assert m.nodes[c]["size"] == (324, 106)
+        assert m.nodes[c]["style"][8] == 88 + i * 114, m.nodes[c]
+        (track,) = [
+            n
+            for n in m.nodes.values()
+            if n["parent"] == c and n.get("size") == (76, 46)
+        ]
+        assert track["style"][7] == 228
+
+    def mask():
+        return struct.unpack_from("<H", m.files[config], 24)[0]
+
+    tap(labels[0])
+    assert mask() == 8
+    tap(labels[1])
+    assert mask() == 1
+    tap(labels[2])
+    assert mask() == 3
+    tap(labels[3])
+    assert mask() == 7
+    back()
+    tap("控制按钮样式")
+    assert {"官方", "模糊", "s541同款按钮"} <= texts(), texts()
+    back()
+    tap("模糊模式")
+    assert {"官方(关闭模糊)", "实时模糊", "静态背景", "全透(非模糊)"} <= texts(), (
+        texts()
+    )
+    back()
+    tap("模糊区域设置")
+    assert {"通知列表", "启动器", "控制中心", "控制中心按钮", "小部件"} <= texts(), (
+        texts()
+    )
+    back()
+    tap("模糊参数")
+    assert {
+        "背景模糊",
+        "按钮模糊",
+        "状态底色不透明度",
+        "背景采集间隔",
+        "恢复默认参数",
+    } <= texts(), texts()
+    back()
+    print(
+        "ARM P67: four switch cards and placement, mutual exclusion, persistent config and all appearance pages passed."
+    )
+
+    # Execute the actual P67 curve writer against the known stock grid.
+    def native(parent, cls, x=0, y=0, w=336, h=480):
+        p = m.node("native", parent)
+        word(p, symbols[cls])
+        word(p + 4, parent)
+        m.cpu.mem_write(p + 28, struct.pack("<iiii", x, y, x + w - 1, y + h - 1))
+        m.nodes[p]["style"][29] = 255
+        return p
+
+    home = native(0, "home_page_class")
+    desc = symbols["home_scene"]
+    word(desc + 0x14, 0x100000)
+    word(desc + 0x28, 0x20005)
+    word(desc + 0x30, home)
+
+    def panel(offset, slot):
+        record = symbols["home_panel_table"] + offset
+        content = native(home, "home_page_class")
+        word(record, home)
+        word(record + 12, content)
+        view = native(content, "home_box_class")
+        word(symbols[slot], view)
+        return view
+
+    launcher = panel(40, "launcher_root_slot")
+    control = panel(20, "home_control_root")
+    widget = panel(0, "home_widget_root")
+    notice = panel(60, "home_notice_root")
+    button = native(control, "home_button_class", 14, 100, 156, 128)
+    m.nodes[button]["style"][12] = 36
+    grid = m.alloc(0x900)
+    word(symbols["launcher_grid_slot"], grid)
+    word(grid, symbols["launcher_grid_class"])
+    word(grid + 4, launcher)
+    word(grid + 0x89C, 1)
+    planes = b"".join(struct.pack("<ff", 0, (54, 168, 282)[i % 3]) for i in range(21))
+    planes += struct.pack("<ff", 112 / 73, -46) * 21 + struct.pack("<ff", 0, 256) * 21
+    m.cpu.mem_write(grid + 0x80, planes)
+
+    def children(p):
+        return ([grid] if p == launcher else []) + [
+            h for h, n in m.nodes.items() if n["parent"] == p
+        ]
+
+    stub("child_count", lambda p: len(children(p)))
+    stub("child_at", lambda p, i: children(p)[i])
+
+    def get_style(p, part, prop):
+        return 9 if p == grid else m.nodes[p]["style"].get(prop, 0)
+
+    def set_style(p, prop, v, part):
+        m.nodes[p]["style"][prop] = v
+        return 0
+
+    stub("obj_get_style_value", get_style)
+    stub("home_style_set", set_style)
+    refresh = []
+    stub("launcher_grid_refresh", lambda p: refresh.append(p) or 0)
+    for name in [
+        "obj_set_layout",
+        "launcher_commit_rects",
+        "grid_invalidate",
+        "child_move",
+        "image_scale",
+        "image_pivot",
+        "image_cache_drop",
+        "home_cache_clean",
+    ]:
+        stub(name, lambda: 0)
+
+    def listen(p, cb, code, context):
+        m.nodes[p]["events"].append((cb, code, context))
+        return 1
+
+    def unlisten(p, cb):
+        m.nodes[p]["events"] = [e for e in m.nodes[p]["events"] if e[0] != cb]
+        return 1
+
+    def create(p):
+        view = m.node("lv_image_create", p)
+        word(view + 4, p)
+        return view
+
+    def set_src(p, src):
+        if m.nodes[p]["parent"] in (launcher, control, widget, notice, button):
+            m.nodes[p]["descriptor"] = src
+            return 0
+        return m.gui("lv_image_set_src", p, src, 0, 0)
+
+    def surface(parent):
+        view = m.node("lv_obj_create", parent)
+        word(view + 4, parent)
+        return view
+
+    stub("lv_obj_create", surface)
+    stub("lv_image_create", create)
+    stub("lv_image_set_src", set_src)
+    stub("lv_obj_add_event_cb", listen)
+    stub("obj_remove_event_callback", unlisten)
+    display = 0x3C010000
+    m.cpu.mem_map(display, 4096)
+    stub("display_get_default", lambda: display)
+    m.cpu.mem_write(symbols["power_state"], bytes([2]))
+    m.tick(150)
+
+    def table():
+        return bytes(m.cpu.mem_read(grid + 0x80, len(planes)))
+
+    def curve():
+        return struct.unpack("<126f", table())
+
+    assert (
+        refresh == [grid]
+        and curve()[1] == 66
+        and curve()[43] == 3
+        and curve()[85] != 256
+    ), (refresh, curve()[:6])
+    tap("应用列表设置")
+    tap(labels[3])
+    assert curve()[1] == 54 and curve()[43] == 3
+    tap(labels[2])
+    assert curve()[43] == -46 and curve()[85] != 256
+    tap(labels[1])
+    assert table() == planes
+    # Reject another owner's geometry. Reapply only after a stock reset.
+    word(grid + 0x84, 0x7FC00000)
+    altered = table()
+    tap(labels[1])
+    assert table() == altered
+    m.cpu.mem_write(grid + 0x80, planes)
+    m.tick(150)
+    assert curve()[85] != 256
+    back()
+    print(
+        "ARM P67: stock grid refresh, inset, spacing, scale, restore and foreign geometry guard passed."
+    )
+    # Bind the real acquisition and cache code to a synthetic 336x480 dial.
+    image = m.alloc(28)
+    pixels = m.alloc(336 * 480 * 3)
+    m.cpu.mem_write(
+        image, struct.pack("<7I", 0xF19, 480 << 16 | 336, 1008, 483840, pixels, 0, 0)
+    )
+
+    def color(v):
+        m.cpu.mem_write(pixels, bytes(v) * 336 * 480)
+
+    borrowed = []
+    returned = []
+    stub("dial_snapshot", lambda: borrowed.append(image) or image)
+    stub("dial_snapshot_return", lambda p: returned.append(p) or 1)
+
+    def texture(parent):
+        return [
+            m.nodes[p]["descriptor"]
+            for p in children(parent)
+            if "descriptor" in m.nodes.get(p, {})
+        ]
+
+    def sample(parent):
+        (desc,) = texture(parent)
+        return bytes(m.cpu.mem_read(m.words(desc + 16)[0], 4))
+
+    def wait(ms=600):
+        m.frame(ms)
+        m.tick(150)
+        assert borrowed == returned
+
+    # A full 336x480 sample and two 84x120 filter jobs run on this timer.
+    m.callback_budgets = {
+        cb: 32_000_000 for cb, period in m.timers.values() if period == 150
+    }
+    color((100, 0, 0))
+    tap("模糊模式")
+    tap("实时模糊")
+    wait()
+    assert sample(launcher) == bytes([70, 0, 0, 255])
+    assert texture(launcher) == texture(widget) == texture(control) and not texture(
+        notice
+    )
+    assert texture(button) and m.nodes[button]["style"][29] == 97
+    first = texture(launcher)
+    wait()
+    assert texture(launcher) == first
+    word(launcher + 0x20, 20)
+    color((0, 200, 0))
+    n = len(borrowed)
+    wait()
+    word(launcher + 0x20, 0)
+    wait(150)
+    assert len(borrowed) == n and texture(launcher) == first
+    wait(20)
+    assert texture(launcher) != first and sample(launcher) == bytes([0, 140, 0, 255])
+    word(image + 8, 999)
+    second = texture(launcher)
+    wait()
+    assert texture(launcher) == second and borrowed == returned
+    word(image + 8, 1008)
+    tap("静态背景")
+    wait()
+    assert not texture(button) and m.nodes[button]["style"][29] == 255
+    n = len(borrowed)
+    color((0, 0, 255))
+    wait()
+    assert len(borrowed) == n and sample(launcher) == bytes([0, 140, 0, 255])
+    tap("全透(非模糊)")
+    wait()
+    assert not texture(launcher) and m.nodes[launcher]["style"][29] == 0
+    m.nodes[widget]["style"][29] = 123
+    tap("官方(关闭模糊)")
+    assert m.nodes[launcher]["style"][29] == 255 and m.nodes[widget]["style"][29] == 123
+    for p in [launcher, control, widget, notice, button]:
+        assert not texture(p) and not m.nodes[p]["events"]
+    print(
+        "ARM P67: live sampling, button opacity, motion gating, invalid frame, freeze and layer restoration passed."
+    )
+
+    # Native layout controller, then shutdown while all three effects are active.
+    back()
+    layout_button = native(launcher, "home_button_class", 78, 360, 180, 80)
+    word(grid + 0x5C, layout_button)
+    word(layout_button + 0x2C, 2)
+    m.nodes[layout_button]["flags"] = 2
+    m.nodes[layout_button]["style"][95] = 255
+    preference = [0]
+    stub("launcher_layout_get", lambda: preference[-1])
+    stub("launcher_layout_set", lambda kind, save: preference.append(kind) or save)
+    tap("控制按钮样式")
+    tap("s541同款按钮")
+    wait()
+    assert (
+        m.nodes[layout_button]["style"][95] == 0
+        and not m.nodes[layout_button]["flags"] & 2
+    )
+    for i in [1, 2, 0]:
+        (track,) = [
+            p for p in children(launcher) if m.nodes.get(p, {}).get("size") == (288, 96)
+        ]
+        buttons = children(track)
+        assert len(buttons) == 3
+        m.event(buttons[i], 4)
+        wait()
+        wait()
+    assert preference == [0, 2, 1, 0]
+    back()
+    tap("模糊区域设置")
+    tap("通知列表")
+    back()
+    tap("模糊模式")
+    tap("实时模糊")
+    wait()
+    assert texture(notice) and texture(control) and texture(button)
+    request("disable_request", b"disabled\n")
+    assert table() == planes
+    assert (
+        m.nodes[layout_button]["style"][95] == 255
+        and m.nodes[layout_button]["flags"] & 2
+    )
+    for p in [launcher, control, widget, notice, button, layout_button]:
+        assert not texture(p) and not m.nodes[p]["events"]
+    print(
+        "ARM P67: layout selector order, region change and full disable restored all owned objects."
+    )
+
+
+def dot(m, stub, symbols, word, tap, request):
+    display = 0x3C010000
+    m.cpu.mem_map(display, 4096)
+    root = m.node("system")
+    stub("display_get_default", lambda: display)
+    stub("system_layer", lambda p: root)
+    stub("battery_level", lambda: 62)
+
+    def children(p):
+        return [h for h, n in m.nodes.items() if n["parent"] == p]
+
+    def timer(cb, ms, ctx):
+        if ms != 33:
+            return m.create_timer(cb, ms, ctx)
+        handle = m.alloc(4)
+        m.timers[handle] = (cb, ms)
+        return handle
+
+    def src(p, image):
+        if m.words(image)[0] == 0x11019:
+            m.nodes[p]["bitmap"] = m.words(image, 7)
+            return 0
+        return m.gui("lv_image_set_src", p, image, 0, 0)
+
+    def set_style(p, k, v, part):
+        m.nodes[p]["style"][k] = v
+        return 0
+
+    def timeout(value):
+        word(symbols["screen_dimmer_timeout_ms"], value)
+        return 0
+
+    brightness = symbols["brightness_state"]
+
+    def apply(value):
+        word(brightness + 16, value)
+        return 0
+
+    def step(ms=33):
+        m.milliseconds += ms
+        m.tick(33)
+
+    def gesture(p, x, y):
+        m.pointer = (x, y)
+        for code in (1, 8, 7):
+            m.event(p, code)
+        step()
+
+    stub("lv_timer_create", timer)
+    stub("lv_image_set_src", src)
+    stub("home_style_set", set_style)
+    stub("brightness_apply", apply)
+    stub("screen_dimmer_timeout_set", timeout)
+    for name in ["image_scale", "image_pivot", "home_cache_clean", "image_cache_drop"]:
+        stub(name, lambda: 0)
+    timeout(12000)
+    apply(456)
+    m.cpu.mem_write(symbols["power_state"], bytes([2]))
+    tap("灵动点")
+    tap("启用")
+    (ball,) = children(root)
+    m.callback_budgets = {
+        cb: 16_000_000 for cb, period in m.timers.values() if period == 33
+    }
+    step()
+    assert m.nodes[ball]["size"] == (48, 48)
+    assert any(
+        m.nodes[p].get("bitmap", [0, 0])[1] == 64 << 16 | 64 for p in children(ball)
+    )
+    gesture(ball, 300, 36)
+    step(200)
+    _, panel = children(root)
+    (arc,) = children(panel)
+    assert (
+        m.nodes[arc]["bitmap"][1] == 128 << 16 | 128
+        and m.nodes[arc]["style"][95] == 255
+    )
+    for pos, duration in [
+        ((205, 61), 300000),
+        ((231, 105), 600000),
+        ((274, 130), 900000),
+        ((274, 130), 12000),
+    ]:
+        gesture(panel, 231, 105)
+        gesture(panel, *pos)
+        assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == duration
+    gesture(panel, 274, 130)
+    m.pointer = (231, 105)
+    m.event(panel, 1)
+    step()
+    assert m.words(brightness + 16)[0] == 456
+    m.event(panel, 5)
+    m.pointer = (231, 106)
+    m.event(panel, 2)
+    m.event(panel, 8)
+    step()
+    assert m.words(brightness + 16)[0] == 457
+    gesture(panel, 300, 36)
+    gesture(panel, 231, 105)
+    gesture(panel, 205, 61)
+    assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == 300000
+    timeout(18000)
+    step()
+    request("disable_request", b"disabled\n")
+    assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == 18000
+    assert not children(root) and not any(
+        period == 33 for cb, period in m.timers.values()
+    )
+    print(
+        "ARM P67: battery texture, fan, 5/10/15 min, external override, relative nit adjustment and owner cleanup passed."
+    )
+
+
+if __name__ == "__main__":
+    for name in sys.argv[3:] or ("floating_dot", "system_appearance"):
+        check(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]), name)

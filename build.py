@@ -534,12 +534,17 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         nul = "\\0"
         bundle_field = (f'Some(concat!(env!("CHAOS_ASSET_DIR"), "/{bundled_asset}{nul}").as_bytes())'
                         if bundled_asset else "None")
-        legacy = "None"
-        if identifier in migration:
-            name = migration[identifier]
+        legacy_names = migration.get(identifier, [])
+        if isinstance(legacy_names, str):
+            legacy_names = [legacy_names]
+        if not isinstance(legacy_names, list) or len(legacy_names) > 8:
+            raise ValueError(f"Invalid preference slots for {identifier}")
+        slots = []
+        for name in legacy_names:
             if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]{1,48}\.cfg", name):
                 raise ValueError(f"Invalid legacy preference for {identifier}")
-            legacy = f'Some(b"/data/chaos/{name}{nul}")'
+            slots.append(f'b"/data/chaos/{name}{nul}"')
+        legacy = "&[" + ", ".join(slots) + "]"
         entries.append(
             f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '

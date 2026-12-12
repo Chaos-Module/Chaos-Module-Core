@@ -30,7 +30,9 @@ const LABELS: [&str; 9] = [
     "录屏开关\0",
     "屏幕翻转\0",
 ];
-const LEASE: u32 = 300_000;
+mod fan;
+pub(crate) use fan::{fan, Fan};
+const INTERVALS: [u32; 3] = [300_000, 600_000, 900_000];
 const FLOAT: u32 = 1 << 18;
 const PRESS_LOCK: u32 = 1 << 13;
 struct Dot {
@@ -58,7 +60,8 @@ struct Dot {
     active_since: u32,
     toast: Obj,
     toast_at: u32,
-    restore: Option<(u32, u32)>,
+    restore: Option<(u32, u32, u32)>,
+    fan: fan::State,
 }
 static mut DOT: Option<Dot> = None;
 static mut DISPATCH: Option<(u32, u32)> = None;
@@ -85,8 +88,8 @@ impl Dot {
         align(self.ring.root, self.x, self.y);
     }
     fn release_timeout(&mut self) -> i32 {
-        if let Some((old, _)) = self.restore {
-            if screen_timeout::get_ms() == LEASE as i32 {
+        if let Some((old, _, preset)) = self.restore {
+            if screen_timeout::get_ms() == INTERVALS[preset as usize] as i32 {
                 let rc = screen_timeout::set_ms(old);
                 if rc < 0 {
                     return rc;
@@ -96,21 +99,33 @@ impl Dot {
         }
         0
     }
-    fn toggle_timeout(&mut self) -> i32 {
-        if self.restore.is_some() {
-            return self.release_timeout();
+    fn set_timeout(&mut self, preset: u32) -> i32 {
+        if preset >= 3 {
+            return -22;
         }
-        let old = screen_timeout::get_ms();
+        let current = screen_timeout::get_ms();
+        let mut old = current;
+        if let Some((prior, _, active)) = self.restore {
+            if current == INTERVALS[active as usize] as i32 {
+                if preset == active {
+                    return self.release_timeout();
+                }
+                old = prior as i32;
+            } else {
+                self.restore = None;
+            }
+        }
         if old <= 0 {
             return -19;
         }
-        let rc = screen_timeout::set_ms(LEASE);
+        let rc = screen_timeout::set_ms(INTERVALS[preset as usize]);
         if rc == 0 {
-            self.restore = Some((old as u32, now()));
+            self.restore = Some((old as u32, now(), preset));
         }
         rc
     }
     unsafe fn hide_menu(&mut self) {
+        self.hide_band();
         self.open = false;
         self.close = false;
         self.buttons = [null_mut(); 3];
@@ -128,6 +143,14 @@ impl Dot {
         platform::lvx_object_add_flag(parent, FLOAT | platform::LV_OBJ_FLAG_CLICKABLE);
         platform::lv_obj_set_style_bg_opa(parent, 0, 0);
         align(parent, 0, 0);
+        if self.fan.model.is_some() {
+            platform::lvx_object_add_flag(parent, PRESS_LOCK);
+            for code in [1, 2, 3, 5, 7, 8, 20] {
+                listen(parent, fan::event, code);
+            }
+            self.screen(1, ms);
+            return;
+        }
         listen(parent, menu_event, 7);
         let y = (self.y + self.size / 2 - 98).clamp(28, 256);
         for i in 0..3 {
@@ -186,13 +209,16 @@ impl Dot {
         if !self.toast.is_null() && (!visible || ms.wrapping_sub(self.toast_at) > 1200) {
             delete(core::mem::replace(&mut self.toast, null_mut()));
         }
-        if self
-            .restore
-            .is_some_and(|(_, start)| !visible || ms.wrapping_sub(start) >= LEASE)
-        {
+        if self.restore.is_some_and(|(_, start, preset)| {
+            !visible
+                || ms.wrapping_sub(start) >= INTERVALS[preset as usize]
+                || screen_timeout::get_ms() != INTERVALS[preset as usize] as i32
+        }) {
             self.release_timeout();
         }
+        self.shot_tick(ms, visible);
         if !visible {
+            self.fan.pending = None;
             return None;
         }
         if self.grip.is_none() {
@@ -211,7 +237,9 @@ impl Dot {
                 self.place();
             }
         }
-        if ms.wrapping_sub(self.last_battery) >= 5000 {
+        if self.fan.model.is_some() {
+            self.fan_tick(ms);
+        } else if ms.wrapping_sub(self.last_battery) >= 5000 {
             self.ring
                 .draw(&crate::components::backend(), self.size, display::battery());
             self.last_battery = ms;
@@ -220,6 +248,9 @@ impl Dot {
             self.hide_menu();
         } else if self.open {
             self.menu(ms);
+        }
+        if self.fan.model.is_some() {
+            self.skin(ms);
         }
         self.selection.take().map(|i| (self.owner, self.choose, i))
     }
@@ -280,6 +311,9 @@ unsafe extern "C" fn tick(timer: Obj) {
         return;
     };
     if timer != d.timer {
+        return;
+    }
+    if !cube_runtime::live_owner(d.owner) {
         return;
     }
     if d.released {
@@ -429,11 +463,13 @@ pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> 
                 toast: null_mut(),
                 toast_at: 0,
                 restore: None,
+                fan: fan::State::default(),
             });
         }
         if let Some(d) = state.as_mut() {
             d.choose = choose;
             d.size = size;
+            d.fan.battery_pending = true;
             d.ring.draw(&b, size, display::battery());
             platform::lv_obj_set_style_bg_opa(d.ring.root, (alpha * 255 / 100) as u8, 0);
             d.place();
@@ -471,8 +507,17 @@ pub extern "C" fn shortcut(o: u32, action: u32) -> i32 {
                     brightness::set(if current < 600 { 1200 } else { 400 })
                 }
             }
-            2 => capture::run(5, 1, 1),
-            3 => d.toggle_timeout(),
+            2 => {
+                if capture::busy() || d.fan.shot.is_some() {
+                    -16
+                } else {
+                    delete(core::mem::replace(&mut d.toast, null_mut()));
+                    platform::lvx_object_add_flag(d.ring.root, platform::LV_OBJ_FLAG_HIDDEN);
+                    d.fan.shot = Some((now(), false));
+                    0
+                }
+            }
+            3 => d.set_timeout(0),
             4 => display::return_home(),
             5 => display::toggle_mute(),
             6 => {
@@ -483,7 +528,7 @@ pub extern "C" fn shortcut(o: u32, action: u32) -> i32 {
                     brightness::set_auto((auto == 0) as u32)
                 }
             }
-            7 => capture::run(if capture::recording() { 0 } else { 1 }, 1, 1),
+            7 => capture::shortcut(true),
             8 => {
                 let current = platform::rotation::get();
                 if current < 0 {
