@@ -62,6 +62,8 @@ struct Choice {
 #[derive(Clone,Copy)]
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
+static mut DIALOG_COLLAPSED: bool = false;
+static mut DIALOG_OPTIONS: bool = false;
 static mut KEYBOARD_EDIT_PENDING:bool=false;
 static mut REPAINT_TIMER: *mut c_void = ptr::null_mut();
 static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
@@ -282,7 +284,7 @@ pub(crate) unsafe fn repaint() {
         input: matches!(INPUT_RETURN, Some(_)),
     };
     #[cfg(chaos_target_generated)]
-    let departure = keyboard_motion::take_departure(route.input);
+    let departure = keyboard_motion::take_departure(route.input && !DIALOG_COLLAPSED);
     DIRTY = false;
     #[cfg(chaos_target_generated)]
     let interrupted = transition::finish();
@@ -355,7 +357,9 @@ pub(crate) unsafe fn repaint() {
     if content.is_null() {
         return;
     }
-    let header = components::titled_header(SURFACE, title, back);
+    let header = if route.input { input_header(SURFACE) } else {
+        components::titled_header(SURFACE, title, back)
+    };
     CLOCK = header.clock;
     clock();
     let top = ui::HEADER_H;
@@ -503,6 +507,12 @@ pub(crate) unsafe fn back_within_tools() -> bool {
     if keyboard_motion::queue_back() { return true; }
     DELETE_PERMIT=None;
     if matches!(INPUT_RETURN,Some(_)) {
+        if DIALOG_OPTIONS {
+            DIALOG_OPTIONS = false;
+            DIRTY = true;
+            schedule_repaint();
+            return true;
+        }
         crate::cube_input::cancel();
         input_routes();
         schedule_repaint();
@@ -1010,6 +1020,8 @@ pub(crate) unsafe fn callback_owner(owner:u32)->bool {
 unsafe fn input_routes() {
     if crate::cube_input::take_return() {
         if let Some(saved)=ptr::replace(ptr::addr_of_mut!(INPUT_RETURN),None) {
+            DIALOG_COLLAPSED = false;
+            DIALOG_OPTIONS = false;
             SELECTED=saved.selected.filter(|i|active_pages(*i).is_some());
             STACK=saved.stack;DEPTH=saved.depth;DIRTY=true;
             if let Some((caller,action))=crate::cube_input::take_completion() {
@@ -1028,6 +1040,8 @@ unsafe fn input_routes() {
     if let Some((index,page))=crate::cube_input::take_route() {
         if matches!(INPUT_RETURN,None) && active_pages(index).is_some() {
             KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
+            DIALOG_COLLAPSED = false;
+            DIALOG_OPTIONS = false;
             INPUT_RETURN=Some(InputReturn {selected:SELECTED,stack:STACK,depth:DEPTH});
             SELECTED=Some(index);DEPTH=0;STACK[0]=page;DIRTY=true;
         } else {crate::cube_input::abandon();}
@@ -1053,6 +1067,90 @@ unsafe fn cancel_repaint() {
     if !timer.is_null() {
         platform::lv_timer_del(timer);
     }
+}
+
+macro_rules! keyboard_icon {
+    ($name:literal) => { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_", $name, ".bin\0").as_ptr().cast() };
+}
+
+unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
+    use chaos_ui::KeyboardEditor;
+    let editor = crate::cube_input::editor();
+    let b = components::backend();
+    let overlay = ui::overlay_backend();
+    let images = components::image_backend();
+    if editor == KeyboardEditor::Dialog {
+        components::header_backdrop(surface);
+        ui::add_image(surface, if DIALOG_COLLAPSED { concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes() }
+            else { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_collapse.bin\0").as_bytes() }, 6, 6);
+        let header = chaos_ui::titled_header(&b, &overlay, surface, editor.title(),
+            if DIALOG_COLLAPSED { back } else { toggle_keyboard });
+        chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("more"), dialog_options);
+        header
+    } else {
+        let header = components::titled_header(surface, editor.title(), back);
+        chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("confirm"), submit_keyboard);
+        header
+    }
+}
+
+unsafe fn input_button_clicked(event: *mut c_void) -> bool {
+    if !clicked(event) || matches!(INPUT_RETURN, None) { return false; }
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing() || !crate::motion::in_tree(platform::motion_event_object(event), SURFACE) {
+        return false;
+    }
+    true
+}
+
+unsafe extern "C" fn toggle_keyboard(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_COLLAPSED = !DIALOG_COLLAPSED;
+        DIALOG_OPTIONS = false;
+        DIRTY = true;
+        schedule_repaint();
+    }
+}
+
+unsafe extern "C" fn dialog_options(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_OPTIONS = !DIALOG_OPTIONS;
+        DIRTY = true;
+        schedule_repaint();
+    }
+}
+
+unsafe extern "C" fn cancel_dialog(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_OPTIONS = false;
+        back_within_tools();
+    }
+}
+
+unsafe extern "C" fn switch_dialog_language(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_OPTIONS = false;
+        if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+            dispatch_action(module, owner, chaos_ui::KEYBOARD_LANGUAGE, None, false);
+        }
+    }
+}
+
+unsafe extern "C" fn submit_keyboard(event: *mut c_void) {
+    if input_button_clicked(event) {
+        if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+            // Use the original provider accept event, including numeric sessions
+            // and already-installed providers built before the new presentation.
+            dispatch_action(module, owner, chaos_ui::KEYBOARD_HIDE, None, false);
+        }
+    }
+}
+
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe extern "C" fn keyboard_scroll_changed(event: *mut c_void) {
+    let viewport = platform::motion_event_object(event);
+    (&*ptr::addr_of!(KEYBOARD_SCROLL)).update_indicator(
+        &components::backend(), &components::keyboard_backend(), viewport);
 }
 
 unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {draw_keyboard(owner,mode,&[])}
@@ -1081,14 +1179,15 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     frame.keyboard=true;
     let b=components::backend();
     // The editor scrolls under the header. Its viewport ends at the keyboard.
-    let height=if mode==4 {chaos_ui::NUMERIC_KEYBOARD_HEIGHT}else{196};
+    if DIALOG_COLLAPSED { return 0; }
+    let height = if mode == 4 { chaos_ui::NUMERIC_KEYBOARD_HEIGHT } else { chaos_ui::TEXT_KEYBOARD_HEIGHT };
     let viewport_height = ui::SCREEN_H - height;
     (b.object_set_size)(frame.content, ui::SCREEN_W, viewport_height);
     #[cfg(chaos_target_generated)]
     crate::scroll_indicator::resize(frame.content, viewport_height);
-    macro_rules! icon {($name:literal)=>{concat!(env!("CHAOS_ASSET_DIR"),"/keyboard_",$name,".bin\0").as_ptr().cast()};}
-    let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
-        backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
+    let icons = chaos_ui::KeyboardIcons { candidates: keyboard_icon!("candidates"),
+        shift: keyboard_icon!("shift"), caps: keyboard_icon!("caps"),
+        backspace: keyboard_icon!("backspace"), space: keyboard_icon!("space"), english: keyboard_icon!("english") };
     let mut slot=ROWS;
     let root = if mode==4 {
         chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),SURFACE,480-height,
@@ -1096,7 +1195,7 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
                 let cb=CLICK[slot];slot+=1;Some(cb)})
     } else {
         chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
-        SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
+        SURFACE,viewport_height,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
         candidates,&mut *ptr::addr_of_mut!(KEYBOARD_SCROLL),
         |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)})
     };
@@ -1118,9 +1217,34 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
     let composing=if composing.is_null() {None}else {
         let Some(value)=text(composing,32) else{return -22;};Some(value)
     };
-    let (preview,height)=chaos_ui::input_preview(&components::backend(),frame.content,frame.y,committed,composing);
-    if preview.is_null() {return -22;}
-    frame.y+=height+10;frame.count+=1;0
+    if matches!(INPUT_RETURN, None) { return -22; }
+    let b = components::backend();
+    let editor = crate::cube_input::editor();
+    let dialog = editor == chaos_ui::KeyboardEditor::Dialog;
+    let prompt = (dialog && !DIALOG_OPTIONS && crate::cube_input::provider_demo())
+        .then_some("需要帮忙的话，\n可以在这里发消息。\0".as_bytes());
+    let composer_y = if DIALOG_COLLAPSED { 406 } else { 166 };
+    if !chaos_ui::keyboard_editor(&b, frame.content, editor, committed, composing, prompt, composer_y) {
+        return -22;
+    }
+    if dialog {
+        chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
+            frame.content, composer_y, keyboard_icon!("send"), submit_keyboard);
+        if DIALOG_COLLAPSED {
+            (ui::overlay_backend().hit_create)(frame.content, 6, composer_y, 256, 60, toggle_keyboard);
+        }
+        if DIALOG_OPTIONS {
+            chaos_ui::action_pair(&b, frame.content, 86, "切换语言\0".as_bytes(),
+                "取消输入\0".as_bytes(), Some(switch_dialog_language), Some(cancel_dialog));
+        }
+    }
+    frame.y = match editor {
+        chaos_ui::KeyboardEditor::Dialog => if DIALOG_COLLAPSED { 460 } else { 228 },
+        chaos_ui::KeyboardEditor::Mixed => 224,
+        chaos_ui::KeyboardEditor::Numeric { .. } => 200,
+    };
+    frame.count += 1;
+    0
 }
 
 unsafe extern "C" fn text_panel(owner:u32,bytes:*const u8,length:u32,height:u32,top_offset:i32)->i32 {

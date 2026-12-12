@@ -80,7 +80,7 @@ typedef struct {
      * completion_action 0 = read in render, otherwise deliver this module's
      * own event after restoring its route, on accept AND cancel. Read state
      * before applying; the normal event-owner guards apply to system setters.
-     * input_kind: 0 text, 1 numeric, 2 command (English default),
+     * input_kind: 0 text, 1 numeric, 2 command (English default), 3 dialog,
      * UINT32_MAX unavailable/outside scope.
      * Timeout accepts positive signed-32 milliseconds, uses native persistence.
      */
@@ -138,6 +138,17 @@ typedef struct {
     int32_t (*terminal_read)(uint32_t owner,uint8_t *out,uint32_t capacity);
     int32_t (*terminal_close)(uint32_t owner);
 } cube_terminal_host_v1;
+/* Optional input-presentation tail. The result and completion rules are the
+ * same as request_text/request_numeric. Percent is a visual suffix only;
+ * the initial and accepted buffers contain digits, with no percent sign.
+ */
+typedef struct {
+    cube_terminal_host_v1 terminal;
+    int32_t (*request_styled_input)(uint32_t owner, const uint8_t *initial, uint32_t length,
+                                   uint32_t completion_action, uint32_t style);
+} cube_styled_input_host_v1;
+#define CUBE_INPUT_STYLE_DIALOG 3u
+#define CUBE_INPUT_STYLE_PERCENT 4u
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u
@@ -294,6 +305,7 @@ _Static_assert(sizeof(cube_terminal_host_v1)==144,"Cube terminal ABI");
 _Static_assert(offsetof(cube_terminal_host_v1,terminal_start)==128,"Cube terminal tail");
 _Static_assert(sizeof(cube_controls_ui_v1)==72,"Cube controls ABI");
 _Static_assert(offsetof(cube_host_v1,request_numeric)==80,"Cube numeric tail offset");
+_Static_assert(offsetof(cube_styled_input_host_v1,request_styled_input)==144,"Cube input presentation tail offset");
 _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");

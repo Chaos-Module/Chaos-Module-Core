@@ -196,6 +196,14 @@ unsafe fn key_feedback(key: *mut c_void, fill: *mut c_void) {
     #[cfg(not(chaos_target_generated))]
     let _ = (key, fill);
 }
+unsafe fn watch_scroll(object: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    platform::lv_obj_add_event_cb(object, crate::cube_pages::keyboard_scroll_changed as *const () as *const c_void,
+        platform::LIST_INDICATOR_EVENTS.0, core::ptr::null_mut());
+    #[cfg(not(chaos_target_generated))]
+    let _ = object;
+}
+
 pub const fn keyboard_backend()->chaos_ui::KeyboardBackend {
-    chaos_ui::KeyboardBackend {horizontal_scroll,get_x,set_x,key_feedback}
+    chaos_ui::KeyboardBackend { horizontal_scroll, get_x, set_x, key_feedback, watch_scroll }
 }
