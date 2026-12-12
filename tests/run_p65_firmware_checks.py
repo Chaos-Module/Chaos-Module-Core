@@ -49,6 +49,12 @@ def verify(ap):
         (0x37BCE4, "get_point", 0x0CA50D94, "lv_indev_get_point"),
         (0x37BCEC, "get_gesture_dir", 0x0CA50C5C, "lv_indev_get_gesture_dir"),
         (0x37BD14, "wait_release", 0x0CA50A8C, "lv_indev_wait_release"),
+        (0x37BAFC, "add_flag", 0x0CA5343E, "lvx_object_add_flag"),
+        (0x37BB04, "clear_flag", 0x0CA534C6, "lv_obj_clear_flag"),
+        (0x37BA5C, "Timer", 0x0CA5540E, "lv_timer_create"),
+        (0x37BC74, "pause", 0x0CA5029A, "lv_timer_pause"),
+        (0x37BC7C, "resume", 0x0CA502CA, "lv_timer_resume"),
+        (0x37BC8C, "ready", 0x0CA5026A, "lv_timer_ready"),
         (0x37BB2C, "remove_style_all", 0x0CA528FA, "lv_obj_remove_style_all"),
     ):
         assert copied.startswith(name.encode()+b"\0", word(entry)-DATA)
@@ -57,7 +63,7 @@ def verify(ap):
         last = instructions[-1]
         assert last.address == call and last.mnemonic == "bl"
         assert last.operands[0].imm | 1 == symbols[binding]
-        if binding.startswith("lv_"):
+        if binding.startswith(("lv_indev_", "lv_obj_", "lvx_object_")):
             veneer = symbols[binding] - 1 - XIP
             assert word(veneer) == 0xF000F85F and word(veneer+4) & 1
 
@@ -94,13 +100,13 @@ def verify(ap):
         cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
     for pc in leaves:
         cpu.hook_add(UC_HOOK_CODE, leaf, begin=pc, end=pc)
-    def call(name, a, b=0, c=0):
+    def call(name, a=0, b=0, c=0):
         stop = ram + 0xF000
         for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), (a, b, c)):
             cpu.reg_write(reg, value)
         cpu.reg_write(UC_ARM_REG_SP, ram + 0xE000)
         cpu.reg_write(UC_ARM_REG_LR, stop | 1)
-        cpu.emu_start(symbols[name], stop, count=2000)
+        cpu.emu_start(symbols[name] if isinstance(name, str) else name, stop, count=2000)
         assert cpu.reg_read(UC_ARM_REG_PC) == stop
         return cpu.reg_read(UC_ARM_REG_R0)
     assert call("app_lookup", 0x1A3) == 0
@@ -115,7 +121,57 @@ def verify(ap):
     calls.clear()
     call("app_install", desc, pages, 2)
     assert not calls and get(head+4) == record
-    print(f"{TARGET}: identity, {len(symbols)} bindings, registry and two stock page registrations passed")
+    # Run the AP timer list, scheduler, tick reads, pause/resume and deletion.
+    # Only the allocator, deallocator and consumer callback are modeled.
+    cpu.mem_map(XIP, (len(ap) + 4095) & ~4095)
+    cpu.mem_write(XIP, ap)
+    first, second, callback = ram + 0x1000, ram + 0x1100, ram + 0x1200
+    alloc, free = 0x0C782860, 0x0C78289C
+    available = iter([first, second, 0])
+    events, freed = [], []
+    def timer_service(cpu, pc, size, user):
+        arg = cpu.reg_read(UC_ARM_REG_R0)
+        if pc == alloc:
+            assert arg == 32
+            cpu.reg_write(UC_ARM_REG_R0, next(available))
+        elif pc == free:
+            freed.append(arg)
+        else:
+            events.append((arg, get(arg+12)))
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    for pc in (alloc, free, callback):
+        cpu.hook_add(UC_HOOK_CODE, timer_service, begin=pc, end=pc)
+    tick, timer_list = 0x3C452FD8, 0x3C452F94
+    init, dispatch = 0x0C782011, 0x0C782041
+    call(init)
+    put(tick, 100)
+    assert call("lv_timer_create", callback | 1, 16, 7) == first
+    assert call("lv_timer_create", callback | 1, 50, 9) == second
+    assert call("lv_timer_create", callback | 1, 1, 0) == 0
+    assert (get(timer_list+4), get(timer_list+8)) == (second, first)
+    put(tick, 115)
+    assert call(dispatch) == 1 and not events
+    put(tick, 116)
+    call(dispatch)
+    assert events == [(first, 7)]
+    call("lv_timer_pause", first)
+    put(tick, 150)
+    call(dispatch)
+    assert events == [(first, 7), (second, 9)]
+    call("lv_timer_resume", first)
+    call(dispatch)
+    assert events[-1] == (first, 7) and len(events) == 3
+    call("lv_timer_del", first)
+    assert freed == [first] and get(timer_list+4) == get(timer_list+8) == second
+    call("lv_timer_ready", second)
+    call(dispatch)
+    assert events[-1] == (second, 9) and len(events) == 4
+    call("lv_timer_del", second)
+    put(tick, 300)
+    call(dispatch)
+    assert not get(timer_list+4) and not get(timer_list+8)
+    assert freed == [first, second] and len(events) == 4
+    print(f"{TARGET}: identity, {len(symbols)} bindings, registry, two pages and timer lifecycle passed")
 
 
 if __name__ == "__main__":

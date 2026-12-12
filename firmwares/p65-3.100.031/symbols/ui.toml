@@ -1,0 +1,65 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "lv_timer_create"
+address = 0x0C78222D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *callback, uint32_t period, void *user_data)"
+status = "static_recovered"
+evidence = "Lua Timer AP[37BA5C], CA5540E passes callback, period and context. C78222C stores at +8, +0 and +12. The AP scheduler calls callback(timer) at C782196."
+
+[[symbol]]
+name = "lv_timer_del"
+address = 0x0C7822A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "C7822A0 removes the node from the timer list, marks deletion and frees it. Same sequence as C7821F0 in the scheduler. Tested with one surviving timer and a modeled allocator."
+
+[[symbol]]
+name = "lv_timer_pause"
+address = 0x0C7822C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "Lua pause AP[37BC74] calls C7822C0 at CA5029A. Sets bit 0 at +20 without unlinking."
+
+[[symbol]]
+name = "lv_timer_resume"
+address = 0x0C7822D5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "Lua resume AP[37BC7C] calls C7822D4 at CA502CA. Clears pause and resets the scheduler wait."
+
+[[symbol]]
+name = "lv_timer_ready"
+address = 0x0C78230D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "Lua ready AP[37BC8C] calls C78230C at CA5026A. Stores tick-period-1 at +4."
+
+[[symbol]]
+name = "lvx_object_add_flag"
+address = 0x0C8BDFD1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t flag)"
+status = "static_recovered"
+evidence = "Lua add_flag AP[37BAFC], CA53436..3E sends validated object and integer mask to the veneer."
+
+[[symbol]]
+name = "lv_obj_clear_flag"
+address = 0x0C8BBEE1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, uint32_t flag)"
+status = "static_recovered"
+evidence = "Lua clear_flag AP[37BB04], CA534BE..C6 sends validated object and integer mask to the veneer."
