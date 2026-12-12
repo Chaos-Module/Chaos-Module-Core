@@ -593,8 +593,7 @@ unsafe fn refresh(page: &mut Page) {
     }
     let title = match view.screen {
         Screen::Confirm { .. } => "删除模块\0",
-        Screen::Details { .. } => "插件管理\0",
-        Screen::List(_) => "模块管理\0",
+        Screen::List(_) | Screen::Details { .. } => "模块管理\0",
     };
     match view.screen {
         Screen::Confirm { index, .. } => {

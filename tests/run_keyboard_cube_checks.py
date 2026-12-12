@@ -69,7 +69,7 @@ def verify(ap,build):
     tap(visible_row('模块管理'));m.frame(4_000)
     tap(visible_row('键盘'));m.frame(4_000)
     manager = route_of(visible_row('进入插件页面'))
-    assert '插件管理' in labels(manager) and '进入插件页面' in labels(manager),labels(manager)
+    assert '模块管理' in labels(manager) and '进入插件页面' in labels(manager),labels(manager)
     assert '启用 版本号: '+item['version'] in labels(manager)
     for title,color,y in [('进入插件页面',0xFF2478F5,240),('删除模块',0xFFF52427,354)]:
         legend,=[n for h,n in m.nodes.items() if under(h,manager) and n['text']==title]
