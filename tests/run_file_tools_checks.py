@@ -121,13 +121,15 @@ def main():
             found|=children
         return {p:node for p,node in m.nodes.items() if p in found}
     def names():return {node['text'].replace('\n','') for node in nodes().values() if node['text']}
-    def select(title):
+    def select(title, settle=True):
         pointer,=(p for p,node in nodes().items() if node['text'].replace('\n','')==title)
         while not m.nodes[pointer]['events']:pointer=m.nodes[pointer]['parent']
-        m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
-    def header_back():
+        m.click(pointer);m.tick(150);m.tick(150)
+        if settle: m.frame(4000)
+    def header_back(settle=True):
         pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==6)
-        m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
+        m.click(pointer);m.tick(150);m.tick(150)
+        if settle: m.frame(4000)
     def confirm():
         pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==258)
         m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
@@ -167,10 +169,15 @@ def main():
     assert any('无法查看图片' in node['text'] for node in nodes().values())
     assert not any('native_image' in node for node in nodes().values())
     assert set(m.allocations)==before
-    header_back();header_back();select('victim.txt');select('删除文件')
-    victim=key('/data/photos/victim.txt');assert victim in m.files
-    header_back();assert victim in m.files # cancelling does not mutate
-    select('删除文件')
+    header_back();header_back();select('victim.txt')
+    victim = key('/data/photos/victim.txt')
+    detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
+    select('删除文件', settle=False)
+    prompt, = [h for h, n in nodes().items() if n['text'] == '确认删除吗']
+    assert detail not in nodes() and victim in m.files
+    header_back(settle=False)
+    assert prompt not in nodes() and '删除文件' in names() and victim in m.files
+    select('删除文件', settle=False)
     m.symlinks.add(victim);confirm()
     assert victim in m.files and '删除失败，文件未移除' in names()
     m.symlinks.clear();m.unlink_failures.add(victim);confirm()

@@ -332,6 +332,8 @@ pub(crate) unsafe fn repaint() {
     let departure = keyboard_motion::take_departure(route.input);
     DIRTY = false;
     #[cfg(chaos_target_generated)]
+    let was_confirmation = matches!(CONFIRMATION, Some(_));
+    #[cfg(chaos_target_generated)]
     let interrupted = transition::finish();
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
@@ -503,8 +505,14 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     if let Some(departure) = departure {
         keyboard_motion::return_to(departure, retired, SURFACE);
-    } else if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
-        && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
+    } else if let Some(previous) = previous.filter(|view| {
+        // The delete prompt and its confirm button belong to the full surface.
+        // Mount and retire it as a unit, outside the sliding list animation.
+        !was_confirmation && matches!(CONFIRMATION, None)
+            && !route.input && !view.route.input
+            && (view.route != route
+                || matches!((view.list, list), (Some(old), Some(new)) if old != new))
+    }) {
         if previous.route == route
             && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
         {
