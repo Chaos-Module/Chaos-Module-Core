@@ -138,6 +138,15 @@ typedef struct {
     int32_t (*terminal_read)(uint32_t owner,uint8_t *out,uint32_t capacity);
     int32_t (*terminal_close)(uint32_t owner);
 } cube_terminal_host_v1;
+/* Exclusive idle maintenance lease. Activation/event only, automatically
+ * released on failed activation or successful deactivation. */
+typedef struct {
+    cube_terminal_host_v1 terminal;
+    int32_t (*idle_backoff)(uint32_t owner, uint32_t enabled);
+} cube_maintenance_host_v1;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_maintenance_host_v1)==148,"Cube maintenance ABI");
+#endif
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
 #define CUBE_INPUT_ACCEPTED 2u

@@ -338,7 +338,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         let (status, interval) = if active {
             (Status::Connected, STREAM_POLL_US)
         } else {
-            (Status::Listening, IDLE_POLL_US)
+            (Status::Listening, if crate::cube_runtime::idle_backoff_requested() { 200_000 } else { IDLE_POLL_US })
         };
         STATUS.store(status as u8, Ordering::Release);
         delay(interval);

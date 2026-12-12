@@ -396,6 +396,18 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         // written here so no UI callback ever opens a file.
         crate::touch_palm::flush();
         delay(POLL_US);
+        // Skip expensive filesystem scans only after startup and completed work.
+        // Watch actions and lease release interrupt the wait at the normal tick.
+        if catalog_published && published == Some(states)
+            && slots.iter().all(|s| matches!(s.pending, Pending::Idle) && !s.auto)
+        {
+            for _ in 1..5 {
+                if !cube_runtime::idle_backoff_requested()
+                    || WATCH_STATES.iter().any(|s| s.load(Ordering::Acquire) & WATCH_BITS != 0)
+                { break; }
+                delay(POLL_US);
+            }
+        }
     }
 }
 

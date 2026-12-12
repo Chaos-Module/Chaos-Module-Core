@@ -62,6 +62,7 @@ struct HostV1 {
     terminal_write:unsafe extern "C" fn(u32,*const u8,u32)->i32,
     terminal_read:unsafe extern "C" fn(u32,*mut u8,u32)->i32,
     terminal_close:extern "C" fn(u32)->i32,
+    idle_backoff: extern "C" fn(u32, u32) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -72,7 +73,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
-    assert!(mem::size_of::<HostV1>() == 144);
+    assert!(mem::size_of::<HostV1>() == 148);
 };
 
 impl HostV1 {
@@ -100,7 +101,7 @@ impl HostV1 {
             input_session:crate::cube_input::generation,
             request_numeric:crate::cube_input::request_numeric,
             input_kind:crate::cube_input::kind,
-            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close,
+            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close, idle_backoff,
         }
     }
 }
@@ -246,7 +247,27 @@ extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
         status
     }
 }
+static BACKOFF_OWNER: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn idle_backoff_requested() -> bool {
+    BACKOFF_OWNER.load(Ordering::Acquire) != 0
+}
+
+extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
+    if owner_index(owner).is_none() || !unsafe {
+        STARTING.is_some_and(|(_, id)| id == owner) || cube_pages::event_owner(owner)
+    } {
+        return -13;
+    }
+    if enabled > 1 { return -22; }
+    let current = BACKOFF_OWNER.load(Ordering::Acquire);
+    if current != 0 && current != owner { return -16; }
+    BACKOFF_OWNER.store(owner * enabled, Ordering::Release);
+    0
+}
+
 unsafe fn release_system(owner:u32) {
+    let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
     if let Some((other,original))=ROTATION_OWNER {
         if other==owner && platform::rotation::set(original)==0 {ROTATION_OWNER=None;}
     }
@@ -420,6 +441,7 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
                 cube_pages::mark_changed(index);
                 return Outcome::Active;
             }
+            release_system(owner);
             platform::about::remove(owner);
             if (resident.deactivate)() != 0 {
                 slot.write(Slot::CleanupFailed);
