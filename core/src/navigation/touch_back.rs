@@ -35,7 +35,11 @@ unsafe fn can_start(object: *mut c_void) -> bool {
     let id = (*page.descriptor).page_id;
     // Cube's local stack, matched module cards, and the keyboard have their own
     // return behavior. Only a conventional host route owns this preview.
-    if id == core_pages::TOOLS_ID || id == crate::cube_management::PAGE_ID { return false; }
+    if id == crate::cube_management::PAGE_ID
+        || (id == core_pages::TOOLS_ID && !crate::cube_pages::at_tools_index())
+    {
+        return false;
+    }
     object == SWIPE_EDGE || object == page.surface || motion::in_tree(object, page.surface)
 }
 

@@ -307,13 +307,11 @@ def main():
         split = previous_clip['size'][1] - 80
         assert 0 < split < 400 and next_clip['size'] == (336, 400 - split)
         assert next_clip['style'][8] == split + 80
-        assert canvas_y(previous) < 0 < canvas_y(following) < split
-        assert canvas_y(previous) + 400 >= split
+        assert canvas_y(previous) == split - 400
+        assert canvas_y(following) == split
         for canvas in (previous, following):
-            scrim, = (node for node in m.nodes.values()
-                       if node['parent'] == canvas and node.get('size') == (336, 480)
-                       and node.get('scroll_dir') is None)
-            assert 0 < scrim['style'][33] < 142
+            assert not any(node['parent'] == canvas and node.get('size') == (336, 480)
+                           and node.get('scroll_dir') is None for node in m.nodes.values())
 
     first_canvas = pagination_canvas('下一页')
     original_content = next(node for node in m.nodes.values()
@@ -330,6 +328,7 @@ def main():
     tap_label(second_canvas, '上一页', period=16)
     assert canvas_y(first_canvas) == first_y and canvas_y(second_canvas) == second_y
     m.frame(32)
+    assert_page_overlap(first_canvas, second_canvas)
     assert canvas_y(first_canvas) > first_y
     m.frame(4_000)
     assert second_canvas not in m.nodes and canvas_y(first_canvas) == 0
@@ -625,9 +624,27 @@ def main():
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
 
-    browser_tap('系统关于界面')
+    # Opening a module from Tools uses the exact same horizontal pair as
+    # an inner folder. Reverse it before the entrance reaches its endpoint.
+    index_canvas = browser_content()['parent']
+    browser_tap('系统关于界面', settle=False)
+    module_canvas = browser_content()['parent']
     assert {'设备名称', '手环型号', '手环系统', 'OS版本'} <= browser_labels()
-    browser_back()
+    assert m.nodes[module_canvas]['style'][7] == 336
+    m.frame(96)
+    in_flight = m.nodes[module_canvas]['style'][7]
+    assert 0 < in_flight < 336 and m.nodes[index_canvas]['style'][7] != 0
+    assert canvas_y(module_canvas) == canvas_y(index_canvas) == 0
+    back, = (handle for handle, node in m.nodes.items()
+             if node['events'] and node.get('size') == (72, 72)
+             and node['parent'] == m.nodes[m.nodes[module_canvas]['parent']]['parent'])
+    m.click(back)
+    m.tick(150)
+    assert m.nodes[module_canvas]['style'][7] == in_flight
+    m.frame(48)
+    assert in_flight < m.nodes[module_canvas]['style'][7] < 336
+    m.frame(4_000)
+    assert module_canvas not in m.nodes and '文件管理' in browser_labels()
 
     browser_tap('文件管理')
     browser_tap('刷新')
@@ -642,7 +659,7 @@ def main():
     assert browser_content().get('scroll_y', 0) == 0
     assert m.nodes[old_body]['style'][7] == 0
     assert m.nodes[new_body]['style'][7] == 0
-    assert canvas_y(new_body) == 276 and canvas_y(old_body) == 0
+    assert canvas_y(new_body) == 400 and canvas_y(old_body) == 0
     m.frame(80)
     assert_page_overlap(old_body, new_body)
     m.frame(4_000)

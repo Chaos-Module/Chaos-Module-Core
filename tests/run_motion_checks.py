@@ -156,6 +156,15 @@ def check_navigation(probe, n67):
             probe.cpu.mem_write(indev + 0x40, bytes([direction << 4]))
         probe.event(target, gesture_code, indev)
 
+    def pinned_header():
+        button = header(6)
+        host = probe.nodes[button]['parent']
+        assert probe.nodes[host]['parent'] == root
+        assert probe.nodes[host]['size'] == (336, 102)
+        assert probe.nodes[host]['style'][7] == 0
+        return host
+
+    home_header = pinned_header()
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
@@ -169,12 +178,15 @@ def check_navigation(probe, n67):
                   and not any(child['parent'] == handle for child in probe.nodes.values())]
         return scrim
 
+    settings_header = pinned_header()
+    assert settings_header != home_header and not shown(home_header)
     scrim = shade_of(home)
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
     before = probe.nodes[settings]['style'][7]
     home_x = struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
     assert -112 < home_x < 0 < before < 336
+    assert pinned_header() == settings_header
     assert 0 < probe.nodes[scrim]['style'][33] < 148
     probe.frame(64)
     assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
@@ -229,6 +241,7 @@ def check_navigation(probe, n67):
     probe.frame(4_000)
     assert probe.navigation == baseline
     assert not rows('关于')
+    assert pinned_header() == home_header and settings_header not in probe.nodes
     assert probe.nodes[home]['flags'] & 0x8000 and not probe.nodes[home]['flags'] & 2
     probe.event(header(258), 7)
     probe.frame()
@@ -345,6 +358,28 @@ def check_navigation(probe, n67):
     swipe(2, home)
     probe.frame()
     assert not rows('关于') and probe.nodes[home]['flags'] & 0x8000
+    probe.pointer = (-1, -1)
+    # The lower More row opens the Cube tools index, not Settings. Both
+    # entry points must leave just one tappable Back button at a fixed x.
+    tools_row, = rows('更多')
+    probe.event(tools_row, 7)
+    probe.frame()
+    probe.frame(64)
+    tools_header = pinned_header()
+    assert not shown(home_header) and not rows('关于')
+    tools, = [handle for handle, node in probe.nodes.items()
+              if node['parent'] == root and node.get('size') == (336, 480) and handle != home]
+    assert 0 < probe.nodes[tools]['style'][7] < 336
+    probe.frame(4_000)
+    probe.pointer = (20, 251)
+    probe.event(tools, 1, indev)
+    probe.pointer = (185, 251)
+    probe.event(tools, 2, indev)
+    assert abs(probe.nodes[tools]['style'][7] - 153) <= 1
+    assert pinned_header() == tools_header and not shown(home_header)
+    probe.event(tools, 8, indev)
+    probe.frame(4_000)
+    assert tools_header not in probe.nodes and pinned_header() == home_header
     probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']

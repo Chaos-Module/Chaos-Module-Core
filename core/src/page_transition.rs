@@ -53,7 +53,6 @@ pub(crate) struct PageTransition {
     spring: Spring,
     layers: Layers,
     shade: *mut c_void,
-    next_shade: *mut c_void,
     last_ms: Option<u32>,
 }
 
@@ -69,27 +68,22 @@ impl PageTransition {
         interrupted: Option<Spring>, tick: platform::LvTimerCb) -> Option<Self>
     {
         if crate::motion::reduced_motion() { return None; }
-        let b = components::backend();
-        let shade = chaos_ui::page_scrim(&b, layers.background);
-        if shade.is_null() { return None; }
-        let next_shade = if layers.pagination_clips.is_some() {
-            let next = chaos_ui::page_scrim(&b, layers.foreground);
-            if next.is_null() {
-                platform::lvx_object_delete(shade);
-                return None;
-            }
-            next
+        // Only nested navigation needs depth. Adjacent pages are a single
+        // scroll strip and retain the same contrast throughout the gesture.
+        let shade = if layers.pagination_clips.is_none() {
+            let shade = chaos_ui::page_scrim(&components::backend(), layers.background);
+            if shade.is_null() { return None; }
+            shade
         } else {
             ptr::null_mut()
         };
         let timer = platform::lv_timer_create(tick, 16, core::ptr::null_mut());
         if timer.is_null() {
-            platform::lvx_object_delete(shade);
-            if !next_shade.is_null() { platform::lvx_object_delete(next_shade); }
+            if !shade.is_null() { platform::lvx_object_delete(shade); }
             return None;
         }
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
-        let mut transition = Self { timer, spring, layers, shade, next_shade,
+        let mut transition = Self { timer, spring, layers, shade,
             last_ms: platform::motion_milliseconds() };
         transition.retarget(forward, transition.default_preset());
         transition.paint();
@@ -151,7 +145,11 @@ impl PageTransition {
         };
         self.last_ms = now;
         let position = self.spring.advance(elapsed);
-        let near_end = (position - self.spring.target()).abs() <= ONE / 64
+        let tolerance = if self.layers.pagination_clips.is_some() {
+            // Land within a pixel of the resting page, even at 30 Hz.
+            ONE / (THEME.screen_h - THEME.header_h)
+        } else { ONE / 64 };
+        let near_end = (position - self.spring.target()).abs() <= tolerance
             && self.spring.velocity().abs() <= i64::from(ONE / 2);
         if near_end || crate::motion::reduced_motion() {
             return true;
@@ -188,14 +186,12 @@ impl PageTransition {
         let b = components::backend();
         let frame = PageStep::at(self.spring.value());
         let content_height = THEME.screen_h - THEME.header_h;
-        let split = THEME.header_h + frame.split_y;
+        let split = THEME.header_h + frame.next_y;
         (b.object_set_size)(previous_clip, THEME.screen_w, split);
-        (b.object_set_size)(next_clip, THEME.screen_w, (content_height - frame.split_y).max(1));
+        (b.object_set_size)(next_clip, THEME.screen_w, (content_height - frame.next_y).max(1));
         (b.object_align)(next_clip, chaos_ui::ALIGN_TOP_LEFT, 0, split);
         (b.object_align)(self.layers.background, chaos_ui::ALIGN_TOP_LEFT, 0, frame.previous_y);
-        (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y - split);
-        platform::lv_obj_set_style_bg_opa(self.shade, frame.previous_shade, 0);
-        platform::lv_obj_set_style_bg_opa(self.next_shade, frame.next_shade, 0);
+        (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, -THEME.header_h);
     }
 
     pub(crate) unsafe fn finish(self) {
@@ -210,9 +206,8 @@ impl PageTransition {
                 (b.object_set_size)(clip, THEME.screen_w, THEME.screen_h);
                 (b.object_align)(clip, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
             }
-            platform::lvx_object_delete(self.next_shade);
         }
         platform::lv_timer_del(self.timer);
-        platform::lvx_object_delete(self.shade);
+        if !self.shade.is_null() { platform::lvx_object_delete(self.shade); }
     }
 }
