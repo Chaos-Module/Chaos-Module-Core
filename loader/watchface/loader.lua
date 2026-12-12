@@ -1,5 +1,5 @@
 -- Chaos Watchface Lua Loader (Apache-2.0)
--- Target: Xiaomi Smart Band 10 Pro, firmware 3.101.043 (p67-3.101.043)
+-- Target identity, display and shared pages are selected by build.py.
 --
 -- 页面外观由设计稿导出的整页图片承担（design/Chaos/Lua加载器*.png ->
 -- LVGL v9 bin），本脚本只做三件事：
@@ -12,13 +12,7 @@
 --
 -- 独立实现分块部署与驻留更新；旧版仅用于行为研究，验证状态见 ROADMAP。
 
-local lvgl = require("lvgl")
-local LogView = false -- @CHAOS_LOG_VIEW@
-local StageProgress = false -- @CHAOS_STAGE_PROGRESS@
-local ControlMotion = false -- @CHAOS_CONTROL_MOTION@
-
-local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
-local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
+-- @CHAOS_PRESENTATION@
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
@@ -56,40 +50,6 @@ local RC_CONFIRM_SECONDS = 15
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
 local CORE_ASSETS = false -- @CHAOS_CORE_ASSETS@
 
-local V_DEEP = 0x000000
-local V_TXT = 0xFFFFFF
-local V_TXT2 = 0xA8A8A8
-local V_TXT3 = 0x999999
-local V_ACC = 0x2478F5
--- 关闭态开关。设计稿只画了打开态（蓝底白钮），关闭态原本用 0x3A3A3C，
--- 在纯黑背景上基本等于看不见。改成白底 + 深色钮：两种状态都清晰。
-local V_SW_OFF = 0xE5E5EA
-local V_SW_OFF_KNOB = 0x3A3A3C
-local V_OK = 0x30D158
-local V_ERR = 0xFF453A
-local F_REGULAR = "MiSans-Regular"
-
--- 真机教训：默认主题会给 image / label 挂上 shadow 与 outline，
--- 表现为每个字下面都有一层偏移 2~3px 的灰影，看起来像"字重影"。
--- 所有自建对象一律显式清零，不要依赖主题默认值。
-local FLAT = {
-  outline_width = 0,
-  border_width = 0,
-  pad_all = 0,
-  shadow_width = 0,
-  shadow_opa = 0,
-  shadow_ofs_x = 0,
-  shadow_ofs_y = 0,
-}
-
--- ===== 状态 =====
-local state = {
-  loaded = false,
-  compatible = true,
-  detected_fw = TARGET_FIRMWARE,
-  inject_settings = true,
-  inject_launcher = true,
-}
 if NATIVE_LOADER then
   -- Keep failed-cleanup owners rooted even if this installer is reloaded in
   -- the same Lua environment. Only confirmed MPU disable releases an owner.
@@ -98,15 +58,6 @@ if NATIVE_LOADER then
   if type(owners) ~= "table" then owners = {}; rawset(_G, key, owners) end
   state.native_staging_owners = owners
 end
-local log_lines = {}
--- 日志框内可容纳的行数：框高 293px，20px 字的行高约 26px。
--- 必须在 refresh_log_label 之前声明：Lua 的 local 不是提升的，
--- 函数体里引用一个尚未声明的 local 会静默变成读全局 nil。
-local ui = {}                 -- UI 句柄表，build_ui 填充
-local runner, active_step, active_index, active_pipeline, success_message
-local settings_dirty = false
-local pending_rc_backup
-
 -- ===== 基础 IO =====
 
 local function read_all(path, mode)
@@ -163,39 +114,6 @@ local function write_file(path, body)
   if ok then ok, err = commit_file(temporary, path) end
   if not ok then remove_file(temporary) end
   return ok, err
-end
-
--- 日志：按显示宽度拆行（中文算 2 个单位），最多保留 96 行。
-local append_log
-function append_log(message)
-  local text = tostring(message):gsub("[\r\n]", " ")
-  local first, i, units, rows = 1, 1, 0, 0
-  while i <= #text and rows < 12 do
-    local byte = text:byte(i)
-    local length = byte >= 0xF0 and 4 or byte >= 0xE0 and 3 or byte >= 0xC0 and 2 or 1
-    local width = length >= 3 and 2 or 1
-    if units + width > 26 then
-      log_lines[#log_lines + 1] = text:sub(first, i - 1)
-      first, units, rows = i, 0, rows + 1
-    end
-    units = units + width
-    i = i + length
-  end
-  if first < i then log_lines[#log_lines + 1] = text:sub(first, i - 1) end
-  while #log_lines > 96 do table.remove(log_lines, 1) end
-end
-
-local function refresh_log_label()
-  if not ui.log_body then return end
-  ui.log_body:set_text(#log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志")
-end
-
-local function set_status(text, color)
-  append_log(text)
-  if ui.action_label then
-    ui.action_label:set { text = text, text_color = color or V_TXT }
-  end
-  refresh_log_label()
 end
 
 -- ===== 部署原语 =====
@@ -712,415 +630,78 @@ local function start_runner(steps, message, progress)
   return true
 end
 
--- ===== UI =====
--- 坐标来自设计稿实测，与 toolchain/assets.py 里被挖空的矩形一一对应。
---
--- 关于 y 值：LVGL 的 label y 是**行框顶部**，不是字形顶部，而 MiSans 的行高
--- 比字号大不少（28px 字约占 37px 行框）。时钟和标题如果只按字形位置摆，两个
--- 行框会叠在一起 —— 真机上就是两行字糊成一团。所以这里按行框排：
--- 时钟 0..32，标题 38..78，中间留 6px，互不重叠。
-local L = {
-  clock       = { mid = true, y = 0,  size = 24, color = V_TXT3 },
-  card1_sub   = { x = 28, y = 148, size = 28, color = V_TXT3 },
-  card2_sub   = { x = 28, y = 268, size = 28, color = V_TXT3 },
-  action      = { mid = true, y = 336, size = 32, color = V_TXT },
-  auto_status = { x = 28, y = 147, size = 28, color = V_TXT2 },
-  log_body    = { x = 30, y = 96, w = 276, size = 20, color = V_TXT },
-}
-
-
-local CLOCK_LABELS = {}
-
-local function font(size)
-  local ok, f = pcall(lvgl.Font, F_REGULAR, size)
-  if ok then return f end
-  return nil
-end
-
-local function make_label(parent, spec, text)
-  local opts = {
-    text = text or "",
-    text_color = spec.color or V_TXT,
-    text_font = font(spec.size),
-    outline_width = 0, border_width = 0, pad_all = 0,
-    shadow_width = 0, shadow_opa = 0,
-    text_opa = lvgl.OPA(100),
-  }
-  if spec.mid then
-    opts.align = { type = lvgl.ALIGN.TOP_MID, x_ofs = 0, y_ofs = spec.y }
-  else
-    opts.x = spec.x
-    opts.y = spec.y
-  end
-  if spec.w then opts.w = spec.w end
-  return parent:Label(opts)
-end
-
--- 满屏层默认带 SCROLLABLE，会吞掉手势 —— 表现是长按表盘进不了表盘选择页。
--- 只清 SCROLLABLE 不够，还要让触摸事件冒泡回固件的表盘容器。
-local function make_page(root, image_name, offset_y)
-  local o = lvgl.Object(root, {
-    w = 336, h = 480,
-    outline_width = 0, border_width = 0, pad_all = 0,
-    shadow_width = 0, shadow_opa = 0,
-    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
-    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = offset_y or 3000 },
-  })
-  o:clear_flag(lvgl.FLAG.SCROLLABLE)
-  o:add_flag(lvgl.FLAG.CLICKABLE)
-  o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-  local ok, img = pcall(function()
-    return lvgl.Image(o, {
-      x = 0, y = 0,
-      src = SCRIPT_PATH .. image_name,
-      zoom = lvgl.IMG_ZOOM_NONE,
-      outline_width = 0, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0,
-    })
-  end)
-  if not ok or not img then
-    print("[chaos-loader] 图片加载失败 " .. tostring(image_name))
-  else
-    img:clear_flag(lvgl.FLAG.SCROLLABLE)
-    img:add_flag(lvgl.FLAG.CLICKABLE)
-    img:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-  end
-  return o
-end
-
-local controls, control_timer = {}, nil
-local pressed_control
-
-local function tick_controls(timer)
-  if timer ~= control_timer then return end
-  for track in pairs(controls) do
-    if not track.tick() then controls[track] = nil end
-  end
-  if next(controls) == nil then
-    timer:delete()
-    control_timer = nil
-  end
-end
-
-local function animate_control(track, value)
-  track.retarget(value)
-  controls[track] = true
-  if control_timer then return end
-  control_timer = lvgl.Timer { period = 16, repeat_count = -1, paused = true, cb = tick_controls }
-  if control_timer then
-    control_timer:resume()
-  else
-    track.finish()
-    controls[track] = nil
-  end
-end
-
-local function finish_controls()
-  if pressed_control then
-    pressed_control.settle(0)
-    pressed_control = nil
-  end
-  for track in pairs(controls) do
-    track.finish()
-    controls[track] = nil
-  end
-  if control_timer then
-    control_timer:delete()
-    control_timer = nil
-  end
-end
-
-local function make_hit(parent, x, y, w, h, onClicked)
-  local o = lvgl.Object(parent, {
-    w = w, h = h,
-    bg_opa = lvgl.OPA(0), border_width = 0, pad_all = 0,
-    shadow_width = 0, shadow_opa = 0, outline_width = 0,
-    align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = x, y_ofs = y },
-  })
-  o:clear_flag(lvgl.FLAG.SCROLLABLE)
-  o:add_flag(lvgl.FLAG.CLICKABLE)
-  o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-  o:onClicked(onClicked)
-  if type(o.onevent) == "function" and lvgl.EVENT and lvgl.EVENT.PRESSED
-      and lvgl.EVENT.PRESS_LOST and lvgl.EVENT.RELEASED then
-    local track = ControlMotion.track(ControlMotion.press(lvgl, o, w, h), 0, 0.14)
-    local function release()
-      if pressed_control ~= track then return end
-      pressed_control = nil
-      animate_control(track, 0)
-    end
-    o:onevent(lvgl.EVENT.PRESSED, function()
-      if runner then return end
-      if pressed_control then pressed_control.settle(0) end
-      controls[track] = nil
-      pressed_control = track
-      track.settle(1)
-    end)
-    o:onevent(lvgl.EVENT.PRESS_LOST, release)
-    o:onevent(lvgl.EVENT.RELEASED, release)
-  end
-  return o
-end
-
-local views = {}
-local OFF_Y = 3000
-local visible_page, reset_pending = "main", false
-
-local function show_page(name)
-  local target = views[name] or views.main
-  finish_controls()
-  visible_page = views[name] and name or "main"
-  -- Leaving/re-entering a page never carries a previous destructive consent.
-  reset_pending = false
-  pending_rc_backup = nil
-  for _, v in pairs(views) do
-    v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
-                      y_ofs = (v == target) and 0 or OFF_Y } }
-  end
-  if name == "log" then
-    append_log("[CORE] 设置入口：" .. settings_state_text())
+local function install_core()
+  state.loaded = state.loaded or module_loaded()
+  local ok, err = start_runner(deployment_steps())
+  if not ok then
+    append_log("[ERR] " .. tostring(err))
     refresh_log_label()
   end
-  if name == "auto" and ui.auto_status then
-    ui.auto_status:set {
-      text = autostart_text(),
-      text_color = V_TXT2,
-    }
-  end
 end
 
-local function build_ui()
-  local root = lvgl.Object(nil, {
-    w = 336, h = 480,
-    outline_width = 0, border_width = 0, pad_all = 0,
-    shadow_width = 0, shadow_opa = 0,
-    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
-  })
-  root:clear_flag(lvgl.FLAG.SCROLLABLE)
-  root:add_flag(lvgl.FLAG.CLICKABLE)
-  root:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-
-  -- ---- 主页（不支持时换成设计稿里的红色告警版，布局一致） ----
-  local main = make_page(root, state.compatible and "loader_main.bin"
-                                          or "loader_incompatible.bin")
-  views.main = main
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
-  make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
-  make_label(main, L.card2_sub, state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
-  ui.action_label = make_label(main, L.action,
-    state.compatible and ((state.loaded or state.residency_unknown) and "更新模块" or "注入Chaos!") or "设备不支持！")
-  ui.install_progress = StageProgress(lvgl, main, {
-    x = 48, y = 382, w = 240, track = V_SW_OFF, active = V_ACC, error = V_ERR,
-  })
-
-  make_hit(main, 12, 324, 312, 70, function()
-    if runner then return end
-    if not state.compatible then return end
-    state.loaded = state.loaded or module_loaded()
-    local ok, err = start_runner(deployment_steps())
-    if not ok then
-      append_log("[ERR] " .. tostring(err))
-      refresh_log_label()
-    end
-  end)
-  make_hit(main, 12, 402, 312, 70, function() show_page("settings") end)
-
-  -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
-  local settings = lvgl.Object(root, {
-    w = 336, h = 480,
-    outline_width = 0, border_width = 0, pad_all = 0,
-    bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
-    align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = OFF_Y },
-  })
-  settings:add_flag(lvgl.FLAG.CLICKABLE)
-  settings:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-  local ok_img, settings_img = pcall(function()
-    return lvgl.Image(settings, {
-      x = 0, y = 0,
-      src = SCRIPT_PATH .. "loader_settings.bin",
-      zoom = lvgl.IMG_ZOOM_NONE,
-      outline_width = 0, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0,
-    })
-  end)
-  if ok_img and settings_img then
-    settings_img:add_flag(lvgl.FLAG.CLICKABLE)
-  end
-  views.settings = settings
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
-
-  -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
-  -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
-  local function make_switch(track_y, row_y, row_h, initial_on, onChange)
-    local is_on = initial_on
-    local draw = ControlMotion.switch(lvgl, settings, {
-      y = track_y, track_off = V_SW_OFF, track_on = V_ACC,
-      knob_off = V_SW_OFF_KNOB, knob_on = V_TXT,
-    })
-    local track = ControlMotion.track(draw, is_on and 1 or 0, 0.22)
-
-    local function apply(state_on)
-      is_on = state_on
-      local target = is_on and 1 or 0
-      if visible_page == "settings" then
-        animate_control(track, target)
-      else
-        track.settle(target)
-      end
-    end
-
-    make_hit(settings, 12, row_y, 312, row_h, function()
-      if runner then return end
-      apply(not is_on)
-      onChange(is_on)
-    end)
-    return apply
-  end
-
-  local apply_settings_switch = make_switch(101, 89, 74, state.inject_settings, function(v)
+local function reset_data(apply_settings_switch, apply_launcher_switch)
+  local ok, err = start_runner({ { name = "正在清除数据", body = function()
+    local unregistered, why = unregister_autostart()
+    if not unregistered then return false, why end
+    local cleared, problem = clear_user_data()
+    if not cleared then return false, problem end
+    state.inject_settings, state.inject_launcher = true, true
     settings_dirty = true
-    state.inject_settings = v
-    append_log("[CFG] 注入到设置=" .. tostring(v))
-    refresh_log_label()
-  end)
-  local apply_launcher_switch = make_switch(187, 175, 74, state.inject_launcher, function(v)
-    state.inject_launcher = v
-    append_log("[CFG] 注册到启动器=" .. tostring(v))
-    refresh_log_label()
-  end)
-
-  if AUTOSTART_SUPPORTED then
-    make_hit(settings, 12, 263, 312, 70, function() show_page("auto") end)
-  end
-  make_hit(settings, 12, AUTOSTART_SUPPORTED and 347 or 263, 312, 70, function()
-    if runner then return end
-    show_page("reset")
-    reset_pending = true
-  end)
-  make_hit(settings, 12, AUTOSTART_SUPPORTED and 429 or 345, 312, 70, function() show_page("log") end)
-
-  -- ---- 注入日志 ----
-  local log_page = make_page(root, "loader_log.bin")
-  views.log = log_page
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, os.date("%H:%M"))
-  ui.log_body = LogView(lvgl, log_page, {
-    x = L.log_body.x, y = L.log_body.y, w = L.log_body.w, h = 273,
-    font = font(L.log_body.size), color = L.log_body.color,
-  })
-  make_hit(log_page, 12, 399, 312, 70, function()
+    apply_settings_switch(true)
+    apply_launcher_switch(true)
     log_lines = {}
-    refresh_log_label()
-  end)
-
-  -- ---- 自启动 ----
-  local auto_page
-  if AUTOSTART_SUPPORTED then
-    auto_page = make_page(root, "loader_autostart.bin")
-    views.auto = auto_page
-    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
-    ui.auto_status = make_label(auto_page, L.auto_status,
-      autostart_text())
-    local auto_progress = StageProgress(lvgl, auto_page, {
-      x = 28, y = 189, w = 240, track = V_SW_OFF, active = V_ACC, error = V_ERR,
-    })
-
-    local function run_autostart(register)
-      if runner then return end
-      if register and not state.compatible then set_status("固件不匹配", V_ERR); return end
-      local confirmation = pending_rc_backup
-      pending_rc_backup = nil
-      local snapshot
-      if not register then
-        local body, err = read_registration()
-        if err then
-          ui.auto_status:set { text = "启动片段不可读", text_color = V_ERR }
-          append_log("[ERR] " .. err)
-          return
-        end
-        if confirmation and confirmation.body ~= body then
-          ui.auto_status:set { text = "片段已变化，请重试", text_color = V_TXT2 }
-          return
-        end
-        if body and body ~= build_rc() then
-          if not legacy_registration(body) then
-            if visible_page ~= "auto" then return end
-            local now = os.time()
-            if not confirmation or now > confirmation.expires then
-              pending_rc_backup = {body = body, expires = now + RC_CONFIRM_SECONDS}
-              ui.auto_status:set { text = "再点取消，备份片段", text_color = V_TXT2 }
-              append_log("再点「取消注册」将停用并备份 " .. RC_PATH)
-              return
-            end
-          end
-          snapshot = body
-        end
-      end
-      local operation = function()
-        -- Write only the selected registration. The manager regenerates its
-        -- startup configuration after the user applies the change.
-        if not register then return unregister_autostart(snapshot) end
-        local ok, why = register_autostart()
-        if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
-        return ok, why
-      end
-      local ok, err = start_runner({ { name = "处理自启动片段", body = operation } },
-        "请到管理器重建", auto_progress)
-      if not ok then set_status(err, V_ERR) end
-    end
-    -- Latest design: explicit register and unregister actions.
-    make_hit(auto_page, 12, 205, 312, 106, function() run_autostart(true) end)
-    make_hit(auto_page, 12, 319, 312, 106, function() run_autostart(false) end)
-  end
-
-  -- ---- 清除重置：设计页118:875，左上返回，右上红色按钮确认 ----
-  local reset_page = make_page(root, "loader_reset.bin")
-  views.reset = reset_page
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, os.date("%H:%M"))
-  make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
-  make_hit(reset_page, 258, 6, 72, 72, function()
-    if runner or visible_page ~= "reset" or not reset_pending then return end
-    -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
-    reset_pending = false
-    show_page("main")
-    local ok, err = start_runner({ { name = "正在清除数据", body = function()
-      local unregistered, why = unregister_autostart()
-      if not unregistered then return false, why end
-      local cleared, problem = clear_user_data()
-      if not cleared then return false, problem end
-      state.inject_settings, state.inject_launcher = true, true
-      settings_dirty = true
-      apply_settings_switch(true)
-      apply_launcher_switch(true)
-      log_lines = {}
-      append_log("配置和数据已清除；运行文件保留")
-      if AUTOSTART_SUPPORTED then append_log("自启动已撤销，请到管理器应用/重建") end
-      return true
-    end } }, "清除完成")
-    if not ok then set_status(err, V_ERR) end
-  end)
-
-  -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
-  for _, page in pairs({ settings, log_page, auto_page }) do
-    make_hit(page, 0, 0, 336, 80, function() show_page("main") end)
-  end
-  make_hit(main, 0, 0, 60, 56, function()
-    append_log("[INFO] 已在顶层页面")
-    refresh_log_label()
-  end)
-
-  -- ---- 时钟：15 秒一次，够用且不折腾事件循环 ----
-  lvgl.Timer {
-    period = 15000, repeat_count = -1, paused = false,
-    cb = function()
-      local t = os.date("%H:%M")
-      for _, lbl in ipairs(CLOCK_LABELS) do
-        lbl:set { text = t }
-      end
-    end,
-  }
-
-  show_page("main")
+    append_log("配置和数据已清除；运行文件保留")
+    if AUTOSTART_SUPPORTED then append_log("自启动已撤销，请到管理器应用/重建") end
+    return true
+  end } }, "清除完成")
+  if not ok then set_status(err, V_ERR) end
 end
+
+local function run_autostart(register, auto_progress, visible_page)
+  if runner then return end
+  if register and not state.compatible then set_status("固件不匹配", V_ERR); return end
+  local confirmation = pending_rc_backup
+  pending_rc_backup = nil
+  local snapshot
+  if not register then
+    local body, err = read_registration()
+    if err then
+      ui.auto_status:set { text = "启动片段不可读", text_color = V_ERR }
+      append_log("[ERR] " .. err)
+      return
+    end
+    if confirmation and confirmation.body ~= body then
+      ui.auto_status:set { text = "片段已变化，请重试", text_color = V_TXT2 }
+      return
+    end
+    if body and body ~= build_rc() then
+      if not legacy_registration(body) then
+        if visible_page ~= "auto" then return end
+        local now = os.time()
+        if not confirmation or now > confirmation.expires then
+          pending_rc_backup = {body = body, expires = now + RC_CONFIRM_SECONDS}
+          ui.auto_status:set { text = "再点取消，备份片段", text_color = V_TXT2 }
+          append_log("再点「取消注册」将停用并备份 " .. RC_PATH)
+          return
+        end
+      end
+      snapshot = body
+    end
+  end
+  local operation = function()
+    -- Write only the selected registration. The manager regenerates its
+    -- startup configuration after the user applies the change.
+    if not register then return unregister_autostart(snapshot) end
+    local ok, why = register_autostart()
+    if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
+    return ok, why
+  end
+  local ok, err = start_runner({ { name = "处理自启动片段", body = operation } },
+    "请到管理器重建", auto_progress)
+  if not ok then set_status(err, V_ERR) end
+end
+
+-- @CHAOS_PAGES@
 
 -- ===== 启动 =====
 exec("mkdir " .. CHAOS_DIR)
