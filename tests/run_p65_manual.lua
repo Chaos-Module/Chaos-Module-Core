@@ -22,18 +22,27 @@ local function run(scenario)
   if scenario == "resident" then files["/proc/modules"] = "chaos_core,1,0\n" end
   if scenario == "unknown" then files["/proc/modules"] = nil end
   if scenario == "bad-ko" then files["/package/chaos_core.bin"] = "damaged" end
+  if scenario == "oversize" then files["/package/chaos_core.bin"] = read("chaos_core.bin") .. "!" end
+  if scenario == "first" then files[status], files[core] = nil, nil end
   if scenario == "bad-icon" then files["/package/chaos_icon.bin"] = "damaged" end
   local function open(path, mode)
     if mode == "wb" then
       assert(path:match("^/data/chaos/.+%.new$"))
       writes = writes + 1
       files[path] = ""
-      return {write=function(_, data) files[path] = files[path] .. data; return true end,
+      return {write=function(_, data)
+                assert(scenario ~= "oversize" or path ~= core .. ".new")
+                files[path] = files[path] .. data
+                return true
+              end,
               close=function() return true end}
     end
     if path == status and calls > 0 then
       polls = polls + 1
-      if scenario == "success" and polls == 3 then files[status] = "registered\n" end
+      if (scenario == "success" or scenario == "first" or scenario == "lost") and polls == 3 then
+        files[status] = "registered\n"
+        if scenario == "lost" then files["/proc/modules"] = "" end
+      end
       if scenario == "busy" then files[status] = "app_ids_occupied\n" end
     end
     if files[path] == nil then return nil, "missing", 2 end
@@ -59,6 +68,7 @@ local function run(scenario)
   env.os.remove = function(path)
     assert(path == status or path:match("%.new$"))
     if scenario == "stale" and path == status then return nil, "denied", 13 end
+    if not files[path] then return nil, "missing", 2 end
     files[path] = nil
     return true
   end
@@ -93,24 +103,28 @@ local function run(scenario)
     end
   end
   tap()
-  if scenario == "success" then
+  if scenario == "success" or scenario == "first" then
     assert(state.registered and state.loaded and state.last_result and calls == 1 and polls == 3)
     tap()
     assert(calls == 1 and writes == 3)
   elseif scenario == "wrong" or scenario == "unknown" or scenario == "resident" then
     assert(not state.registered and calls == 0 and writes == 0)
-  elseif scenario == "bad-ko" or scenario == "bad-icon" or scenario == "rename" then
+  elseif scenario == "bad-ko" or scenario == "bad-icon" or scenario == "rename" or scenario == "oversize" then
     assert(not state.last_result and files[core] == "previous" and calls == 0)
+    assert(not files[core .. ".new"])
+    if scenario == "oversize" then assert(state.last_message:match("超出清单大小")) end
   elseif scenario == "stale" then
     assert(not state.last_result and calls == 0)
   else
     assert(state.last_result == false and not state.registered and calls == 1)
     if scenario == "timeout" then assert(polls == 100 and state.loaded) end
     if scenario == "busy" then assert(state.last_message:match("app_ids_occupied")) end
+    if scenario == "lost" then assert(state.last_message:match("驻留未确认")) end
   end
   cases = cases + 1
 end
-for _, case in ipairs({"success","wrong","unknown","resident","bad-ko","bad-icon","stale","rename","busy","command","timeout"}) do
+for _, case in ipairs({"success","first","wrong","unknown","resident","bad-ko","bad-icon","oversize",
+                       "stale","rename","busy","command","timeout","lost"}) do
   run(case)
 end
 print("RW6 packaged Lua passed " .. cases .. " manual deployment scenarios")

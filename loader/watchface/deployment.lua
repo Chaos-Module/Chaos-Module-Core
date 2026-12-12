@@ -89,10 +89,14 @@ local function stage_resource(res, dest, expected)
   local out = io.open(temporary, "wb")
   if not out then src:close(); return false, "无法暂存 " .. dest end
   local ok, wrote, why = pcall(function()
+    local copied = 0
     while true do
-      local chunk, err = src:read(COPY_CHUNK)
+      local limit = expected and math.min(COPY_CHUNK, expected.size - copied + 1) or COPY_CHUNK
+      local chunk, err = src:read(limit)
       if err then return false, "读取失败" end
       if chunk == nil then break end
+      copied = copied + #chunk
+      if expected and copied > expected.size then return false, "资源超出清单大小 " .. res end
       if #chunk == 0 or not out:write(chunk) then return false, "写入失败" end
       cooperate()
     end
