@@ -85,18 +85,20 @@ unsafe fn open_route(id: u16, module: Option<usize>) -> bool {
     let Some(page) = app::internal_page(id) else { return false; };
     if matches!(PENDING, Some(Request::Back)) && STACK[DEPTH].descriptor == page {
         cancel();
+        FOLLOW_UP = None;
         return true;
     }
     if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
         if STACK[DEPTH].descriptor == page {
             if !transition.going_forward() {
                 FOLLOW_UP = None;
-                transition.redirect(true);
+                transition.redirect_quickly(true);
             }
         } else if (&*ptr::addr_of!(STACK))[..DEPTH].iter().all(|entry| entry.descriptor != page) {
             // The current pair stays on screen until it reaches its target.
             // Retain the latest destination without cutting to a third page.
             FOLLOW_UP = Some(Request::Open(page, module));
+            if !transition.going_forward() { transition.expedite(); }
         }
     } else {
         schedule_open(page, module);
@@ -118,12 +120,17 @@ pub(crate) unsafe fn back() -> bool {
         cancel();
         return true;
     }
+    if matches!(PENDING, Some(Request::Back)) {
+        if DEPTH > 1 { FOLLOW_UP = Some(Request::Back); }
+        return true;
+    }
     if let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() {
         if transition.going_forward() {
             FOLLOW_UP = None;
-            transition.redirect(false);
+            transition.redirect_quickly(false);
         } else if DEPTH > 1 {
             FOLLOW_UP = Some(Request::Back);
+            transition.expedite();
         } else {
             // Leave the launcher open at the end of an internal return.
             FOLLOW_UP = None;
@@ -243,7 +250,10 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             }
         }
         Some(Request::Back) if DEPTH > 0 => {
-            if !start_transition(false) { pop(); }
+            if !start_transition(false) {
+                pop();
+                dispatch_follow_up();
+            }
         }
         _ => {},
     }
@@ -254,8 +264,9 @@ unsafe fn start_transition(forward: bool) -> bool {
     let upper = STACK[DEPTH];
     set_visible(lower.surface, true);
     set_visible(upper.surface, true);
-    let Some(transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
+    let Some(mut transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
         else { return false; };
+    if !forward && matches!(FOLLOW_UP, Some(Request::Back)) { transition.expedite(); }
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
     TRANSITION = Some(transition);
     install_swipe_edge();
@@ -312,11 +323,15 @@ unsafe extern "C" fn animate_transition(timer: *mut c_void) {
     let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() else { return; };
     if timer == transition.timer && transition.advance() {
         finish_transition();
-        match ptr::replace(ptr::addr_of_mut!(FOLLOW_UP), None) {
-            Some(Request::Open(page, module)) => schedule_open(page, module),
-            Some(Request::Back) => back_by_swipe(),
-            _ => {},
-        }
+        dispatch_follow_up();
+    }
+}
+
+unsafe fn dispatch_follow_up() {
+    match ptr::replace(ptr::addr_of_mut!(FOLLOW_UP), None) {
+        Some(Request::Open(page, module)) => schedule_open(page, module),
+        Some(Request::Back) => back_by_swipe(),
+        _ => {},
     }
 }
 

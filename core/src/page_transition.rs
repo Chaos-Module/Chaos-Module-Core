@@ -96,7 +96,7 @@ impl PageTransition {
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
         let mut transition = Self { timer, spring, layers, shade, next_shade,
             last_ms: platform::motion_milliseconds() };
-        transition.retarget(forward);
+        transition.retarget(forward, transition.default_preset());
         transition.paint();
         Some(transition)
     }
@@ -107,19 +107,33 @@ impl PageTransition {
 
     pub(crate) fn redirect(&mut self, forward: bool) {
         if self.going_forward() == forward { return; }
-        self.retarget(forward);
+        self.retarget(forward, self.default_preset());
+    }
+
+    pub(crate) fn redirect_quickly(&mut self, forward: bool) {
+        if self.going_forward() == forward { return; }
+        self.retarget(forward, Preset::Release);
+    }
+
+    /// An explicit next action can shorten the tail without changing the
+    /// currently displayed position or rebuilding either surface.
+    pub(crate) fn expedite(&mut self) {
+        self.spring.retarget(self.spring.target(), Preset::Release, Mode::Full);
     }
 
     pub(crate) fn spring(&self) -> Spring { self.spring }
 
-    fn retarget(&mut self, forward: bool) {
+    fn default_preset(&self) -> Preset {
+        if self.layers.pagination_clips.is_some() { Preset::Layout } else { Preset::Navigation }
+    }
+
+    fn retarget(&mut self, forward: bool, preset: Preset) {
         // Keep the displayed position. Drop only the velocity pointing away
         // from the new destination so the next frame responds to the input.
         let velocity = self.spring.velocity();
         if (forward && velocity < 0) || (!forward && velocity > 0) {
             self.spring.follow(self.spring.value(), 0);
         }
-        let preset = if self.layers.pagination_clips.is_some() { Preset::Layout } else { Preset::Navigation };
         self.spring.retarget(if forward { ONE } else { 0 }, preset, Mode::Full);
     }
 

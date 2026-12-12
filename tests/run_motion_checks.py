@@ -208,7 +208,7 @@ def check_navigation(probe, n67):
     probe.frame(48)
     assert 0 < probe.nodes[detail]['style'][7] < during_return
     swipe(2, detail)
-    probe.frame(4_000)
+    probe.frame(224)
     assert shown(about) and probe.consumed_swipes == 2
     assert detail not in probe.nodes and scrim not in probe.nodes
     assert probe.nodes[container]['scroll_y'] == 24
@@ -262,12 +262,15 @@ def check_navigation(probe, n67):
     probe.frame()
     assert rows('Core版本号')
     probe.frame(4_000)
-    # Two actual Back requests leave the nested page and Settings in sequence.
+    # Two actual return requests can queue before the first redraw. The
+    # second accelerates the active pair, without skipping its visual state.
     probe.event(header(6), 7)
+    swipe(2)
     probe.frame()
     probe.frame(64)
-    swipe(2)
-    probe.frame(4_000)
+    assert rows('Core版本号') and rows('关于')
+    probe.frame(192)
+    assert not rows('Core版本号') and rows('关于')
     probe.frame()
     probe.frame(4_000)
     assert not rows('关于') and probe.navigation == baseline
