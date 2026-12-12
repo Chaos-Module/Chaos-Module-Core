@@ -1151,8 +1151,8 @@ unsafe extern "C" fn submit_keyboard(event: *mut c_void) {
 #[cfg(chaos_target_generated)]
 pub(crate) unsafe extern "C" fn keyboard_scroll_changed(event: *mut c_void) {
     let viewport = platform::motion_event_object(event);
-    (&*ptr::addr_of!(KEYBOARD_SCROLL)).update_indicator(
-        &components::backend(), &components::keyboard_backend(), viewport);
+    (&*ptr::addr_of!(KEYBOARD_SCROLL)).follow_scroll(
+        &components::backend(), &components::keyboard_backend(), viewport, crate::motion::reduced_motion());
 }
 
 unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {draw_keyboard(owner,mode,&[])}
