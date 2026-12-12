@@ -1,0 +1,30 @@
+# Redmi Watch 6 (p65) Device Profile
+#
+# Geometry comes from the image itself: 432x514 adjacent u16 constants appear
+# five times in the 3.100.031 AP (the 10 Pro's 336x480 appears three times, used
+# as a control), matching the previous rw6 port's board description.
+# Everything marked "unverified" below has NOT been checked against this build.
+schema = 1
+device_id = "p65"
+device_name = "Redmi Watch 6"
+device_family = "redmi-watch"
+
+[cpu]
+architecture = "armv8-m.main"
+core = "cortex-m33"
+instruction_set = "thumb2"
+endianness = "little"
+float_abi = "soft"
+rust_target = "thumbv8m.main-none-eabi"
+
+[display]
+width = 432
+height = 514
+shape = "rounded_rect"
+color_depth = 24
+
+[loader]
+# RW6 is a NuttX modlib target like the 10 Pro: `insmod` loads the KO, so the
+# 10 Pro loading chain and Lua pages apply. The previous rw6 port used the same
+# family; the loader entry path still has to be re-verified on 3.100.031.
+family = "nuttx-modlib-elf32-rel"

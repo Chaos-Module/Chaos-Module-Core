@@ -56,6 +56,8 @@ mod cube_readouts;
 mod cube_runtime;
 #[cfg(feature = "cube-intake")]
 mod cube_development;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+mod transition_runtime;
 #[cfg(feature = "cube-intake")]
 mod cube_input;
 #[cfg(chaos_lvgl8)]

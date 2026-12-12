@@ -2,7 +2,8 @@
 #ifndef CHAOS_CUBE_DEVELOPMENT_H
 #define CHAOS_CUBE_DEVELOPMENT_H
 #include "cube_plugin.h"
-/* Optional native services. Check host size before accessing any tail.
+/* Optional native services exposed by Core on targets with verified adapters.
+ * Check host size before accessing any tail.
  * Each provider copies inputs before returning. Events run on the UI task.
  * Unsubscribe must quiesce callbacks before returning success. */
 typedef struct {
@@ -35,7 +36,9 @@ typedef struct {
     int32_t (*media)(uint32_t,uint32_t,uint32_t,uint32_t);
     /* bit 0 recording, bit 1 armed. Negative values are errors. */
     int32_t (*media_state)(uint32_t);
-    /* Event 1 create/show/foreground, 2 hide/destroy. Return duration in ms. */
+    /* Preference query on the UI task. Event 1 opens, 2 closes. Return zero
+     * to disable that direction, nonzero to request the native transition.
+     * Core owns lifecycle event coalescing, captured frames and cleanup. */
     int32_t (*transitions)(uint32_t,uint32_t (*)(uint32_t app,uint32_t event,uint32_t now));
 } cube_development_host;
 /* P67 surface extension. Encoders run on the capture worker. Sink and pixels

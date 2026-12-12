@@ -65,3 +65,22 @@ Figma只读查看44:1021/1037/1063/1079/1107/1143/1172/1201及85:28的布局、�
 | supervisor/network/src/bt_probe.c | `51113c5a37d11e0038f403b7cee66983d0dd1370bf85c234a08fea4045cf8050` |
 | supervisor/src/quickapp_animation.rs | `cac3981b7ad80668a0054705cb72d2778a9a2dfb5428f4de919a19d610ec558c` |
 | supervisor/src/quickapp_splash.rs | `4fe4a1a04457e6de6fecdf5027fa2dd8456faaeec74314b44f2f558741813ab9` |
+
+## 2026-12-12 快应用崩溃与退出动画修正
+
+同一 Agent 阅读以下旧 Chaos AGPL 快照以研究行为、接口事实和资源生命周期，不声称严格净室。
+新实现使用独立的有界状态机、共享 UI 和目标适配器，未导入旧源文件、固件机器码或资源。
+本地快照无独立 Git 元数据，按实际文件摘要记录。原始资料未修改。
+
+| 输入，相对 Research/Chaos-Module | SHA-256 |
+|---|---|
+| supervisor/src/quickapp_animation.rs | `cac3981b7ad80668a0054705cb72d2778a9a2dfb5428f4de919a19d610ec558c` |
+| supervisor/src/quickapp_splash.rs | `4fe4a1a04457e6de6fecdf5027fa2dd8456faaeec74314b44f2f558741813ab9` |
+| supervisor/src/quickapp_exit.rs | `b7c47be98707442d18360f16fa0ff5598d25cb9dc4490c92a9c55e7260811bcb` |
+| supervisor/src/fw_api/gfx.rs | `a382f30dd40db95d16789c8a81f8cdb62f57f23c388d94087f8575be3f2e4bf6` |
+| supervisor/src/fw_api/sys.rs | `03fa41f702f76c5f244c0224c7a3254ddb54f66775236b264858e584859ad4dc` |
+| supervisor/src/fw_api/glass.rs | `507b0ec4b17e3241d9c67bc1024c736aaedded604c0ffd28abae738e6dd922d4` |
+| supervisor/corona_blur.c | `046c1405a80b0ad43a9ff09232ed8a7c2b882ef1813863e58a2fe0af59bdade2` |
+| supervisor/corona_vendor/src/p67_blur_native.inc | `d1f2e4b7d365d7bdfbafe9444760c4a6d3e507ac53ddde1249358426d3b52dbd` |
+
+验证边界及日志结论见 [P67 过渡接口记录](../firmwares/p67-3.101.043/abi/transitions.md)。
