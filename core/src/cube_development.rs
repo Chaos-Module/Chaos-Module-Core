@@ -17,12 +17,21 @@ static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
 static mut APP_TABLE: [u32;15] = [0;15];
 static mut APP_TABLE_ORIGINAL: u32 = 0;
 static mut APP_HOOKED: bool = false;
+static mut MOTION_FD: i32 = -1;
+static mut MOTION_HANDLER: Option<MotionHandler> = None;
+static mut MOTION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut RECORD_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut RECORD_FRAME: u32 = 0;
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
 fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
-pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} if h.is_some(){MOTION.store(o,Ordering::Release)}else if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16} 0 }
+unsafe extern "C" fn motion_tick(_timer:*mut core::ffi::c_void) {
+    if MOTION_FD < 0 { return; }
+    let mut event=[0u8;24]; let n=platform::fs_read(MOTION_FD,event.as_mut_ptr().cast(),24); if n!=24{return;}
+    let now=platform::motion_milliseconds().unwrap_or(0); let dx=i32::from_le_bytes([event[8],event[9],event[10],event[11]]); let dy=i32::from_le_bytes([event[12],event[13],event[14],event[15]]);
+    if let Some(handler)=MOTION_HANDLER { let sample=MotionSample{ms:now,page:0,dx,dy,contact:0,valid:1};let mut result=PointerResult{x:168,y:240,progress:0,gesture:0};handler(&sample,&mut result); }
+}
+pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if let Some(handler)=h { if MOTION_FD<0 { MOTION_FD=platform::fs_open(b"/dev/uorb/sensor_gyro0\0".as_ptr(),platform::O_RDONLY|0x40,0); if MOTION_FD<0{return -5;} let f:unsafe extern "C" fn(i32,u32,usize)->i32=core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl); if f(MOTION_FD,0x0A81,20000)<0{return -5;} MOTION_HANDLER=Some(handler);MOTION_TIMER=platform::lv_timer_create(motion_tick,20,ptr::null_mut()); if MOTION_TIMER.is_null(){return -12;} } MOTION.store(o,Ordering::Release); } else { if MOTION_TIMER.is_null(){return -16;} platform::lv_timer_del(MOTION_TIMER);MOTION_TIMER=ptr::null_mut(); if MOTION_FD>=0{platform::fs_close(MOTION_FD);MOTION_FD=-1;} MOTION_HANDLER=None; if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16;} } } 0 }
 pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)->i32 { if !supported()||!owner(o)||d>256||a>100{return -95} OVERLAY.store(if d==0{0}else{o},Ordering::Release);0 }
 pub extern "C" fn shortcut(o:u32,a:u32)->i32 { if !supported()||!owner(o)||a>8{-95}else{0} }
 unsafe fn p67_ioctl(fd:i32, request:u32, arg:*mut u32)->i32 {
