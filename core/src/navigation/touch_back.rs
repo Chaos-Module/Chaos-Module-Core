@@ -92,7 +92,6 @@ unsafe fn move_pointer((x, y): (i32, i32)) {
     }
     if let (Some(start), Some(route)) = (drag.start, (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut()) {
         route.follow_drag(start - dx.saturating_sub(SLOP).max(0) * ONE / THEME.screen_w);
-        super::header::paint(route.spring().value());
     }
 }
 

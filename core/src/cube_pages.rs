@@ -406,17 +406,8 @@ pub(crate) unsafe fn repaint() {
     if content.is_null() {
         return;
     }
-    #[cfg(chaos_target_generated)]
-    let header_root = if route.owner.is_none() && !route.input {
-        crate::navigation::header_host(ROOT, SURFACE)
-    } else {
-        crate::navigation::clear_header(ROOT);
-        SURFACE
-    };
-    #[cfg(not(chaos_target_generated))]
-    let header_root = SURFACE;
     let header = if route.input { input_header(SURFACE) } else {
-        components::titled_header(header_root, title, back)
+        components::titled_header(SURFACE, title, back)
     };
     CLOCK = header.clock;
     clock();

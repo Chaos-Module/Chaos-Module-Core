@@ -156,23 +156,8 @@ def check_navigation(probe, n67):
             probe.cpu.mem_write(indev + 0x40, bytes([direction << 4]))
         probe.event(target, gesture_code, indev)
 
-    def pinned_header():
-        button = header(6)
-        host = probe.nodes[button]['parent']
-        assert probe.nodes[host]['parent'] == root
-        assert probe.nodes[host]['size'] == (336, 102)
-        assert probe.nodes[host]['style'][7] == 0
-        return host
-
-    def more_mask(host):
-        slot, = [h for h, node in probe.nodes.items() if node['parent'] == host
-                 and node.get('size') == (72, 72) and node['style'].get(7) == 258]
-        assert not probe.nodes[slot]['flags'] & 2
-        mask, = [node for node in probe.nodes.values() if node['parent'] == slot
-                 and node.get('size') == (72, 72)]
-        return mask['style'][33]
-
-    home_header = pinned_header()
+    home_more = header(258)
+    home_back = header(6)
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
@@ -186,17 +171,19 @@ def check_navigation(probe, n67):
                   and not any(child['parent'] == handle for child in probe.nodes.values())]
         return scrim
 
-    settings_header = pinned_header()
-    assert settings_header != home_header and not shown(home_header)
-    assert more_mask(settings_header) == 0
+    # Keep the actual controls attached to their moving page, including
+    # the first frame. No fixed overlay or replacement artwork.
+    assert probe.nodes[home_more]['parent'] == probe.nodes[home_back]['parent'] == home
+    settings_back, = [h for h,n in probe.nodes.items() if n['parent'] == settings
+                      and n.get('size') == (72, 72) and n['events']]
+    assert shown(home_more) and shown(home_back) and shown(settings_back)
     scrim = shade_of(home)
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
     before = probe.nodes[settings]['style'][7]
     home_x = struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
     assert -112 < home_x < 0 < before < 336
-    assert pinned_header() == settings_header
-    assert abs(more_mask(settings_header) - (336 - before) * 255 / 336) < 2
+    assert shown(home_more) and shown(home_back) and shown(settings_back)
     assert 0 < probe.nodes[scrim]['style'][33] < 148
     probe.frame(64)
     assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
@@ -251,7 +238,7 @@ def check_navigation(probe, n67):
     probe.frame(4_000)
     assert probe.navigation == baseline
     assert not rows('关于')
-    assert pinned_header() == home_header and settings_header not in probe.nodes
+    assert header(258) == home_more and header(6) == home_back and settings_back not in probe.nodes
     assert probe.nodes[home]['flags'] & 0x8000 and not probe.nodes[home]['flags'] & 2
     probe.event(header(258), 7)
     probe.frame()
@@ -369,14 +356,12 @@ def check_navigation(probe, n67):
     probe.frame()
     assert not rows('关于') and probe.nodes[home]['flags'] & 0x8000
     probe.pointer = (-1, -1)
-    # The lower More row opens the Cube tools index, not Settings. Both
-    # entry points must leave just one tappable Back button at a fixed x.
+    # The tools index still tracks the finger, with its own moving header.
     tools_row, = rows('更多')
     probe.event(tools_row, 7)
     probe.frame()
     probe.frame(64)
-    tools_header = pinned_header()
-    assert not shown(home_header) and not rows('关于')
+    assert shown(home_more) and not rows('关于')
     tools, = [handle for handle, node in probe.nodes.items()
               if node['parent'] == root and node.get('size') == (336, 480) and handle != home]
     assert 0 < probe.nodes[tools]['style'][7] < 336
@@ -386,11 +371,10 @@ def check_navigation(probe, n67):
     probe.pointer = (185, 251)
     probe.event(tools, 2, indev)
     assert abs(probe.nodes[tools]['style'][7] - 153) <= 1
-    assert pinned_header() == tools_header and not shown(home_header)
-    assert abs(more_mask(tools_header) - (336 - 153) * 255 / 336) < 2
+    assert shown(home_more) and shown(home_back)
     probe.event(tools, 8, indev)
     probe.frame(4_000)
-    assert tools_header not in probe.nodes and pinned_header() == home_header
+    assert tools not in probe.nodes and header(258) == home_more
     probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
