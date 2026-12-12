@@ -8,7 +8,7 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "uint32_t(void)"
 status = "static_recovered"
-evidence = "AP 454360 reads the native preference byte at 20110284."
+evidence = "AP 454360 and literal 454370 read the native preference byte at 201102a4."
 
 [[symbol]]
 name = "launcher_layout_set"
