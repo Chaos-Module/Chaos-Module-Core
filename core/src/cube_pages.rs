@@ -40,6 +40,27 @@ static mut PAGE_LAYER: Option<transition::Body> = None;
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
+// One scoped link from the settings provider into another module. The
+// parent keeps its own route and scroll position while the child is visible.
+static mut RELATED:Option<usize>=None;
+static mut RETURN_MODULE:Option<usize>=None;
+static mut ENTRY_PAGE:Option<(usize,u32)>=None;
+unsafe fn entry_page()->u32{
+    RETURN_MODULE=None;
+    ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
+}
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) unsafe fn open_related(owner:u32,index:usize)->i32{
+    if !event_owner(owner)||DEPTH!=0||Some(index)==SELECTED||active_pages(index).is_none(){return -13}
+    RELATED=Some(index);0
+}
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) unsafe fn open_app_icon(index:usize) {
+    if active_pages(index).is_some_and(|(pages,_)|pages.count>2) {
+        ENTRY_PAGE=Some((index,2));
+        open_module(index);
+    }
+}
 static mut SELECTED: Option<usize> = None;
 static mut FROM_MANAGER: bool = false;
 static mut OPENING: Option<usize> = None;
@@ -253,7 +274,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
     FROM_MANAGER = matches!(SELECTED, Some(_));
     DEPTH = 0;
-    STACK[0] = 0;
+    STACK[0] = entry_page();
     VISIBLE = false;
     DIRTY = true;
 }
@@ -264,7 +285,7 @@ pub(crate) unsafe fn resume() {
         SELECTED = Some(index);
         FROM_MANAGER = true;
         DEPTH = 0;
-        STACK[0] = 0;
+        STACK[0] = entry_page();
         DIRTY = true;
     }
     VISIBLE = true;
@@ -541,7 +562,7 @@ pub(crate) unsafe fn repaint() {
         let next_key = transition::Key { route, list };
         if was_confirmation != confirmation || previous.route.owner != route.owner {
             let forward = if was_confirmation != confirmation { confirmation }
-                else { route.owner.is_some() };
+                else { route.owner.is_some() && (previous.route.owner.is_none() || route.depth>=previous.route.depth) };
             transition::start_page(retired, previous_key, next_key, forward, interrupted);
         } else if previous.route == route
             && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
@@ -622,6 +643,11 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         SELECTED = None;
     } else {
         DEPTH -= 1;
+        if DEPTH==0 {
+            if let Some(parent)=ptr::replace(ptr::addr_of_mut!(RETURN_MODULE),None) {
+                SELECTED=Some(parent).filter(|&i|active_pages(i).is_some());
+            }
+        }
     }
     DIRTY = true;
     schedule_repaint();
@@ -721,14 +747,21 @@ unsafe fn dispatch_action(module: crate::cube_abi::Pages, owner: u32, action: u1
     permit: Option<Confirmation>, editing: bool) -> bool
 {
     EVENT = Some((owner, module.count));
+    RELATED = None;
     DELETE_PERMIT = permit;
     NEXT_PAGE = None;
     REDRAW = false;
     let result = (module.event)(STACK[DEPTH], u32::from(action));
     EVENT = None;
     KEYBOARD_EDIT_PENDING = editing && result == 0 && REDRAW && matches!(NEXT_PAGE, None);
+    DELETE_PERMIT=None;
     if result == 0 {
-        if let Some(page) = NEXT_PAGE {
+        if let Some(index)=RELATED {
+            RETURN_MODULE=SELECTED;
+            SELECTED=Some(index);
+            DEPTH=1; STACK[1]=0; READING[1]=None;
+            DIRTY=true;
+        } else if let Some(page) = NEXT_PAGE {
             DEPTH += 1;
             READING[DEPTH] = None;
             STACK[DEPTH] = page;
@@ -1098,6 +1131,11 @@ unsafe extern "C" fn show_image(owner:u32,path:*const u8,length:u32)->i32 {
     IMAGE=Some(image);
     0
 }
+
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+mod theme_confirm;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) use theme_confirm::{theme_permit,theme_prompt};
 
 unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u32)->i32 {
     let Ok(path)=file_path(owner,path,length) else {return -22;};

@@ -38,6 +38,14 @@ pub unsafe extern "C" fn open_settings(event:*mut c_void) {
 pub unsafe extern "C" fn open_tools(event:*mut c_void) {
     if clicked(event) { open(TOOLS_ID); }
 }
+#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+unsafe extern "C" fn app_icon(event:*mut c_void) {
+    if clicked(event) {
+        if let Some(i)=crate::platform::p67_display::theme::provider(2) {
+            crate::cube_pages::open_app_icon(i);
+        }
+    }
+}
 unsafe extern "C" fn open_about(event:*mut c_void) {
     if clicked(event) { open(ABOUT_ID); }
 }
@@ -128,16 +136,25 @@ unsafe fn mount(state:&State,id:u16) {
     }
     if id==SETTINGS_ID {
         const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
+        #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+        let icon=crate::platform::p67_display::theme::provider(2).is_some();
+        #[cfg(not(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated)))]
+        let icon=false;
+        #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+        if icon {
+            chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+126,
+            title:"应用图标\0".as_bytes(),value:"自定义 Chaos 图标\0".as_bytes()},app_icon);
+        }
         #[cfg(feature="p2-probe")]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="cube-intake"))),
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(icon) + i32::from(cfg!(feature="cube-intake"))),
             title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
         #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6,
             title:b"ChaosConnect\0",value:"连接安卓同步器\0".as_bytes()},crate::connect_ui::open);
         #[cfg(feature = "cube-intake")]
-        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * i32::from(HAS_CONNECT),
+        chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(icon)),
             title:"模块管理\0".as_bytes(),value:"管理 Cube 功能包\0".as_bytes()},crate::cube_management::open);
-        let about_y = top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(cfg!(feature="p2-probe"))
+        let about_y = top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(icon) + i32::from(cfg!(feature="p2-probe"))
             + i32::from(cfg!(feature="cube-intake")));
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:about_y,
             title:"关于\0".as_bytes(),value:"关于此小程序的信息\0".as_bytes()},open_about);

@@ -31,7 +31,8 @@ const STATUS_REQUEST: &[u8] = b"/data/chaos/cube.status.request\0";
 const STATUS_REPLY: &[u8] = b"/data/chaos/cube.status.reply\0";
 const STATUS_REPLY_STAGE: &[u8] = b"/data/chaos/cube.status.reply.stage\0";
 
-struct ApprovedPackage {\n    role:u8,
+struct ApprovedPackage {
+    role:u8,
     inbox: &'static [u8],
     claimed: &'static [u8],
     stage: &'static [u8],
