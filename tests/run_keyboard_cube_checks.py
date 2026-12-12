@@ -221,6 +221,27 @@ def verify(ap,build):
     m.frame(4_000)
     assert '数字测试' in labels(root) and numeric not in m.nodes
 
+    # Simulate the firmware pausing the app while the editor and destination
+    # coexist. A late frame must never reopen or redraw the retired keyboard.
+    tap(visible_row('数字测试'));m.frame(4_000)
+    panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,218))
+    tap(header_button(6));m.frame(96)
+    motion_timer, = ((handle, timer[0]) for handle,timer in m.timers.items() if timer[1]==16)
+    page = m.pages[0]
+    if n67:
+        m.phase='ui'
+        m.owner(True)
+    else:
+        m.ui_phase=True
+    m.call(m.words(page+(88 if n67 else 92))[0],page)
+    assert panel not in m.nodes and motion_timer[0] not in m.timers
+    caller_row = visible_row('数字测试')
+    m.call(motion_timer[1],motion_timer[0])
+    m.call(m.words(page+(76 if n67 else 80))[0],page)
+    m.frame(4_000)
+    assert visible_row('数字测试') == caller_row and panel not in m.nodes
+    assert not any(timer[1]==16 for timer in m.timers.values())
+
     # Leaving while the panel is still entering must start at its displayed
     # position. The returning page keeps its new widgets through the handoff.
     tap(visible_row('测试'))
@@ -271,7 +292,7 @@ def verify(ap,build):
     m.frame(4_000)
     assert m.files[key(item['load_result'])]==b'disabled\n'
     assert '请输入' not in labels(root) and '123' not in labels(root)
-    print(report['target_id']+': keyboard handoff, interrupted entry, reduced motion, Chinese and Latin input, candidate paging, retained scroll and stop passed')
+    print(report['target_id']+': keyboard handoff, pause/resume, interrupted entry, reduced motion, input, paging, retained scroll and stop passed')
 
 
 if __name__=='__main__':
