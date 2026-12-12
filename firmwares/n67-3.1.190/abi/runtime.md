@@ -308,3 +308,14 @@ Core/UI model invocation reaches an existing homepage coordinate assertion
 this loader correction and was not reported as passing. Loader-only and
 artifact checks above passed. No default production backend, cache/MPU
 concurrency, persistent recovery or hardware validation gate is promoted.
+
+Delivery: the successfully built and checked installer is
+`dist/n67-3.1.190/cube-intake/chaos-installer.bin`, 6241832 bytes, SHA-256
+`1e5af662d2d12d0dde6a428d701fac609bed80f40965ecf997fdcc0b6702070f`.
+Its report accurately records the pre-commit source as dirty, including this
+fix. A post-commit catalog rebuild was then refused because other work had
+modified FloatingDot and ScreenCapture submodule working trees. Those changes
+were preserved; the clean-submodule gate was not bypassed and the checked
+installer above was not replaced by the failed attempt. The isolated
+diagnostic VM was stopped after capture; the user's original device was not
+operated or updated.
