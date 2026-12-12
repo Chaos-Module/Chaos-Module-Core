@@ -164,7 +164,8 @@ struct Glass {
     epoch: u32,
     region: u32,
     geometry: (i32, i32, i32, i32),
-    alpha: u32,
+    original_opacity: u32,
+    applied_opacity: u32,
 }
 const EMPTY: Glass = Glass {
     target: 0,
@@ -172,7 +173,8 @@ const EMPTY: Glass = Glass {
     epoch: 0,
     region: 0,
     geometry: (0, 0, 0, 0),
-    alpha: 0,
+    original_opacity: 0,
+    applied_opacity: 0,
 };
 const CAP: usize = 42 * 18;
 #[repr(align(64))]
@@ -198,6 +200,9 @@ unsafe fn drop_glass(i: usize) {
         return;
     }
     home::unlisten(old.target, gone);
+    if home::style(old.target, 29) == old.applied_opacity {
+        home::set(old.target, 29, old.original_opacity);
+    }
     if home::contains(old.target, old.view) {
         platform::lvx_object_delete(old.view as Obj);
     }
@@ -212,12 +217,12 @@ fn crop(
     out: &mut [u32; CAP],
     input: &[u32; AREA],
     rect: (i32, i32, i32, i32),
-    alpha: u32,
+    radius: i32,
 ) -> (usize, usize) {
     let (x, y, width, height) = rect;
     let w = (width as usize).div_ceil(8);
     let h = (height as usize).div_ceil(8);
-    let radius = width.min(height) / 2;
+    let radius = radius.clamp(0, width.min(height) / 2);
     for j in 0..h {
         for i in 0..w {
             let x0 = i as i32 * 8 + 4;
@@ -228,7 +233,7 @@ fn crop(
             let sy = (y + y0).clamp(0, 479) as usize / 4;
             let px = input[sy * 84 + sx];
             let a = if dx * dx + dy * dy <= radius * radius {
-                (px >> 24) * alpha / 100
+                px >> 24
             } else {
                 0
             };
@@ -307,18 +312,26 @@ pub(super) unsafe fn update(
             break;
         };
         let old = ROWS[i];
-        let alpha = if home::style(p, 0x1d) > 0 && home::style(p, 0x1c) & 0xffffff != 0 {
-            active_opacity
+        // A new system state may have its own backing opacity. Only restore
+        // our own writes. The glass pixels retain their separate alpha.
+        let current = home::style(p, 29);
+        let original_opacity = if old.target != 0 && current == old.applied_opacity {
+            old.original_opacity
         } else {
-            100
+            current
         };
-        if old.epoch == epoch && old.geometry == rect && old.view != 0 && old.alpha == alpha {
+        let applied_opacity = (original_opacity.min(255) * active_opacity + 50) / 100;
+        if old.epoch == epoch
+            && old.geometry == rect
+            && old.view != 0
+            && current == old.applied_opacity
+        {
             continue;
         }
         if old.target == 0 && !home::listen(p, gone, DELETE) {
             continue;
         }
-        let (tw, th) = crop(&mut TEXTURES[i].0, input, rect, alpha);
+        let (tw, th) = crop(&mut TEXTURES[i].0, input, rect, home::style(p, 12) as i32);
         home::clean(ptr::addr_of!(TEXTURES[i]));
         IMAGES[i].publish(tw, th, ptr::addr_of!(TEXTURES[i].0).cast());
         let src = ptr::addr_of!(IMAGES[i]).cast();
@@ -329,13 +342,19 @@ pub(super) unsafe fn update(
                 if !view.is_null() {
                     platform::lvx_object_delete(view);
                 }
-                home::unlisten(p, gone);
-                ROWS[i] = EMPTY;
+                if old.target == 0 {
+                    home::unlisten(p, gone);
+                } else {
+                    drop_glass(i);
+                }
                 continue;
             }
             display::fit_image(view, 2048);
         } else {
             platform::lv_image_set_src(view, src);
+        }
+        if applied_opacity != current {
+            home::set(p, 29, applied_opacity);
         }
         ROWS[i] = Glass {
             target: p,
@@ -343,7 +362,8 @@ pub(super) unsafe fn update(
             epoch,
             region: region as u32,
             geometry: rect,
-            alpha,
+            original_opacity,
+            applied_opacity,
         };
         dirty |= 1 << region;
     }
