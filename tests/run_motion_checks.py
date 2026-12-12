@@ -288,11 +288,13 @@ def check_navigation(probe, n67):
     probe.pointer = (205, 361)
     probe.event(row, 2, indev)
     assert shown(home) and abs(probe.nodes[surface]['style'][7] - 68) <= 1
+    assert probe.nodes[home]['style'][7] == 0
     probe.frame(160)
     assert abs(probe.nodes[surface]['style'][7] - 68) <= 1
     probe.pointer = (149, 360)
     probe.event(row, 2, indev)
     assert abs(probe.nodes[surface]['style'][7] - 12) <= 1
+    assert probe.nodes[home]['style'][7] == 0
     probe.event(row, 8, indev)
     probe.frame(4_000)
     assert shown(row) and not shown(home)
@@ -302,6 +304,7 @@ def check_navigation(probe, n67):
     probe.pointer = (278, 360)
     probe.event(row, 2, indev)
     assert shown(home) and abs(probe.nodes[surface]['style'][7] - 141) <= 1
+    assert probe.nodes[home]['style'][7] == 0
     probe.event(row, 8, indev)
     probe.frame(4_000)
     assert surface not in probe.nodes and shown(home) and probe.navigation == baseline

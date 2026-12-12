@@ -8,6 +8,7 @@ mod touch_back;
 pub(crate) use touch_back::pointer_event;
 
 const STACK_CAPACITY: usize = 8;
+const SCROLL_CHAIN_HOR: u32 = 1 << 8;
 const PRESS_LOCK: u32 = 0x2000;
 const GESTURE_BUBBLE: u32 = 0x8000;
 const SWIPE_EDGE_WIDTH: i32 = 44;
@@ -181,11 +182,11 @@ unsafe extern "C" fn observe_pointer(event: *mut c_void) { pointer_event(event);
 
 unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
     if capture {
-        platform::lv_obj_clear_flag(surface, GESTURE_BUBBLE);
+        platform::lv_obj_clear_flag(surface, GESTURE_BUBBLE | SCROLL_CHAIN_HOR);
         platform::lvx_object_add_flag(surface, chaos_ui::FLAG_CLICKABLE);
     } else {
         platform::lv_obj_clear_flag(surface, chaos_ui::FLAG_CLICKABLE);
-        platform::lvx_object_add_flag(surface, GESTURE_BUBBLE);
+        platform::lvx_object_add_flag(surface, GESTURE_BUBBLE | SCROLL_CHAIN_HOR);
     }
 }
 
@@ -296,7 +297,7 @@ unsafe fn install_swipe_edge() {
     platform::lv_obj_set_style_bg_opa(edge, 0, 0);
     (b.object_set_size)(edge, SWIPE_EDGE_WIDTH, theme.screen_h - theme.header_h);
     (b.object_align)(edge, chaos_ui::ALIGN_TOP_LEFT, 0, theme.header_h);
-    (b.object_clear_flag)(edge, platform::LV_OBJ_FLAG_SCROLLABLE | GESTURE_BUBBLE);
+    (b.object_clear_flag)(edge, platform::LV_OBJ_FLAG_SCROLLABLE | GESTURE_BUBBLE | SCROLL_CHAIN_HOR);
     (b.object_add_flag)(edge, platform::LV_OBJ_FLAG_CLICKABLE | PRESS_LOCK);
     for code in [1, 2, 3, 8, platform::LV_EVENT_GESTURE] {
         platform::lv_obj_add_event_cb(edge, swipe_edge as *const () as *const c_void, code, ptr::null_mut());
