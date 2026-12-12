@@ -1,0 +1,126 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "launcher_layout_get"
+address = 0x0C514361
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "AP 454360 reads the native preference byte at 20110284."
+
+[[symbol]]
+name = "launcher_layout_set"
+address = 0x0C514301
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(uint32_t,uint32_t)"
+status = "static_recovered"
+evidence = "AP 454300 persists R0, returns 1 on success, and posts refresh when R1 is 1."
+
+[[symbol]]
+name = "system_layer"
+address = 0x0C588DC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void*)"
+status = "static_recovered"
+evidence = "AP 4c8dc8 display system layer thunk to 1c02fb75."
+
+[[symbol]]
+name = "power_state"
+address = 0x2013FBD2
+isa = "data"
+prototype = "screen power u8"
+status = "static_recovered"
+evidence = "AP 9b02b8 MiWearScreen state byte at 2013f368 + 86a."
+
+[[symbol]]
+name = "page_root"
+address = 0x0CA6CF4D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void)"
+status = "static_recovered"
+evidence = "AP 9acf4c getter loads top descriptor and returns its root at +30."
+
+[[symbol]]
+name = "dial_visible"
+address = 0x2010C980
+isa = "data"
+prototype = "dial visibility u8"
+status = "static_recovered"
+evidence = "AP 3ff564/3ff568 loads the visibility byte."
+
+[[symbol]]
+name = "battery_level"
+address = 0x0CA6E6A9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "AP 9ae6a8 returns the battery cache value at 2013efc0."
+
+[[symbol]]
+name = "pointer_create"
+address = 0x0CAC0C91
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void)"
+status = "static_recovered"
+evidence = "AP a00c90 thunk, input allocator."
+
+[[symbol]]
+name = "pointer_delete"
+address = 0x1C0506D5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "RAM text from AP 9db14."
+
+[[symbol]]
+name = "pointer_next"
+address = 0x0C587F21
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void*)"
+status = "static_recovered"
+evidence = "AP 4c7f20 thunk to 1c050741."
+
+[[symbol]]
+name = "pointer_type"
+address = 0x1C050799
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,uint32_t)"
+status = "static_recovered"
+evidence = "RAM text from AP 9dbd8."
+
+[[symbol]]
+name = "pointer_reader"
+address = 0x1C0507B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,void*)"
+status = "static_recovered"
+evidence = "RAM text from AP 9dbf0."
+
+[[symbol]]
+name = "pointer_reset"
+address = 0x0C587DC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,void*)"
+status = "static_recovered"
+evidence = "AP 4c7dc8 thunk."
+
+[[symbol]]
+name = "capture_lseek"
+address = 0x0C1D0525
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int64_t(int32_t,int64_t,uint32_t)"
+status = "static_recovered"
+evidence = "NuttX VFS seek wrapper at AP 110524. Signed 64 bit offset in R2:R3."
