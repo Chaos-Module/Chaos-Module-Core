@@ -133,7 +133,7 @@ Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距�
 
 | ID | 控件与对应实现 | 状态和行为 | 验收 |
 |---|---|---|---|
-| M01 | PageSurface / PageContent | 通用返回随横拖预览，上一页固定；松手提交或取消，反向可打断 | 跟手暂停、取消、向后提交、熄屏无残留 |
+| M01 | PageSurface / PageContent | 通用返回随横拖预览，上一页从左侧回到原位；松手决定提交或取消，反向可打断 | 跟手暂停、取消、上一页在原位停住、熄屏无残留 |
 | M02 | 卡片到详情 | 选中反馈、旧页左退、新页右入、途中反向 | 原滚动位置恢复 |
 | M03 | PageHeader / TitledHeader / header_title_offset | 返回及更多按压；标题随路由过渡 | 安全区、连点返回 |
 | M04 | Label / 时钟 | 局部文字更新 | 位置稳定、UTF-8完整 |
@@ -431,3 +431,18 @@ Core `6404a37` 将普通 Chaos 路由接入指针跟踪，在横向位移超过 
 
 Core `689a3b7` 另修正模块删除后的返回位置。两目标 ARM 回归确认实际删除部署后复用原来的
 页容器，并保留原滚动偏移。列表中剩余卡片的补位动效仍属步骤 4 的待办。
+
+### 上一页随返回进度归位
+
+Core `932000b` 根据后续反馈，让上一页跟随同一段返回进度从左侧回到原位。两层共用有界进度，
+上一页的横坐标始终在 `−112…0` px。手势停止移动时，两层都停在当前帧。松手完成返回时，
+上一页最终停在 `0` px。内部页面继续阻断系统横向滚动链。UIKit 文档用于核对拖动更新、取消
+和完成的交互。像素距离沿用 Chaos 的布局比例。
+[UIKit 交互式转场](https://developer.apple.com/documentation/uikit/uipercentdriveninteractivetransition) · [UIKit 内容区域返回手势](https://developer.apple.com/documentation/uikit/uinavigationcontroller/interactivecontentpopgesturerecognizer/)
+
+P67 与 N67 的 ARM 回归检查了拖动、停住、反向和松手收尾。松手后的逐步回归验证上一页
+连续向原位靠近，且上一页右边缘与当前页左边缘之间始终有覆盖。
+
+指定 P67 Mirage 已加载 `932000b`，共验证两次完成和两次取消。输入横移 95 px 并停住时，
+「更多」偏移 83 px，上一页偏移 −84 px。两次完成中检测到上一页从 −84 px 单调回到 0 px，
+采样未出现正偏移；取消时停回「更多」。竖直滚动与返回键也通过，两款安装器通过静态检查。
