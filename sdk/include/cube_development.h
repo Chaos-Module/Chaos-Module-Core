@@ -116,6 +116,26 @@ typedef struct {
 #if defined(__arm__)
 _Static_assert(sizeof(cube_scene_host)==220,"scene ABI");
 #endif
+/* The overlay owner draws premultiplied BGRA into a synchronous borrow.
+ * op 0 ball 64x64, op 1..3 menu/interval/slider 128x128.
+ * Output size is in the low byte, bits 8/9 mean extend left/up.
+ * op 4 hit testing, 5/6/7/8 press/move/hold/release, 9 cancel.
+ * A NULL pixel buffer is used for all input operations. */
+typedef struct {
+    uint32_t op, value, preset;
+    int32_t x, y;
+    uint8_t clock[8];
+} cube_fan_request;
+typedef uint32_t (*cube_fan_model)(const cube_fan_request *, uint8_t *);
+typedef struct {
+    cube_scene_host base;
+    int32_t (*fan)(uint32_t owner, cube_fan_model model);
+    /* Capture provider only. Bits 0..3 = still path, still format, movie format, movie path. */
+    int32_t (*media_defaults)(uint32_t owner, uint32_t options);
+} cube_fan_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_fan_host)==228 && sizeof(cube_fan_request)==28,"fan ABI");
+#endif
 static inline int32_t cube_previous(const cube_host_v1 *h,uint8_t *bytes,uint32_t capacity) {
     const cube_model_host *model=(const void*)h;
     if(!h || h->size<sizeof(*model) || !model->read_legacy)return -2;
