@@ -22,6 +22,7 @@ Apple [Motion 的 watchOS 专节](https://developer.apple.com/design/human-inter
 | W27-05 | watchOS 27 设置、输入及确认操作的完整手表录像 | M07、M09–M11、M17–M27 | 待补充与逐项核对 |
 | W27-06 | [Apple Pickers 的 watchOS 专节](https://developer.apple.com/design/human-interface-guidelines/pickers#watchOS) | M10 | 官方图示明确列表中的当前选项。动效沿用 Motion 的短反馈、起止缓动与可减少原则 |
 | W27-07 | [Apple 手表导航演示 10:06](https://developer.apple.com/videos/play/wwdc2023/10138/?time=606) 与 [watchOS 27 Group Lab 37:42](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2262) | M01–M03 | 手表的导航栈会突出并移动选中的视图。27 版公开资料确认材质与可读性调整，具体 Push/Pop 轨迹仍待该版本画面对照 |
+| W27-08 | [Apple Scroll views 的 watchOS 专节](https://developer.apple.com/design/human-interface-guidelines/scroll-views) 与 [watchOS 27 手表镜像 7:26 附近](https://twit.tv/shows/hands-on-apple/episodes/245) | M14 | 官方指南描述纵向分页。镜像逐帧显示 Smart Stack 卡片由下方接入并缓慢归位，时钟保持固定。完整的系统分页曲线待专门样本 |
 
 Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单元测试只证明计算行为，
 与watchOS 27视觉一致的结论须另有参考样本和对照结果。
@@ -102,8 +103,9 @@ Chaos 首页右滑返回桌面时，交给固件完成应用关闭动画。Chaos
 
 用户描述的手表转场由两层画面组成。前进时旧页行卡向左退让，背景逐渐压暗，目标页从
 右边滑到前景。返回时两页同时沿原轨迹运动。Core 路由在途中收到返回时，从当前画面反向；
-减少动态效果直接到达。模块入口保留原有展开与收拢。Cube 模块内部移除旧淡入，
-共享页头固定，下一级内容从右进入，旧内容左退并压暗。分页用等距离横移，不加层级遮罩。
+减少动态效果直接到达。「进入模块」沿用通用页面转场，模块列表到详情沿用卡片展开与收拢。
+Cube 模块内部共享页头固定，下一级内容从右进入，旧内容左退并压暗。
+分页改为等层级纵向归位，下一页从底部接入，上一页从顶部返回，页间距在过渡中短暂展开。
 Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距离和时长按当前设备调校。
 [Watch 导航演示 10:36](https://developer.apple.com/videos/play/wwdc2023/10138/?time=636) ·
 [Designing for watchOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-watchos) ·
@@ -143,14 +145,14 @@ Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距�
 | M11 | 多选 / 批量项 | 勾选和数量更新 | 选中内容与实际操作一致 |
 | M12 | 垂直列表 / ScrollIndicator | 拖动、惯性、边界回弹，静止后淡出 | P67 Mirage 验证设置页显隐及卡片起手右滑，P67/N67 ARM 模型验证比例、回弹和恢复 |
 | M13 | 列表增删与排序 | 稳定ID、退出与补位 | 保留阅读锚点 |
-| M14 | 分页 / 刷新 / 目录导航 | 下一页从右进入、上一页从左进入；目录按深度使用层级转场 | 页头固定、路径与页码一致，返回恢复位置 |
+| M14 | 分页 / 刷新 / 目录导航 | 下一页从下进入、上一页从上返回，保留分页按钮。目录按深度使用层级转场 | 页头固定、路径与页码一致，返回恢复位置 |
 | M15 | HomeReadoutCard / CardReadout | 数值、无效样本与进度变化 | 新样本合并、无虚假数值 |
 | M16 | 已知进度 / 未知进度 | 实际进度、等待、完成 | 100%与业务完成对应 |
 | M17 | 提示 / 空态 / 错误 | 出现、重试、恢复 | 重要结果持续可读 |
 | M18 | delete_confirmation | 进入、取消、提交、结果 | 过期确认拒绝 |
 | M19 | viewer_panel / viewer_text / HEX | 打开、滚动、返回 | 阅读位置稳定 |
 | M20 | viewer_image | 加载、成功、失败 | 图像描述符有效至退出 |
-| M21 | keyboard_panel_stateful / numeric_keyboard_panel | 面板从底边上提，完成或取消后下收；候选重绘延续当前帧 | 调用页恢复、取消输入、提供方停用 |
+| M21 | keyboard_panel_stateful / numeric_keyboard_panel | 面板按自身高度从底边升起，编辑区同步显现。完成或取消后下收，候选重绘延续当前帧 | 两种输入入口、调用页恢复、取消输入、提供方停用 |
 | M22 | keyboard_keycap / keyboard | 按压、恢复、快速输入 | 输入不等待动画 |
 | M23 | 退格 / 空格 / 确定 / 收起 | 点击、长按、接受与取消 | 每次确认一次 |
 | M24 | keyboard_language_key / 大小写 / 符号切换 | 状态变化及滚动恢复 | 各模式位置独立 |
@@ -298,3 +300,11 @@ ELF 与现有设计资源检查。
 「Chaos motion P67 20261211」已加载此版本，录到键盘入口、右滑返回及模块管理双向翻页。
 前后翻页分别录得 14、15 个画面变化帧，跨度 364、365 ms，采样中标题像素一致。
 时间来自 Mirage 帧缓冲采样。实体 P67/N67 的表盘安装和性能、watchOS 27 录屏对照仍待验收。
+
+### 键盘输入入口与纵向分页
+
+Core `5c809db` 与组件库 `bc71d21` 使用共用转场进入模块首页。按「测试」或「数字测试」时，
+196 px 文字键盘与 218 px 数字键盘按各自高度从底边升起，编辑区同步显现。
+模块管理和 Cube 分页共用纵向滚动轨迹，左右层级转场继续用于目录和详情。
+P67、N67 的动效、键盘、数字输入和官方模块 ARM 回归通过，两目标安装器通过静态检查。
+指定 P67 Mirage 录到了两种键盘的打开与收起，以及前后翻页。两个方向的标题像素保持一致。
