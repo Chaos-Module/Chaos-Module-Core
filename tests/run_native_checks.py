@@ -74,7 +74,8 @@ def main():
         dictionary=out/"cube_pinyin"
         run(["clang","-Wall","-Wextra","-Werror","modules/Chaos-Module-Keyboard/tests/pinyin.c","-o",dictionary])
         run([dictionary])
-        for module in ("ScreenFlip", "SystemAbout", "NSHTerminal", "PowerSaver"):
+        for module in ("ScreenFlip", "SystemAbout", "NSHTerminal", "PowerSaver",
+                       "GyroPointer", "BluetoothName", "FloatingDot", "ScreenCapture", "QuickAppAnimation"):
             binary=out/("cube_"+module)
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
                  "modules/Chaos-Module-"+module+"/tests.c","-o",binary])
