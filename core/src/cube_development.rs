@@ -2,7 +2,8 @@
 //! The module boundary carries lifecycle and configuration ownership. Firmware
 //! work remains in this Core adapter and is guarded by the generated target.
 use core::sync::atomic::{AtomicU32, Ordering};
-use crate::cube_pages;
+use crate::{cube_pages, platform};
+use core::ptr;
 
 #[repr(C)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32 }
 #[repr(C)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32 }
@@ -12,12 +13,55 @@ static MOTION: AtomicU32=AtomicU32::new(0);
 static OVERLAY: AtomicU32=AtomicU32::new(0);
 static MEDIA: AtomicU32=AtomicU32::new(0);
 static TRANSITIONS: AtomicU32=AtomicU32::new(0);
+static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
+static mut APP_TABLE: [u32;15] = [0;15];
+static mut APP_TABLE_ORIGINAL: u32 = 0;
+static mut APP_HOOKED: bool = false;
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
 fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
 pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} if h.is_some(){MOTION.store(o,Ordering::Release)}else if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16} 0 }
 pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)->i32 { if !supported()||!owner(o)||d>256||a>100{return -95} OVERLAY.store(if d==0{0}else{o},Ordering::Release);0 }
 pub extern "C" fn shortcut(o:u32,a:u32)->i32 { if !supported()||!owner(o)||a>8{-95}else{0} }
-pub extern "C" fn media(o:u32,a:u32,_:u32,_:u32)->i32 { if !supported()||!owner(o)||a>4{return -95} let old=MEDIA.load(Ordering::Acquire); let n=match a{0=>old&!1,1=>old|1,2=>old|2,3=>old&!2,4=>0,_=>old}; MEDIA.store(n,Ordering::Release);0 }
+unsafe fn p67_ioctl(fd:i32, request:u32, arg:*mut u32)->i32 {
+    let f: unsafe extern "C" fn(i32,u32,usize)->i32 = core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl);
+    f(fd,request,arg as usize)
+}
+unsafe fn write_all(fd:i32, bytes:&[u8])->bool {
+    let mut at=0; while at<bytes.len() { let n=platform::fs_write(fd,bytes[at..].as_ptr().cast(),(bytes.len()-at) as u32); if n<=0{return false} at+=n as usize; } true
+}
+unsafe fn capture_bmp()->i32 {
+    let fb=b"/dev/fb0\0"; let fd=platform::fs_open(fb.as_ptr(),platform::O_RDONLY,0); if fd<0{return fd;}
+    let mut video=[0u32;8]; if p67_ioctl(fd,0x2801,video.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
+    let mut plane=[0u32;8]; if p67_ioctl(fd,0x2802,plane.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
+    let vb=core::slice::from_raw_parts(video.as_ptr().cast::<u8>(),32);
+    let pb=core::slice::from_raw_parts(plane.as_ptr().cast::<u8>(),32);
+    if vb[0]!=12 || u16::from_le_bytes([vb[2],vb[3]])!=336 || u16::from_le_bytes([vb[4],vb[5]])!=480
+        || u16::from_le_bytes([pb[8],pb[9]])!=1008 || pb[11]!=24 {platform::fs_close(fd);return -95;}
+    let mut used=0usize; while used<FRAME.len(){let n=platform::fs_read(fd,FRAME.as_mut_ptr().add(used).cast(),(FRAME.len()-used) as u32);if n<=0{platform::fs_close(fd);return -5}used+=n as usize;}
+    platform::fs_close(fd);
+    let path=b"/data/chaos/media/screenshot.bmp\0"; let fallback=b"/data/offlinelog/screenshot.bmp\0"; let mut out=platform::fs_open(path.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); if out<0 { out=platform::fs_open(fallback.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); } if out<0{return out;}
+    let mut head=[0u8;54]; head[0]=b'B';head[1]=b'M';let total=(54+FRAME.len()) as u32;head[2..6].copy_from_slice(&total.to_le_bytes());head[10..14].copy_from_slice(&(54u32).to_le_bytes());head[14..18].copy_from_slice(&(40u32).to_le_bytes());head[18..22].copy_from_slice(&(336u32).to_le_bytes());head[22..26].copy_from_slice(&(480u32).to_le_bytes());head[26..28].copy_from_slice(&(1u16).to_le_bytes());head[28..30].copy_from_slice(&(24u16).to_le_bytes());head[34..38].copy_from_slice(&(FRAME.len() as u32).to_le_bytes());
+    let ok=write_all(out,&head)&&write_all(out,&FRAME);platform::fs_close(out);if ok{0}else{-5}
+}
+pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
+    if !supported() || !owner(o) || a>4 { return -95; }
+    if a==2 { unsafe { let rc=capture_bmp(); if rc<0{return rc;} } return 0; }
+    let old=MEDIA.load(Ordering::Acquire);
+    let next=match a { 0=>old&!1, 1=>old|1, 3=>old&!2, 4=>0, _=>old };
+    MEDIA.store(next,Ordering::Release); 0
+}
 pub extern "C" fn media_state(o:u32)->i32 { if !supported()||!owner(o){-95}else{MEDIA.load(Ordering::Acquire) as i32} }
-pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 { if !supported()||!owner(o){return -95} if h.is_some(){TRANSITIONS.store(o,Ordering::Release)}else if TRANSITIONS.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16} 0 }
+unsafe extern "C" fn app_show(id:u32,arg:u32,input:u32,output:u32)->u32 {
+    let stock: unsafe extern "C" fn(u32,u32,u32,u32)->u32 = core::mem::transmute(0x0CA6CC99usize);
+    let owner=TRANSITIONS.load(Ordering::Acquire); let _=owner;
+    stock(id,arg,input,output)
+}
+unsafe fn install_table()->i32 {
+    let slot=0x200EB688usize as *mut u32; let current=ptr::read_volatile(slot); if current==0{return -95;}
+    if APP_HOOKED{return 0;} APP_TABLE_ORIGINAL=current;
+    for i in 0..15 { APP_TABLE[i]=ptr::read_volatile((current as usize as *const u32).add(i)); }
+    APP_TABLE[6]=app_show as *const () as u32; ptr::write_volatile(slot,APP_TABLE.as_mut_ptr() as u32); APP_HOOKED=true;0
+}
+unsafe fn uninstall_table()->i32 { if !APP_HOOKED{return 0;} ptr::write_volatile(0x200EB688usize as *mut u32,APP_TABLE_ORIGINAL);APP_HOOKED=false;0 }
+pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if h.is_some(){let rc=install_table();if rc<0{return rc} TRANSITIONS.store(o,Ordering::Release)}else if TRANSITIONS.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16}else{uninstall_table();} } 0 }
