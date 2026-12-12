@@ -76,11 +76,14 @@ def main():
     report=json.loads((args.build/'build-report.json').read_text())
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
-    assert {item['id'] for item in packages} == {
+    expected = {
         'brightness', 'date_settings', 'file_management', 'keyboard', 'nsh_terminal',
         'resource_monitor', 'screen_cover', 'screen_flip', 'screen_timeout', 'system_about',
         'time_settings', 'ultra_power_saver',
     }
+    if report['target_id']=='p67-3.101.043':
+        expected.add('bluetooth_name')
+    assert {item['id'] for item in packages} == expected
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
@@ -184,6 +187,12 @@ def main():
     request(resources,'load_request',b'active\n');m.tick(1000)
     assert '67.5%' in names() and m.files[key(saved)]==b'preserve'
 
+    # Verify a P67-only deployment can be removed before exercising the
+    # common catalog's fixed three-row pagination and card transition anchors.
+    if not n67:
+        radio = next(item for item in packages if item['id']=='bluetooth_name')
+        request(radio, 'disable_request', b'disabled\n')
+        assert key(radio['published']) not in m.files
     # Screen cover shares the Tools page; one switch drives the host palm tail.
     m.mount(3)
     m.select('遮盖熄屏')
