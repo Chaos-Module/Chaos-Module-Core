@@ -41,3 +41,6 @@
 [submodule "modules/Chaos-Module-GyroPointer"]
 	path = modules/Chaos-Module-GyroPointer
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-GyroPointer
+[submodule "modules/Chaos-Module-BluetoothName"]
+	path = modules/Chaos-Module-BluetoothName
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-BluetoothName
