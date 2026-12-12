@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: Apache-2.0
+// Original Chaos authors, reused by permission. WenHuaYiYang/Chaos-Module
+// b2dcd6b9315552d5becce52a2181cc322f8f9a51 supervisor/src/honeycomb.rs (UI owner and native layout lifecycle)
+
+//! Native object lifetime, transitions and input dispatch. Geometry and gesture
+//! decisions come from the registered Cube. No native object pointers enter it.
+mod native;
+use crate::{cube_runtime, platform};
+use core::ptr;
+use native as fw;
+pub(super) use native::matches_grid;
+const MAX_ICONS: usize = 128;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Frame {
+    x: i32,
+    y: i32,
+    diameter: i32,
+    visible: u32,
+}
+impl Frame {
+    fn valid(self) -> bool {
+        self.visible == 0
+            || (self.visible == 1
+                && self.x.unsigned_abs() <= 2048
+                && self.y.unsigned_abs() <= 2048
+                && (1..=1024).contains(&self.diameter))
+    }
+}
+pub(crate) type Model = unsafe extern "C" fn(u32, u32, i32, i32, *mut Frame) -> u32;
+static mut PROVIDER: u32 = 0;
+static mut MODEL: Option<Model> = None;
+static mut CURVES: Option<[f32; 126]> = None;
+static mut APPLIED_GRID: u32 = 0;
+static mut APPLIED_MODE: u32 = 0;
+static mut ORIGINAL: [f32; 126] = [0.; 126];
+static mut REFRESH: bool = false;
+
+unsafe fn send(op: u32, n: usize, x: i32, y: i32, f: *mut Frame) -> u32 {
+    if let Some(handler) = MODEL {
+        handler(op, n as u32, x, y, f)
+    } else {
+        0
+    }
+}
+unsafe fn control(op: u32) -> bool {
+    send(op, 0, 0, 0, ptr::null_mut()) != 0
+}
+unsafe fn active() -> bool {
+    MODEL.is_some()
+}
+unsafe fn moving() -> bool {
+    control(7) || control(13)
+}
+unsafe fn now() -> u32 {
+    platform::motion_milliseconds().unwrap_or(0)
+}
+unsafe fn view_frame(index: usize) -> Frame {
+    let mut f = Frame::default();
+    send(9, index, 0, 0, &mut f);
+    f
+}
+unsafe fn advance() -> bool {
+    let changed = send(6, COUNT, 0, 0, ptr::null_mut()) != 0;
+    let returning = control(13) && send(14, now() as usize, 0, 0, ptr::null_mut()) != 0;
+    changed || returning
+}
+unsafe fn finish_return() {
+    if control(13) {
+        control(12);
+        RENDER_PENDING = true;
+    }
+}
+unsafe fn reset_view() {
+    control(0);
+}
+unsafe fn curve_base(grid: u32) -> Option<(u32, *mut f32)> {
+    if grid == 0 || !matches_grid(grid) {
+        return None;
+    }
+    let mode = ptr::read_volatile((grid + 0x89c) as *const u32);
+    let offset = match mode {
+        1 => 0x80,
+        0x10001 => 0x278,
+        _ => return None,
+    };
+    Some((mode, (grid + offset) as *mut f32))
+}
+// Never restore into a recreated object or over another provider's curves.
+unsafe fn restore_curves() {
+    let grid = fw::launcher();
+    if grid != 0 && grid == APPLIED_GRID {
+        if let Some(previous) = (&*ptr::addr_of!(CURVES)).as_ref() {
+            let base = (grid + if APPLIED_MODE == 1 { 0x80 } else { 0x278 }) as *mut f32;
+            if (0..126).all(|i| ptr::read_volatile(base.add(i)) == previous[i]) {
+                for i in 0..126 {
+                    ptr::write_volatile(base.add(i), ORIGINAL[i]);
+                }
+                REFRESH = true;
+            }
+        }
+    }
+    APPLIED_GRID = 0;
+    APPLIED_MODE = 0;
+}
+unsafe fn update_curves(grid: u32) {
+    if let Some(next) = (&*ptr::addr_of!(CURVES)).as_ref() {
+        let base = curve_base(grid);
+        if APPLIED_GRID != grid || base.map(|b| b.0) != Some(APPLIED_MODE) {
+            restore_curves();
+        }
+        if let Some((mode, base)) = base {
+            let first = APPLIED_GRID == 0;
+            if first {
+                // Only claim a native grid, never pre-existing custom geometry.
+                for j in 0..21 {
+                    for (k, expected) in [
+                        (0, 0.),
+                        (1, [54., 168., 282.][j % 3]),
+                        (42, 112. / 73.),
+                        (43, -46.),
+                        (84, 0.),
+                        (85, 256.),
+                    ] {
+                        let v = ptr::read_volatile(base.add(j * 2 + k));
+                        if !v.is_finite() || (v - expected).abs() > 0.001 {
+                            return;
+                        }
+                    }
+                }
+                for i in 0..126 {
+                    ORIGINAL[i] = ptr::read_volatile(base.add(i));
+                }
+                APPLIED_GRID = grid;
+                APPLIED_MODE = mode;
+            }
+            if first || (0..126).any(|i| ptr::read_volatile(base.add(i)) != next[i]) {
+                if !first && !(0..126).all(|i| ptr::read_volatile(base.add(i)) == ORIGINAL[i]) {
+                    return;
+                }
+                for i in 0..126 {
+                    ptr::write_volatile(base.add(i), next[i]);
+                }
+                REFRESH = true;
+            }
+        }
+    }
+    if REFRESH && grid != 0 && fw::refresh_native(grid) {
+        REFRESH = false;
+    }
+}
+pub(crate) unsafe extern "C" fn register(owner: u32, curves: *const f32, model: Option<Model>) -> i32 {
+    if !cube_runtime::service_owner(owner) {
+        return -13;
+    }
+    if (PROVIDER != 0 && PROVIDER != owner) || DRAWING || IN_LAYOUT {
+        return -16;
+    }
+    if let Some(cb) = model {
+        if !curves.is_null() || !cube_runtime::valid_handler(owner, cb as usize) {
+            return -13;
+        }
+    }
+    if !curves.is_null() {
+        if (curves as usize) & 3 != 0 {
+            return -22;
+        }
+        for i in 0..126 {
+            let x = curves.add(i).read();
+            if !x.is_finite() || x.abs() > 4096. || (i % 2 == 0 && x.abs() > 16.) {
+                return -22;
+            }
+        }
+    }
+    release();
+    if model.is_none() && curves.is_null() {
+        return 0;
+    }
+    PROVIDER = owner;
+    MODEL = model;
+    if !curves.is_null() {
+        CURVES = Some((curves as *const [f32; 126]).read());
+    }
+    poll();
+    0
+}
+unsafe fn release() {
+    fw::frame_timer_active(false);
+    if OWNER != 0 && OWNER == fw::launcher() {
+        restore()
+    } else {
+        forget_owner()
+    }
+    fw::stop_watch();
+    restore_curves();
+    CURVES = None;
+    MODEL = None;
+    PROVIDER = 0;
+    EDIT_GRID = 0;
+    FAULT_PENDING = false;
+    RENDER_PENDING = false;
+    if REFRESH {
+        update_curves(fw::launcher());
+    }
+}
+pub(crate) unsafe fn poll() {
+    if PROVIDER != 0 && !cube_runtime::live_owner(PROVIDER) {
+        MODEL = None;
+        release();
+        return;
+    }
+    if super::power() != 2 {
+        return;
+    }
+    if !active() {
+        if CURVES.is_some() || REFRESH {
+            update_curves(fw::launcher());
+        }
+    } else {
+        tick();
+    }
+}
+static mut OWNER: u32 = 0;
+static mut COUNT: usize = 0;
+static mut REVISION: u32 = 0;
+static mut DRAWING: bool = false;
+static mut IN_LAYOUT: bool = false;
+static mut RENDER_PENDING: bool = false;
+static mut FAULT_PENDING: bool = false;
+static mut HOOK_REVISION: u32 = 0;
+static mut EDIT_GRID: u32 = 0;
+unsafe fn forget_owner() {
+    OWNER = 0;
+    COUNT = 0;
+    reset_view();
+    control(12);
+    REVISION = 0;
+    HOOK_REVISION = 0;
+}
+
+/// Always enumerate CURRENT native children; no icon handle is cached between
+/// event/timer turns, so uninstall/reorder/rebuild cannot reuse stale handles.
+unsafe fn draw() {
+    if DRAWING || IN_LAYOUT {
+        return;
+    }
+    let owner = OWNER;
+    if owner == 0 || fw::launcher() != owner {
+        return;
+    }
+    let mut icons = [0u32; MAX_ICONS];
+    let n = fw::icons(owner, &mut icons);
+    if n == 0 {
+        FAULT_PENDING = true;
+        return;
+    }
+    if COUNT != n {
+        control(12);
+        reset_view();
+        control(4);
+        COUNT = n;
+    }
+    DRAWING = true;
+    let mut hooks = 2166136261u32;
+    for &icon in &icons[..n] {
+        hooks = hooks.wrapping_mul(16777619) ^ icon;
+    }
+    if hooks != HOOK_REVISION {
+        if HOOK_REVISION != 0 {
+            control(12);
+        }
+        if !fw::hook_icons(&icons[..n]) {
+            DRAWING = false;
+            FAULT_PENDING = true;
+            return;
+        }
+        HOOK_REVISION = hooks;
+    }
+    fw::begin_frame(owner, &icons[..n]);
+    for (i, &icon) in icons[..n].iter().enumerate() {
+        if !fw::place(icon, view_frame(i)) {
+            DRAWING = false;
+            FAULT_PENDING = true;
+            return;
+        }
+    }
+    fw::present(owner);
+    for (i, &icon) in icons[..n].iter().enumerate() {
+        if !fw::geometry_matches(icon, view_frame(i)) {
+            DRAWING = false;
+            FAULT_PENDING = true;
+            return;
+        }
+    }
+    REVISION = fw::revision(owner);
+    RENDER_PENDING = false;
+    DRAWING = false;
+}
+
+/// Layout callbacks must settle: no visibility/zoom/style changes, hooks,
+/// allocation, animation deletion, invalidation, I/O or detach here. Clearing
+/// HIDDEN on an already visible icon dirties its parent again in this firmware.
+unsafe extern "C" fn layout_event(object: u32, _data: u32) {
+    if object != OWNER || !active() || DRAWING || IN_LAYOUT || FAULT_PENDING {
+        return;
+    }
+    IN_LAYOUT = true;
+    let mut icons = [0u32; MAX_ICONS];
+    let n = fw::icons(object, &mut icons);
+    if n == 0 {
+        FAULT_PENDING = true;
+    } else {
+        if n != COUNT {
+            RENDER_PENDING = true;
+        }
+        for (i, &icon) in icons[..n].iter().enumerate() {
+            if !fw::layout_rect(icon, view_frame(i)) {
+                FAULT_PENDING = true;
+                break;
+            }
+        }
+        if !FAULT_PENDING {
+            fw::commit_rects(object);
+        }
+    }
+    IN_LAYOUT = false;
+}
+
+unsafe fn consume_fault() {
+    if FAULT_PENDING {
+        release();
+    }
+}
+unsafe fn restore() {
+    control(12);
+    if OWNER == 0 {
+        return;
+    }
+    let mut icons = [0u32; MAX_ICONS];
+    let n = fw::icons(OWNER, &mut icons);
+    let owner = OWNER;
+    OWNER = 0;
+    COUNT = 0;
+    reset_view();
+    REVISION = 0;
+    HOOK_REVISION = 0;
+    fw::detach(owner, &icons[..n]);
+}
+
+/// Can run from an entry notification before the maintenance queue. No file
+/// I/O here: native construction may make the grid ready during the gesture.
+unsafe fn prepare(grid: u32) -> bool {
+    if grid == 0 || DRAWING || IN_LAYOUT || FAULT_PENDING || !fw::supported(grid) {
+        return false;
+    }
+    if OWNER != 0 && OWNER != grid {
+        // The native destructor normally clears this first. Never dereference
+        // an old global/owner if the parent membership no longer matches.
+        forget_owner();
+    }
+    if OWNER == grid {
+        return true;
+    }
+    let mut icons = [0u32; MAX_ICONS];
+    let n = fw::icons(grid, &mut icons);
+    if n == 0 {
+        return false;
+    }
+    OWNER = grid;
+    COUNT = n;
+    reset_view();
+    control(12);
+    let returning = EDIT_GRID == grid && fw::visible(grid);
+    if returning {
+        for (i, &icon) in icons[..n].iter().enumerate() {
+            let mut f = fw::current_frame(icon).unwrap_or_else(|| view_frame(i));
+            send(10, i, 0, 0, &mut f);
+        }
+        fw::stop_return_animations(grid, &icons[..n]);
+    }
+    if !fw::attach(grid, &icons[..n]) {
+        OWNER = 0;
+        COUNT = 0;
+        reset_view();
+        return false;
+    }
+    if returning {
+        control(4); // A press caught during reflow cannot launch later.
+        send(11, now() as usize, n as i32, 0, ptr::null_mut());
+    }
+    EDIT_GRID = 0;
+    RENDER_PENDING = true;
+    fw::frame_timer_active(fw::visible(grid) && moving());
+
+    true
+}
+
+unsafe fn tick() {
+    consume_fault();
+    if !active() {
+        return;
+    }
+    let grid = fw::launcher();
+    if EDIT_GRID != 0 && (!active() || EDIT_GRID != grid) {
+        EDIT_GRID = 0;
+    }
+    if OWNER != 0 && OWNER != grid {
+        forget_owner();
+    }
+    let fast = fw::frame_timer_start();
+    if grid == 0 {
+        fw::stop_watch();
+        fw::frame_timer_active(false);
+        return;
+    }
+    if !fw::supported(grid) {
+        restore();
+        fw::watch_entry(grid);
+        fw::frame_timer_active(false);
+        return;
+    }
+    fw::watch_entry(grid);
+    if !prepare(grid) {
+        fw::watch_entry(grid);
+        return;
+    }
+    let mut changed = false;
+    // Attach and prepare while off-screen, before the native entry animation
+    // exposes its first frame. The motion observer synchronizes native resets.
+    if !fw::visible(grid) {
+        control(4);
+        finish_return();
+    } else if !fast {
+        changed |= advance();
+    }
+    // Also repairs native entry transitions or an app-list refresh. All writes
+    // target this verified launcher's own native images, never other apps.
+    changed |= RENDER_PENDING;
+    RENDER_PENDING = false;
+    if changed || (!moving() && fw::revision(grid) != REVISION) {
+        draw();
+    }
+    fw::frame_timer_active(fw::visible(grid) && moving());
+    consume_fault();
+}
+
+/// A separate UI animation timer; the general 150 ms maintenance queue keeps
+/// its original cadence. An idle/off-screen cloud releases its timer.
+unsafe extern "C" fn animation_tick(_timer: u32) {
+    if !active() || OWNER == 0 || fw::launcher() != OWNER || !fw::visible(OWNER) {
+        finish_return();
+        fw::frame_timer_active(false);
+        return;
+    }
+    if !fw::supported(OWNER) {
+        fw::frame_timer_active(false);
+        return;
+    }
+    let mut changed = advance();
+    changed |= RENDER_PENDING;
+    RENDER_PENDING = false;
+    if changed {
+        draw();
+    }
+    consume_fault();
+    fw::frame_timer_active(moving() || RENDER_PENDING);
+}
+
+unsafe extern "C" fn entry_event(event: u32) {
+    if !active()
+        || DRAWING
+        || IN_LAYOUT
+        || !matches!(platform::lv_event_get_code(event as _), 9 | 11 | 12)
+    {
+        return;
+    }
+    let grid = fw::launcher();
+    if grid != 0 && fw::entry_source(grid, event) && prepare(grid) {
+        control(4);
+        finish_return();
+        // This observer runs after the native position callback and before
+        // drawing. No timer-sized interval showing the stock geometry.
+        if RENDER_PENDING || fw::revision(OWNER) != REVISION {
+            draw();
+        }
+    }
+}
+
+/// Called before the native/C-background position callback can capture a
+/// stock screenshot. The post observer alone runs too late for that image.
+unsafe fn before_scroll(event: u32) -> u32 {
+    let code = platform::lv_event_get_code(event as _);
+    if !active() || DRAWING || IN_LAYOUT || !matches!(code, 9 | 11 | 12) {
+        return 0;
+    }
+    let grid = fw::launcher();
+    if grid == 0 || !fw::entry_source(grid, event) || !prepare(grid) {
+        return 0;
+    }
+    control(4);
+    finish_return();
+    if code != 9 {
+        if RENDER_PENDING || fw::revision(grid) != REVISION {
+            draw();
+        }
+        return 0; // Native end/position bookkeeping must still run.
+    }
+    if !fw::clear_snapshot(OWNER) {
+        RENDER_PENDING = true; // A transient/foreign snapshot is retried later.
+        return 0;
+    }
+    draw();
+    if FAULT_PENDING {
+        return 0;
+    }
+    fw::begin_transition(OWNER, event) as u32
+}
+
+pub(crate) unsafe fn destroyed(object: u32) {
+    if EDIT_GRID == object {
+        EDIT_GRID = 0;
+    }
+    if OWNER == object {
+        OWNER = 0;
+        COUNT = 0;
+        reset_view();
+        control(12);
+        HOOK_REVISION = 0;
+    }
+}
+
+unsafe extern "C" fn class_event(_class: u32, event: u32) {
+    if OWNER == 0 || fw::current_target(event) != OWNER {
+        fw::native_event(event);
+        return;
+    }
+    let code = platform::lv_event_get_code(event as _);
+    if control(13) {
+        fw::base_event(event);
+        return;
+    }
+    if code == 5 && control(5) && fw::pressed_icon(event, OWNER) {
+        // Atomically release our layout/callbacks before entering the native
+        // editor. No intermediate stock refresh and no second 150 ms handoff.
+        let owner = OWNER;
+        let mut icons = [0u32; MAX_ICONS];
+        let n = fw::icons(owner, &mut icons);
+        if n == 0 {
+            FAULT_PENDING = true;
+            return;
+        }
+        OWNER = 0;
+        EDIT_GRID = owner;
+        COUNT = 0;
+        REVISION = 0;
+        HOOK_REVISION = 0;
+        reset_view();
+        control(12);
+        RENDER_PENDING = false;
+        fw::frame_timer_active(false);
+        fw::detach_for_edit(owner, &icons[..n]);
+        fw::native_event(event);
+        return;
+    }
+    if code == 1 {
+        fw::native_event(event);
+    } else {
+        fw::base_event(event);
+    }
+    if OWNER == 0 {
+        return;
+    }
+    match code {
+        1 => {
+            let p = fw::point(event);
+            send(1, 0, p.x, p.y, ptr::null_mut());
+            fw::navigation(OWNER, event, 0);
+            fw::frame_timer_active(true);
+        }
+        2 => {
+            // PRESSING, one real 32-bit x/y vector
+            let p = fw::vector(event);
+            if send(2, COUNT, p.x, p.y, ptr::null_mut()) != 0 {
+                RENDER_PENDING = true;
+            }
+            let chain = match send(8, 0, 0, 0, ptr::null_mut()) {
+                1 => 0x100,
+                2 => 0x200,
+                _ => 0,
+            };
+            fw::navigation(OWNER, event, chain);
+            fw::frame_timer_active(true);
+        }
+        3 | 20 => {
+            control(4);
+        } // PRESS_LOST / INDEV_RESET
+        8 => {
+            control(3);
+            fw::frame_timer_active(moving() || RENDER_PENDING);
+        }
+        _ => {}
+    }
+}
+
+unsafe extern "C" fn click_event(event: u32) -> u32 {
+    if control(13) {
+        return 0;
+    }
+    let icon = fw::current_target(event);
+    if OWNER != 0 && fw::parent(icon) == OWNER && control(5) {
+        // The native callback receives its unmodified target and app_id.
+        // No synthetic page keys, registry writes or copied icon resources.
+        fw::launch(event);
+    }
+    0
+}

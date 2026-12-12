@@ -85,6 +85,10 @@ struct HostV1 {
     read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     dock: extern "C" fn(u32,u32,Option<crate::cube_development::dot::Dock>)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    grid: unsafe extern "C" fn(u32,*const f32,Option<platform::p67_display::grid::Model>)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -98,7 +102,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 208);
+    assert!(mem::size_of::<HostV1>() == 216);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -156,6 +160,10 @@ impl HostV1 {
             read_legacy,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             dock: crate::cube_development::dot::dock,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            grid: platform::p67_display::grid::register,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            legacy_slot,
         }
     }
 }
@@ -289,11 +297,19 @@ unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
 unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some((index,id))=STARTING else{return -13;};
     if !is_ui_owner() || id!=owner {return -13;}
-    let Some(path)=crate::cube_intake::legacy_setting(index) else{return -2;};
+    let Some(path)=crate::cube_intake::legacy_setting(index,0) else{return -2;};
     if let Some(local)=config_path(owner,b"/config.bin"){
         let mut existing=[0u8;1];
         if read_setting(&local,existing.as_mut_ptr(),1)!=-2 {return -13;}
     }else{return -13;}
+    read_setting(path,out,capacity)
+}
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+unsafe extern "C" fn legacy_slot(owner:u32,slot:u32,out:*mut u8,capacity:u32)->i32 {
+    if slot==0 {return read_legacy(owner,out,capacity);}
+    let Some((index,id))=STARTING else{return -13;};
+    if !is_ui_owner() || id!=owner {return -13;}
+    let Some(path)=crate::cube_intake::legacy_setting(index,slot) else{return -2;};
     read_setting(path,out,capacity)
 }
 unsafe fn read_setting(path:&[u8],out:*mut u8,capacity:u32)->i32 {
@@ -514,6 +530,8 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     crate::cube_development::capture::refresh();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    platform::p67_display::grid::poll();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     crate::cube_development::background::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]

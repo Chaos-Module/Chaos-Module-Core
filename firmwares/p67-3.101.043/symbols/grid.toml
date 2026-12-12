@@ -1,0 +1,216 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "launcher_grid_ctor"
+address = 0x0C514981
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(class*,object*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_grid_dtor"
+address = 0x0C5147C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(class*,object*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_grid_event"
+address = 0x0C515ECD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(class*,event*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_icon_click"
+address = 0x0C517419
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(event*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_grid_refresh"
+address = 0x0C515CF9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_position_event"
+address = 0x0C517D9D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(event*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_snapshot_slot"
+address = 0x201102DC
+isa = "data"
+prototype = "image pointer slot"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_transition_slot"
+address = 0x201102D9
+isa = "data"
+prototype = "transition flag byte"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_create_snapshot"
+address = 0x0C5176FD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "launcher_commit_rects"
+address = 0x0C514655
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*,uint32_t)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "layout_register"
+address = 0x0C588C99
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(callback,void*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "obj_set_layout"
+address = 0x0C588BA9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*,uint32_t)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "obj_get_style_value"
+address = 0x0C187F19
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*,uint32_t,uint32_t)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "obj_event_count"
+address = 0x0C588A49
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "obj_event_descriptor"
+address = 0x0C587C91
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "descriptor*(object*,uint32_t)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "obj_remove_event_callback"
+address = 0x0C589571
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*,callback)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "obj_event_base"
+address = 0x0C588CC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(class*,event*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "event_input_device"
+address = 0x0C588DA9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "indev*(event*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "event_current_target"
+address = 0x0C588CE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "object*(event*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "input_device_vector"
+address = 0x0C588681
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(indev*,point*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "input_device_point"
+address = 0x0C587B51
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(indev*,point*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "image_set_zoom"
+address = 0x0C5881B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(image*,uint32_t)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "animation_delete"
+address = 0x0C5888C9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void*,callback)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, tools/verify_honeycomb_abi.py on exact AP and supervisor/src/fw_api/honeycomb.rs"
+
+[[symbol]]
+name = "grid_invalidate"
+address = 0x0C10CBB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*)"
+status = "static_recovered"
+evidence = "WenHuaYiYang/Chaos-Module b2dcd6b9, fw_api/gfx.rs obj_invalidate and native launcher renderer on P67."

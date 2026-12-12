@@ -1,4 +1,5 @@
 //! 3.101.043 only. UI owner except the read-only screen-state byte and VFS.
+pub(crate) mod grid;
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
@@ -161,7 +162,7 @@ pub(crate) unsafe fn launcher_root() -> *mut c_void {
     let n = count(root);
     if n > 64
         || !(0..n).any(|i| at(root, i) == grid)
-        || ptr::read_volatile(grid as *const usize) != SYMBOLS.launcher_grid_class
+        || !grid::matches_grid(grid as u32)
         || ptr::read_volatile((grid + 4) as *const usize) != root
     {
         return ptr::null_mut();
