@@ -514,25 +514,21 @@ pub(crate) unsafe fn repaint() {
         keyboard_motion::return_to(departure, retired, SURFACE);
     } else if let Some(previous) = previous.filter(|view| slide
         && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
-        let paging = match (previous.list, list) {
-            (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
-                Some(new.offset > old.offset),
-            _ => None,
-        };
-        if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
-            let forward = paging.unwrap_or_else(|| {
-                if previous.route.owner != route.owner {
-                    return route.owner.is_some();
-                }
-                if previous.route == route {
-                    if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
-                        return new.depth >= old.depth;
-                    }
-                }
+        if previous.route == route &&
+            matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
+        {
+            components::refresh_content(SURFACE);
+        } else if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
+            let forward = if previous.route.owner != route.owner {
+                route.owner.is_some()
+            } else if previous.route == route {
+                previous.list_navigation.zip(list_navigation)
+                    .is_none_or(|(old, new)| new.depth >= old.depth)
+            } else {
                 route.depth >= previous.route.depth
-            });
+            };
             transition::start(retired, transition::Key { route: previous.route, list: previous.list },
-                transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
+                transition::Key { route, list }, outgoing, incoming, forward, interrupted);
         }
     }
     PRESENTED = Some(Presented { route, content, list, list_navigation,
@@ -806,7 +802,10 @@ unsafe extern "C" fn row(
     #[cfg(chaos_target_generated)]
     if let Some(window) = &mut frame.window {
         if flags & !(ROW_INFO | ROW_MARQUEE | ROW_WRAP | ROW_LINK) != 0 { return 0; }
-        let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) else { return 0; };
+        let value = if subtitle.is_null() { b"\0" as &[u8] } else {
+            let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) else { return 0; };
+            value
+        };
         let key = (flags & ROW_INFO == 0).then_some(action as u16);
         let surface = window.add(frame.content, &mut frame.y, title, value, key);
         frame.count += 1;
