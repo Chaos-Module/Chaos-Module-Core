@@ -65,6 +65,7 @@ CORE_RESOURCES = [
     "keyboard_shift.bin",
     "keyboard_caps.bin",
     "keyboard_backspace.bin",
+    "keyboard_numeric_delete.bin",
     "keyboard_space.bin",
     "keyboard_english.bin",
 
@@ -598,8 +599,12 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
         (output / "loader_autostart.bin").unlink(missing_ok=True)
     if not legacy_home:
         (output / "home_content.bin").unlink(missing_ok=True)
+    keyboard = {}
+    if source := os.environ.get("CHAOS_KEYBOARD_SVG_DIR"):
+        from toolchain.keyboard_assets import keyboard_exports
+        keyboard = keyboard_exports(Path(source))
     for name in resources + core_resources(legacy_home):
-        raw = (ASSET_SRC / name).read_bytes()
+        raw = keyboard[name] if name in keyboard else (ASSET_SRC / name).read_bytes()
         trim_settings = device_id != "p67" and name == "loader_settings.bin"
         composite_header = not legacy_home and name == "home_header.bin"
         if ui_abi == "lvgl8" or trim_settings or composite_header:

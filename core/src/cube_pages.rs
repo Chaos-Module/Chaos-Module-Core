@@ -1187,7 +1187,8 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     crate::scroll_indicator::resize(frame.content, viewport_height);
     let icons = chaos_ui::KeyboardIcons { candidates: keyboard_icon!("candidates"),
         shift: keyboard_icon!("shift"), caps: keyboard_icon!("caps"),
-        backspace: keyboard_icon!("backspace"), space: keyboard_icon!("space"), english: keyboard_icon!("english") };
+        backspace: if mode == 4 { keyboard_icon!("numeric_delete") } else { keyboard_icon!("backspace") },
+        space: keyboard_icon!("space"), english: keyboard_icon!("english") };
     let mut slot=ROWS;
     let root = if mode==4 {
         chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),SURFACE,480-height,
