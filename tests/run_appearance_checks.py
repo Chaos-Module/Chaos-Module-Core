@@ -1,4 +1,4 @@
-"""Production ARM Core and SystemAppearance with modeled P67 panel tree, VFS and GPU."""
+"""Production ARM Core and four P67 Cubes with modeled panel tree, VFS and GPU."""
 
 import hashlib
 import json
@@ -132,6 +132,65 @@ def check(ap, build, identifier="system_appearance"):
         ]
         click(button)
 
+    if identifier == "gyro_pointer":
+        tap("触控点")
+        fields = ["启用", "移动灵敏度", "点击确认时间", "点击位移灵敏度", "切页暂停时间"]
+        assert set(fields) <= texts(), texts()
+        # No simulated touch injection. The pointer stays opt-in until the
+        # physical user enables it, including after returning to tools.
+        assert config not in m.files
+        back()
+        tap("触控点")
+        assert set(fields) <= texts() and config not in m.files
+        print("ARM P67: pointer controls, safe defaults and re-entry passed.")
+        return
+    if identifier == "screen_capture":
+        tap("截屏与录屏")
+        assert {"管理截屏", "管理录屏", "开始录屏", "遮盖截屏"} <= texts(), texts()
+        for title, field in [("录屏设置", "录屏模式"), ("截图设置", "截图转换为PNG")]:
+            tap(title)
+            assert {field, "存放到Chaos文件夹"} <= texts(), texts()
+            assert "页面读取失败" not in texts()
+            back()
+        m.directories.update([b"/data/offlinelog", b"/data/chaos", b"/data/chaos/media"])
+        victim = b"/data/chaos/media/clip.gif"
+        other = b"/data/offlinelog/clip.gif"
+        shot = b"/data/offlinelog/other.png"
+        m.files.update({victim: b"video", other: b"other", shot: b"image",
+                        shot + b".part": b"busy"})
+        tap("管理截屏")
+        assert "other.png" in texts() and "clip.gif" not in texts(), texts()
+        assert "other.png.part" not in texts()
+        back()
+        tap("管理录屏")
+        assert "other.png" not in texts() and "clip.gif" in texts(), texts()
+
+        def unlink(pointer):
+            assert m.name(pointer) == victim
+            assert m.files.pop(victim) == b"video"
+            return 0
+
+        stub("nuttx_unlink", unlink)
+        # Identical filenames in different albums must stay distinguishable.
+        tap("媒体")
+        assert "/data/chaos/media" in texts(), texts()
+        tap("删除文件")
+        assert "确认删除吗" in texts() and victim in m.files
+        back()
+        assert victim in m.files
+        tap("删除文件")
+        (confirm,) = [p for p, node in m.nodes.items() if under(p)
+                      and node["events"] and node.get("size") == (72, 72)
+                      and node["style"].get(7) == 258]
+        click(confirm)
+        for _ in range(3):
+            m.tick(150)
+            m.frame(4000)
+        assert victim not in m.files and m.files[other] == b"other"
+        assert {"管理录屏", "clip.gif", "日志"} <= texts(), texts()
+        assert not {"页面读取失败", "媒体详情", "删除文件", "确认删除吗"} & texts()
+        print("ARM P67: both capture preferences, mixed albums, cancellation and confirmed return passed.")
+        return
     if identifier == "floating_dot":
         return dot(m, stub, symbols, word, tap, request)
     tap("系统美化")
@@ -613,5 +672,5 @@ def dot(m, stub, symbols, word, tap, request):
 
 
 if __name__ == "__main__":
-    for name in sys.argv[3:] or ("floating_dot", "system_appearance"):
+    for name in sys.argv[3:] or ("floating_dot", "system_appearance", "screen_capture", "gyro_pointer"):
         check(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]), name)
