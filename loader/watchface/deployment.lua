@@ -1,0 +1,209 @@
+-- Compare against known outputs without importing legacy scripts or requiring
+-- a platform-specific hash command.
+local function sha256(body)
+  local constants = {
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+  }
+  local mask = 0xffffffff
+  local function rotate(word, bits)
+    return ((word >> bits) | (word << (32 - bits))) & mask
+  end
+  local length = #body
+  body = body .. "\128" .. string.rep("\0", (55 - length) % 64)
+      .. string.pack(">I4I4", 0, length * 8)
+  local hash = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
+  local words = {}
+  for offset = 1, #body, 64 do
+    for i = 1, 16 do
+      words[i] = string.unpack(">I4", body, offset + (i - 1) * 4)
+    end
+    for i = 17, 64 do
+      local left, right = words[i-15], words[i-2]
+      local s0 = rotate(left, 7) ~ rotate(left, 18) ~ (left >> 3)
+      local s1 = rotate(right, 17) ~ rotate(right, 19) ~ (right >> 10)
+      words[i] = (words[i-16] + s0 + words[i-7] + s1) & mask
+    end
+    local a,b,c,d,e,f,g,h = table.unpack(hash)
+    for i = 1, 64 do
+      local s1 = rotate(e, 6) ~ rotate(e, 11) ~ rotate(e, 25)
+      local choose = (e & f) ~ ((~e) & g)
+      local t1 = (h + s1 + choose + constants[i] + words[i]) & mask
+      local s0 = rotate(a, 2) ~ rotate(a, 13) ~ rotate(a, 22)
+      local majority = (a & b) ~ (a & c) ~ (b & c)
+      h,g,f,e,d,c,b,a = g,f,e,(d + t1) & mask,c,b,a,(t1 + s0 + majority) & mask
+    end
+    for i, word in ipairs({a,b,c,d,e,f,g,h}) do hash[i] = (hash[i] + word) & mask end
+  end
+  return string.format("%08x%08x%08x%08x%08x%08x%08x%08x", table.unpack(hash))
+end
+
+local function read_all(path, mode)
+  if type(io) ~= "table" then return nil end
+  local fh = io.open(path, mode or "rb")
+  if not fh then return nil, "无法打开 " .. path end
+  local ok, body, message = pcall(fh.read, fh, "*a")
+  local closed, result = pcall(fh.close, fh)
+  if not ok or not closed or not result then return nil, "读取失败 " .. path end
+  return body, message
+end
+
+local function exec(cmd)
+  print("[chaos-loader] " .. cmd)
+  local rc = os.execute(cmd)
+  return rc == true or rc == 0
+end
+
+local function remove_file(path)
+  local ok, result = pcall(os.remove, path)
+  return ok and result
+end
+
+local function commit_file(temporary, path)
+  if type(os.rename) ~= "function" then return false, "系统不支持原子替换" end
+  local ok, result = pcall(os.rename, temporary, path)
+  if not ok or not result then return false, "提交失败 " .. path end
+  return true
+end
+
+-- ===== 部署原语 =====
+
+local function cooperate()
+  local thread, main = coroutine.running()
+  if thread and not main then coroutine.yield() end
+end
+
+local COPY_CHUNK = 65536
+
+local function stage_resource(res, dest, expected)
+  append_log("部署 " .. dest:match("[^/]+$"))
+  local temporary = dest .. ".new"
+  local src = io.open(res, "rb")
+  if not src then return false, "无法读取 " .. res end
+  local out = io.open(temporary, "wb")
+  if not out then src:close(); return false, "无法暂存 " .. dest end
+  local ok, wrote, why = pcall(function()
+    while true do
+      local chunk, err = src:read(COPY_CHUNK)
+      if err then return false, "读取失败" end
+      if chunk == nil then break end
+      if #chunk == 0 or not out:write(chunk) then return false, "写入失败" end
+      cooperate()
+    end
+    return true
+  end)
+  local closed, result = pcall(out.close, out)
+  local src_closed, src_result = pcall(src.close, src)
+  if not ok or not wrote or not closed or not result or not src_closed or not src_result then
+    remove_file(temporary)
+    return false, why or "暂存失败"
+  end
+  if expected then
+    local body, problem = read_all(temporary)
+    if problem or not body or #body ~= expected.size or sha256(body) ~= expected.sha256 then
+      remove_file(temporary)
+      return false, "暂存文件校验失败 " .. dest
+    end
+  end
+  local committed, err = commit_file(temporary, dest)
+  if not committed then remove_file(temporary) end
+  return committed, err
+end
+
+-- p67 exposes resident module names as the first CSV field in /proc/modules.
+-- Core does not create /dev/chaos; retain that probe only for a legacy module.
+-- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
+local function module_loaded()
+  if NATIVE_LOADER then
+    local native = io.open("/dev/chaos_core", "rb")
+    if native then native:close(); return true end
+    return false
+  end
+  local modules, err = read_all("/proc/modules", "r")
+  if type(modules) == "string" and not err then
+    for line in modules:gmatch("[^\r\n]+") do
+      if line:match("^%s*([^,%s]+)") == MODULE_NAME then return true end
+    end
+    -- The legacy module can coexist with a procfs that does not list this name.
+    local legacy = io.open(DEVICE_PATH, "rb")
+    if legacy then legacy:close(); return true end
+    return false
+  end
+  local legacy = io.open(DEVICE_PATH, "rb")
+  if legacy then legacy:close(); return true end
+  return nil -- unknown is never permission to insmod or delete resident assets
+end
+
+local active_progress
+
+local function stop_runner(timer, ok, message)
+  timer:delete()
+  if runner == timer then runner = nil end
+  active_step = nil
+  if active_progress then
+    active_progress.finish(ok)
+    active_progress = nil
+  end
+  state.last_result = ok
+  state.last_message = ok and success_message or message
+  append_log((ok and "[OK] " or "[ERR] ") .. tostring(state.last_message))
+  if ok then
+    ui.action_label:set { text = success_message, text_color = V_TXT }
+    if ui.auto_status then ui.auto_status:set { text = autostart_text(), text_color = V_TXT2 } end
+  else
+    ui.action_label:set { text = "失败，请查看日志", text_color = V_ERR }
+    if ui.auto_status then ui.auto_status:set { text = "失败，请查看日志", text_color = V_ERR } end
+  end
+  refresh_log_label()
+end
+
+local function run_next_step(timer)
+  if active_progress then active_progress.tick() end
+  local item = active_pipeline[active_index]
+  if not item then
+    stop_runner(timer, true, "运行完成")
+    return
+  end
+  if not active_step then
+    ui.action_label:set { text = item.name, text_color = V_TXT }
+    active_step = coroutine.create(item.body)
+    return
+  end
+  local ok, result, why = coroutine.resume(active_step)
+  if not ok then stop_runner(timer, false, "失败: " .. tostring(result)); return end
+  if coroutine.status(active_step) ~= "dead" then return end
+  active_step = nil
+  if result == false then stop_runner(timer, false, tostring(why or "失败")); return end
+  if active_progress and active_index < #active_pipeline then
+    active_progress.steps(active_index, #active_pipeline)
+  end
+  active_index = active_index + 1
+end
+
+local function start_runner(steps, message, progress)
+  if runner then return false, "正在运行" end
+  active_pipeline = steps
+  success_message = message or "已完成"
+  active_index = 1
+  active_step = nil
+  ui.action_label:set { text = "正在准备，请稍候", text_color = V_TXT }
+  local timer = lvgl.Timer {
+    period = 20, repeat_count = -1, paused = true,
+    cb = function(t)
+      local ok, message = pcall(run_next_step, t)
+      if not ok then stop_runner(t, false, "运行失败: " .. tostring(message)) end
+    end,
+  }
+  if not timer then return false, "无法创建定时器" end
+  runner = timer
+  active_progress = progress or ui.install_progress
+  if active_progress then active_progress.begin() end
+  timer:resume()
+  return true
+end

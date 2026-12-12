@@ -306,6 +306,11 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
     width, height = display["width"], display["height"]
     if (width, height) not in ((336, 480), (432, 514)):
         raise ValueError("unsupported installer display")
+    if "-- @CHAOS_DEPLOYMENT@" in source:
+        if source.count("-- @CHAOS_DEPLOYMENT@") != 1:
+            raise ValueError("duplicate deployment template")
+        source = source.replace("-- @CHAOS_DEPLOYMENT@",
+                                (ROOT / "loader/watchface/deployment.lua").read_text("utf-8"))
     for key in ("presentation", "pages"):
         token = f"-- @CHAOS_{key.upper()}@"
         if source.count(token) != 1:
