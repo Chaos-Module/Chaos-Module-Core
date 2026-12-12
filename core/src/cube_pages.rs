@@ -1095,7 +1095,7 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     };
     if root.is_null() { return -12; }
     #[cfg(chaos_target_generated)]
-    keyboard_motion::attach(root, 480 - height);
+    keyboard_motion::attach(SURFACE, root, 480 - height);
     0
 }
 

@@ -96,6 +96,10 @@ def verify(ap,build):
     def assert_scroll(size,x):assert m.nodes[viewport(size)].get('scroll_x',0)==x
     def keyboard_panel():
         return next(n for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,196))
+    editor, = (h for h,n in m.nodes.items() if under(h,root)
+               and n['parent']==keyboard_panel()['parent'] and n.get('size')==(336,204)
+               and n.get('scroll_dir') is None and n['style'].get(33)==144)
+    assert m.nodes[editor]['style'][8] == 80
     start_y=keyboard_panel()['style'][8]
     assert start_y == 480
     m.nodes[viewport((324,133))]['scroll_x']=176
@@ -115,6 +119,7 @@ def verify(ap,build):
     m.event(letter, 3)
     m.frame(200)
     assert 284 < keyboard_panel()['style'][8] < start_y
+    assert m.nodes[editor]['style'][33] < 144
     assert m.nodes[fill]['style'][32] == base_color
     assert '拼音: n' not in labels(root)
     raw_key('N')
@@ -122,7 +127,7 @@ def verify(ap,build):
     m.frame()
     assert '拼音: n' in labels(root)
     m.frame(4_000)
-    assert keyboard_panel()['style'][8] == 284
+    assert keyboard_panel()['style'][8] == 284 and editor not in m.nodes
     for letter in 'I':raw_key(letter)
     m.frame();assert_scroll((324,133),176)
     m.nodes[viewport((167,43))]['scroll_x']=80
@@ -198,6 +203,18 @@ def verify(ap,build):
     back,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(72,72) and n['events']]
     m.click(back);m.tick(150);m.frame(4_000)
     assert '测试' in labels(root) and 'qwE “' in labels(root) and 'qwE “r' not in labels(root)
+    tap(visible_row('数字测试'))
+    numeric, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,218))
+    numeric_editor, = (h for h,n in m.nodes.items() if n['parent']==m.nodes[numeric]['parent']
+                       and n.get('size')==(336,182) and n['style'].get(33)==144)
+    assert m.nodes[numeric]['style'][8] == 480
+    m.frame(112)
+    assert 262 < m.nodes[numeric]['style'][8] < 480
+    assert m.nodes[numeric_editor]['style'][33] < 144
+    m.frame(4_000)
+    assert m.nodes[numeric]['style'][8] == 262 and numeric_editor not in m.nodes
+    tap(header_button(6));m.frame(4_000)
+    assert '数字测试' in labels(root) and numeric not in m.nodes
     m.select('测试');m.tick(150)
     m.files[key(item['disable_request'])]=b'1'
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000

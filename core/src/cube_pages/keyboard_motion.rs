@@ -1,18 +1,21 @@
-//! Only the keyboard moves. The editor preview, heading and caller's position
-//! stay stable. Candidate redraws retain the same panel motion.
+//! The input panel rises from the bottom while its editor becomes visible.
+//! The heading and text geometry stay stable across redraws.
 use crate::{motion, platform};
 use chaos_ui::motion::{Mode, Preset, Spring, ONE};
+use chaos_ui::{KeyboardReveal, THEME};
 use core::{ffi::c_void, ptr};
 
 #[derive(Clone, Copy)]
 struct Panel {
+    page: *mut c_void,
     object: *mut c_void,
+    editor_scrim: *mut c_void,
     rest_y: i32,
 }
 
 impl Panel {
     fn travel(self) -> i32 {
-        (chaos_ui::THEME.screen_h - self.rest_y) * ONE
+        (THEME.screen_h - self.rest_y) * ONE
     }
 }
 
@@ -51,8 +54,8 @@ pub(super) unsafe fn hold_for_dismissal(input: bool) -> bool {
     false
 }
 
-pub(super) unsafe fn attach(object: *mut c_void, rest_y: i32) {
-    let panel = Panel { object, rest_y };
+pub(super) unsafe fn attach(page: *mut c_void, object: *mut c_void, rest_y: i32) {
+    let panel = Panel { page, object, editor_scrim: ptr::null_mut(), rest_y };
     PANEL = Some(panel);
     if !OPENED && !motion::reduced_motion() { begin(panel.travel(), 0); }
     OPENED = true;
@@ -80,15 +83,28 @@ unsafe fn begin(initial: i32, target: i32) -> bool {
 }
 
 unsafe fn draw(position: i32) {
-    if let Some(panel) = PANEL {
-        let y = panel.rest_y + (position.clamp(0, panel.travel()) + ONE / 2) / ONE;
-        platform::lvx_object_align(panel.object, chaos_ui::ALIGN_TOP_LEFT, 0, y);
+    let Some(panel) = (&mut *ptr::addr_of_mut!(PANEL)).as_mut() else { return; };
+    let frame = KeyboardReveal::at(panel.rest_y, position);
+    platform::lvx_object_align(panel.object, chaos_ui::ALIGN_TOP_LEFT, 0, frame.panel_y);
+    if panel.editor_scrim.is_null() && frame.editor_shade > 0 {
+        let backend = crate::components::backend();
+        panel.editor_scrim = chaos_ui::content_scrim(&backend, panel.page);
+        if !panel.editor_scrim.is_null() {
+            (backend.object_set_size)(panel.editor_scrim, THEME.screen_w, panel.rest_y - THEME.header_h);
+        }
+    }
+    if !panel.editor_scrim.is_null() {
+        platform::lv_obj_set_style_bg_opa(panel.editor_scrim, frame.editor_shade, 0);
     }
 }
 
 unsafe fn stop() {
     if let Some(slide) = (*ptr::addr_of_mut!(SLIDE)).take() {
         platform::lv_timer_del(slide.timer);
+    }
+    if let Some(panel) = (&mut *ptr::addr_of_mut!(PANEL)).as_mut() {
+        let scrim = ptr::replace(&mut panel.editor_scrim, ptr::null_mut());
+        if !scrim.is_null() { platform::lvx_object_delete(scrim); }
     }
 }
 

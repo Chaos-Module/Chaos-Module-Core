@@ -284,8 +284,8 @@ def main():
         content = m.nodes[row['parent']]
         return content['parent']
 
-    def canvas_x(handle):
-        return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][7]))[0]
+    def canvas_y(handle):
+        return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][8]))[0]
 
     first_canvas = pagination_canvas('下一页')
     original_content = next(node for node in m.nodes.values()
@@ -294,16 +294,17 @@ def main():
     tap_label(management, '下一页', period=16)
     m.frame(64)
     second_canvas = pagination_canvas('上一页')
-    first_x = canvas_x(first_canvas)
-    second_x = canvas_x(second_canvas)
-    assert first_x < 0 < second_x and second_x - first_x == 336
+    first_y = canvas_y(first_canvas)
+    second_y = canvas_y(second_canvas)
+    assert first_y < 0 < second_y and 400 < second_y - first_y <= 408
+    assert m.nodes[first_canvas]['style'][7] == m.nodes[second_canvas]['style'][7] == 0
     assert m.nodes[title]['style'].get(8, 0) == title_y
     tap_label(second_canvas, '上一页', period=16)
-    assert canvas_x(first_canvas) == first_x and canvas_x(second_canvas) == second_x
+    assert canvas_y(first_canvas) == first_y and canvas_y(second_canvas) == second_y
     m.frame(32)
-    assert canvas_x(first_canvas) > first_x
+    assert canvas_y(first_canvas) > first_y
     m.frame(4_000)
-    assert second_canvas not in m.nodes and canvas_x(first_canvas) == 0
+    assert second_canvas not in m.nodes and canvas_y(first_canvas) == 0
     assert original_content['scroll_y'] == 64 and under_root(title, manager_surface)
 
     tap_label(management, '下一页', period=16)
@@ -312,7 +313,7 @@ def main():
     second_canvas = pagination_canvas('上一页')
     tap_label(management, '上一页', period=16)
     m.frame(64)
-    assert 0 < canvas_x(second_canvas) < 336
+    assert 0 < canvas_y(second_canvas) < 400
     m.frame(4_000)
     assert second_canvas not in m.nodes and under_root(title, manager_surface)
 
@@ -573,11 +574,11 @@ def main():
     assert new_body != old_body
     assert browser_content().get('scroll_y', 0) == 0
     assert m.nodes[old_body]['style'][7] == 0
-    assert m.nodes[new_body]['style'][7] == 336
+    assert m.nodes[new_body]['style'][7] == 0
+    assert canvas_y(new_body) == 400 and canvas_y(old_body) == 0
     m.frame(80)
-    new_x = m.nodes[new_body]['style'][7]
-    old_x = struct.unpack('<i', struct.pack('<I', m.nodes[old_body]['style'][7]))[0]
-    assert 0 < new_x < 336 and new_x - old_x == 336
+    new_y = canvas_y(new_body)
+    assert 0 < new_y < 400 and 400 < new_y - canvas_y(old_body) <= 408
     m.frame(4_000)
     assert old_body not in m.nodes
     for _ in range(2):
@@ -620,9 +621,9 @@ def main():
     assert any('0x00000100' in label for label in browser_labels()), browser_labels()
     browser_tap('上一页', settle=False)
     current = browser_content()['parent']
-    assert m.nodes[m.nodes[current]['parent']]['size'] == (1, 400)
+    assert m.nodes[m.nodes[current]['parent']]['size'] == (336, 1)
     m.frame(80)
-    assert 1 < m.nodes[m.nodes[current]['parent']]['size'][0] < 336
+    assert 1 < m.nodes[m.nodes[current]['parent']]['size'][1] < 400
     m.frame(4_000)
     browser_back()
     assert browser_content()['scroll_y'] == 206

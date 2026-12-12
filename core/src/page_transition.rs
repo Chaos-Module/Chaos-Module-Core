@@ -1,6 +1,6 @@
 //! Keep both surfaces alive during navigation or pagination.
 use crate::{components, platform};
-use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, THEME};
+use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, PageStep, THEME};
 use core::{ffi::c_void, ptr};
 
 #[derive(Clone, Copy)]
@@ -131,15 +131,25 @@ impl PageTransition {
     }
 
     unsafe fn paint(&self) {
-        let frame = if self.layers.pagination { PagePush::pagination(self.spring.value()) }
-            else { PagePush::at(self.spring.value()) };
         let b = components::backend();
-        PagePush::place(&b, self.layers.background, frame.background_x);
-        PagePush::place(&b, self.layers.foreground, frame.foreground_x);
-        if !self.layers.clip.is_null() {
-            (b.object_set_size)(self.layers.clip, frame.foreground_x.max(1), THEME.screen_h - THEME.header_h);
+        let clip = self.layers.clip;
+        let content_height = THEME.screen_h - THEME.header_h;
+        if self.layers.pagination {
+            let frame = PageStep::at(self.spring.value());
+            (b.object_align)(self.layers.background, chaos_ui::ALIGN_TOP_LEFT, 0, frame.previous_y);
+            (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y);
+            if !clip.is_null() {
+                (b.object_set_size)(clip, THEME.screen_w, frame.next_y.clamp(1, content_height));
+            }
+        } else {
+            let frame = PagePush::at(self.spring.value());
+            PagePush::place(&b, self.layers.background, frame.background_x);
+            PagePush::place(&b, self.layers.foreground, frame.foreground_x);
+            if !clip.is_null() {
+                (b.object_set_size)(clip, frame.foreground_x.max(1), content_height);
+            }
+            platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
         }
-        if !self.shade.is_null() { platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0); }
     }
 
     pub(crate) unsafe fn finish(self) {
