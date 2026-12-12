@@ -55,9 +55,9 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
                 or len(set(licenses))!=len(licenses)):
             raise ValueError(f"Invalid Cube license files: {relative}")
         for name in licenses:source_file(repository,name)
-        targets = recipe.get("targets")
-        if (recipe.get("schema") != 1 or not isinstance(targets, list) or not targets
-                or any(not isinstance(item, str) for item in targets) or len(set(targets)) != len(targets)):
+        targets = recipe.get("targets", [])
+        if (recipe.get("schema") != 1 or not isinstance(targets, list)
+                or any(not isinstance(item, str) or not item.strip() for item in targets) or len(set(targets)) != len(targets)):
             raise ValueError(f"Invalid Cube build recipe: {relative}/cube/build.toml")
         metadata = json.loads(manifest.read_text(encoding="utf-8"))
         if not isinstance(metadata, dict):
@@ -66,14 +66,28 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
         if not isinstance(identifier, str) or not PACKAGE_ID.fullmatch(identifier) or identifier in identifiers:
             raise ValueError(f"Invalid or duplicate Cube module ID: {identifier!r}")
         identifiers.add(identifier)
-        if "blocked" in recipe:
-            reason = recipe["blocked"]
-            if not isinstance(reason, str) or not reason.strip():
-                raise ValueError(f"Missing Cube development blocker: {relative}")
-            skipped.append({"repository": relative, "id": identifier, "reason": reason})
-            continue
-        if target not in targets:
-            skipped.append({"repository": relative, "id": identifier, "reason": f"unsupported target {target}"})
+        # A recipe can narrow a module's supported targets, never widen them.
+        # Only exact target IDs are matched. No device-name or wildcard fallback.
+        declaration = repository / "module.toml"
+        module = tomllib.loads(source_file(repository, "module.toml").read_text(encoding="utf-8")) if declaration.is_file() else {}
+        if module and module.get("id") != identifier:
+            raise ValueError(f"Cube ID mismatch in {relative}/module.toml")
+        declared = module.get("targets", [])
+        if (not isinstance(declared, list)
+                or any(not isinstance(item, str) or not item.strip() for item in declared)
+                or len(set(declared)) != len(declared)):
+            raise ValueError(f"Invalid targets in {relative}/module.toml")
+        reason = recipe.get("blocked")
+        if "blocked" in recipe and (not isinstance(reason, str) or not reason.strip()):
+            raise ValueError(f"Missing Cube development blocker: {relative}")
+        supported = [] if reason else sorted(set(targets) & set(declared))
+        if target not in supported:
+            if target not in targets:
+                reason = f"unsupported target {target} in cube/build.toml"
+            elif not reason:
+                reason = f"unsupported target {target} in module.toml"
+            skipped.append({"repository": relative, "id": identifier, "reason": reason,
+                            "supported_targets": supported})
             continue
         source = source_file(repository, recipe["source"])
         if source.suffix not in (".rs", ".c"):
@@ -88,7 +102,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
         else:
             source_file(repository, value)
         selected.append({"repository": repository, "relative": relative, "revision": revision,
-                         "metadata": metadata, "source": source, "icon": icon,"licenses":licenses})
+                         "metadata": metadata, "supported_targets": supported, "source": source, "icon": icon,"licenses":licenses})
     return sorted(selected, key=lambda item: item["metadata"]["id"]), skipped
 
 
@@ -139,7 +153,7 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
             report = inspect_package(staged, firmware)
             pinned(repository, module["revision"])
             output.write_bytes(staged.read_bytes())
-        report.update(source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
+        report.update(supported_targets=module["supported_targets"], source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
                       source_repository=module["relative"], artifact=str(output.relative_to(dist / target)))
         (output.parent / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
         outputs.append(output)

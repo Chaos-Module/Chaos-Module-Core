@@ -19,21 +19,46 @@ class OfficialCubeModules(unittest.TestCase):
     def command(self,root,*args):
         return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
 
-    def module(self,name,identifier=None,targets=('p67',),source='main.c'):
+    def module(self,name,identifier=None,targets=('p67',),source='main.c',declared=None,blocked=False):
         repository=self.root/'modules'/name;repository.mkdir(parents=True)
         self.command(repository,'init','--quiet')
         (repository/'LICENSE').write_text('Test fixture\n')
         if identifier:
             cube=repository/'cube';cube.mkdir()
+            if declared is not False:
+                (repository/'module.toml').write_text('id='+json.dumps(identifier)+'\ntargets='+json.dumps(targets if declared is None else declared)+'\n')
             (cube/'manifest.json').write_text(json.dumps(dict(id=identifier,name=name,version='1.0.0',version_code=1)))
             (repository/'main.c').write_text('/* fixture */\n')
             (repository/'icon.bin').write_bytes(b'icon')
-            (cube/'build.toml').write_text('schema=1\nsource='+json.dumps(source)+'\ntargets='+json.dumps(list(targets))+'\n[icon]\nfile="icon.bin"\n')
+            (cube/'build.toml').write_text(('blocked="unverified"\n' if blocked else '')+'schema=1\nsource='+json.dumps(source)+'\ntargets='+json.dumps(list(targets))+'\n[icon]\nfile="icon.bin"\n')
         self.command(repository,'add','.')
         self.command(repository,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','--quiet','-m','fixture')
         revision=self.command(repository,'rev-parse','HEAD')
         self.command(self.root,'update-index','--add','--cacheinfo',f'160000,{revision},modules/{name}')
         return repository,revision
+
+    def test_full_build_never_compiles_undeclared_or_blocked_targets(self):
+        n67, p67 = 'n67-3.1.190', 'p67-3.101.043'
+        self.module('OnlyP67', 'bluetooth_name', (p67,), declared=(p67,))
+        self.module('Missing', 'missing', (n67,), declared=False)
+        self.module('Empty', 'empty', (n67,), declared=())
+        self.module('Widened', 'widened', (n67, p67), declared=(p67,))
+        self.module('DeviceOnly', 'device_only', (n67,), declared=('n67', '*'))
+        self.module('DifferentVersion', 'different', (n67,), declared=('n67-3.1.191',))
+        self.module('Pending', 'pending', (n67,), blocked=True)
+        self.module('NoRecipeTargets', 'no_targets', (), declared=(n67,))
+        dist = self.root/'dist'
+        with patch.object(cube_modules, 'native_archive') as compile_source:
+            outputs = cube_modules.build_all(self.root, self.root/'build', dist, {'target_id':n67}, [])
+            self.assertEqual(outputs, [])
+            compile_source.assert_not_called()
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                cube_modules.build_all(self.root, self.root/'build', dist, {'target_id':n67}, [], only={'bluetooth_name'})
+            compile_source.assert_not_called()
+        report = json.loads((dist/n67/'cube-modules/build-report.json').read_text())
+        self.assertEqual(len(report['skipped']), 8)
+        self.assertEqual([m['metadata']['id'] for m in cube_modules.discover(self.root, p67)[0]],
+                         ['bluetooth_name', 'widened'])
 
     def test_sorted_target_filter_and_shared_library_report(self):
         self.module('Zed','zed');self.module('Alpha','alpha',('p67','n67'));self.module('Unsupported','other',('n67',))
