@@ -246,14 +246,26 @@ def verify(ap,build):
     assert '123' in labels(root) and '取消输入' not in labels(root)
     raw_key('A');m.frame(4_000)
     assert 'a' in labels(root)
+    def composer():
+        return next(n for h,n in m.nodes.items() if visible(h) and n.get('size')==(336,60))
+    def reopen():
+        hit, = (h for h,n in m.nodes.items() if visible(h) and n['events']
+                and n.get('size')==(258,60) and n['style'][8]==0)
+        m.click(hit);m.frame(0)
+    tap(header_button(6));m.frame(96)
+    y = composer()['style'][8]
+    assert 166 < y < 406 and 65 <= keyboard_panel()['style'][8] - y <= 74
+    reopen()
+    assert composer()['style'][8] == y
+    m.frame(4_000)
+    assert composer()['style'][8] == 166
     tap(header_button(6));m.frame(4_000)
-    assert 'a' in labels(root) and 'Q' not in labels(root),labels(root)
-    reopen, = (h for h,n in m.nodes.items() if visible(h) and n['events']
-               and n.get('size')==(258,60) and n['style'][8]==406)
-    tap(reopen);m.frame(4_000)
+    assert composer()['style'][8] == 406 and 'a' in labels(root)
+    assert not any(visible(h) and n['text']=='Q' for h,n in m.nodes.items())
+    reopen();m.frame(4_000)
     assert 'Q' in labels(root) and 'a' in labels(root)
     send, = (h for h,n in m.nodes.items() if visible(h) and n['events']
-             and n.get('size')==(60,60) and n['style'][7]==270 and n['style'][8]==166)
+             and n.get('size')==(60,60) and n['style'][7]==270 and n['style'][8]==0 and m.nodes[n['parent']]['size']==(336,60))
     tap(send);m.frame(4_000)
     assert {'对话测试','a','12','qwE “'} <= labels(root),labels(root)
     tap(visible_row('对话测试'));m.frame(4_000)
@@ -347,7 +359,7 @@ def verify(ap,build):
         assert panel not in m.nodes
         if control == '对话测试':
             # The first down arrow collapses the keys without cancelling.
-            assert '对话' in labels(root)
+            assert '对话' in labels(root) and composer()['style'][8] == 406
             tap(header_button(6))
         assert visible_row(control)
         assert not any(timer[1]==16 for timer in m.timers.values())

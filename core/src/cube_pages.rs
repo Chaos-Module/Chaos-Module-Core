@@ -136,6 +136,7 @@ struct Render {
     content_top: i32,
     y: i32,
     keyboard:bool,
+    composer: *mut c_void,
     list: Option<ListIdentity>,
     list_navigation: Option<ListNavigation>,
     #[cfg(chaos_target_generated)]
@@ -284,7 +285,7 @@ pub(crate) unsafe fn repaint() {
         input: matches!(INPUT_RETURN, Some(_)),
     };
     #[cfg(chaos_target_generated)]
-    let departure = keyboard_motion::take_departure(route.input && !DIALOG_COLLAPSED);
+    let departure = keyboard_motion::take_departure(route.input);
     DIRTY = false;
     #[cfg(chaos_target_generated)]
     let interrupted = transition::finish();
@@ -375,6 +376,7 @@ pub(crate) unsafe fn repaint() {
             content_top: top,
             y: top + 6,
             keyboard:false,
+            composer: ptr::null_mut(),
             list: None,
             list_navigation: None,
             #[cfg(chaos_target_generated)]
@@ -1179,7 +1181,6 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     frame.keyboard=true;
     let b=components::backend();
     // The editor scrolls under the header. Its viewport ends at the keyboard.
-    if DIALOG_COLLAPSED { return 0; }
     let height = if mode == 4 { chaos_ui::NUMERIC_KEYBOARD_HEIGHT } else { chaos_ui::TEXT_KEYBOARD_HEIGHT };
     let viewport_height = ui::SCREEN_H - height;
     (b.object_set_size)(frame.content, ui::SCREEN_W, viewport_height);
@@ -1202,7 +1203,7 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     };
     if root.is_null() { return -12; }
     #[cfg(chaos_target_generated)]
-    keyboard_motion::attach(SURFACE, root, 480 - height);
+    keyboard_motion::attach(SURFACE, root, frame.content, frame.composer, viewport_height, DIALOG_COLLAPSED);
     0
 }
 
@@ -1224,15 +1225,19 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
     let dialog = editor == chaos_ui::KeyboardEditor::Dialog;
     let prompt = (dialog && !DIALOG_OPTIONS && crate::cube_input::provider_demo())
         .then_some("需要帮忙的话，\n可以在这里发消息。\0".as_bytes());
-    let composer_y = if DIALOG_COLLAPSED { 406 } else { 166 };
-    if !chaos_ui::keyboard_editor(&b, frame.content, editor, committed, composing, prompt, composer_y) {
+    let parent = if dialog {
+        frame.composer = chaos_ui::keyboard_composer(&b, SURFACE, frame.content, prompt);
+        if frame.composer.is_null() { return -12; }
+        frame.composer
+    } else { frame.content };
+    if !chaos_ui::keyboard_editor(&b, parent, editor, committed, composing, None, 0) {
         return -22;
     }
     if dialog {
         chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
-            frame.content, composer_y, keyboard_icon!("send"), submit_keyboard);
+            parent, 0, keyboard_icon!("send"), submit_keyboard);
         if DIALOG_COLLAPSED {
-            (ui::overlay_backend().hit_create)(frame.content, 6, composer_y, 258, 60, toggle_keyboard);
+            (ui::overlay_backend().hit_create)(parent, 6, 0, 258, 60, toggle_keyboard);
         }
         if DIALOG_OPTIONS {
             chaos_ui::action_pair(&b, frame.content, 86, "切换语言\0".as_bytes(),
@@ -1240,7 +1245,7 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
         }
     }
     frame.y = match editor {
-        chaos_ui::KeyboardEditor::Dialog => if DIALOG_COLLAPSED { 460 } else { 228 },
+        chaos_ui::KeyboardEditor::Dialog => 228,
         chaos_ui::KeyboardEditor::Mixed => 224,
         chaos_ui::KeyboardEditor::Numeric { .. } => 201,
     };
