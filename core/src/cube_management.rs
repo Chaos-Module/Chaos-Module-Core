@@ -751,7 +751,7 @@ unsafe fn render_detail_cards(
     let mut y = top + info.occupied_height() + 8;
     details.info = Some(info);
     if crate::cube_runtime::active(index).is_some_and(|(module,_)|module.pages.is_some()) {
-        details.entry = chaos_ui::action_card_with_background(b,body,y,106,"进入插件页面\0".as_bytes(),
+        details.entry = chaos_ui::action_card_with_background(b,body,y,106,"进入模块页面\0".as_bytes(),
             chaos_ui::THEME.accent,Some(enter));
         y+=114;
     }
