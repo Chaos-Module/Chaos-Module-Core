@@ -67,6 +67,12 @@ struct HostV1 {
     idle_backoff: extern "C" fn(u32, u32) -> i32,
     local_name: Option<unsafe extern "C" fn(u32, *mut u8, u32) -> i32>,
     rename_local: Option<unsafe extern "C" fn(u32, *const u8, u32) -> i32>,
+    motion: extern "C" fn(u32, Option<crate::cube_development::MotionHandler>) -> i32,
+    overlay: extern "C" fn(u32,u32,u32,Option<unsafe extern "C" fn(u32)>) -> i32,
+    shortcut: extern "C" fn(u32,u32) -> i32,
+    media: extern "C" fn(u32,u32,u32,u32) -> i32,
+    media_state: extern "C" fn(u32) -> i32,
+    transitions: extern "C" fn(u32,Option<crate::cube_development::TransitionHandler>) -> i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -79,7 +85,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
-    assert!(mem::size_of::<HostV1>() == 160);
+    assert!(mem::size_of::<HostV1>() == 184);
 };
 
 impl HostV1 {
@@ -117,6 +123,12 @@ impl HostV1 {
             local_name: None,
             #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
             rename_local: None,
+            motion: crate::cube_development::motion,
+            overlay: crate::cube_development::overlay,
+            shortcut: crate::cube_development::shortcut,
+            media: crate::cube_development::media,
+            media_state: crate::cube_development::media_state,
+            transitions: crate::cube_development::transitions,
         }
     }
 }

@@ -55,6 +55,8 @@ mod cube_readouts;
 #[cfg(feature = "cube-intake")]
 mod cube_runtime;
 #[cfg(feature = "cube-intake")]
+mod cube_development;
+#[cfg(feature = "cube-intake")]
 mod cube_input;
 #[cfg(chaos_lvgl8)]
 pub mod control_n67;
