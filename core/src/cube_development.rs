@@ -51,7 +51,7 @@ unsafe extern "C" fn motion_tick(_timer:*mut core::ffi::c_void) {
     }
 }
 pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if let Some(handler)=h { if MOTION_FD<0 { MOTION_FD=platform::fs_open(b"/dev/uorb/sensor_gyro0\0".as_ptr(),platform::O_RDONLY|0x40,0); if MOTION_FD<0{return -5;} let f:unsafe extern "C" fn(i32,u32,usize)->i32=core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl); if f(MOTION_FD,0x0A81,20000)<0{return -5;} MOTION_HANDLER=Some(handler); if motion_input_create()==0{return -5;}
-            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(crate::generated_symbols::SYMBOLS.display_get_default);
+            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(0x1C02F869usize);
             let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
             let layer=system(display()); if !layer.is_null(){ MOTION_CURSOR=platform::object_create(layer); if !MOTION_CURSOR.is_null(){platform::lvx_object_set_size(MOTION_CURSOR,48,48);platform::lvx_object_add_flag(MOTION_CURSOR,1<<18);platform::lv_obj_set_style_bg_color(MOTION_CURSOR,0x32D583,0);platform::lv_obj_set_style_bg_opa(MOTION_CURSOR,220,0);platform::lv_obj_set_style_radius(MOTION_CURSOR,24,0);platform::lvx_object_align(MOTION_CURSOR,platform::LV_ALIGN_TOP_LEFT,144,216);} }
             MOTION_TIMER=platform::lv_timer_create(motion_tick,20,ptr::null_mut()); if MOTION_TIMER.is_null(){return -12;} } MOTION.store(o,Ordering::Release); } else { if MOTION_TIMER.is_null(){return -16;} platform::lv_timer_del(MOTION_TIMER);MOTION_TIMER=ptr::null_mut(); motion_input_delete(); if !MOTION_CURSOR.is_null(){platform::lvx_object_delete(MOTION_CURSOR);MOTION_CURSOR=ptr::null_mut();} if MOTION_FD>=0{platform::fs_close(MOTION_FD);MOTION_FD=-1;} MOTION_HANDLER=None; if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16;} } } 0 }
@@ -60,7 +60,7 @@ pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)
     unsafe {
         if d==0 { if !OVERLAY_ROOT.is_null(){platform::lvx_object_delete(OVERLAY_ROOT);OVERLAY_ROOT=ptr::null_mut();} OVERLAY.store(0,Ordering::Release);return 0; }
         if OVERLAY_ROOT.is_null() {
-            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(crate::generated_symbols::SYMBOLS.display_get_default);
+            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(0x1C02F869usize);
             let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
             let layer=system(display()); if layer.is_null(){return -5;} OVERLAY_ROOT=platform::object_create(layer); if OVERLAY_ROOT.is_null(){return -12;}
             platform::lvx_object_add_flag(OVERLAY_ROOT,1<<18); platform::lv_obj_set_style_bg_color(OVERLAY_ROOT,0x32D583,0);
