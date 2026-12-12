@@ -217,6 +217,21 @@ fn owner_index(owner:u32)->Option<usize> {
         (0..COUNT).find(|&i|active(i).is_some_and(|(_,id)|id==owner))
     }
 }
+
+/// A Cube service may be registered while its module is being activated, before
+/// a page render or event callback exists.  Deactivation has the same shape
+/// because the manager calls it after the page has been released.  Keep this
+/// check tied to the Core-owned lifecycle table so those two transitions can
+/// still authenticate their owner without opening a general cross-module path.
+pub(crate) unsafe fn live_owner(owner: u32) -> bool {
+    if owner == 0 || !is_ui_owner() {
+        return false;
+    }
+    if STARTING.is_some_and(|(_, id)| id == owner) {
+        return true;
+    }
+    (0..COUNT).any(|index| active(index).is_some_and(|(_, id)| id == owner))
+}
 unsafe fn config_path(owner:u32,suffix:&[u8])->Option<[u8;160]> {
     let directory=crate::cube_intake::configuration_directory(owner_index(owner)?)?;
     let length=directory.len().checked_sub(1)?;

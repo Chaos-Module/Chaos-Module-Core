@@ -18,6 +18,7 @@ static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
 static mut APP_TABLE: [u32;15] = [0;15];
 static mut APP_TABLE_ORIGINAL: u32 = 0;
 static mut APP_HOOKED: bool = false;
+static mut APP_SHOW_ORIGINAL: u32 = 0;
 static mut TRANSITION_OVERLAY: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut TRANSITION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut MOTION_FD: i32 = -1;
@@ -33,9 +34,29 @@ static mut RECORD_STARTED: u32 = 0;
 static mut RECORD_STREAM_FD: i32 = -1;
 static mut RECORD_SEQUENCE: u32 = 0;
 static mut OVERLAY_ROOT: *mut core::ffi::c_void = core::ptr::null_mut();
+
+#[derive(Clone, Copy)]
+struct AppCallbacks {
+    app: u32,
+    create: u32,
+    foreground: u32,
+    hide: u32,
+    destroy: u32,
+}
+
+const EMPTY_CALLBACKS: AppCallbacks = AppCallbacks {
+    app: 0,
+    create: 0,
+    foreground: 0,
+    hide: 0,
+    destroy: 0,
+};
+
+static mut APP_CALLBACKS: [AppCallbacks; 32] = [EMPTY_CALLBACKS; 32];
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
 fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
+fn transition_owner(o:u32)->bool { unsafe { crate::cube_runtime::live_owner(o) } }
 unsafe extern "C" fn motion_read(input:u32,data:*mut u8) {
     if input==0 || data.is_null() || MOTION_INPUT!=input{return;}
     core::ptr::write_bytes(data,0,20);
@@ -167,27 +188,75 @@ unsafe fn start_transition(ms:u32) {
     TRANSITION_TIMER=platform::lv_timer_create(transition_tick,ms,ptr::null_mut());
 }
 unsafe fn app_ptr(id:u32)->*mut core::ffi::c_void { platform::app_lookup(id) }
+unsafe fn app_id(app: *mut core::ffi::c_void) -> u32 {
+    if app.is_null() { return 0; }
+    let address = app as usize;
+    if address & 3 != 0 { return 0; }
+    ptr::read_volatile((address + 0x16) as *const u16) as u32
+}
+unsafe fn callback_slot(app: u32) -> Option<usize> {
+    APP_CALLBACKS.iter().position(|slot| slot.app == app)
+}
+unsafe fn callback_slot_or_free(app: u32) -> Option<usize> {
+    callback_slot(app).or_else(|| APP_CALLBACKS.iter().position(|slot| slot.app == 0))
+}
 unsafe fn notify(app:u32,event:u32) { let owner=TRANSITIONS.load(Ordering::Acquire); if owner!=0 { if let Some(h)=TRANSITION_HANDLER { let duration=h(app,event,platform::motion_milliseconds().unwrap_or(0)); if duration!=0 {start_transition(duration);} } } }
-unsafe extern "C" fn app_create(app:*mut core::ffi::c_void,parent:u32,data:u32)->u32 { notify(app as u32,1); let stock:unsafe extern "C" fn(*mut core::ffi::c_void,u32,u32)->u32=core::mem::transmute(0x0C547699usize);stock(app,parent,data) }
-unsafe extern "C" fn app_foreground(app:*mut core::ffi::c_void) { notify(app as u32,1);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C547765usize);stock(app); }
-unsafe extern "C" fn app_hide(app:*mut core::ffi::c_void) { notify(app as u32,2);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C5475F9usize);stock(app); }
-unsafe extern "C" fn app_destroy(app:*mut core::ffi::c_void) { notify(app as u32,2);let stock:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(0x0C54751Dusize);stock(app); }
+unsafe extern "C" fn app_create(app:*mut core::ffi::c_void,parent:u32,data:u32)->u32 {
+    let original=callback_slot(app as u32).map(|i|APP_CALLBACKS[i].create).unwrap_or(0);
+    let f:unsafe extern "C" fn(*mut core::ffi::c_void,u32,u32)->u32=core::mem::transmute(if original!=0{original}else{0x0C547699});
+    let result=f(app,parent,data); notify(app_id(app),1); result
+}
+unsafe extern "C" fn app_foreground(app:*mut core::ffi::c_void) {
+    let original=callback_slot(app as u32).map(|i|APP_CALLBACKS[i].foreground).unwrap_or(0);
+    let f:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(if original!=0{original}else{0x0C547765});
+    f(app); notify(app_id(app),1);
+}
+unsafe extern "C" fn app_hide(app:*mut core::ffi::c_void) {
+    let original=callback_slot(app as u32).map(|i|APP_CALLBACKS[i].hide).unwrap_or(0);
+    let f:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(if original!=0{original}else{0x0C5475F9});
+    f(app); notify(app_id(app),2);
+}
+unsafe extern "C" fn app_destroy(app:*mut core::ffi::c_void) {
+    let original=callback_slot(app as u32).map(|i|APP_CALLBACKS[i].destroy).unwrap_or(0);
+    let f:unsafe extern "C" fn(*mut core::ffi::c_void)=core::mem::transmute(if original!=0{original}else{0x0C54751D});
+    f(app); notify(app_id(app),2);
+}
 unsafe fn patch_app(id:u32) {
     let app=app_ptr(id);if app.is_null(){return;}
     let p=app.cast::<u32>();let create=ptr::read_volatile(p.add(0x4c/4));let front=ptr::read_volatile(p.add(0x50/4));let hide=ptr::read_volatile(p.add(0x5c/4));let destroy=ptr::read_volatile(p.add(0x64/4));
-    if create==0x0C547699 {ptr::write_volatile(p.add(0x4c/4),app_create as *const () as u32)} if front==0x0C547765 {ptr::write_volatile(p.add(0x50/4),app_foreground as *const () as u32)} if hide==0x0C5475F9 {ptr::write_volatile(p.add(0x5c/4),app_hide as *const () as u32)} if destroy==0x0C54751D {ptr::write_volatile(p.add(0x64/4),app_destroy as *const () as u32)}
+    let stock_create=0x0C547699;let stock_front=0x0C547765;let stock_hide=0x0C5475F9;let stock_destroy=0x0C54751D;
+    if create!=stock_create&&create!=app_create as *const () as u32&&front!=stock_front&&front!=app_foreground as *const () as u32&&hide!=stock_hide&&hide!=app_hide as *const () as u32&&destroy!=stock_destroy&&destroy!=app_destroy as *const () as u32{return;}
+    let Some(slot)=callback_slot_or_free(app as u32) else{return;};
+    if APP_CALLBACKS[slot].app==0 {APP_CALLBACKS[slot]=AppCallbacks{app:app as u32,create,foreground:front,hide,destroy};}
+    if create==stock_create {ptr::write_volatile(p.add(0x4c/4),app_create as *const () as u32)}
+    if front==stock_front {ptr::write_volatile(p.add(0x50/4),app_foreground as *const () as u32)}
+    if hide==stock_hide {ptr::write_volatile(p.add(0x5c/4),app_hide as *const () as u32)}
+    if destroy==stock_destroy {ptr::write_volatile(p.add(0x64/4),app_destroy as *const () as u32)}
 }
 unsafe extern "C" fn app_show(id:u32,arg:u32,input:u32,output:u32)->u32 {
     patch_app(id);
-    let stock: unsafe extern "C" fn(u32,u32,u32,u32)->u32 = core::mem::transmute(0x0CA6CC99usize);
+    let stock: unsafe extern "C" fn(u32,u32,u32,u32)->u32 = core::mem::transmute(if APP_SHOW_ORIGINAL!=0{APP_SHOW_ORIGINAL}else{0x0CA6CC99});
+    let result=stock(id,arg,input,output);
     let owner=TRANSITIONS.load(Ordering::Acquire); let now=platform::motion_milliseconds().unwrap_or(0); if owner!=0 { if let Some(h)=TRANSITION_HANDLER {let duration=h(id,1,now);if duration!=0{start_transition(duration);}} }
-    stock(id,arg,input,output)
+    result
 }
 unsafe fn install_table()->i32 {
     let slot=0x200EB688usize as *mut u32; let current=ptr::read_volatile(slot); if current==0{return -95;}
     if APP_HOOKED{return 0;} APP_TABLE_ORIGINAL=current;
     for i in 0..15 { APP_TABLE[i]=ptr::read_volatile((current as usize as *const u32).add(i)); }
+    if APP_TABLE[6]==0{return -95;} APP_SHOW_ORIGINAL=APP_TABLE[6];
     APP_TABLE[6]=app_show as *const () as u32; ptr::write_volatile(slot,APP_TABLE.as_mut_ptr() as u32); APP_HOOKED=true;0
 }
-unsafe fn uninstall_table()->i32 { if !APP_HOOKED{return 0;} ptr::write_volatile(0x200EB688usize as *mut u32,APP_TABLE_ORIGINAL);APP_HOOKED=false;0 }
-pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if h.is_some(){let rc=install_table();if rc<0{return rc} TRANSITION_HANDLER=h; TRANSITIONS.store(o,Ordering::Release)}else if TRANSITIONS.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16}else{TRANSITION_HANDLER=None;uninstall_table();} } 0 }
+unsafe fn uninstall_table()->i32 {
+    if !APP_HOOKED{return 0;}
+    for slot in APP_CALLBACKS.iter_mut().filter(|slot|slot.app!=0) {
+        let app=slot.app as *mut u32;
+        if ptr::read_volatile(app.add(0x4c/4))==app_create as *const () as u32 {ptr::write_volatile(app.add(0x4c/4),slot.create);}
+        if ptr::read_volatile(app.add(0x50/4))==app_foreground as *const () as u32 {ptr::write_volatile(app.add(0x50/4),slot.foreground);}
+        if ptr::read_volatile(app.add(0x5c/4))==app_hide as *const () as u32 {ptr::write_volatile(app.add(0x5c/4),slot.hide);}
+        if ptr::read_volatile(app.add(0x64/4))==app_destroy as *const () as u32 {ptr::write_volatile(app.add(0x64/4),slot.destroy);}
+        *slot=EMPTY_CALLBACKS;
+    }
+    ptr::write_volatile(0x200EB688usize as *mut u32,APP_TABLE_ORIGINAL);APP_SHOW_ORIGINAL=0;APP_HOOKED=false;0
+}
+pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 { if !supported()||!transition_owner(o){return -95} unsafe { if h.is_some(){let rc=install_table();if rc<0{return rc} TRANSITION_HANDLER=h; TRANSITIONS.store(o,Ordering::Release)}else if TRANSITIONS.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16}else{TRANSITION_HANDLER=None;uninstall_table();} } 0 }
