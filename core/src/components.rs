@@ -149,19 +149,6 @@ unsafe fn reveal(surface: *mut c_void, layer: *mut c_void, forward: bool,
     }
 }
 
-/// The confirmation button, title and prompt belong to one static surface.
-#[cfg(all(feature = "cube-intake", chaos_target_generated))]
-pub(crate) unsafe fn fade_confirmation(surface: *mut c_void, entering: bool) {
-    if crate::motion::reduced_motion() { return; }
-    let scrim = chaos_ui::page_scrim(&backend(), surface);
-    if scrim.is_null() { return; }
-    let (shade, preset) = if entering { (128, chaos_ui::motion::Preset::Release) }
-        else { (84, chaos_ui::motion::Preset::Text) };
-    if !crate::motion::enter(scrim, shade, preset, draw_scrim) {
-        platform::lvx_object_delete(scrim);
-    }
-}
-
 /// A byte-range change is a content update within one reader. Keep the
 /// title still and leave the incoming controls interactive from frame one.
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]

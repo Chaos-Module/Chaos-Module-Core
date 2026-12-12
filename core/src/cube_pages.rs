@@ -516,7 +516,7 @@ pub(crate) unsafe fn repaint() {
             // Retire the old view together, including on a rapid cancellation.
             if previous.route.owner == route.owner && was_confirmation != confirmation {
                 retired.discard();
-                components::fade_confirmation(SURFACE, confirmation);
+                components::reveal_page(SURFACE, confirmation);
             }
         } else if previous.route == route
             && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))

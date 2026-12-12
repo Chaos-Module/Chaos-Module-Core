@@ -172,25 +172,27 @@ def main():
     header_back();header_back();select('victim.txt')
     victim = key('/data/photos/victim.txt')
     detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
-    def confirmation_fade(initial):
+    def confirmation_reveal(forward):
         view = nodes()
         cover, = [h for h, n in view.items()
-                  if n.get('size') == (336,480) and n['style'].get(33) == initial]
+                  if n.get('size') == (336,480) and n['style'].get(33) == 82]
         surface = view[view[cover]['parent']]
-        assert surface['style'][7] == 0 and surface['style'][8] == 0
+        assert surface['style'][7] == 0
+        assert surface['style'][8] == (18 if forward else (-10 & 0xffffffff))
         assert not view[cover]['flags'] & (2 | 16 | 0x4000)
         return cover
 
     select('删除文件', settle=False)
     prompt, = [h for h, n in nodes().items() if n['text'] == '确认删除吗']
     assert detail not in nodes() and victim in m.files
-    opening = confirmation_fade(128)
+    opening = confirmation_reveal(True)
+    assert nodes()[opening]['parent'] == nodes()[prompt]['parent']
     m.frame(40)
-    assert 0 < nodes()[opening]['style'][33] < 128
+    assert 0 < nodes()[opening]['style'][33] < 82
     header_back(settle=False)
     assert prompt not in nodes() and opening not in nodes()
     assert '删除文件' in names() and victim in m.files
-    closing = confirmation_fade(84)
+    closing = confirmation_reveal(False)
     m.frame(4000)
     assert closing not in nodes()
     select('删除文件', settle=False)
