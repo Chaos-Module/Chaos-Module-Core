@@ -374,12 +374,10 @@ def verify_images(target_dir: Path) -> None:
         print(f"  {name}.bin          export checked; max channel difference={delta}")
     legacy_home = (assets / "home_content.bin").exists()
     if not legacy_home:
-        fade, w, h = decode_for_verify((assets / "scrolling_header.bin").read_bytes())
-        assert (w, h) == (336, 102)
-        alpha = fade[3::4*w]
-        assert min(alpha[:72]) == 255 and alpha[77] >= 235 and alpha[-1] < 5
-        assert all(a >= b for a, b in zip(alpha, alpha[1:]))
-
+        fade = decode_for_verify((assets / "scrolling_header.bin").read_bytes())
+        original_fade = decode_for_verify((sources / "scrolling_header.bin").read_bytes())
+        assert fade[1:] == original_fade[1:] == (336, 102)
+        assert fade[0][3::4] == original_fade[0][3::4], "header gradient changed"
     original, width, height = decode_for_verify((sources / "home_header.bin").read_bytes())
     packaged = decode_for_verify((assets / "home_header.bin").read_bytes())
     expected = original if legacy_home else transparent_home_header(original, width, height)

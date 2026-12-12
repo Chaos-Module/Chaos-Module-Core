@@ -592,7 +592,7 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
     output.mkdir(parents=True, exist_ok=True)
     from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
-    from toolchain.assets import protect_header_controls, transparent_home_header, without_autostart_row
+    from toolchain.assets import transparent_home_header, without_autostart_row
     resources = loader_resources(device_id)
     if device_id != "p67":
         (output / "loader_autostart.bin").unlink(missing_ok=True)
@@ -606,13 +606,10 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
         raw = keyboard[name] if name in keyboard else (ASSET_SRC / name).read_bytes()
         trim_settings = device_id != "p67" and name == "loader_settings.bin"
         composite_header = not legacy_home and name == "home_header.bin"
-        fit_fade = not legacy_home and name == "scrolling_header.bin"
-        if ui_abi == "lvgl8" or trim_settings or composite_header or fit_fade:
+        if ui_abi == "lvgl8" or trim_settings or composite_header:
             rgba, width, height = decode_for_verify(raw)
             if trim_settings:
                 rgba, width, height = without_autostart_row(rgba, width, height)
-            if fit_fade:
-                rgba = protect_header_controls(rgba, width, height)
             if composite_header:
                 rgba = transparent_home_header(rgba, width, height)
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
