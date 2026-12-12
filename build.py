@@ -539,6 +539,10 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     entries, packages, bundle_assets = [], [], []
     migration_file = FIRMWARES_DIR / firmware["target_id"] / "legacy-settings.toml"
     migration = tomllib.loads(migration_file.read_text(encoding="utf-8")) if bundled and migration_file.is_file() else {}
+    roles_file = migration_file.with_name("theme-roles.toml")
+    roles = tomllib.loads(roles_file.read_text(encoding="utf-8")) if bundled and roles_file.is_file() else {}
+    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 3 for v in roles.values()):
+        raise ValueError("Invalid target resource roles")
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
@@ -595,7 +599,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             slots.append(f'b"/data/chaos/{name}{nul}"')
         legacy = "&[" + ", ".join(slots) + "]"
         entries.append(
-            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, "
+            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {roles.get(identifier,0) if bundled_asset else 0}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '
