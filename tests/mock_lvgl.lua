@@ -23,6 +23,13 @@ end
 function Obj:add_flag(f) self.flags[f] = true end
 function Obj:clear_flag(f) self.flags[f] = nil end
 function Obj:onClicked(fn) self.on_clicked = fn end
+function Obj:onevent(code, fn)
+  self.events = self.events or {}
+  self.events[code] = fn
+end
+function Obj:send_event(code)
+  if self.events and self.events[code] then self.events[code](self, code) end
+end
 function Obj:click()
   if self.on_clicked then return self.on_clicked() end
 end
@@ -75,6 +82,7 @@ end
 M.FLAG = {
   SCROLLABLE = 16, CLICKABLE = 2, EVENT_BUBBLE = 16384, HIDDEN = 1,
 }
+M.EVENT = { PRESSED = 1, PRESS_LOST = 3, RELEASED = 8 }
 M.ALIGN = {
   CENTER = 9, TOP_MID = 2, TOP_LEFT = 1, LEFT_MID = 7, RIGHT_MID = 8, BOTTOM_MID = 5,
 }

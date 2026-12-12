@@ -13,7 +13,7 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import *
 from run_official_cube_checks import MultiCubeProbe
-from run_n67_cube_checks import IntakeMachine
+from run_motion_checks import N67MotionProbe
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -23,7 +23,7 @@ def verify(ap,build):
     n67=report['device_id']=='n67'
     selected=[p for p in report['cube_intake']['packages'] if p['id'] in
               ('keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal')]
-    m=IntakeMachine(ap,selected[0]['module_path']) if n67 else MultiCubeProbe(ap,report['cube_intake']['packages'])
+    m=N67MotionProbe(ap,selected[0]['module_path']) if n67 else MultiCubeProbe(ap,report['cube_intake']['packages'])
     symbols={s['name']:s['address'] for path in (ROOT/'firmwares'/report['target_id']/'symbols').glob('*.toml')
              for s in tomllib.loads(path.read_text()).get('symbol',[])}
     callbacks={}
@@ -80,6 +80,7 @@ def verify(ap,build):
     root=m.mount(3)
     def under(h):
         while h in m.nodes:
+            if m.nodes[h]['flags'] & 1:return False
             if h==root:return True
             h=m.nodes[h]['parent']
         return False
@@ -89,16 +90,20 @@ def verify(ap,build):
                  and m.nodes[n['parent']]['events']]
         assert len(targets)==1,(title,texts())
         if n67:m.owner(True)
-        m.click(targets[0]);m.tick(150)
+        m.click(targets[0]);m.tick(150);m.frame(4_000)
     m.select=tap
+    def confirm():
+        button,=[h for h,n in m.nodes.items() if under(h) and n['events']
+                 and n.get('size')==(72,72) and n['style'].get(7)==258]
+        m.click(button);m.tick(150);m.frame(4_000)
     def back():
-        button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72)]
-        m.click(button);m.tick(150)
+        button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72) and n['style'].get(7)==6]
+        m.click(button);m.tick(150);m.frame(4_000)
     def erase(count):
         for _ in range(count):
-            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(104,47)
-                     and n['style'].get(7)==226 and n['style'].get(8)==165]
-            m.click(button);m.tick(150)
+            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,64)
+                     and n['style'].get(7)==224 and n['style'].get(8)==201]
+            m.click(button);m.tick(150);m.frame(4_000)
     # RTC file does not exist in ordinary VFS; model only that fd's native IO.
     old_open=m.open if not n67 else None
     fail_config=False
@@ -168,13 +173,13 @@ def verify(ap,build):
     stub('nuttx_ioctl',ioctl)
     tap('日期设置');assert '02/29' in texts();tap('设置日期');erase(4)
     for d in '1029':tap(d)
-    tap('确定');assert len(rtc)==1
+    confirm();assert len(rtc)==1
     tap('设置日期');erase(4)
     for d in '0230':tap(d)
-    tap('确定');assert len(rtc)==1 and '输入无效' in texts()
+    confirm();assert len(rtc)==1 and '输入无效' in texts()
     back();tap('时间设置');assert '09:28' in texts();tap('设置时间');erase(4)
     for d in '1530':tap(d)
-    tap('确定');assert len(rtc)==2
+    confirm();assert len(rtc)==2
     back()
     # Rotation model exposes only physical refresh leaves. Core owns/restores.
     disp,driver=0x20018000,0x20019000
@@ -387,9 +392,10 @@ def verify(ap,build):
         return m.sleep(us)
     stub('nuttx_usleep',sleep)
     root=m.mount(3);tap('NSH终端')
-    assert any(n.get('size')==(324,263) and n['style'].get(8)==5 for h,n in m.nodes.items() if under(h))
+    assert any(n.get('size') == (324, 263) and n['style'].get(8) == 85
+               for h, n in m.nodes.items() if under(h))
     pairs=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(157,74)]
-    assert len(pairs)==10 and {(n['style'][7],n['style'][8]) for n in pairs}=={(x,y) for x in (6,173) for y in (276,357,438,519,600)}
+    assert len(pairs)==10 and {(n['style'][7],n['style'][8]) for n in pairs}=={(x,y+80) for x in (6,173) for y in (276,357,438,519,600)}
     # The backend must actually apply the new font, rather than silently
     # falling back to the label default on either target.
     font=0x3c600000+20*64 if n67 else symbols['style_misans_medium_20']

@@ -9,6 +9,24 @@ status = "static_recovered"
 evidence = "Exact AP native getter: object+8 -> specific attrs, negates signed 16-bit coord at spec+0x10; null attrs returns zero. See abi/keyboard_scroll.md and tests/run_keyboard_scroll_abi_checks.py."
 
 [[symbol]]
+name = "lv_obj_get_scroll_y"
+address = 0x0C23BD03
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP native vertical getter, reads the independent Y at attributes+0x12 and returns the sign-extended negated coordinate. Executed in tests/run_keyboard_scroll_abi_checks.py."
+
+[[symbol]]
+name = "lv_obj_get_scroll_bottom"
+address = 0x0C241D69
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int16_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP vertical bounds call at 0x0C24264E. Computes signed bottom extent from viewport and child coordinates; ignores flags 0x40001 and sign-extends the return. Scroll update event 11 at 0x0C240B56; delete event 35 at 0x0C240F6A."
+
+[[symbol]]
 name = "lv_obj_scroll_to_x"
 address = 0x0C2426B5
 isa = "thumb"
@@ -16,3 +34,21 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *object, int32_t x, uint32_t animation)"
 status = "static_recovered"
 evidence = "Exact AP native absolute-X setter; cancels X animation and uses bounded native scroll. UI owner, live page object only, animation=0. See abi/keyboard_scroll.md."
+
+[[symbol]]
+name = "lv_obj_scroll_to_y"
+address = 0x0C242CA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int16_t y, uint32_t animation)"
+status = "static_recovered"
+evidence = "Exact AP absolute-Y setter calls the signed Y getter and passes a sign-extended Y delta to bounded native scroll. Verified by executing the original setter. See abi/keyboard_scroll.md."
+
+[[symbol]]
+name = "lv_obj_update_layout"
+address = 0x0C23C881
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP scroll-to-visible caller refreshes layout through this function. It resolves the object's screen and processes its pending layout flag with a reentrancy guard. See abi/keyboard_scroll.md."

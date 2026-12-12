@@ -1,0 +1,126 @@
+//! Exercise the production UI motion owner with modeled firmware events/time.
+#![allow(dead_code)]
+use std::{ffi::c_void, sync::Mutex};
+
+#[path = "../core/src/motion.rs"] mod motion;
+
+#[derive(Clone, Copy)]
+struct Event { object: usize, code: u32 }
+
+struct State {
+    now: Option<u32>,
+    callback: Option<unsafe extern "C" fn(*mut c_void)>,
+    event: Option<unsafe extern "C" fn(*mut c_void)>,
+    timer: usize,
+    stopped: usize,
+    colors: Vec<(usize, u32)>,
+    filters: Vec<u32>,
+}
+static STATE: Mutex<State> = Mutex::new(State {
+    now: Some(0), callback: None, event: None, timer: 0, stopped: 0,
+    colors: Vec::new(), filters: Vec::new(),
+});
+
+mod platform {
+    use super::*;
+    pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
+        (*(event.cast::<Event>())).object as *mut c_void
+    }
+    pub unsafe fn lv_event_get_code(event: *mut c_void) -> u32 { (*(event.cast::<Event>())).code }
+    pub unsafe fn motion_milliseconds() -> Option<u32> { STATE.lock().unwrap().now }
+    pub unsafe fn lv_obj_add_event_cb(_: *mut c_void, cb: *const c_void, code: u32, _: *mut c_void) {
+        let mut state = STATE.lock().unwrap();
+        state.filters.push(code);
+        state.event = Some(std::mem::transmute(cb));
+    }
+    pub unsafe fn lv_obj_set_style_bg_color(object: *mut c_void, color: u32, selector: u32) {
+        assert_eq!(selector, 0);
+        STATE.lock().unwrap().colors.push((object as usize, color));
+    }
+    pub unsafe fn lv_obj_set_style_bg_opa(_: *mut c_void, _: u8, _: u32) {}
+    pub unsafe fn lv_timer_create(cb: unsafe extern "C" fn(*mut c_void), period: u32, _: *mut c_void) -> *mut c_void {
+        assert_eq!(period, 16);
+        let mut state = STATE.lock().unwrap();
+        state.timer += 1;
+        state.callback = Some(cb);
+        state.timer as *mut c_void
+    }
+    pub unsafe fn lv_timer_del(_: *mut c_void) {
+        let mut state = STATE.lock().unwrap();
+        state.stopped += 1;
+        state.callback = None;
+    }
+}
+
+fn event(object: usize, code: u32) {
+    let callback = STATE.lock().unwrap().event.unwrap();
+    let mut event = Event { object, code };
+    unsafe { callback((&mut event as *mut Event).cast()); }
+}
+
+fn advance(milliseconds: u32) {
+    let (callback, timer) = {
+        let mut state = STATE.lock().unwrap();
+        state.now = state.now.map(|now| now.wrapping_add(milliseconds));
+        (state.callback, state.timer)
+    };
+    if let Some(callback) = callback { unsafe { callback(timer as *mut c_void); } }
+}
+
+#[test]
+fn feedback_reverses_cancels_and_cleans_up_through_the_production_owner() {
+    unsafe {
+        motion::register(10 as _, 1 as _);
+        motion::register(11 as _, 10 as _);
+        motion::background(11 as _, 0x262626);
+        motion::bind_press(11 as _);
+        motion::bind_press(11 as _);
+    }
+    assert_eq!(STATE.lock().unwrap().filters, [1, 2, 3, 8]);
+    event(11, 1);
+    advance(40);
+    let pressed = STATE.lock().unwrap().colors.last().unwrap().1;
+    assert!(pressed > 0x262626 && pressed < 0x3e3e3e);
+    event(11, 2);
+    assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, pressed)));
+    event(11, 8);
+    advance(16);
+    for _ in 0..80 { advance(16); }
+    assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, 0x262626)));
+    assert!(STATE.lock().unwrap().callback.is_none());
+
+    event(11, 1);
+    advance(16);
+    let (stale, timer) = {
+        let state = STATE.lock().unwrap();
+        (state.callback.unwrap(), state.timer)
+    };
+    unsafe { motion::forget_tree(1 as _); }
+    let count = STATE.lock().unwrap().colors.len();
+    unsafe { stale(timer as *mut c_void); }
+    event(11, 8);
+    assert_eq!(STATE.lock().unwrap().colors.len(), count);
+    assert!(STATE.lock().unwrap().callback.is_none());
+
+    unsafe {
+        motion::register(11 as _, 1 as _);
+        motion::background(11 as _, 0x2478f5);
+        motion::bind_press(11 as _);
+        motion::set_reduced_motion(true);
+    }
+    event(11, 1);
+    assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, 0x3c90ff)));
+    event(11, 3);
+    assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, 0x2478f5)));
+    assert!(STATE.lock().unwrap().callback.is_none());
+
+    unsafe { motion::set_reduced_motion(false); }
+    STATE.lock().unwrap().now = None;
+    event(11, 1);
+    advance(16);
+    assert!(STATE.lock().unwrap().colors.last().unwrap().1 > 0x2478f5);
+    unsafe { motion::settle(); }
+    assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, 0x2478f5)));
+    assert!(STATE.lock().unwrap().callback.is_none());
+    unsafe { motion::forget_tree(1 as _); }
+}

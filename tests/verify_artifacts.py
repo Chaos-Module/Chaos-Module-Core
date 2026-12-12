@@ -175,6 +175,7 @@ def verify_container(target_dir: Path) -> None:
     for required in ("_lua/_Lua/loader.lua", "_lua/_Lua/chaos_core.bin",
                      "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
                      "_lua/_Lua/nav_back.bin", "_lua/_Lua/about_logo.bin",
+                     "_lua/_Lua/scrolling_header.bin",
                      "_lua/_Lua/chaos_icon.bin", "_lua/_Lua/loader_reset.bin"):
         check(required in names, f"container missing '{required}'")
     check(all(n.startswith("_lua/_Lua/") for n in names),
@@ -352,7 +353,7 @@ def _compare_image(bin_path: Path, png_path: Path, crop, ignore: list[tuple[int,
 
 
 def verify_images(target_dir: Path) -> None:
-    from toolchain.assets import HOME_PAGES, LUA_PAGES, HEADER_H, CLOCK
+    from toolchain.assets import HOME_PAGES, LUA_PAGES, HEADER_H, CLOCK, transparent_home_header
 
     design = ROOT / "design" / "Chaos"
     assets = target_dir / "assets"
@@ -372,11 +373,22 @@ def verify_images(target_dir: Path) -> None:
         check(delta <= (8 if name=="about_logo" else 0), f"{name}: unexpected palette/pixel difference {delta}")
         print(f"  {name}.bin          export checked; max channel difference={delta}")
     legacy_home = (assets / "home_content.bin").exists()
+    original, width, height = decode_for_verify((sources / "home_header.bin").read_bytes())
+    packaged = decode_for_verify((assets / "home_header.bin").read_bytes())
+    expected = original if legacy_home else transparent_home_header(original, width, height)
+    check(packaged == (expected, width, height), "the home header artwork differs from its Figma export")
+    if not legacy_home:
+        original_on_black = Image.new("RGBA", (width, height), "black")
+        actual_on_black = original_on_black.copy()
+        original_on_black.alpha_composite(Image.frombytes("RGBA", (width, height), original))
+        actual_on_black.alpha_composite(Image.frombytes("RGBA", (width, height), packaged[0]))
+        check(actual_on_black.tobytes() == original_on_black.tobytes(),
+              "the gradient changed the static home header artwork")
     if legacy_home:
         _, width, height = decode_for_verify((assets / "home_content.bin").read_bytes())
         check((width,height)==(336,400), "legacy homepage image has invalid dimensions")
     for name, spec in {**LUA_PAGES, **HOME_PAGES}.items():
-        if name=="home_content" and not legacy_home:
+        if name in ("home_header", "home_content") and not legacy_home:
             continue
         if target == "n67-3.1.190" and name == "loader_autostart":
             check(not (assets / "loader_autostart.bin").exists(), "N67 retained an unused autostart image")

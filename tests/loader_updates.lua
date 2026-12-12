@@ -201,12 +201,13 @@ local function scenario(options)
     end
     error('missing hit '..y)
   end
-  local function drain()
+  local function drain(observe)
     for iteration=1,2000 do
       local pending=false
       for _,n in ipairs(mock.__tree.nodes) do
         if n.kind=='timer' and n.timer.running and not n.timer.deleted then
           pending=true;n.timer.cb(n.timer)
+          if observe then observe(n.timer) end
         end
       end
       if not pending then return end
@@ -243,6 +244,70 @@ local function scenario(options)
   return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree,advance=function(seconds)now=now+seconds end}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
+
+test('installer controls cancel press feedback and reverse from the live switch position', function()
+  local s = scenario{}
+  s.click(402)
+  local hit = s.hit(89)
+  local overlay = hit.children[1]
+  local knob
+  for _, node in ipairs(hit.parent.children) do
+    if node.props.w == 78 and node.props.align.y_ofs == 101 then knob = node.children[1] end
+  end
+  assert(knob and knob.props.align.x_ofs == 4)
+  hit:send_event(1)
+  assert(overlay.props.bg_opa > 0)
+  hit:send_event(3)
+  s.drain()
+  assert(overlay.props.bg_opa == 0 and not s.api.status().inject_settings)
+  hit:click()
+  local timer = s.tree.nodes[#s.tree.nodes].timer
+  assert(timer and timer.running and s.api.status().inject_settings)
+  timer.cb(timer)
+  timer.cb(timer)
+  local intermediate = knob.props.align.x_ofs
+  assert(intermediate > 4 and intermediate < 32)
+  hit:click()
+  assert(not s.api.status().inject_settings and knob.props.align.x_ofs == intermediate)
+  assert(s.tree.nodes[#s.tree.nodes].timer == timer)
+  s.drain()
+  assert(knob.props.align.x_ofs == 4 and timer.deleted)
+  hit:click()
+  local leave_timer = s.tree.nodes[#s.tree.nodes].timer
+  s.hit(0):click()
+  assert(leave_timer.deleted and knob.props.align.x_ofs == 32)
+end)
+
+test('installation progress advances with completed stages', function()
+  local function progress(s)
+    for _, node in ipairs(s.tree.nodes) do
+      if node.props.y == 382 and node.props.w == 240 then return node, node.children[1] end
+    end
+    error('installer progress strip missing')
+  end
+  local s = scenario{}
+  local rail, fill = progress(s)
+  local hidden = 1
+  assert(rail.flags[hidden])
+  s.hit(324):click()
+  assert(not rail.flags[hidden] and fill.flags[hidden])
+  local partial = false
+  s.drain(function(timer)
+    if timer.running and not fill.flags[hidden] then
+      assert(fill.props.w < rail.props.w)
+      partial = true
+    end
+  end)
+  assert(partial and fill.props.w == rail.props.w and s.api.status().loaded)
+  if not native then
+    local failed = scenario{insmod_fail=true}
+    failed.click(324)
+    local failed_rail, failed_fill = progress(failed)
+    assert(failed_fill.props.w > 0 and failed_fill.props.w < failed_rail.props.w)
+    assert(failed_fill.props.bg_color == 0xFF453A)
+    assert(failed.action_text() == '失败，请查看日志')
+  end
+end)
 
   test('installer creates absolute directories one level at a time and tolerates EEXIST',function()
     for _,options in ipairs({{empty_root=true},{existing_assets=true}}) do

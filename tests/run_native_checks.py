@@ -17,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(args, env=None):
-    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True,env=env)
+    command=[str(arg) for arg in args]
+    if os.name=='nt' and Path(command[0]).stem=='clang':
+        command.insert(1,'-D_CRT_SECURE_NO_WARNINGS')
+    subprocess.run(command, cwd=ROOT, check=True,env=env)
 
 
 def main():
@@ -83,10 +86,11 @@ def main():
                  "tests/calendar_cube.c","-o",binary])
             run([binary])
         tests = [
+            ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("calendar","tests/calendar.rs",[]),
             ("terminal","tests/terminal.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),
-            ("cube_input","tests/cube_input.rs",[]),
+            ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),

@@ -9,7 +9,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from run_p67_cube_intake_checks import CubeUiProbe, PACKAGES
+from run_motion_checks import MotionProbe
+from run_p67_cube_intake_checks import PACKAGES
 
 
 def verify(ap, build):
@@ -17,7 +18,7 @@ def verify(ap, build):
     assert hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
     PACKAGES[:] = report["cube_intake"]["packages"]
     package = next(p for p in PACKAGES if p["id"] == "file_management")
-    probe = CubeUiProbe(ap, package)
+    probe = MotionProbe(ap, package)
     probe.boot((build / "chaos_core.ko").read_bytes())
     probe.transfer((build / package["artifact"]).read_bytes())
     probe.mount(7)
@@ -25,43 +26,62 @@ def verify(ap, build):
     def select(text):
         probe.click(probe.label(text)["parent"])
         probe.tick(250)
+        probe.frame(4_000)
+
+    def shown(handle):
+        while handle in probe.nodes:
+            node = probe.nodes[handle]
+            if node["flags"] & 1:
+                return False
+            handle = node["parent"]
+        return True
+
+    def visible(*labels):
+        texts = {node["text"] for handle, node in probe.nodes.items() if shown(handle)}
+        return set(labels) <= texts
 
     def button(x):
         handle, = [handle for handle, node in probe.nodes.items()
                    if node["events"] and node.get("size") == (72, 72)
+                   and shown(handle)
                    and node["style"].get(7) == x and node["style"].get(8) == 6]
         return handle
 
     select("文件管理")
-    assert probe.visible("插件管理")
+    assert probe.visible("模块管理")
     assert any("未启用 版本号:" in n['text'].replace('\n','') and package['version'] in n['text'].replace('\n','')
                for n in probe.nodes.values())
     red=probe.nodes[probe.label("删除模块")['parent']]
     assert red['size']==(324,106) and red['style'][32]==0xFFF52427
     before = dict(probe.files)
-    select("删除模块")
-    assert probe.visible("删除模块", "确认删除吗", "文件管理")
-    assert not probe.visible("模块管理")
+    title = "删除模块"
+    label = probe.label(title)
+    card = probe.nodes[label["parent"]]
+    assert len(title) * 32 <= card["size"][0] - 40
+    select(title)
+    assert visible("删除模块", "确认删除吗", "文件管理")
+    assert not visible("模块管理")
     # Both controls share the full-page coordinates, outside scrolling content.
     back, trash = button(6), button(258)
     assert probe.nodes[back]["parent"] == probe.nodes[trash]["parent"]
     assert probe.nodes[trash]["style"][32] == 0xFFF52427
     probe.click(back)
     probe.tick(250)
-    assert probe.visible("插件管理", "删除模块")
+    assert visible("模块管理", title)
     assert probe.files == before
-    select("删除模块")
+    select(title)
     trash = button(258)
     probe.click(trash)
     # A second event before the timer redraw must not submit another request.
     probe.click(trash)
     probe.tick(250)
-    assert probe.visible("插件管理") and not probe.visible("确认删除吗")
+    assert visible("模块管理") and not visible("确认删除吗")
     probe.advance_ui()
     probe.tick(250)
     assert probe.paths["published"] not in probe.files
     assert probe.paths["module_path"] not in probe.files
-    assert probe.visible("暂无可管理模块")
+    probe.frame(4_000)
+    assert visible("暂无可管理模块")
     # Timer updates after deleting the old header must reference a live clock.
     probe.tick(250)
     print("Cube delete confirmation passed: full-page header, cancel, confirm, duplicate event, list refresh, live clock")

@@ -1,0 +1,17 @@
+[[symbol]]
+name = "lv_indev_wait_release"
+address = 0x0C239FB9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *indev)"
+status = "static_recovered"
+evidence = "Exact AP Lua wait_release wrapper dispatches to this native function."
+
+[[symbol]]
+name = "lv_indev_get_point"
+address = 0x0C239F2D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *indev, int16_t point[2])"
+status = "static_recovered"
+evidence = "Exact AP copies signed halfwords at input+8 and +10 for pointer/button devices. The click dispatcher at 0x0C23A114 passes the current input as the event parameter."

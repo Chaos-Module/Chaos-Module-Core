@@ -14,6 +14,8 @@
 
 local lvgl = require("lvgl")
 local LogView = false -- @CHAOS_LOG_VIEW@
+local StageProgress = false -- @CHAOS_STAGE_PROGRESS@
+local ControlMotion = false -- @CHAOS_CONTROL_MOTION@
 
 local TARGET_DEVICE = "p67" -- @CHAOS_TARGET_DEVICE@
 local TARGET_FIRMWARE = "3.101.043" -- @CHAOS_TARGET_FIRMWARE@
@@ -644,10 +646,16 @@ local function deployment_steps()
   }
 end
 
+local active_progress
+
 local function stop_runner(timer, ok, message)
   timer:delete()
   if runner == timer then runner = nil end
   active_step = nil
+  if active_progress then
+    active_progress.finish(ok)
+    active_progress = nil
+  end
   append_log((ok and "[OK] " or "[ERR] ") .. tostring(message))
   if ok then
     ui.action_label:set { text = success_message, text_color = V_TXT }
@@ -660,6 +668,7 @@ local function stop_runner(timer, ok, message)
 end
 
 local function run_next_step(timer)
+  if active_progress then active_progress.tick() end
   local item = active_pipeline[active_index]
   if not item then
     stop_runner(timer, true, "运行完成")
@@ -675,10 +684,13 @@ local function run_next_step(timer)
   if coroutine.status(active_step) ~= "dead" then return end
   active_step = nil
   if result == false then stop_runner(timer, false, tostring(why or "失败")); return end
+  if active_progress and active_index < #active_pipeline then
+    active_progress.steps(active_index, #active_pipeline)
+  end
   active_index = active_index + 1
 end
 
-local function start_runner(steps, message)
+local function start_runner(steps, message, progress)
   if runner then return false, "正在运行" end
   active_pipeline = steps
   success_message = message or "已完成"
@@ -694,6 +706,8 @@ local function start_runner(steps, message)
   }
   if not timer then return false, "无法创建定时器" end
   runner = timer
+  active_progress = progress or ui.install_progress
+  if active_progress then active_progress.begin() end
   timer:resume()
   return true
 end
@@ -774,6 +788,48 @@ local function make_page(root, image_name, offset_y)
   return o
 end
 
+local controls, control_timer = {}, nil
+local pressed_control
+
+local function tick_controls(timer)
+  if timer ~= control_timer then return end
+  for track in pairs(controls) do
+    if not track.tick() then controls[track] = nil end
+  end
+  if next(controls) == nil then
+    timer:delete()
+    control_timer = nil
+  end
+end
+
+local function animate_control(track, value)
+  track.retarget(value)
+  controls[track] = true
+  if control_timer then return end
+  control_timer = lvgl.Timer { period = 16, repeat_count = -1, paused = true, cb = tick_controls }
+  if control_timer then
+    control_timer:resume()
+  else
+    track.finish()
+    controls[track] = nil
+  end
+end
+
+local function finish_controls()
+  if pressed_control then
+    pressed_control.settle(0)
+    pressed_control = nil
+  end
+  for track in pairs(controls) do
+    track.finish()
+    controls[track] = nil
+  end
+  if control_timer then
+    control_timer:delete()
+    control_timer = nil
+  end
+end
+
 local function make_hit(parent, x, y, w, h, onClicked)
   local o = lvgl.Object(parent, {
     w = w, h = h,
@@ -785,6 +841,24 @@ local function make_hit(parent, x, y, w, h, onClicked)
   o:add_flag(lvgl.FLAG.CLICKABLE)
   o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
   o:onClicked(onClicked)
+  if type(o.onevent) == "function" and lvgl.EVENT and lvgl.EVENT.PRESSED
+      and lvgl.EVENT.PRESS_LOST and lvgl.EVENT.RELEASED then
+    local track = ControlMotion.track(ControlMotion.press(lvgl, o, w, h), 0, 0.14)
+    local function release()
+      if pressed_control ~= track then return end
+      pressed_control = nil
+      animate_control(track, 0)
+    end
+    o:onevent(lvgl.EVENT.PRESSED, function()
+      if runner then return end
+      if pressed_control then pressed_control.settle(0) end
+      controls[track] = nil
+      pressed_control = track
+      track.settle(1)
+    end)
+    o:onevent(lvgl.EVENT.PRESS_LOST, release)
+    o:onevent(lvgl.EVENT.RELEASED, release)
+  end
   return o
 end
 
@@ -794,6 +868,7 @@ local visible_page, reset_pending = "main", false
 
 local function show_page(name)
   local target = views[name] or views.main
+  finish_controls()
   visible_page = views[name] and name or "main"
   -- Leaving/re-entering a page never carries a previous destructive consent.
   reset_pending = false
@@ -834,6 +909,9 @@ local function build_ui()
   make_label(main, L.card2_sub, state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
     state.compatible and ((state.loaded or state.residency_unknown) and "更新模块" or "注入Chaos!") or "设备不支持！")
+  ui.install_progress = StageProgress(lvgl, main, {
+    x = 48, y = 382, w = 240, track = V_SW_OFF, active = V_ACC, error = V_ERR,
+  })
 
   make_hit(main, 12, 324, 312, 70, function()
     if runner then return end
@@ -875,37 +953,20 @@ local function build_ui()
   -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
   local function make_switch(track_y, row_y, row_h, initial_on, onChange)
     local is_on = initial_on
-    local track = lvgl.Object(settings, {
-      w = 78, h = 50, radius = 25, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0, outline_width = 0,
-      align = { type = lvgl.ALIGN.TOP_LEFT, x_ofs = 232, y_ofs = track_y },
+    local draw = ControlMotion.switch(lvgl, settings, {
+      y = track_y, track_off = V_SW_OFF, track_on = V_ACC,
+      knob_off = V_SW_OFF_KNOB, knob_on = V_TXT,
     })
-    track:clear_flag(lvgl.FLAG.SCROLLABLE)
-    track:clear_flag(lvgl.FLAG.CLICKABLE)
-    -- 只在构造 opts 里给颜色，真机上偶发不生效（第一版开关就是灰的），
-    -- 所以构造完再 set 一次。
-    track:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_ACC or V_SW_OFF })
-
-    local knob = lvgl.Object(track, {
-      w = 42, h = 42, radius = 21, border_width = 0, pad_all = 0,
-      shadow_width = 0, shadow_opa = 0, outline_width = 0,
-      align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
-                x_ofs = is_on and -4 or 4, y_ofs = 0 },
-    })
-    knob:clear_flag(lvgl.FLAG.SCROLLABLE)
-    knob:clear_flag(lvgl.FLAG.CLICKABLE)
-    -- 初始颜色也要显式给：只在 apply 里设的话，首帧旋钮是主题默认色，
-    -- 关闭态（白轨道）上就成了白底白钮，等于看不见。
-    knob:set({ bg_opa = lvgl.OPA(100), bg_color = is_on and V_TXT or V_SW_OFF_KNOB })
+    local track = ControlMotion.track(draw, is_on and 1 or 0, 0.22)
 
     local function apply(state_on)
       is_on = state_on
-      track:set { bg_color = is_on and V_ACC or V_SW_OFF }
-      knob:set {
-        bg_color = is_on and V_TXT or V_SW_OFF_KNOB,
-        align = { type = is_on and lvgl.ALIGN.RIGHT_MID or lvgl.ALIGN.LEFT_MID,
-                  x_ofs = is_on and -4 or 4, y_ofs = 0 },
-      }
+      local target = is_on and 1 or 0
+      if visible_page == "settings" then
+        animate_control(track, target)
+      else
+        track.settle(target)
+      end
     end
 
     make_hit(settings, 12, row_y, 312, row_h, function()
@@ -959,6 +1020,9 @@ local function build_ui()
     CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
     ui.auto_status = make_label(auto_page, L.auto_status,
       autostart_text())
+    local auto_progress = StageProgress(lvgl, auto_page, {
+      x = 28, y = 189, w = 240, track = V_SW_OFF, active = V_ACC, error = V_ERR,
+    })
 
     local function run_autostart(register)
       if runner then return end
@@ -999,7 +1063,8 @@ local function build_ui()
         if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
         return ok, why
       end
-      local ok, err = start_runner({ { name = "处理自启动片段", body = operation } }, "请到管理器重建")
+      local ok, err = start_runner({ { name = "处理自启动片段", body = operation } },
+        "请到管理器重建", auto_progress)
       if not ok then set_status(err, V_ERR) end
     end
     -- Latest design: explicit register and unregister actions.

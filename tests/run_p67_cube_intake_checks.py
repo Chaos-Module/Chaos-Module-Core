@@ -15,7 +15,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP,
 )
 
-from run_p67_core_probe_checks import CoreProbe
+from run_p67_core_probe_checks import CoreProbe, REGISTRATION
 from run_p67_gallery_checks import Gallery
 from run_p67_stock_module_checks import SCRATCH
 
@@ -48,6 +48,7 @@ class CubeProbe(CoreProbe):
                             for key in ("stage", "status_stage", "module_stage",
                                         "load_result_stage", "enabled_stage")}
         self.write_paths.add(b"/data/chaos/disable-touch-palm.cfg.tmp")
+        self.write_paths.add(REGISTRATION)
         self.directories = {b"/data"}
         self.created_directories = []
         root = self.paths["data_directory"]
@@ -72,7 +73,9 @@ class CubeProbe(CoreProbe):
 
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
+        assert self.files[REGISTRATION] == b"waiting_ui\n"
         self.tick(50)
+        assert self.files[REGISTRATION] == b"registered\n"
         assert self.worker is not None
         assert self.advance() == 1_000_000
 
@@ -154,8 +157,9 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase
         host = cpu.reg_read(UC_ARM_REG_R0)
         size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
-        expected_size = getattr(self, "expected_host_size", 148)
+        expected_size = getattr(self, "expected_host_size", 152)
         assert (size, abi) == (expected_size, 1) and owner > 0 and open_page & redraw & 1
+        assert struct.unpack("<I", cpu.mem_read(host + 144, 4))[0] & 1  # request_styled_input, Thumb function pointer
         self.lifecycle.append(("activate", host, owner))
         if self.fail_activate:
             cpu.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
@@ -169,7 +173,7 @@ class CubeProbe(CoreProbe):
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     def install_app(self, descriptor, pages, count):
-        assert self.ui_phase and pages and count == 7
+        assert self.ui_phase and pages and count == 8
         app_id, = struct.unpack("<H", self.cpu.mem_read(descriptor + 16, 2))
         self.app = (app_id, descriptor)
         return 0
@@ -283,7 +287,7 @@ class CubeUiProbe(CubeProbe):
         return 0
 
     def create_timer(self, callback, period, context):
-        if period not in (250, 1000):
+        if period not in (16, 250, 1000):
             return super().create_timer(callback, period, context)
         assert self.ui_phase and context == 0
         handle = self.alloc(4)
@@ -359,7 +363,9 @@ def verify_connect_pages(ap, package, build):
         elf = ELFFile(stream)
         bss = elf.get_section_by_name(".bss")
         data_end = data + data_size
-        assert data_size == elf.get_section_by_name(".data")["sh_size"] + bss["sh_size"]
+        initialized = elf.get_section_by_name(".data")["sh_size"]
+        alignment = bss["sh_addralign"]
+        assert data_size == (initialized + alignment - 1) // alignment * alignment + bss["sh_size"]
         symbols = {}
         for name in ("PENDING", "DECISION", "RESOLVED"):
             suffix = f"chaos_core7connect3p67{len(name)}{name}"

@@ -3,6 +3,7 @@
 use core::{ffi::c_void,ptr};
 use crate::{components,cube_readouts,platform,ui};
 static mut ROOT:*mut c_void=ptr::null_mut();
+static mut BODY_ROOT:*mut c_void=ptr::null_mut();
 static mut CONTENT:*mut c_void=ptr::null_mut();
 static mut CLOCK:*mut c_void=ptr::null_mut();
 static mut TIMER:*mut c_void=ptr::null_mut();
@@ -11,15 +12,13 @@ static mut DIRTY:bool=true;
 
 pub(crate) unsafe fn changed() {DIRTY=true;}
 unsafe fn rebuild() {
-    if !VISIBLE || ROOT.is_null() {return;}
+    if !VISIBLE || BODY_ROOT.is_null() {return;}
     cube_readouts::unmount();
     if !CONTENT.is_null() {platform::lvx_object_delete(CONTENT);}
     let b=components::backend();
-    CONTENT=chaos_ui::page_content(&b,ROOT);
+    CONTENT=crate::core_pages::scrolling_body(BODY_ROOT);
     if CONTENT.is_null() {return;}
-    platform::lv_obj_set_scroll_dir(CONTENT,platform::LV_DIR_VER);
-    platform::lv_obj_set_scrollbar_mode(CONTENT,platform::LV_SCROLLBAR_MODE_OFF);
-    let y=cube_readouts::mount(CONTENT);
+    let y=cube_readouts::mount(CONTENT, ui::HEADER_H);
     chaos_ui::section_heading(&b,CONTENT,y,"工具\0".as_bytes());
     chaos_ui::action_card(&b,CONTENT,y+50,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
     chaos_ui::list_spacer(&b,CONTENT,y+156,20);
@@ -41,6 +40,8 @@ unsafe extern "C" fn tick(_timer:*mut c_void) {
 pub unsafe fn mount(root:*mut c_void) {
     if root.is_null() {return;}
     ROOT=root;CONTENT=ptr::null_mut();DIRTY=true;
+    BODY_ROOT=chaos_ui::page_surface(&components::backend(),root);
+    components::header_backdrop(root);
     ui::add_image(root,ui::ASSET_HEADER,0,0);
     let overlay=ui::overlay_backend();
     CLOCK=chaos_ui::page_header(&overlay,root,ui::back_clicked).clock;
@@ -54,11 +55,15 @@ pub unsafe fn resume() {
     tick(ptr::null_mut());
 }
 pub unsafe fn pause() {
+    #[cfg(chaos_target_generated)]
+    crate::motion::settle();
     VISIBLE=false;
     let timer=TIMER;TIMER=ptr::null_mut();
     if !timer.is_null() {platform::lv_timer_del(timer);}
 }
 pub unsafe fn unmount() {
+    #[cfg(chaos_target_generated)]
+    crate::motion::forget_tree(ROOT);
     pause();cube_readouts::unmount();
-    ROOT=ptr::null_mut();CONTENT=ptr::null_mut();CLOCK=ptr::null_mut();DIRTY=true;
+    ROOT=ptr::null_mut();BODY_ROOT=ptr::null_mut();CONTENT=ptr::null_mut();CLOCK=ptr::null_mut();DIRTY=true;
 }

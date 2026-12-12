@@ -4,8 +4,13 @@ use crate::{components, cube_intake::COUNT, cube_runtime, platform, ui};
 use chaos_sdk::{DirectoryEntry, DATA_RELATIVE_PATH_BYTES};
 use core::{ffi::c_void, mem, ptr, slice, str};
 
-const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
+#[cfg(chaos_target_generated)]
+mod keyboard_motion;
+#[cfg(chaos_target_generated)]
+mod transition;
+
 const PAGE_DEPTH: usize = 8;
+const LIST_BOOKMARKS: usize = 16;
 const ROWS: usize = 32;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
@@ -41,15 +46,83 @@ static mut NEXT_PAGE: Option<u32> = None;
 static mut REDRAW: bool = false;
 static mut RENDER: Option<Render> = None;
 static mut ACTIONS: [Option<u16>; 96] = [None; 96];
+#[cfg(chaos_target_generated)]
+static mut CHOICES: [Option<Choice>; ROWS] = [None; ROWS];
+
+#[cfg(chaos_target_generated)]
+#[derive(Clone, Copy)]
+struct Choice {
+    action: u16,
+    kind: u32,
+    checked: bool,
+    track: *mut c_void,
+    position: i32,
+}
+
 #[derive(Clone,Copy)]
 struct InputReturn {selected:Option<usize>,stack:[u32;PAGE_DEPTH],depth:usize}
 static mut INPUT_RETURN:Option<InputReturn>=None;
+static mut DIALOG_COLLAPSED: bool = false;
+static mut DIALOG_OPTIONS: bool = false;
 static mut KEYBOARD_EDIT_PENDING:bool=false;
+static mut REPAINT_TIMER: *mut c_void = ptr::null_mut();
 static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
 static mut IMAGE:Option<platform::file_image::Image>=None;
 static mut CONFIRMATION:Option<Confirmation>=None;
 static mut DELETE_PERMIT:Option<Confirmation>=None;
 static mut NAVIGATE:Option<u32>=None;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Route {
+    owner: Option<u32>,
+    depth: usize,
+    page: u32,
+    input: bool,
+}
+
+impl Route {
+    fn reading_slot(self) -> usize {
+        if self.owner.is_none() { PAGE_DEPTH } else { self.depth }
+    }
+}
+
+struct Presented {
+    route: Route,
+    content: *mut c_void,
+    list: Option<ListIdentity>,
+    list_navigation: Option<ListNavigation>,
+    #[cfg(chaos_target_generated)]
+    body: Option<transition::Body>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ListIdentity { low: u32, high: u32, offset: u32 }
+
+#[derive(Clone, Copy)]
+struct ListNavigation { depth: u32, back_action: Option<u16> }
+
+impl ListIdentity {
+    fn same_collection(self, other: Self) -> bool {
+        self.low == other.low && self.high == other.high
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ListBookmark { route: Route, list: ListIdentity, y: i32 }
+
+static mut PRESENTED: Option<Presented> = None;
+static mut READING: [Option<(Route, i32)>; PAGE_DEPTH + 1] = [None; PAGE_DEPTH + 1];
+static mut BOOKMARKS: [Option<ListBookmark>; LIST_BOOKMARKS] = [None; LIST_BOOKMARKS];
+
+#[cfg(chaos_target_generated)]
+unsafe fn remember_list(route: Route, list: ListIdentity, y: i32) {
+    let bookmarks = &mut *ptr::addr_of_mut!(BOOKMARKS);
+    let end = bookmarks.iter().position(|entry|
+        entry.is_some_and(|bookmark| bookmark.route == route && bookmark.list == list))
+        .unwrap_or(LIST_BOOKMARKS - 1);
+    bookmarks[..=end].rotate_right(1);
+    bookmarks[0] = Some(ListBookmark { route, list, y });
+}
 
 #[derive(Clone,Copy)]
 struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,action:u16,button:usize}
@@ -60,8 +133,14 @@ struct Render {
     title: *mut c_void,
     directory: bool,
     count: usize,
+    content_top: i32,
     y: i32,
     keyboard:bool,
+    composer: *mut c_void,
+    list: Option<ListIdentity>,
+    list_navigation: Option<ListNavigation>,
+    #[cfg(chaos_target_generated)]
+    previous_choices: [Option<Choice>; ROWS],
 }
 
 #[repr(C)]
@@ -89,6 +168,8 @@ struct FileUiV1 {
     input_preview:unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
     text_panel:unsafe extern "C" fn(u32,*const u8,u32,u32,i32)->i32,
     action_pair:unsafe extern "C" fn(u32,*const u8,u32,*const u8,u32)->i32,
+    identify_list: unsafe extern "C" fn(u32, u32, u32, u32) -> i32,
+    list_navigation: unsafe extern "C" fn(u32, u32, u32) -> i32,
     preference: unsafe extern "C" fn(u32,*const u8,*const u8,*const u8,*const u8,u32,u32)->i32,
 }
 
@@ -97,16 +178,28 @@ const _: () = {
     assert!(mem::size_of::<UiV1>() == 20);
     assert!(mem::offset_of!(FileUiV1,read_at)==28);
     assert!(mem::offset_of!(FileUiV1,configure_page)==48);
-    assert!(mem::size_of::<FileUiV1>() == 76);
+    assert!(mem::offset_of!(FileUiV1, text_panel) == 64);
+    assert!(mem::offset_of!(FileUiV1, action_pair) == 68);
+    assert!(mem::offset_of!(FileUiV1, identify_list) == 72);
+    assert!(mem::offset_of!(FileUiV1, list_navigation) == 76);
+    assert!(mem::size_of::<FileUiV1>() == 84);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    { keyboard_motion::reset(); transition::finish(); }
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
     release_image();
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
+    PRESENTED = None;
+    #[cfg(chaos_target_generated)]
+    { CHOICES = [None; ROWS]; }
+    READING = [None; PAGE_DEPTH + 1];
+    BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
@@ -119,6 +212,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
 
 pub(crate) unsafe fn resume() {
     if let Some(index) = ptr::replace(ptr::addr_of_mut!(OPENING), None) {
+        READING[0] = None;
         SELECTED = Some(index);
         FROM_MANAGER = true;
         DEPTH = 0;
@@ -130,12 +224,18 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    { keyboard_motion::reset(); transition::finish(); }
     if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();}
     VISIBLE = false;
     DELETE_PERMIT=None;
 }
 
 pub(crate) unsafe fn destroy() {
+    cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    { keyboard_motion::reset(); transition::finish(); }
     crate::cube_input::abandon();INPUT_RETURN=None;
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
@@ -144,6 +244,9 @@ pub(crate) unsafe fn destroy() {
     release_image();
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
+    PRESENTED = None;
+    READING = [None; PAGE_DEPTH + 1];
+    BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     VISIBLE = false;
@@ -172,14 +275,66 @@ pub(crate) unsafe fn repaint() {
     if !VISIBLE || !DIRTY || ROOT.is_null() {
         return;
     }
+    cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing() { return; }
+    let page = SELECTED.and_then(active_pages);
+    let route = Route {
+        owner: page.map(|(_, owner)| owner),
+        depth: if page.is_some() { DEPTH } else { 0 },
+        page: if page.is_some() { STACK[DEPTH] } else { 0 },
+        input: matches!(INPUT_RETURN, Some(_)),
+    };
+    #[cfg(chaos_target_generated)]
+    let departure = keyboard_motion::take_departure(route.input);
     DIRTY = false;
-    KEYBOARD_EDIT_PENDING=false;
-    KEYBOARD_SCROLL.capture(&components::keyboard_backend());
-    CLOCK = ptr::null_mut();
-    if !SURFACE.is_null() {
-        platform::lvx_object_delete(SURFACE);
+    #[cfg(chaos_target_generated)]
+    let interrupted = transition::finish();
+    #[cfg(chaos_target_generated)]
+    let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
+    #[cfg(chaos_target_generated)]
+    let previous_choices = {
+        let old = ptr::replace(ptr::addr_of_mut!(CHOICES), [None; ROWS]);
+        if previous.as_ref().is_some_and(|view| view.route == route && !route.input) {
+            old.map(|choice| choice.map(|mut choice| {
+                if choice.kind == ROW_SWITCH {
+                    choice.position = crate::motion::switch_position(choice.track, choice.checked);
+                }
+                choice
+            }))
+        } else { [None; ROWS] }
+    };
+    #[cfg(chaos_target_generated)]
+    if let Some(previous) = previous.as_ref().filter(|view| !view.route.input) {
+        let y = platform::list_scroll_y(previous.content);
+        let legacy_redraw = previous.route == route
+            && page.is_some_and(|(module, _)| module.directory);
+        if let Some(list) = previous.list {
+            remember_list(previous.route, list, y);
+        } else if !legacy_redraw {
+            let slot = previous.route.reading_slot();
+            READING[slot] = Some((previous.route, y));
+        } else {
+            READING[route.reading_slot()] = None;
+        }
     }
-    release_image();
+    KEYBOARD_EDIT_PENDING=false;
+    (*ptr::addr_of_mut!(KEYBOARD_SCROLL)).capture(&components::keyboard_backend());
+    CLOCK = ptr::null_mut();
+    #[cfg(chaos_target_generated)]
+    let mut retired = transition::Retired::take();
+    #[cfg(chaos_target_generated)]
+    if departure.is_none()
+        && (route.input || route.owner.is_none() || crate::motion::reduced_motion()
+            || !previous.as_ref().is_some_and(|p| !p.route.input && p.route.owner == route.owner))
+    {
+        retired.discard();
+    }
+    #[cfg(not(chaos_target_generated))]
+    {
+        if !SURFACE.is_null() { platform::lvx_object_delete(SURFACE); }
+        release_image();
+    }
     CONFIRMATION=None;
     NAVIGATE=None;
     let b = components::backend();
@@ -187,25 +342,31 @@ pub(crate) unsafe fn repaint() {
     if SURFACE.is_null() {
         return;
     }
-    let page = SELECTED.and_then(active_pages);
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
         None => "更多\0".as_bytes(),
     };
-    // Keep the same fixed header and scrolling surface as the core pages.
-    ui::add_image(SURFACE, BACK_ICON, 6, 6);
-    let header = chaos_ui::titled_header(&b, &ui::overlay_backend(), SURFACE, title, back);
-    CLOCK = header.clock;
-    clock();
-    let content = chaos_ui::page_content(&b, SURFACE);
+    #[cfg(chaos_target_generated)]
+    let body = if route.input { None } else { transition::Body::create(SURFACE) };
+    #[cfg(chaos_target_generated)]
+    let content = match body {
+        Some(body) => body.list(),
+        None => crate::core_pages::scrolling_body(SURFACE),
+    };
+    #[cfg(not(chaos_target_generated))]
+    let content = crate::core_pages::scrolling_body(SURFACE);
     if content.is_null() {
         return;
     }
-    platform::lv_obj_set_scroll_dir(content, platform::LV_DIR_VER);
-    platform::lv_obj_set_scrollbar_mode(content, platform::LV_SCROLLBAR_MODE_OFF);
+    let header = if route.input { input_header(SURFACE) } else {
+        components::titled_header(SURFACE, title, back)
+    };
+    CLOCK = header.clock;
+    clock();
+    let top = ui::HEADER_H;
 
-    if let Some((resident, owner)) = page {
+    let (list, list_navigation) = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
@@ -213,8 +374,14 @@ pub(crate) unsafe fn repaint() {
             title: header.title,
             directory: resident.directory,
             count: 0,
-            y: 6,
+            content_top: top,
+            y: top + 6,
             keyboard:false,
+            composer: ptr::null_mut(),
+            list: None,
+            list_navigation: None,
+            #[cfg(chaos_target_generated)]
+            previous_choices,
         });
         // Optional common layout tail follows the existing file-tools prefix;
         // earlier callbacks and all offsets retain their original contracts.
@@ -229,7 +396,8 @@ pub(crate) unsafe fn repaint() {
             },
             read_directory,
             read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,preference,
+            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
+            identify_list, list_navigation: configure_list_navigation, preference,
         };
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
@@ -240,6 +408,10 @@ pub(crate) unsafe fn repaint() {
                 if FROM_MANAGER {FROM_MANAGER=false;platform::activity_page_back();return;}
             } else if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
             DIRTY=true;
+            schedule_repaint();
+            // A redirect is an intermediate render. Preserve the destination's
+            // saved reading position for the next repaint.
+            return;
         }
         let mut y = frame.y;
         if status != 0 {
@@ -247,18 +419,21 @@ pub(crate) unsafe fn repaint() {
             y += 48;
         }
         chaos_ui::list_spacer(&b, content, y, 20);
+        if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
-        chaos_ui::section_heading(&b, content, 6, "工具\0".as_bytes());
-        let mut y = 56;
+        chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
+        let mut y = top + 56;
         for (index, callback) in CLICK.iter().copied().take(COUNT).enumerate() {
             if crate::cube_input::managed_only(index) {continue;}
             if let Some((module, _)) = active_pages(index) {
                 let title = text((module.title)(0), 128).unwrap_or("功能\0".as_bytes());
-                chaos_ui::action_card(&b, content, y, title, Some(callback));
-                y += 114;
+                let (_, height) = chaos_ui::wrapping_action_card(
+                    &b, content, y, title, Some(callback),
+                );
+                y += height + 8;
             }
         }
-        if y == 56 {
+        if y == top + 56 {
             chaos_ui::label(
                 &b,
                 content,
@@ -272,35 +447,108 @@ pub(crate) unsafe fn repaint() {
             y += 44;
         }
         chaos_ui::list_spacer(&b, content, y, 20);
+        (None, None)
+    };
+    #[cfg(chaos_target_generated)]
+    if !route.input {
+        let y = match list {
+            Some(list) => (&*ptr::addr_of!(BOOKMARKS)).iter().flatten().find(|bookmark|
+                bookmark.route == route && bookmark.list == list).map(|bookmark| bookmark.y),
+            None => READING[route.reading_slot()].filter(|&(saved, _)| saved == route)
+                .map(|(_, y)| y),
+        };
+        if let Some(y) = y.filter(|&y| y > 0) {
+            platform::list_scroll_to_y(content, y);
+        }
     }
+    #[cfg(chaos_target_generated)]
+    if let Some(departure) = departure {
+        keyboard_motion::return_to(departure, retired, SURFACE);
+    } else if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
+        && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
+        let paging = match (previous.list, list) {
+            (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
+                Some(new.offset > old.offset),
+            _ => None,
+        };
+        if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
+            if route.owner.is_some() && previous.route.owner == route.owner {
+                let forward = paging.unwrap_or_else(|| {
+                    if previous.route == route {
+                        if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
+                            return new.depth >= old.depth;
+                        }
+                    }
+                    route.depth >= previous.route.depth
+                });
+                transition::start(retired, transition::Key { route: previous.route, list: previous.list },
+                    transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
+            } else {
+                // Preserve the existing entrance from the tools list.
+                components::reveal_content(SURFACE, incoming.clip, route.owner.is_some());
+            }
+        }
+    }
+    PRESENTED = Some(Presented { route, content, list, list_navigation,
+        #[cfg(chaos_target_generated)]
+        body,
+    });
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::finish_render();
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
-    if !clicked(event) {
-        return;
-    }
-    DELETE_PERMIT=None;
-    if matches!(INPUT_RETURN,Some(_)) {crate::cube_input::cancel();input_routes();return;}
-    if matches!(SELECTED, None) {
+    if clicked(event) && !back_within_tools() {
         ui::back_clicked(event);
-        return;
+    }
+}
+
+/// Step back within the Tools activity, without dispatching a firmware event.
+pub(crate) unsafe fn back_within_tools() -> bool {
+    if !VISIBLE { return false; }
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::queue_back() { return true; }
+    DELETE_PERMIT=None;
+    if matches!(INPUT_RETURN,Some(_)) {
+        if DIALOG_OPTIONS {
+            DIALOG_OPTIONS = false;
+            DIRTY = true;
+            schedule_repaint();
+            return true;
+        }
+        crate::cube_input::cancel();
+        input_routes();
+        schedule_repaint();
+        return true;
+    }
+    if DEPTH == 0 && FROM_MANAGER { return false; }
+    if matches!(SELECTED, None) {
+        return false;
+    }
+    if let Some(action) = (&*ptr::addr_of!(PRESENTED)).as_ref()
+        .and_then(|view| view.list_navigation).and_then(|list| list.back_action)
+    {
+        if !DIRTY {
+            if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+                if dispatch_action(module, owner, action, None, false) { return true; }
+            }
+        } else {
+            return true;
+        }
     }
     if DEPTH == 0 {
         SELECTED = None;
         DIRTY = true;
-        if FROM_MANAGER {
-            FROM_MANAGER = false;
-            ui::back_clicked(event);
-            return;
-        }
     } else {
         DEPTH -= 1;
     }
     DIRTY = true;
+    schedule_repaint();
+    true
 }
 
 unsafe fn clicked(event: *mut c_void) -> bool {
-    VISIBLE && !event.is_null() && platform::lv_event_get_code(event) == 7
+    VISIBLE && crate::core_pages::clicked(event)
 }
 
 unsafe extern "C" fn click<const INDEX: usize>(event: *mut c_void) {
@@ -315,15 +563,26 @@ fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {
 /// Called by the Core manager on the native UI owner, outside module callbacks.
 pub(crate) unsafe fn open_module(index: usize) {
     if cube_runtime::is_ui_owner() && active_pages(index).is_some() && crate::app::registered() {
-        OPENING = Some(index);
-        platform::activity_page_goto((u32::from(crate::app::app_id()) << 16)
-            | u32::from(crate::core_pages::TOOLS_ID), 0, 0, 0);
+        #[cfg(chaos_target_generated)]
+        if crate::navigation::open_module(index) { return; }
+        prepare_opening(index);
+        crate::core_pages::open(crate::core_pages::TOOLS_ID);
     }
+}
+
+pub(crate) unsafe fn prepare_opening(index: usize) {
+    OPENING = Some(index);
 }
 
 #[inline(never)]
 unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if !clicked(event) {return;}
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing()
+        || transition::active() && !crate::motion::in_tree(platform::motion_event_object(event), SURFACE)
+    {
+        return;
+    }
     // While waiting for the deferred repaint, the visible key objects and their
     // action table are still alive. Accept further scalar/backspace events from
     // that same keyboard, preserving input order. Candidate and layout actions
@@ -334,10 +593,12 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if DIRTY && !(editing && KEYBOARD_EDIT_PENDING) {return;}
     let Some(index) = SELECTED else {
         if active_pages(action_index).is_some() {
+            READING[0] = None;
             SELECTED = Some(action_index);
             STACK[0] = 0;
             DEPTH = 0;
             DIRTY = true;
+            schedule_repaint();
         }
         return;
     };
@@ -347,26 +608,36 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if let (Some((module, owner)), Some(action)) =
         (active_pages(index), ACTIONS[action_index])
     {
-        EVENT = Some((owner, module.count));
-        DELETE_PERMIT=match CONFIRMATION {
+        let permit = match CONFIRMATION {
             Some(confirmation) if confirmation.owner==owner && confirmation.action==action && confirmation.button==action_index=>Some(confirmation),
             _=>None,
         };
-        NEXT_PAGE = None;
-        REDRAW = false;
-        let result = (module.event)(STACK[DEPTH], u32::from(action));
-        EVENT = None;
-        KEYBOARD_EDIT_PENDING=editing && result==0 && REDRAW && matches!(NEXT_PAGE,None);
-        if result == 0 {
-            if let Some(page) = NEXT_PAGE {
-                DEPTH += 1;
-                STACK[DEPTH] = page;
-                DIRTY = true;
-            }
-            DIRTY |= REDRAW;
-        }
-        input_routes();
+        dispatch_action(module, owner, action, permit, editing);
     }
+}
+
+unsafe fn dispatch_action(module: crate::cube_abi::Pages, owner: u32, action: u16,
+    permit: Option<Confirmation>, editing: bool) -> bool
+{
+    EVENT = Some((owner, module.count));
+    DELETE_PERMIT = permit;
+    NEXT_PAGE = None;
+    REDRAW = false;
+    let result = (module.event)(STACK[DEPTH], u32::from(action));
+    EVENT = None;
+    KEYBOARD_EDIT_PENDING = editing && result == 0 && REDRAW && matches!(NEXT_PAGE, None);
+    if result == 0 {
+        if let Some(page) = NEXT_PAGE {
+            DEPTH += 1;
+            READING[DEPTH] = None;
+            STACK[DEPTH] = page;
+            DIRTY = true;
+        }
+        DIRTY |= REDRAW;
+    }
+    input_routes();
+    schedule_repaint();
+    result == 0
 }
 
 macro_rules! callbacks {
@@ -463,28 +734,48 @@ unsafe extern "C" fn row(
     } else if flags & ROW_TEXT != 0 {
         draw_text(&b, frame, title)
     } else if flags & ROW_RADIO != 0 {
-        let surface = chaos_ui::radio_card(
+        let checked = flags & ROW_CHECKED != 0;
+        let (surface, mark) = chaos_ui::radio_card_parts(
             &b,
             frame.content,
             frame.y,
             title,
-            flags & ROW_CHECKED != 0,
+            checked,
             button,
         );
+        #[cfg(chaos_target_generated)]
+        if button.is_some() {
+            if let Some(mark) = mark.filter(|_| previous_choice(frame, action, ROW_RADIO)
+                .is_some_and(|choice| !choice.checked)) {
+                components::radio_to(mark, true);
+            }
+            CHOICES[frame.count] = Some(Choice { action: action as u16,
+                kind: ROW_RADIO, checked, track: ptr::null_mut(), position: 0 });
+        }
+        #[cfg(not(chaos_target_generated))]
+        let _ = mark;
         frame.y += chaos_ui::radio_card_height(title)+gap(10);
         surface
     } else if flags & ROW_SWITCH != 0 {
-        let surface = chaos_ui::toggle_card(
+        let checked = flags & ROW_CHECKED != 0;
+        let toggle = chaos_ui::toggle_card(
             &b,
             frame.content,
             frame.y,
             title,
-            flags & ROW_CHECKED != 0,
+            checked,
             button,
-        )
-        .surface;
+        );
+        #[cfg(chaos_target_generated)]
+        if let Some(switch) = toggle.switch.as_ref().filter(|_| button.is_some()) {
+            if let Some(choice) = previous_choice(frame, action, ROW_SWITCH) {
+                components::restore_switch(switch, choice.position);
+            }
+            CHOICES[frame.count] = Some(Choice { action: action as u16,
+                kind: ROW_SWITCH, checked, track: switch.track, position: 0 });
+        }
         frame.y += 106 + gap(8);
-        surface
+        toggle.surface
     } else if let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) {
         let spec = chaos_ui::InfoCardSpec {
             y: frame.y,
@@ -498,13 +789,23 @@ unsafe extern "C" fn row(
         frame.y += height + gap(8);
         card.surface
     } else {
-        let surface = chaos_ui::action_card(&b, frame.content, frame.y, title, button);
-        frame.y += 106 + gap(8);
+        let (surface, height) = chaos_ui::wrapping_action_card(
+            &b, frame.content, frame.y, title, button,
+        );
+        frame.y += height + gap(8);
         surface
     };
     ACTIONS[frame.count] = button.map(|_| action as u16);
     frame.count += 1;
     surface as u32
+}
+
+#[cfg(chaos_target_generated)]
+fn previous_choice(frame: &Render, action: u32, kind: u32) -> Option<Choice> {
+    let mut matches = frame.previous_choices.iter().flatten().filter(|choice|
+        u32::from(choice.action) == action && choice.kind == kind);
+    let choice = *matches.next()?;
+    matches.next().is_none().then_some(choice)
 }
 
 /// Layout belongs to the page composition. Accept it at the beginning
@@ -516,7 +817,7 @@ unsafe extern "C" fn configure_page(owner: u32, title_x: i32, top_gap: u32) -> i
         return -22;
     }
     chaos_ui::header_title_offset(&components::backend(), frame.title, title_x);
-    frame.y = 6 + top_gap as i32;
+    frame.y = frame.content_top + 6 + top_gap as i32;
     0
 }
 
@@ -568,6 +869,35 @@ fn file_access(owner: u32) -> bool {
                 .as_ref()
                 .is_some_and(|frame| frame.owner == owner && frame.directory)
         }
+}
+
+unsafe extern "C" fn identify_list(owner: u32, low: u32, high: u32, offset: u32) -> i32 {
+    if !cube_runtime::is_ui_owner() {
+        return -13;
+    }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -13; };
+    if frame.owner != owner || frame.keyboard {
+        return -13;
+    }
+    if frame.list.is_some() {
+        return -16;
+    }
+    frame.list = Some(ListIdentity { low, high, offset });
+    0
+}
+
+unsafe extern "C" fn configure_list_navigation(owner: u32, depth: u32, back_action: u32) -> i32 {
+    if !cube_runtime::is_ui_owner() { return -13; }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -13; };
+    if frame.owner != owner || frame.keyboard { return -13; }
+    if frame.list_navigation.is_some() { return -16; }
+    const MAX_DEPTH: u32 = DATA_RELATIVE_PATH_BYTES as u32;
+    let Ok(action) = u16::try_from(back_action) else { return -22; };
+    if depth > MAX_DEPTH || action != 0 && !(&*ptr::addr_of!(ACTIONS))[..ROWS].contains(&Some(action)) {
+        return -22;
+    }
+    frame.list_navigation = Some(ListNavigation { depth, back_action: (action != 0).then_some(action) });
+    0
 }
 
 unsafe extern "C" fn read_directory(
@@ -670,7 +1000,7 @@ unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u
     absolute[..6].copy_from_slice(b"/data/");absolute[6..6+path.len()].copy_from_slice(path);
     if let Some(text)=chaos_ui::wrap_text(&absolute,12) {
         chaos_ui::label(&components::backend(),SURFACE,chaos_ui::LabelSpec {text:text.as_bytes(),size:24,x:20,y:354,..Default::default()});
-        frame.y=274+i32::from(text.lines)*32+20;
+        frame.y=frame.content_top+274+i32::from(text.lines)*32+20;
     }
     0
 }
@@ -696,6 +1026,8 @@ pub(crate) unsafe fn callback_owner(owner:u32)->bool {
 unsafe fn input_routes() {
     if crate::cube_input::take_return() {
         if let Some(saved)=ptr::replace(ptr::addr_of_mut!(INPUT_RETURN),None) {
+            DIALOG_COLLAPSED = false;
+            DIALOG_OPTIONS = false;
             SELECTED=saved.selected.filter(|i|active_pages(*i).is_some());
             STACK=saved.stack;DEPTH=saved.depth;DIRTY=true;
             if let Some((caller,action))=crate::cube_input::take_completion() {
@@ -714,11 +1046,119 @@ unsafe fn input_routes() {
     if let Some((index,page))=crate::cube_input::take_route() {
         if matches!(INPUT_RETURN,None) && active_pages(index).is_some() {
             KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
+            DIALOG_COLLAPSED = false;
+            DIALOG_OPTIONS = false;
             INPUT_RETURN=Some(InputReturn {selected:SELECTED,stack:STACK,depth:DEPTH});
             SELECTED=Some(index);DEPTH=0;STACK[0]=page;DIRTY=true;
         } else {crate::cube_input::abandon();}
     }
 }
+
+// Rebuild after dispatch so LVGL can finish using the key or row it hit.
+unsafe fn schedule_repaint() {
+    if VISIBLE && DIRTY && REPAINT_TIMER.is_null() {
+        REPAINT_TIMER = platform::lv_timer_create(repaint_tick, 16, ptr::null_mut());
+    }
+}
+
+unsafe extern "C" fn repaint_tick(timer: *mut c_void) {
+    if !timer.is_null() && timer == REPAINT_TIMER {
+        cancel_repaint();
+        repaint();
+    }
+}
+
+unsafe fn cancel_repaint() {
+    let timer = ptr::replace(ptr::addr_of_mut!(REPAINT_TIMER), ptr::null_mut());
+    if !timer.is_null() {
+        platform::lv_timer_del(timer);
+    }
+}
+
+macro_rules! keyboard_icon {
+    ($name:literal) => { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_", $name, ".bin\0").as_ptr().cast() };
+}
+
+unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
+    use chaos_ui::KeyboardEditor;
+    let editor = crate::cube_input::editor();
+    let b = components::backend();
+    let overlay = ui::overlay_backend();
+    let images = components::image_backend();
+    if editor == KeyboardEditor::Dialog {
+        components::header_backdrop(surface);
+        ui::add_image(surface, if DIALOG_COLLAPSED { concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes() }
+            else { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_collapse.bin\0").as_bytes() }, 6, 6);
+        let header = chaos_ui::titled_header(&b, &overlay, surface, editor.title(),
+            if DIALOG_COLLAPSED { back } else { toggle_keyboard });
+        chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("more"), dialog_options);
+        header
+    } else {
+        let header = components::titled_header(surface, editor.title(), back);
+        chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("confirm"), submit_keyboard);
+        header
+    }
+}
+
+unsafe fn input_button_clicked(event: *mut c_void) -> bool {
+    if !clicked(event) || matches!(INPUT_RETURN, None) { return false; }
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing() || !crate::motion::in_tree(platform::motion_event_object(event), SURFACE) {
+        return false;
+    }
+    true
+}
+
+unsafe extern "C" fn toggle_keyboard(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_COLLAPSED = !DIALOG_COLLAPSED;
+        DIALOG_OPTIONS = false;
+        DIRTY = true;
+        schedule_repaint();
+    }
+}
+
+unsafe extern "C" fn dialog_options(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_OPTIONS = !DIALOG_OPTIONS;
+        DIRTY = true;
+        schedule_repaint();
+    }
+}
+
+unsafe extern "C" fn cancel_dialog(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_OPTIONS = false;
+        back_within_tools();
+    }
+}
+
+unsafe extern "C" fn switch_dialog_language(event: *mut c_void) {
+    if input_button_clicked(event) {
+        DIALOG_OPTIONS = false;
+        if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+            dispatch_action(module, owner, chaos_ui::KEYBOARD_LANGUAGE, None, false);
+        }
+    }
+}
+
+unsafe extern "C" fn submit_keyboard(event: *mut c_void) {
+    if input_button_clicked(event) {
+        if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+            // Use the original provider accept event, including numeric sessions
+            // and already-installed providers built before the new presentation.
+            dispatch_action(module, owner, chaos_ui::KEYBOARD_HIDE, None, false);
+        }
+    }
+}
+
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe extern "C" fn keyboard_scroll_changed(event: *mut c_void) {
+    let viewport = platform::motion_event_object(event);
+    (&*ptr::addr_of!(KEYBOARD_SCROLL)).update_indicator(
+        &components::backend(), &components::keyboard_backend(), viewport);
+}
+
 unsafe extern "C" fn keyboard(owner:u32,mode:u32)->i32 {draw_keyboard(owner,mode,&[])}
 #[repr(C)]
 struct CandidateBar {size:u32,count:u32,words:[[u8;49];12]}
@@ -744,24 +1184,31 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]])->i32 {
     if frame.owner!=owner || frame.keyboard {return -22;}
     frame.keyboard=true;
     let b=components::backend();
-    // Fixed 196px input panel below 204px scrollable content and 80px header.
-    let height=if mode==4 {chaos_ui::NUMERIC_KEYBOARD_HEIGHT}else{196};
-    (b.object_set_size)(frame.content,336,400-height);
-    macro_rules! icon {($name:literal)=>{concat!(env!("CHAOS_ASSET_DIR"),"/keyboard_",$name,".bin\0").as_ptr().cast()};}
-    let icons=chaos_ui::KeyboardIcons {hide:icon!("hide"),shift:icon!("shift"),caps:icon!("caps"),
-        backspace:icon!("backspace"),space:icon!("space"),english:icon!("english")};
+    // The editor scrolls under the header. Its viewport ends at the keyboard.
+    let height = if mode == 4 { chaos_ui::NUMERIC_KEYBOARD_HEIGHT } else { chaos_ui::TEXT_KEYBOARD_HEIGHT };
+    let viewport_height = ui::SCREEN_H - height;
+    (b.object_set_size)(frame.content, ui::SCREEN_W, viewport_height);
+    #[cfg(chaos_target_generated)]
+    crate::scroll_indicator::resize(frame.content, viewport_height);
+    let icons = chaos_ui::KeyboardIcons { candidates: keyboard_icon!("candidates"),
+        shift: keyboard_icon!("shift"), caps: keyboard_icon!("caps"),
+        backspace: if mode == 4 { keyboard_icon!("numeric_delete") } else { keyboard_icon!("backspace") },
+        space: keyboard_icon!("space"), english: keyboard_icon!("english") };
     let mut slot=ROWS;
-    if mode==4 {
-        let root=chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),SURFACE,480-height,
+    let root = if mode==4 {
+        chaos_ui::numeric_keyboard_panel(&b,&components::image_backend(),&components::keyboard_backend(),SURFACE,480-height,
             icons.backspace,|key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);
-                let cb=CLICK[slot];slot+=1;Some(cb)});
-        return if root.is_null() {-12}else{0};
-    }
-    let root=chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
-        SURFACE,284,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
+                let cb=CLICK[slot];slot+=1;Some(cb)})
+    } else {
+        chaos_ui::keyboard_panel_stateful(&b,&components::image_backend(),&components::keyboard_backend(),
+        SURFACE,viewport_height,match mode {0=>chaos_ui::KeyLayout::Lower,1=>chaos_ui::KeyLayout::Upper,2=>chaos_ui::KeyLayout::Symbols,_=>chaos_ui::KeyLayout::Chinese},icons,
         candidates,&mut *ptr::addr_of_mut!(KEYBOARD_SCROLL),
-        |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)});
-    if root.is_null() {-12}else{0}
+        |key| {if slot>=96 {return None;} ACTIONS[slot]=Some(key);let cb=CLICK[slot];slot+=1;Some(cb)})
+    };
+    if root.is_null() { return -12; }
+    #[cfg(chaos_target_generated)]
+    keyboard_motion::attach(SURFACE, root, frame.content, frame.composer, viewport_height, DIALOG_COLLAPSED);
+    0
 }
 
 fn keyboard_edit_action(action:u16)->bool {
@@ -776,9 +1223,38 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
     let composing=if composing.is_null() {None}else {
         let Some(value)=text(composing,32) else{return -22;};Some(value)
     };
-    let (preview,height)=chaos_ui::input_preview(&components::backend(),frame.content,frame.y,committed,composing);
-    if preview.is_null() {return -22;}
-    frame.y+=height+10;frame.count+=1;0
+    if matches!(INPUT_RETURN, None) { return -22; }
+    let b = components::backend();
+    let editor = crate::cube_input::editor();
+    let dialog = editor == chaos_ui::KeyboardEditor::Dialog;
+    let prompt = (dialog && !DIALOG_OPTIONS && crate::cube_input::provider_demo())
+        .then_some("需要帮忙的话，\n可以在这里发消息。\0".as_bytes());
+    let parent = if dialog {
+        frame.composer = chaos_ui::keyboard_composer(&b, SURFACE, frame.content, prompt);
+        if frame.composer.is_null() { return -12; }
+        frame.composer
+    } else { frame.content };
+    if !chaos_ui::keyboard_editor(&b, parent, editor, committed, composing, None, 0) {
+        return -22;
+    }
+    if dialog {
+        chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
+            parent, 0, keyboard_icon!("send"), submit_keyboard);
+        if DIALOG_COLLAPSED {
+            (ui::overlay_backend().hit_create)(parent, 6, 0, 258, 60, toggle_keyboard);
+        }
+        if DIALOG_OPTIONS {
+            chaos_ui::action_pair(&b, frame.content, 86, "切换语言\0".as_bytes(),
+                "取消输入\0".as_bytes(), Some(switch_dialog_language), Some(cancel_dialog));
+        }
+    }
+    frame.y = match editor {
+        chaos_ui::KeyboardEditor::Dialog => 228,
+        chaos_ui::KeyboardEditor::Mixed => 224,
+        chaos_ui::KeyboardEditor::Numeric { .. } => 201,
+    };
+    frame.count += 1;
+    0
 }
 
 unsafe extern "C" fn text_panel(owner:u32,bytes:*const u8,length:u32,height:u32,top_offset:i32)->i32 {

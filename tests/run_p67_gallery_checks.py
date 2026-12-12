@@ -87,9 +87,13 @@ class Gallery(CoreProbe):
         elif name=='lvx_style_apply':self.nodes[a]['style'][87]=b
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d))
         elif name=='lv_obj_get_scroll_x':return self.nodes[a].get('scroll_x',0)
+        elif name=='lv_obj_get_scroll_y':return self.nodes[a].get('scroll_y',0)
         elif name=='lv_obj_scroll_to_x':
             assert c==0
             self.nodes[a]['scroll_x']=b
+        elif name=='lv_obj_scroll_to_y':
+            assert c==0
+            self.nodes[a]['scroll_y']=b
         elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
         elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range'):pass
         elif name=='lv_bar_set_value':self.nodes[a]['value']=b
@@ -108,7 +112,8 @@ class Gallery(CoreProbe):
         self.ui_phase=True
         event=SCRATCH+0x800
         self.cpu.mem_write(event,struct.pack('<III',p,p,7)+bytes(16))
-        return self.call(self.nodes[p]['events'][0][0],event)
+        callback=next(callback for callback,code,_ in self.nodes[p]['events'] if code==7)
+        return self.call(callback,event)
 
 
 def main():

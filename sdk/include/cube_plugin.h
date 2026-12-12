@@ -27,7 +27,7 @@
 #define CUBE_ROW_PANEL 512u
 /* INFO|GAP: action is 0..=64 pixels of vertical space, never a click ID. */
 #define CUBE_ROW_GAP 1024u
-/* Optional 76-byte UI. Override trailing gap on ordinary cards, 1..15px. */
+/* Optional 84-byte UI. Override trailing gap on ordinary cards, 1..15px. */
 #define CUBE_ROW_AFTER(px) ((uint32_t)(px) << 12)
 #define CUBE_FILE_VIEW_PAGE_BYTES 256u
 #define CUBE_FILE_LIMIT (1024u * 1024u)
@@ -82,7 +82,7 @@ typedef struct {
      * completion_action 0 = read in render, otherwise deliver this module's
      * own event after restoring its route, on accept AND cancel. Read state
      * before applying; the normal event-owner guards apply to system setters.
-     * input_kind: 0 text, 1 numeric, 2 command (English default),
+     * input_kind: 0 text, 1 numeric, 2 command (English default), 3 dialog,
      * UINT32_MAX unavailable/outside scope.
      * Timeout accepts positive signed-32 milliseconds, uses native persistence.
      */
@@ -140,14 +140,25 @@ typedef struct {
     int32_t (*terminal_read)(uint32_t owner,uint8_t *out,uint32_t capacity);
     int32_t (*terminal_close)(uint32_t owner);
 } cube_terminal_host_v1;
+/* Optional input-presentation tail. The result and completion rules are the
+ * same as request_text/request_numeric. Percent is a visual suffix only;
+ * the initial and accepted buffers contain digits, with no percent sign.
+ */
+typedef struct {
+    cube_terminal_host_v1 terminal;
+    int32_t (*request_styled_input)(uint32_t owner, const uint8_t *initial, uint32_t length,
+                                   uint32_t completion_action, uint32_t style);
+} cube_styled_input_host_v1;
+#define CUBE_INPUT_STYLE_DIALOG 3u
+#define CUBE_INPUT_STYLE_PERCENT 4u
 /* Exclusive idle maintenance lease. Activation/event only, automatically
  * released on failed activation or successful deactivation. */
 typedef struct {
-    cube_terminal_host_v1 terminal;
+    cube_styled_input_host_v1 input;
     int32_t (*idle_backoff)(uint32_t owner, uint32_t enabled);
 } cube_maintenance_host_v1;
 #if defined(__arm__)
-_Static_assert(sizeof(cube_maintenance_host_v1)==148,"Cube maintenance ABI");
+_Static_assert(sizeof(cube_maintenance_host_v1)==152,"Cube maintenance ABI");
 #endif
 #define CUBE_INPUT_BYTES 512u
 #define CUBE_INPUT_EDITING 1u
@@ -177,6 +188,9 @@ static inline uint32_t cube_format_u32(uint8_t output[11],uint32_t value) {
 }
 typedef struct {
     uint32_t size, abi, owner, parent;
+    /* Chaos draws shared rows and owns their motion. Give each switch and
+     * radio row a stable action ID across redraws. Set CHECKED from the
+     * committed state. Chaos can carry the knob position across redraws. */
     uint32_t (*row)(uint32_t parent, const char *title, const char *value,
                     uint32_t action, uint32_t flags);
 } cube_ui_v1;
@@ -257,18 +271,39 @@ typedef struct {
     int32_t (*text_panel)(uint32_t owner,const uint8_t *text,uint32_t length,uint32_t height,int32_t top_offset);
     int32_t (*action_pair)(uint32_t owner,const char *left,uint32_t left_action,const char *right,uint32_t right_action);
 } cube_controls_ui_v1;
+#define CUBE_KEYBOARD_LANGUAGE 134u
+#define CUBE_KEYBOARD_ENTER 135u
+
+/* Optional 76-byte UI tail after the existing 72-byte controls UI.
+ * Identify the committed list within a native page
+ * once per render. The token and offset describe content within this owner.
+ * Reuse them for refresh and read failures. The host owns the scroll position. */
+typedef struct {
+    cube_controls_ui_v1 controls;
+    int32_t (*identify_list)(uint32_t owner, uint32_t token_low,
+                             uint32_t token_high, uint32_t offset);
+} cube_list_ui_v1;
+
+/* Optional 80-byte tail for a nested list inside a single native page.
+ * Report depth on each render. back_action is an existing nonzero row action
+ * for one level up, or zero to leave normal native back behavior in place.
+ * The host uses depth for the direction of navigation within the collection.
+ */
+typedef struct {
+    cube_list_ui_v1 list;
+    int32_t (*list_navigation)(uint32_t owner, uint32_t depth, uint32_t back_action);
+} cube_list_navigation_ui_v1;
 /* The second label is NULL for a switch. For two choices, actions are
  * consecutive and selected=1 selects the second label. All strings borrowed. */
 typedef struct {
-    cube_controls_ui_v1 controls;
+    cube_list_navigation_ui_v1 navigation;
     int32_t (*preference)(uint32_t owner,const char *title,const char *detail,
                           const char *first,const char *second,uint32_t action,uint32_t selected);
 } cube_preference_ui_v1;
 #if defined(__arm__)
-_Static_assert(sizeof(cube_preference_ui_v1)==76,"Cube preference UI ABI");
+_Static_assert(sizeof(cube_preference_ui_v1)==84,"Cube preference UI ABI");
 #endif
-#define CUBE_KEYBOARD_LANGUAGE 134u
-#define CUBE_KEYBOARD_ENTER 135u
+
 
 typedef struct {
     uint32_t size, magic, abi;
@@ -292,10 +327,14 @@ _Static_assert(sizeof(cube_terminal_host_v1)==144,"Cube terminal ABI");
 _Static_assert(offsetof(cube_terminal_host_v1,terminal_start)==128,"Cube terminal tail");
 _Static_assert(sizeof(cube_controls_ui_v1)==72,"Cube controls ABI");
 _Static_assert(offsetof(cube_host_v1,request_numeric)==80,"Cube numeric tail offset");
+_Static_assert(offsetof(cube_styled_input_host_v1,request_styled_input)==144,"Cube input presentation tail offset");
 _Static_assert(offsetof(cube_host_v1, register_input_provider)==56,"Cube input tail offset");
 _Static_assert(sizeof(cube_keyboard_ui_v1)==56,"Cube keyboard UI ABI");
 _Static_assert(sizeof(cube_chinese_ui_v1)==60,"Cube Chinese UI ABI");
 _Static_assert(sizeof(cube_input_ui_v1)==64,"Cube input preview UI ABI");
+_Static_assert(offsetof(cube_list_ui_v1, identify_list)==72,"Cube list identity tail offset");
+_Static_assert(sizeof(cube_list_ui_v1)==76,"Cube list identity UI ABI");
+_Static_assert(sizeof(cube_list_navigation_ui_v1)==80,"Cube nested list UI ABI");
 _Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");

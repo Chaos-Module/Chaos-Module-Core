@@ -48,6 +48,7 @@ LOADER_RESOURCES = [
 CORE_RESOURCES = [
     "home_header.bin",
     "nav_back.bin",
+    "scrolling_header.bin",
     "about_logo.bin",
     "chaos_icon.bin",
     # 设置页行图标：系统设置列表的行高比应用列表小，112 的图标会被裁。
@@ -55,10 +56,15 @@ CORE_RESOURCES = [
     # 文件与模块共用的删除页图标（Figma 40:423）由 Core 渲染，必须随包部署。
     "delete_confirm.bin",
     "delete_symbol.bin",
-    "keyboard_hide.bin",
+    "keyboard_collapse.bin",
+    "keyboard_confirm.bin",
+    "keyboard_send.bin",
+    "keyboard_more.bin",
+    "keyboard_candidates.bin",
     "keyboard_shift.bin",
     "keyboard_caps.bin",
     "keyboard_backspace.bin",
+    "keyboard_numeric_delete.bin",
     "keyboard_space.bin",
     "keyboard_english.bin",
 
@@ -302,6 +308,12 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
                     '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
                     'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home, bundled))+'}',
                     'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
+    for marker_name, component in {
+        'CHAOS_STAGE_PROGRESS': 'stage_progress',
+        'CHAOS_CONTROL_MOTION': 'control_motion',
+    }.items():
+        path = ROOT / 'modules/Chaos-UI-Components/lua' / f'{component}.lua'
+        replacements[f'false -- @{marker_name}@'] = '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
         source=source.replace(token,value)
@@ -580,19 +592,26 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
     output.mkdir(parents=True, exist_ok=True)
     from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
-    from toolchain.assets import without_autostart_row
+    from toolchain.assets import transparent_home_header, without_autostart_row
     resources = loader_resources(device_id)
     if device_id != "p67":
         (output / "loader_autostart.bin").unlink(missing_ok=True)
     if not legacy_home:
         (output / "home_content.bin").unlink(missing_ok=True)
+    keyboard = {}
+    if source := os.environ.get("CHAOS_KEYBOARD_SVG_DIR"):
+        from toolchain.keyboard_assets import keyboard_exports
+        keyboard = keyboard_exports(Path(source))
     for name in resources + core_resources(legacy_home):
-        raw = (ASSET_SRC / name).read_bytes()
+        raw = keyboard[name] if name in keyboard else (ASSET_SRC / name).read_bytes()
         trim_settings = device_id != "p67" and name == "loader_settings.bin"
-        if ui_abi == "lvgl8" or trim_settings:
+        composite_header = not legacy_home and name == "home_header.bin"
+        if ui_abi == "lvgl8" or trim_settings or composite_header:
             rgba, width, height = decode_for_verify(raw)
             if trim_settings:
                 rgba, width, height = without_autostart_row(rgba, width, height)
+            if composite_header:
+                rgba = transparent_home_header(rgba, width, height)
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
             assert decode_for_verify(raw) == (rgba, width, height)
         (output / name).write_bytes(raw)

@@ -20,6 +20,16 @@ pub const LV_OBJ_FLAG_HIDDEN:u32=1;
 pub const LV_OBJ_FLAG_CLICKABLE:u32=2;
 pub const LV_OBJ_FLAG_SCROLLABLE:u32=16;
 pub const LV_OBJ_FLAG_EVENT_BUBBLE:u32=0x4000;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LIST_INDICATOR_EVENTS: (u32, u32) = (11, 35); // Scroll, Delete.
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LV_OBJ_FLAG_FLOATING: u32 = 0x40000;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn list_scroll_bottom(object: *mut c_void) -> i32 {
+    let call: unsafe extern "C" fn(*mut c_void) -> i16 =
+        core::mem::transmute(SYMBOLS.lv_obj_get_scroll_bottom);
+    i32::from(call(object))
+}
 pub const O_RDONLY:i32=FS_O_RDONLY;
 pub const O_WRONLY:i32=FS_O_WRONLY;
 pub const O_CREAT:i32=FS_O_CREAT;
@@ -59,7 +69,11 @@ pub unsafe fn lv_bar_create(parent:*mut c_void)->*mut c_void {
     if !object.is_null() {unary(SYMBOLS.lv_obj_class_init_obj,object);}
     object
 }
-pub unsafe fn lvx_object_delete(object:*mut c_void) {unary(SYMBOLS.lv_obj_delete,object)}
+pub unsafe fn lvx_object_delete(object:*mut c_void) {
+    #[cfg(chaos_target_generated)]
+    crate::motion::forget_tree(object);
+    unary(SYMBOLS.lv_obj_delete,object)
+}
 pub unsafe fn lvx_label_set_text(label:*mut c_void,text:*const u8) {
     let f:unsafe extern "C" fn(*mut c_void,*const u8)=core::mem::transmute(SYMBOLS.lv_label_set_text);f(label,text)
 }
@@ -100,6 +114,47 @@ pub unsafe fn lv_obj_add_event_cb(object:*mut c_void,callback:*const c_void,filt
     let _=f(object,callback,filter,data);
 }
 pub unsafe fn lv_event_get_code(event:*mut c_void)->u32 {if event.is_null() {0}else{*event.cast::<u8>().add(8) as u32 & 0x7f}}
+
+pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
+    if event.is_null() { ptr::null_mut() } else { *event.cast::<*mut c_void>() }
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub const LV_EVENT_GESTURE: u32 = 12;
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn touch_point(event: *mut c_void) -> Option<(i32, i32)> {
+    let input = event.cast::<*mut c_void>().add(4).read();
+    if input.is_null() { return None; }
+    let get: unsafe extern "C" fn(*mut c_void, *mut i16) = core::mem::transmute(SYMBOLS.lv_indev_get_point);
+    let mut point = [-1; 2];
+    get(input, point.as_mut_ptr());
+    (point[0] >= 0 && point[1] >= 0).then_some((i32::from(point[0]), i32::from(point[1])))
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub unsafe fn consume_right_gesture(event: *mut c_void) -> bool {
+    // Native event dispatch stores its parameter at +16. A gesture carries
+    // the triggering input device, whose direction is read by the Lua binding.
+    let input = event.cast::<*mut c_void>().add(4).read();
+    if input.is_null() || input.cast::<u8>().add(0x40).read() >> 4 != 2 {
+        return false;
+    }
+    let wait: unsafe extern "C" fn(*mut c_void) =
+        core::mem::transmute(SYMBOLS.lv_indev_wait_release);
+    wait(input);
+    true
+}
+
+pub unsafe fn motion_milliseconds() -> Option<u32> {
+    let call: unsafe extern "C" fn(u32, *mut Timespec) -> i32 =
+        core::mem::transmute(SYMBOLS.nuttx_clock_gettime);
+    let mut time = Timespec { seconds: 0, nanoseconds: 0 };
+    if call(0, &mut time) != 0 || time.seconds < 0 || !(0..1_000_000_000).contains(&time.nanoseconds) {
+        return None;
+    }
+    Some((time.seconds as u64).wrapping_mul(1_000).wrapping_add(time.nanoseconds as u64 / 1_000_000) as u32)
+}
 pub unsafe fn lv_timer_create(callback:LvTimerCb,period:u32,data:*mut c_void)->*mut c_void {
     let f:unsafe extern "C" fn(LvTimerCb,u32,*mut c_void)->*mut c_void=core::mem::transmute(SYMBOLS.lv_timer_create);f(callback,period,data)
 }
@@ -163,6 +218,20 @@ pub(crate) mod file_image;
 pub unsafe fn keyboard_scroll_x(object:*mut c_void)->i32 {
     let call:unsafe extern "C" fn(*mut c_void)->i32=core::mem::transmute(SYMBOLS.lv_obj_get_scroll_x);
     call(object)
+}
+#[cfg(chaos_target_generated)]
+pub unsafe fn list_scroll_y(object: *mut c_void) -> i32 {
+    let call: unsafe extern "C" fn(*mut c_void) -> i32 = core::mem::transmute(SYMBOLS.lv_obj_get_scroll_y);
+    call(object)
+}
+#[cfg(chaos_target_generated)]
+pub unsafe fn list_scroll_to_y(object: *mut c_void, y: i32) {
+    let layout: unsafe extern "C" fn(*mut c_void) =
+        core::mem::transmute(SYMBOLS.lv_obj_update_layout);
+    let scroll: unsafe extern "C" fn(*mut c_void, i16, u32) =
+        core::mem::transmute(SYMBOLS.lv_obj_scroll_to_y);
+    layout(object);
+    scroll(object, y.clamp(0, i16::MAX as i32) as i16, 0);
 }
 pub unsafe fn keyboard_scroll_to_x(object:*mut c_void,x:i32) {
     let call:unsafe extern "C" fn(*mut c_void,i32,u32)=core::mem::transmute(SYMBOLS.lv_obj_scroll_to_x);

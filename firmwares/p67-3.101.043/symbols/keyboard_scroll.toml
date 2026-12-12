@@ -9,6 +9,24 @@ status = "static_recovered"
 evidence = "Exact AP native getter: object+8 -> specific attrs, negates 32-bit coord at spec+0x20; null attrs returns zero. See abi/keyboard_scroll.md and tests/run_keyboard_scroll_abi_checks.py."
 
 [[symbol]]
+name = "lv_obj_get_scroll_y"
+address = 0x1C02CCFD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP native vertical getter, reads signed coordinate at attributes+0x24 and negates it. Executed using independent X and Y values in tests/run_keyboard_scroll_abi_checks.py."
+
+[[symbol]]
+name = "lv_obj_get_scroll_bottom"
+address = 0x1C02CD25
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Exact AP vertical bounds call in scroll_to_y at 0x1C02E288. Computes bottom-most child minus viewport bottom and padding; ignores flags 0x40001. Scroll update event 12 at 0x1C02D7CA; delete event 36 at 0x1C02EBD2."
+
+[[symbol]]
 name = "lv_obj_scroll_to_x"
 address = 0x1C02DFED
 isa = "thumb"
@@ -16,3 +34,12 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *object, int32_t x, uint32_t animation)"
 status = "static_recovered"
 evidence = "Exact AP native absolute-X setter; cancels X animation and uses bounded native scroll. UI owner, live page object only, animation=0. See abi/keyboard_scroll.md."
+
+[[symbol]]
+name = "lv_obj_scroll_to_y"
+address = 0x1C02E1A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t y, uint32_t animation)"
+status = "static_recovered"
+evidence = "Exact AP absolute-Y setter reads the independent signed Y coordinate, updates layout, cancels the prior axis animation and bounds movement. Verified by executing the original setter with modeled lower calls. See abi/keyboard_scroll.md."

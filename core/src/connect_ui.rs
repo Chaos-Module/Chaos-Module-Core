@@ -11,7 +11,6 @@ use core::{ffi::c_void, ptr};
 
 pub(crate) const CONNECT_ID: u16 = 5;
 pub(crate) const APPROVAL_ID: u16 = 6;
-const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
 const UPDATE_MS: u32 = 250;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +34,7 @@ enum View {
 
 struct Page {
     root: *mut c_void,
+    body_root: *mut c_void,
     body: *mut c_void,
     clock: *mut c_void,
     timer: *mut c_void,
@@ -50,6 +50,7 @@ impl Page {
     const fn new() -> Self {
         Self {
             root: ptr::null_mut(),
+            body_root: ptr::null_mut(),
             body: ptr::null_mut(),
             clock: ptr::null_mut(),
             timer: ptr::null_mut(),
@@ -63,6 +64,8 @@ impl Page {
     }
 
     unsafe fn pause(&mut self) {
+        #[cfg(chaos_target_generated)]
+        crate::motion::settle();
         self.visible = false;
         if !self.timer.is_null() {
             platform::lv_timer_del(self.timer);
@@ -107,14 +110,8 @@ pub extern "C" fn on_create(page: *mut c_void, root: *mut c_void, _: *mut c_void
                 } else {
                     "Connect\0"
                 };
-                ui::add_image(root, BACK_ICON, 6, 6);
-                let header = chaos_ui::titled_header(
-                    &components::backend(),
-                    &ui::overlay_backend(),
-                    root,
-                    title.as_bytes(),
-                    ui::back_clicked,
-                );
+                page.body_root = chaos_ui::page_surface(&components::backend(), root);
+                let header = components::titled_header(root, title.as_bytes(), ui::back_clicked);
                 page.clock = header.clock;
             }
         }
@@ -155,6 +152,8 @@ pub extern "C" fn on_pause(page: *mut c_void) -> i32 {
 pub extern "C" fn on_destroy(page: *mut c_void) -> i32 {
     unsafe {
         if let Some((_, state)) = page_state(page) {
+            #[cfg(chaos_target_generated)]
+            crate::motion::forget_tree((*state).root);
             (*state).pause();
             state.write(Page::new());
         }
@@ -227,12 +226,16 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
     if !page.body.is_null() {
         platform::lvx_object_delete(page.body);
     }
-    page.body = core_pages::body(page.root);
+    if page.body_root.is_null() {
+        return;
+    }
+    page.body = core_pages::scrolling_body(page.body_root);
     if page.body.is_null() {
         page.view = None;
         return;
     }
     let b = components::backend();
+    let top = ui::HEADER_H;
     match view {
         View::Connect {
             enabled,
@@ -241,18 +244,18 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
         } => {
             let toggle = (page.supported && p67::status() != Status::RecoveryRequired)
                 .then_some(toggle_connection as unsafe extern "C" fn(*mut c_void));
-            chaos_ui::compact_toggle_card(&b, page.body, 13, "启用\0".as_bytes(), enabled, toggle);
-            chaos_ui::section_heading(&b, page.body, 100, "状态显示\0".as_bytes());
+            chaos_ui::compact_toggle_card(&b, page.body, top + 13, "启用\0".as_bytes(), enabled, toggle);
+            chaos_ui::section_heading(&b, page.body, top + 100, "状态显示\0".as_bytes());
             chaos_ui::info_card(
                 &b,
                 page.body,
                 InfoCardSpec {
-                    y: 149,
+                    y: top + 149,
                     title: "连接状态\0".as_bytes(),
                     value: status,
                 },
             );
-            chaos_ui::section_heading(&b, page.body, 273, "权限控制\0".as_bytes());
+            chaos_ui::section_heading(&b, page.body, top + 273, "权限控制\0".as_bytes());
             let title = if waiting {
                 "确认连接\0"
             } else {
@@ -261,7 +264,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
             chaos_ui::action_card_with_height(
                 &b,
                 page.body,
-                322,
+                top + 322,
                 70,
                 title.as_bytes(),
                 Some(open_approval),
@@ -281,7 +284,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 &b,
                 page.body,
                 InfoCardSpec {
-                    y: 1,
+                    y: top + 1,
                     title: "连接请求\0".as_bytes(),
                     value: value.as_bytes(),
                 },
@@ -299,7 +302,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                     chaos_ui::action_card_with_height(
                         &b,
                         page.body,
-                        y,
+                        top + y,
                         70,
                         title.as_bytes(),
                         Some(action),

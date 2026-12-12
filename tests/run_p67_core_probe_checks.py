@@ -21,6 +21,7 @@ RESULT = b"/data/chaos/p2.result"
 RESULT_STAGE = RESULT + b".stage"
 CATALOG = b"/data/chaos/p2.catalog"
 FILES = b"/data/chaos/plugin/file_management/module.elf"
+REGISTRATION = b"/data/chaos/core-registration.state"
 
 
 class CoreProbe(StockLoader):
@@ -76,7 +77,7 @@ class CoreProbe(StockLoader):
             self.files[path]=b''.join(struct.pack('<B97s',4,name) for name in folders)
         if path == CORE:
             self.files[CORE] = self.image
-        if flags == 0x1026:
+        if flags == 0x1026 or (path == REGISTRATION and flags == 0x26):
             self.files[path] = b""
         elif path not in self.files:
             return -2
@@ -97,7 +98,7 @@ class CoreProbe(StockLoader):
 
     def write(self, fd, source, length):
         path, offset = self.handles[fd]
-        assert path in (RESULT_STAGE, CATALOG + b".stage") or (
+        assert path in (RESULT_STAGE, CATALOG + b".stage", REGISTRATION) or (
             path.startswith(b"/data/chaos/plugin/") and path.endswith(b"/module.elf.stage")
         )
         assert offset == len(self.files[path])

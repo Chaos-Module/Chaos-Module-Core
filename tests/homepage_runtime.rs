@@ -119,6 +119,9 @@ mod platform {
     pub unsafe fn object_create(parent:*mut c_void)->*mut c_void {
         let object=node("object");mutate(object,|n|n.parent=parent as usize);object
     }
+    pub unsafe fn lvx_object_delete(object: *mut c_void) {
+        mutate(object, |n| n.dead = true);
+    }
     pub unsafe fn object_remove_styles(object:*mut c_void) {mutate(object,|n|n.flat=true);}
     pub unsafe fn text_color(object:*mut c_void,color:u32) {mutate(object,|n|n.color=color);}
     pub unsafe fn text_opacity(object:*mut c_void,opacity:u8) {mutate(object,|n|n.opacity=opacity);}
@@ -338,7 +341,7 @@ fn tools_page_hides_missing_features_and_preserves_return_and_clock_lifetime() {
         assert_eq!(s.nodes[empty.parent-1].scroll_dir,0xc);
         let section=s.nodes.iter().find(|n|n.text=="工具").unwrap();
         assert_eq!(section.parent,empty.parent,"section and message must scroll together");
-        assert_eq!(section.position,(1,20,6));
+        assert_eq!(section.position,(1,20,86));
         assert!(section.position.2+42<=empty.position.2,"section overlaps empty-state message");
         let back=s.nodes.iter().find(|n|n.parent==root as usize&&n.event!=0&&n.position==(1,6,6)).unwrap().event;
         (back,s.timers[0].callback,1001usize as *mut c_void)
@@ -385,7 +388,7 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
         let s=STATE.lock().unwrap();
         let cards:Vec<_>=s.nodes.iter().filter(|n|n.radius==36).collect();
         assert_eq!(cards.len(),1,"unrequested setting cards must be absent");
-        assert_eq!(cards[0].position,(1,6,6));
+        assert_eq!(cards[0].position,(1,6,86));
         assert_eq!(cards[0].size,(324,112));
         assert!(cards[0].flat);
         cards[0].event
@@ -419,7 +422,7 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
         assert!(s.nodes.iter().any(|n|n.style==generated_symbols::SYMBOLS.style_misans_medium_40));
         let scrollers:Vec<_>=s.nodes.iter().filter(|n|n.scroll_dir==0xc).collect();
         assert_eq!(scrollers.len(),2);
-        assert!(scrollers.iter().all(|n|n.size==(336,400)));
+        assert!(scrollers.iter().all(|n|n.size==(336,480)));
         assert!(s.nodes.iter().filter(|n|n.radius==36).all(|n|n.flags & 16==0));
     }
     let (stale,timer)={let s=STATE.lock().unwrap();let index=s.timers.len()-1;

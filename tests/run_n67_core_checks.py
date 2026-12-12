@@ -109,7 +109,7 @@ class Machine:
             self.driver=b
         elif name=='app_lookup':result=self.apps.get(a,0)
         elif name=='app_install':
-            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',5)
+            assert self.phase=='ui','NSH phase touched the UI registry';assert c==getattr(self,'page_count',6)
             app=bytes(uc.mem_read(a,60));app_id=struct.unpack_from('<H',app,16)[0]
             assert self.string(self.words(a+8)[0])=='chaos'
             assert self.string(self.words(a+12)[0]).startswith('/data/chaos/assets/')
@@ -143,9 +143,14 @@ class Machine:
         elif name=='lv_obj_clear_flag':self.nodes[a]['flags']&=~b
         elif name=='lv_obj_remove_style_all':self.nodes[a]['style'].clear()
         elif name=='lv_obj_get_scroll_x':result= self.nodes[a].get('scroll_x',0)
+        elif name=='lv_obj_get_scroll_y':result= self.nodes[a].get('scroll_y',0)
         elif name=='lv_obj_scroll_to_x':
             assert c==0
             self.nodes[a]['scroll_x']=b
+        elif name=='lv_obj_scroll_to_y':
+            assert c==0
+            self.nodes[a]['scroll_y']=b
+        elif name=='lv_obj_update_layout':assert a in self.nodes
         elif name=='lv_obj_set_scroll_dir':self.nodes[a]['scroll_dir']=b
         elif name in ('lv_obj_set_scrollbar_mode','lv_bar_set_range','lv_bar_set_value'):pass
         elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d));result=0x3c500000
@@ -192,7 +197,8 @@ class Machine:
         self.call(base, count=12000000)
         return self.words(base+28,4)
     def click(self,p):
-        callback=self.nodes[p]['events'][0][0];event=0x20002000
+        callback=next(callback for callback,code,_ in self.nodes[p]['events'] if code==7)
+        event=0x20002000
         # Deliberately poison padding: adapter must read byte+8, not a word.
         self.cpu.mem_write(event,struct.pack('<II',p,p)+bytes([7,0xa5,0xa5,0xa5])+bytes(16))
         return self.call(callback,event)
@@ -249,7 +255,7 @@ def main():
     assert m.mpu[-1][3]==0,'mutable resident image is not RWX'
     assert len(m.cache)==4,'both stage and resident cache publication must run'
     m.phase='ui';command=0x20003000;m.cpu.mem_write(command,b'R')
-    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,7}
+    assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert set(m.pages)=={0,1,2,3,7,8}
     status=0x20004000;assert m.call(m.words(m.driver+8)[0],0,status,12)==12
     assert bytes(m.cpu.mem_read(status,9))==b'CHN1'+bytes(4)+b'\1'
     timers=len(m.timers);assert m.call(m.words(m.driver+12)[0],0,command,1)==1;assert len(m.timers)==timers

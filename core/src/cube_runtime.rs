@@ -62,6 +62,7 @@ struct HostV1 {
     terminal_write:unsafe extern "C" fn(u32,*const u8,u32)->i32,
     terminal_read:unsafe extern "C" fn(u32,*mut u8,u32)->i32,
     terminal_close:extern "C" fn(u32)->i32,
+    request_styled_input: unsafe extern "C" fn(u32, *const u8, u32, u32, u32) -> i32,
     idle_backoff: extern "C" fn(u32, u32) -> i32,
 }
 
@@ -73,7 +74,8 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, get_brightness) == 36);
     assert!(mem::offset_of!(HostV1, get_screen_timeout_ms) == 52);
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
-    assert!(mem::size_of::<HostV1>() == 148);
+    assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
+    assert!(mem::size_of::<HostV1>() == 152);
 };
 
 impl HostV1 {
@@ -101,7 +103,8 @@ impl HostV1 {
             input_session:crate::cube_input::generation,
             request_numeric:crate::cube_input::request_numeric,
             input_kind:crate::cube_input::kind,
-            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close, idle_backoff,
+            set_screen_timeout_ms, get_datetime, set_date, set_time, get_screen_flip, set_screen_flip, read_config, write_config, set_system_about, request_text:crate::cube_input::request_text, terminal_start, terminal_write, terminal_read, terminal_close,
+            request_styled_input: crate::cube_input::request_styled_input, idle_backoff,
         }
     }
 }
