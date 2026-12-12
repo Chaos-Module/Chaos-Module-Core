@@ -8,7 +8,7 @@ from pathlib import Path
 import struct
 from PIL import Image
 from run_official_cube_checks import MultiCubeProbe
-from run_n67_cube_checks import IntakeMachine as OfficialN67Machine
+from run_motion_checks import N67MotionProbe as OfficialN67Machine
 
 class P67Files(MultiCubeProbe):
     def __init__(self,ap,packages):
@@ -88,6 +88,7 @@ def main():
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     n67=report['device_id']=='n67';key=lambda s:s if n67 else s.encode()
     m=N67Files(ap,packages[0]['module_path']) if n67 else P67Files(ap,packages)
+    if n67: m.regions = {0, 1, 2, 3}
     m.symlinks=set();m.invalidated=set();m.unlink_failures=set()
     m.worker_instruction_budget=max(60_000_000,sum(p["size_bytes"] for p in packages)*200)
     for item in packages:m.files[key(item['inbox'])]=(args.build/item['artifact']).read_bytes()
@@ -123,13 +124,13 @@ def main():
     def select(title):
         pointer,=(p for p,node in nodes().items() if node['text'].replace('\n','')==title)
         while not m.nodes[pointer]['events']:pointer=m.nodes[pointer]['parent']
-        m.click(pointer);m.tick(150);m.tick(150)
+        m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
     def header_back():
         pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==6)
-        m.click(pointer);m.tick(150);m.tick(150)
+        m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
     def confirm():
         pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==258)
-        m.click(pointer);m.tick(150);m.tick(150)
+        m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
     select('文件管理');select('photos');select('notes.txt')
     assert {'文件名','路径','查看文件(图片)','删除文件'}<=names() and '返回' not in names()
     assert sum(node['text'].replace('\n','') == '/data/photos/notes.txt' for node in nodes().values()) == 1

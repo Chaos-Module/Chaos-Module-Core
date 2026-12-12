@@ -369,7 +369,11 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let slide = previous.as_ref().is_some_and(|old| {
         !old.route.input && !route.input && !crate::motion::reduced_motion()
-            && (old.route.owner == route.owner || old.route.owner.is_none() || route.owner.is_none())
+            // A normal Back can retain a live viewer. A disabled owner must
+            // release its widgets and image before acknowledging cleanup.
+            && (old.route.owner == route.owner || old.route.owner.is_none()
+                || (route.owner.is_none() && (0..COUNT).any(|index|
+                    active_pages(index).is_some_and(|(_, owner)| Some(owner) == old.route.owner))))
     });
     #[cfg(chaos_target_generated)]
     if departure.is_none() && !slide { retired.discard(); }
