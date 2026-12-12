@@ -106,6 +106,21 @@ unsafe fn top_page() -> u32 {
         0
     }
 }
+/// Resolve only the currently mounted native activity. Home panels have
+/// independent lifetimes and are enumerated by the home adapter instead.
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn foreground_resource_root() -> u32 {
+    let page = top_page();
+    if page == 0 {
+        return 0;
+    }
+    let id = half(page, 0x16);
+    if matches!(id, 0 | 16 | 0xffff) || id == crate::app::app_id() as u32 {
+        return 0;
+    }
+    let view = word(page, 0x30);
+    if ram(view, 64) && word(view, 0x2c) & 1 == 0 { view } else { 0 }
+}
 unsafe fn top_id() -> u32 {
     let page = top_page();
     if page == 0 {

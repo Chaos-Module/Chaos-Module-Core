@@ -249,7 +249,17 @@ unsafe fn detach(own: bool) -> Result<(), i32> {
                 };
                 platform::lv_image_set_src(b.obj as _, src as _);
                 if VIEWS[i].obj != 0 && home::notice_source(b.obj) == Some(b.source) {
-                    return Err(-16);
+                    // LVGL can reuse the same allocation for a changed file
+                    // name. Check bytes before deciding the image is busy.
+                    // Never release a descriptor that is still referenced.
+                    let mut restored = [0; SOURCE_BYTES];
+                    if b.descriptor
+                        || !b.player.is_null()
+                        || copy_name(b.source, &mut restored).is_none()
+                        || restored != b.original
+                    {
+                        return Err(-16);
+                    }
                 }
             }
             if VIEWS[i].obj != 0 {
@@ -482,8 +492,15 @@ pub(super) unsafe fn maintenance(_now: u32) {
         }
     }
     if PACK != 0 {
-        for root in home::roots().into_iter().skip(1) {
-            walk(root, 6, &mut 180)
+        // Settings, calendar and transit-card pages are not children of
+        // the control centre. Only walk the live page, never a cached root.
+        let front = platform::p67_transitions::foreground_resource_root();
+        if front != 0 {
+            walk(front, 8, &mut 256);
+        } else {
+            for root in home::roots().into_iter().skip(1) {
+                walk(root, 6, &mut 180)
+            }
         }
     }
 }

@@ -127,6 +127,51 @@ class Theme:
         stub("type_open", create)
         stub("type_close", close)
 
+    def foreground(self):
+        m, word, stub, s = self.m, self.word, self.stub, self.symbols
+        m.files[ICON + b"01/set_display.bin"] = m.files[ICON + b"01/alarm.bin"]
+        page, root, img, source = 0x3C021000, 0x3C021100, 0x3C021200, 0x3C021400
+        m.cpu.mem_map(page, 4096)
+        display = page + 0x700
+        stub("display_get_default", lambda: display)
+        word(0x2013EDE4, 0x10001)
+        m.services[0x0CA6A7CC] = lambda manager, index: page
+        from unicorn import UC_HOOK_CODE
+
+        m.cpu.hook_add(UC_HOOK_CODE, m.run_service, begin=0x0CA6A7CC, end=0x0CA6A7CC)
+        word(page + 0x14, 0x830000)
+        word(page + 0x30, root)
+        word(root, s["home_box_class"])
+        word(img, s["home_img_class"])
+        word(img + 4, root)
+        word(img + 52, source)
+        m.cpu.mem_write(source, b"/resource/app/settings/icon/display.bin\0")
+        m.cpu.mem_write(s["power_state"], bytes([2]))
+        stub("child_count", lambda p: int(p == root))
+        stub("child_at", lambda p, i: img)
+        stub("obj_remove_event_callback", lambda p, c: 1)
+        self.artwork = []
+
+        def set_src(p, src):
+            if p != img:
+                return m.gui("lv_image_set_src", p, src, 0, 0)
+            self.artwork.append(m.name(src))
+            m.cpu.mem_write(source, m.name(src) + b"\0")
+            return 0
+
+        def listen(p, cb, code, data):
+            if p == img:
+                return 1
+            return m.gui("lv_obj_add_event_cb", p, cb, code, data)
+
+        stub("lv_obj_add_event_cb", listen)
+        stub("lv_image_set_src", set_src)
+        m.tick(150)
+        assert self.artwork == [ICON + b"01/set_display.bin"]
+        m.cpu.mem_write(s["power_state"], bytes([0]))
+        word(0x2013EDE4, 0)
+        print("ARM: foreground settings image replaced by exact source path.")
+
     def launcher(self):
         m = self.m
         s, stub, word = self.symbols, self.stub, self.word
@@ -259,6 +304,7 @@ class Theme:
         tap("TestIcons")
         settle()
         assert m.files[PREF][6] == 1, texts()
+        self.foreground()
         tap("TestIcons")
         assert "删除图标包" in texts(), texts()
         confirm()
@@ -266,6 +312,11 @@ class Theme:
             ICON + b"01/alarm.bin" not in m.files
             and ICON + b"01.remove" not in m.directories
         )
+        assert self.artwork == [
+            ICON + b"01/set_display.bin",
+            b"/resource/app/settings/icon/display.bin",
+        ], self.artwork
+        self.word(0x2013EDE4, 0)
         assert m.files[PREF][6] == 0 and m.files[ICON + b"index.txt"] == b" " * 128
         back()
         assert "重启后设置" in texts(), texts()
