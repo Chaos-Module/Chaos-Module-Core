@@ -95,7 +95,9 @@ class CubeProbe(CoreProbe):
         managed = (b"/data/cube", self.paths["data_directory"], self.paths["settings_directory"],
                    self.resource_root, self.resource_stage, self.resource_previous)
         resource_file = any(path.startswith(root + b"/") for root in managed[3:])
-        if path not in managed and not resource_file:
+        module_dir = path.startswith(b"/data/cube/") and path.count(b"/") == 3
+        if path not in managed and not resource_file and not (flags == 0x1C01 and
+                (module_dir or path == b"/data/chaos")):
             return super().open(pointer, flags)
         assert not self.ui_phase
         if flags == 0x1C01:
@@ -157,7 +159,7 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase
         host = cpu.reg_read(UC_ARM_REG_R0)
         size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
-        expected_size = getattr(self, "expected_host_size", 160)
+        expected_size = getattr(self, "expected_host_size", 184)
         assert (size, abi) == (expected_size, 1) and owner > 0 and open_page & redraw & 1
         assert struct.unpack("<I", cpu.mem_read(host + 144, 4))[0] & 1  # request_styled_input, Thumb function pointer
         self.lifecycle.append(("activate", host, owner))
@@ -452,7 +454,23 @@ def verify_connect_pages(ap, package, build):
 
 
 def verify_tools(ap, package, core, contents):
-    probe = CubeUiProbe(ap, package)
+    # A push keeps the outgoing tree mounted for the duration of the spring.
+    # Advance the mock clock before checking which labels remain on screen.
+    class ToolsProbe(CubeUiProbe):
+        seconds = 91680
+
+        def clock_gettime(self, clock_id, out):
+            assert self.ui_phase
+            self.cpu.mem_write(out, struct.pack("<qi", self.seconds, 0))
+            return 0
+
+        def tick(self, period):
+            super().tick(period)
+            if period == 150:
+                self.seconds += 4
+                super().tick(16)
+
+    probe = ToolsProbe(ap, package)
     probe.boot(core)
     probe.files[b"/data"] = struct.pack("<B97s", 4, b"photos") + b"".join(
         struct.pack("<B97s", 8, f"root{index}".encode()) for index in range(9)
@@ -466,23 +484,25 @@ def verify_tools(ap, package, core, contents):
     assert probe.visible("文件管理") and not probe.visible("暂无已启用功能")
     probe.select("文件管理")
     assert probe.visible("文件管理", "当前路径", "/data", "photos", "目录")
-    probe.select("下一页")
-    assert probe.visible("上一页", "root8") and not probe.visible("photos")
-    probe.select("上一页")
+    assert probe.visible("root8", "photos")
+    assert not probe.visible("上一页") and not probe.visible("下一页")
     probe.select("photos")
-    assert probe.visible("/data/photos", PREVIEW_NAME, "文件") and not probe.visible("photos")
-    wrapped_title = probe.label(PREVIEW_NAME)
+    short, = (node['text'].replace("\n", "") for node in probe.nodes.values() if "…" in node["text"])
+    assert short.startswith("节日") and short.endswith(".txt") and len(short) < len(PREVIEW_NAME)
+    assert probe.visible("/data/photos", "上一级", "文件") and not probe.visible("photos")
+    wrapped_title = probe.label(short)
     assert "\n" in wrapped_title["text"]
     row = probe.nodes[wrapped_title["parent"]]
     assert row["size"][1] > 112 and row["events"]
     assert probe.label("文件")["style"][8] > 61
-    probe.select(PREVIEW_NAME)
+    probe.select(short)
+    assert probe.visible(PREVIEW_NAME)
     assert probe.visible("文件管理", "查看文件(文本)", "查看文件(HEX)", PREVIEW_PATH)
     wrapped_path = next(node for node in probe.nodes.values() if node["parent"] == probe.label("路径")["parent"] and node["text"].replace("\n", "") == PREVIEW_PATH)
     assert "\n" in wrapped_path["text"]
     path_card = probe.nodes[wrapped_path["parent"]]
     preview_card = probe.nodes[probe.label("查看文件(文本)")["parent"]]
-    assert preview_card["style"][8] >= path_card["style"][8] + path_card["size"][1]
+    assert preview_card["style"][8] < path_card["style"][8]
     probe.select("查看文件(文本)")
     assert probe.visible("文本查看", "Chaos preview")
     back, = [node for node, model in probe.nodes.items()
@@ -614,7 +634,9 @@ def verify_phone_control(ap, package, core, contents):
     probe.files[STATUS_REQUEST] = refresh + b"\n"
     probe.advance_ui(service_ui=False)
     assert probe.files[paths["load_result"]] == begin + b" active\n"
-    assert probe.files[STATUS_REPLY].startswith(b"chaos-cube-status 1 " + refresh + b"\nfile_management active\n")
+    assert probe.files[STATUS_REPLY].startswith(b"chaos-cube-status 1 " + refresh + b"\n")
+    assert probe.files[STATUS_REPLY].splitlines()[1:] == probe.files[SNAPSHOT].splitlines()[1:]
+    assert b"file_management active" in probe.files[STATUS_REPLY].splitlines()[1:]
     assert STATUS_REQUEST not in probe.files
     probe.files[paths["disable_request"]] = stop + b"\n"
     probe.unlink_failures.add(paths["module_path"])
@@ -693,6 +715,59 @@ def verify_resource_monitor(ap, package, core, contents):
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
 
 
+def verify_upgrade(ap, package, core, contents, image, report):
+    probe = CubeProbe(ap, package)
+    p = probe.paths
+    probe.directories.update({b"/data/chaos", b"/data/cube", p["data_directory"],
+                              p["settings_directory"]})
+    old = b"/data/chaos/cube-file_management"
+    legacy_image = old + b"-" + hashlib.sha256(image).hexdigest().encode() + b".ko"
+    archived = b"old image"
+    history = hashlib.sha256(archived).hexdigest().encode() + b".ko"
+    other = b"/data/chaos/unknown.ko"
+    mismatch = old + b"-" + b"0" * 64 + b".ko"
+    saved = p["settings_directory"] + b"/saved"
+    asset = (report["core_asset_directory"] + "/" + package["bundled_asset"]).encode() if package["bundled_asset"] else None
+    if asset:
+        probe.files[asset] = contents
+    probe.files.update({old + b".enabled": b"0", old + b".cube": contents,
+                        old + b".state": b"verified\n", legacy_image: image,
+                        old + b"-" + history: archived, other: image,
+                        mismatch: b"preserve", saved: b"keep"})
+    probe.boot(core)
+    assert not probe.registrations and not probe.handles
+    assert b"file_management inactive_with_files\n" in probe.files[SNAPSHOT]
+    assert probe.files[p["published"]] == contents and probe.files[p["module_path"]] == image
+    assert probe.files[p["data_directory"] + b"/" + history] == archived
+    assert probe.files[p["enabled_path"]] == b"0" and probe.files[p["status"]] == b"verified\n"
+    assert probe.files[other] == image and probe.files[mismatch] == b"preserve"
+    assert not {legacy_image, old + b".cube", old + b".enabled", old + b".state",
+                old + b"-" + history} & probe.files.keys()
+    assert probe.files[saved] == b"keep"
+    # Interrupted migration cannot interpret a failed rename as a fresh install.
+    retry = CubeProbe(ap, package)
+    retry.files[old + b".enabled"] = b"0"
+    if asset:
+        retry.files[asset] = contents
+    retry.rename_failures.add(p["enabled_path"])
+    retry.boot(core)
+    assert retry.files[old + b".enabled"] == b"0" and not retry.registrations
+    retry.rename_failures.clear()
+    assert retry.advance() == 1_000_000
+    assert retry.files[p["enabled_path"]] == b"0" and not retry.registrations
+    assert p["published"] not in retry.files
+    if asset:
+        closed = CubeProbe(ap, package)
+        prior = b"previous catalogued archive"
+        head = f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
+        closed.files[CATALOG] = (head + "file_management " + hashlib.sha256(prior).hexdigest() + "\n").encode()
+        closed.files.update({old + b".cube": prior, asset: contents, old + b".enabled": b"0"})
+        closed.boot(core)
+        assert closed.files[p["published"]] == contents and not closed.registrations
+        assert closed.files[p["enabled_path"]] == b"0" and old + b".cube" not in closed.files
+    print("P67 flat upgrade passed: disabled, settings, history, unknown files and retry")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
@@ -715,16 +790,16 @@ def main():
     if args.resource_monitor:
         verify_resource_monitor(ap, package, core, contents)
         return
+    verify_upgrade(ap, package, core, contents, image, report)
     probe = CubeProbe(ap, package)
     paths = probe.paths
     probe.files[paths["load_result"]] = b"active\n"
     probe.files[CATALOG] = b"previous build"
     probe.files[SNAPSHOT] = b"chaos-cube-status 1\nfile_management active\n"
     probe.boot(core)
-    assert probe.files[CATALOG].startswith(
-        f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
-        f"{package['id']} {package['package_sha256']}\n".encode()
-    )
+    expected_catalog = f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
+    expected_catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in PACKAGES)
+    assert probe.files[CATALOG] == expected_catalog.encode()
     assert b"file_management disabled\n" in probe.files[SNAPSHOT]
     assert paths["load_result"] not in probe.files
     assert paths["status"] not in probe.files and paths["published"] not in probe.files
@@ -793,14 +868,15 @@ def main():
     # A deployed image that no longer matches the approved digest is treated as
     # undelivered so a new delivery can replace it.
     probe.request_lifecycle(b"delivery_required\n")
-    assert not probe.registrations and not probe.created_directories
+    assert not probe.registrations and paths["settings_directory"] not in probe.created_directories
     probe.files[paths["module_path"]] = image
     probe.files[paths["settings_directory"]] = b"directory path occupied"
     probe.request_lifecycle(b"io_error\n")
     assert not probe.registrations
     assert probe.files.pop(paths["settings_directory"]) == b"directory path occupied"
     probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
-    assert probe.created_directories[:3] == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
+    assert probe.created_directories == [b"/data/cube"] + [
+        p["data_directory"].encode() for p in PACKAGES] + [paths["settings_directory"]]
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
     assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 6

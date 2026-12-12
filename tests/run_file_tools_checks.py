@@ -8,7 +8,7 @@ from pathlib import Path
 import struct
 from PIL import Image
 from run_official_cube_checks import MultiCubeProbe
-from run_n67_cube_checks import IntakeMachine as OfficialN67Machine
+from run_motion_checks import N67MotionProbe as OfficialN67Machine
 
 class P67Files(MultiCubeProbe):
     def __init__(self,ap,packages):
@@ -88,8 +88,9 @@ def main():
     ap=args.ap.read_bytes();assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     n67=report['device_id']=='n67';key=lambda s:s if n67 else s.encode()
     m=N67Files(ap,packages[0]['module_path']) if n67 else P67Files(ap,packages)
+    if n67: m.regions = {0, 1, 2, 3}
     m.symlinks=set();m.invalidated=set();m.unlink_failures=set()
-    m.worker_instruction_budget=60_000_000
+    m.worker_instruction_budget=max(60_000_000,sum(p["size_bytes"] for p in packages)*200)
     for item in packages:m.files[key(item['inbox'])]=(args.build/item['artifact']).read_bytes()
     if n67:
         assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},(args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
@@ -120,34 +121,40 @@ def main():
             found|=children
         return {p:node for p,node in m.nodes.items() if p in found}
     def names():return {node['text'].replace('\n','') for node in nodes().values() if node['text']}
-    def select(title):
+    def select(title, settle=True):
         pointer,=(p for p,node in nodes().items() if node['text'].replace('\n','')==title)
         while not m.nodes[pointer]['events']:pointer=m.nodes[pointer]['parent']
         m.click(pointer);m.tick(150);m.tick(150)
-    def header_back():
-        pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==6)
+        if settle: m.frame(4000)
+    def header_back(settle=True, surface=None):
+        pointer, = (p for p, node in nodes().items()
+                    if node['events'] and node.get('size') == (72, 72)
+                    and node['style'].get(7) == 6
+                    and (surface is None or node['parent'] == surface))
         m.click(pointer);m.tick(150);m.tick(150)
+        if settle: m.frame(4000)
     def confirm():
         pointer,=(p for p,node in nodes().items() if node['events'] and node.get('size')==(72,72) and node['style'].get(7)==258)
-        m.click(pointer);m.tick(150);m.tick(150)
+        m.click(pointer);m.tick(150);m.tick(150);m.frame(4000)
     select('文件管理');select('photos');select('notes.txt')
-    assert {'文件名','路径','操作','查看文件(图片)','删除文件'}<=names()
+    assert {'文件名','路径','查看文件(图片)','删除文件'}<=names() and '返回' not in names()
+    assert sum(node['text'].replace('\n','') == '/data/photos/notes.txt' for node in nodes().values()) == 1
     select('查看文件(文本)');assert '文本查看' in names()
     panel,=(node for node in nodes().values() if node.get('size',(0,0))[0]==324
             and node.get('size',(0,0))[1]>=480)
-    path_label,=(node for node in nodes().values() if node['text']=='路径')
-    path_card=m.nodes[path_label['parent']]
-    expected_y=path_card['style'][8]+path_card['size'][1]+10
-    assert (panel['style'].get(7),panel['style'].get(8),panel['style'].get(11))==(6,expected_y,36)
-    assert panel['style'][8]>=376 # long runtime paths grow rather than clipping
+    assert '路径' not in names() and '返回' not in names()
+    assert (panel['style'].get(7),panel['style'].get(8),panel['style'].get(11))==(6,86,36)
+    buttons = [m.nodes[node['parent']] for node in nodes().values()
+               if node['text'] in ('上一页','下一页')]
+    assert len(buttons) == 2 and buttons[0]['style'][8] == buttons[1]['style'][8]
     assert any('测' in node['text'] for node in nodes().values())
     assert not any('试' in node['text'] for node in nodes().values())
     select('下一页');assert any(node['text'].startswith('试') for node in nodes().values())
     select('上一页');assert any('测' in node['text'] for node in nodes().values())
-    select('返回');select('查看文件(HEX)');assert 'HEX查看' in names()
+    header_back();select('查看文件(HEX)');assert 'HEX查看' in names()
     assert any(node['text'].startswith('00000000\n61 61 61 61') for node in nodes().values())
     select('下一页');assert any(node['text'].startswith('00000020\n') for node in nodes().values())
-    select('返回');select('返回')
+    header_back();header_back()
     for filename in pictures:
         select(filename)
         before=set(m.allocations)
@@ -157,24 +164,58 @@ def main():
         assert abs(native['pixels'][0]-40)<=3 and abs(native['pixels'][2]-240)<=3
         extra=set(m.allocations)-before
         assert len(extra)==2 # retained pixels and descriptor, all scratch freed
-        select('返回');assert not extra&set(m.allocations)
+        header_back();assert not extra&set(m.allocations)
         assert native['native_image'][0] in m.invalidated
-        select('返回')
+        header_back()
     # Plain data is not treated as an image, and failed decode releases all buffers.
     select('notes.txt');before=set(m.allocations);select('查看文件(图片)')
     assert any('无法查看图片' in node['text'] for node in nodes().values())
     assert not any('native_image' in node for node in nodes().values())
     assert set(m.allocations)==before
-    select('返回');select('返回');select('victim.txt');select('删除文件')
-    victim=key('/data/photos/victim.txt');assert victim in m.files
-    header_back();assert victim in m.files # cancelling does not mutate
-    select('删除文件')
+    header_back();header_back();select('victim.txt')
+    victim = key('/data/photos/victim.txt')
+    detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
+    def x_of(handle):
+        return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][7]))[0]
+
+    def page_of(handle):
+        while m.nodes[m.nodes[handle]['parent']]['parent'] != root:
+            handle = m.nodes[handle]['parent']
+        assert m.nodes[handle]['size'] == (336,480)
+        return handle
+
+    old_page = page_of(detail)
+    select('删除文件', settle=False)
+    prompt, = [h for h, n in nodes().items() if n['text'] == '确认删除吗']
+    confirm_page = page_of(prompt)
+    assert victim in m.files and x_of(old_page) == 0 and x_of(confirm_page) == 336
+    assert m.nodes[confirm_page]['style'][8] == 0
+    confirm_buttons = [n for n in nodes().values()
+                       if n['parent'] == confirm_page and n.get('size') == (72,72) and n['events']]
+    assert {n['style'][7] for n in confirm_buttons} == {6, 258}
+    m.frame(64)
+    forward_x = x_of(confirm_page)
+    assert -112 < x_of(old_page) < 0 < forward_x < 336
+    header_back(settle=False, surface=confirm_page)
+    assert prompt in nodes() and old_page not in nodes() and victim in m.files
+    assert x_of(confirm_page) == forward_x
+    detail, = [h for h, n in nodes().items()
+               if n['text'] == '删除文件' and page_of(h) != confirm_page]
+    detail_page = page_of(detail)
+    clip = m.nodes[detail_page]['parent']
+    assert m.nodes[clip]['size'] == (forward_x, 480)
+    m.frame(80)
+    assert forward_x < x_of(confirm_page) < 336
+    assert m.nodes[clip]['size'] == (x_of(confirm_page), 480)
+    m.frame(4000)
+    assert prompt not in nodes() and x_of(detail_page) == 0 and victim in m.files
+    select('删除文件', settle=False)
     m.symlinks.add(victim);confirm()
     assert victim in m.files and '删除失败，文件未移除' in names()
     m.symlinks.clear();m.unlink_failures.add(victim);confirm()
     assert victim in m.files and '删除失败，文件未移除' in names()
     m.unlink_failures.clear();confirm();assert victim not in m.files and '已删除文件' in names()
-    assert '当前路径' in names() and 'victim.txt' not in names()
+    assert '上一级' in names() and 'victim.txt' not in names()
     # Disabling the module while an image is mounted first destroys its native
     # widgets, invalidates the owned image source and releases all pixels.
     select('image.png');before=set(m.allocations);select('查看文件(图片)')

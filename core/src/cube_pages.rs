@@ -11,6 +11,8 @@ mod transition;
 
 const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
+#[cfg(chaos_target_generated)]
+pub(crate) mod scrolling;
 const ROWS: usize = 32;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
@@ -33,6 +35,8 @@ const ROW_FLAGS: u32 =
 // calling task before accessing them and are accepted only during an event.
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut SURFACE: *mut c_void = ptr::null_mut();
+#[cfg(chaos_target_generated)]
+static mut PAGE_LAYER: Option<transition::Body> = None;
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
@@ -94,6 +98,8 @@ struct Presented {
     list_navigation: Option<ListNavigation>,
     #[cfg(chaos_target_generated)]
     body: Option<transition::Body>,
+    #[cfg(chaos_target_generated)]
+    window: Option<scrolling::Window>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,6 +148,8 @@ struct Render {
     list_navigation: Option<ListNavigation>,
     #[cfg(chaos_target_generated)]
     previous_choices: [Option<Choice>; ROWS],
+    #[cfg(chaos_target_generated)]
+    window: Option<scrolling::Window>,
 }
 
 #[repr(C)]
@@ -173,6 +181,7 @@ struct FileUiV1 {
     list_navigation: unsafe extern "C" fn(u32, u32, u32) -> i32,
     candidate_page: unsafe extern "C" fn(u32, *const CandidateBar, u32) -> i32,
     preference: unsafe extern "C" fn(u32,*const u8,*const u8,*const u8,*const u8,u32,u32)->i32,
+    list_window: unsafe extern "C" fn(u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -186,17 +195,47 @@ const _: () = {
     assert!(mem::offset_of!(FileUiV1, list_navigation) == 76);
     assert!(mem::offset_of!(FileUiV1, candidate_page) == 80);
     assert!(mem::offset_of!(FileUiV1, preference) == 84);
-    assert!(mem::size_of::<FileUiV1>() == 88);
+    assert!(mem::offset_of!(FileUiV1, list_window) == 88);
+    assert!(mem::size_of::<FileUiV1>() == 92);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
+
+fn file_ui(owner: u32, content: *mut c_void) -> FileUiV1 {
+    let size = mem::size_of::<FileUiV1>();
+    FileUiV1 {
+        ui: UiV1 {
+            size: size as u32,
+            abi: 1,
+            owner,
+            parent: content as u32,
+            row,
+        },
+        read_directory,
+        read_preview,
+        read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
+        identify_list, list_navigation: configure_list_navigation, candidate_page, preference, list_window,
+    }
+}
+
+unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
+    #[cfg(chaos_target_generated)]
+    { scrolling::register(owner, before, after) }
+    #[cfg(not(chaos_target_generated))]
+    { let _ = (owner, before, after); -38 }
+}
 
 pub(crate) unsafe fn create(root: *mut c_void) {
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     { keyboard_motion::reset(); transition::finish(); }
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
-    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
-    release_image();
+    #[cfg(chaos_target_generated)]
+    transition::Retired::take().discard();
+    #[cfg(not(chaos_target_generated))]
+    {
+        if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
+        release_image();
+    }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = root;
     PRESENTED = None;
@@ -244,8 +283,13 @@ pub(crate) unsafe fn destroy() {
     KEYBOARD_SCROLL=chaos_ui::KeyboardScroll::new();
     // Firmware deletes the root after this callback. Remove our child first
     // so no native image widget can reference a freed descriptor or pixels.
-    if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
-    release_image();
+    #[cfg(chaos_target_generated)]
+    transition::Retired::take().discard();
+    #[cfg(not(chaos_target_generated))]
+    {
+        if !SURFACE.is_null() {platform::lvx_object_delete(SURFACE);}
+        release_image();
+    }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
     PRESENTED = None;
@@ -300,6 +344,8 @@ pub(crate) unsafe fn repaint() {
     let departure = keyboard_motion::take_departure(route.input);
     DIRTY = false;
     #[cfg(chaos_target_generated)]
+    let was_confirmation = matches!(CONFIRMATION, Some(_));
+    #[cfg(chaos_target_generated)]
     let interrupted = transition::finish();
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
@@ -335,12 +381,15 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let mut retired = transition::Retired::take();
     #[cfg(chaos_target_generated)]
-    let slide = previous.as_ref().is_some_and(|old| {
-        !old.route.input && !route.input && !crate::motion::reduced_motion()
-            && (old.route.owner == route.owner || old.route.owner.is_none() || route.owner.is_none())
-    });
-    #[cfg(chaos_target_generated)]
-    if departure.is_none() && !slide { retired.discard(); }
+    if departure.is_none() {
+        let retain = previous.as_ref().is_some_and(|view| {
+            !view.route.input && !route.input && !crate::motion::reduced_motion()
+                && (view.route.owner == route.owner || view.route.owner.is_none()
+                    || (route.owner.is_none() && (0..COUNT).any(|index|
+                        active_pages(index).is_some_and(|(_, owner)| Some(owner) == view.route.owner))))
+        });
+        if !retain { retired.discard(); }
+    }
     #[cfg(not(chaos_target_generated))]
     {
         if !SURFACE.is_null() { platform::lvx_object_delete(SURFACE); }
@@ -349,7 +398,13 @@ pub(crate) unsafe fn repaint() {
     CONFIRMATION=None;
     NAVIGATE=None;
     let b = components::backend();
-    SURFACE = chaos_ui::page_surface(&b, ROOT);
+    #[cfg(chaos_target_generated)]
+    {
+        PAGE_LAYER = transition::Body::create(ROOT);
+        SURFACE = PAGE_LAYER.map_or(ptr::null_mut(), |layer| layer.canvas);
+    }
+    #[cfg(not(chaos_target_generated))]
+    { SURFACE = chaos_ui::page_surface(&b, ROOT); }
     if SURFACE.is_null() {
         return;
     }
@@ -370,22 +425,15 @@ pub(crate) unsafe fn repaint() {
     if content.is_null() {
         return;
     }
-    #[cfg(chaos_target_generated)]
-    let header_root = if route.owner.is_none() && !route.input {
-        crate::navigation::header_host(ROOT, SURFACE)
-    } else {
-        crate::navigation::clear_header(ROOT);
-        SURFACE
-    };
-    #[cfg(not(chaos_target_generated))]
-    let header_root = SURFACE;
     let header = if route.input { input_header(SURFACE) } else {
-        components::titled_header(header_root, title, back)
+        components::titled_header(SURFACE, title, back)
     };
     CLOCK = header.clock;
     clock();
     let top = ui::HEADER_H;
 
+    #[cfg(chaos_target_generated)]
+    let mut window = None;
     let (list, list_navigation) = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
@@ -402,23 +450,10 @@ pub(crate) unsafe fn repaint() {
             list_navigation: None,
             #[cfg(chaos_target_generated)]
             previous_choices,
+            #[cfg(chaos_target_generated)]
+            window: None,
         });
-        // Optional common layout tail follows the existing file-tools prefix;
-        // earlier callbacks and all offsets retain their original contracts.
-        let size = mem::size_of::<FileUiV1>();
-        let api = FileUiV1 {
-            ui: UiV1 {
-                size: size as u32,
-                abi: 1,
-                owner,
-                parent: content as u32,
-                row,
-            },
-            read_directory,
-            read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
-            identify_list, list_navigation: configure_list_navigation, candidate_page, preference,
-        };
+        let api = file_ui(owner, content);
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
@@ -438,7 +473,14 @@ pub(crate) unsafe fn repaint() {
             chaos_ui::section_heading(&b, content, y, "页面读取失败\0".as_bytes());
             y += 48;
         }
-        chaos_ui::list_spacer(&b, content, y, 20);
+        let _spacer = chaos_ui::list_spacer(&b, content, y, 20);
+        #[cfg(chaos_target_generated)]
+        if status == 0 {
+            window = frame.window.map(|mut w| {
+                w.spacer = _spacer;
+                w
+            });
+        }
         if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
         chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
@@ -484,49 +526,50 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     if let Some(departure) = departure {
         keyboard_motion::return_to(departure, retired, SURFACE);
-    } else if let Some(previous) = previous.filter(|view| slide
-        && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
-        let paging = match (previous.list, list) {
-            (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
-                Some(new.offset > old.offset),
-            _ => None,
-        };
-        if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
-            let forward = paging.unwrap_or_else(|| {
-                if previous.route.owner != route.owner {
-                    return route.owner.is_some();
-                }
-                if previous.route == route {
-                    if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
-                        return new.depth >= old.depth;
-                    }
-                }
+    } else if let Some(previous) = previous.filter(|view| {
+        !route.input && !view.route.input
+            && (view.route != route
+                || matches!((view.list, list), (Some(old), Some(new)) if old != new))
+    }) {
+        let confirmation = matches!(CONFIRMATION, Some(_));
+        let previous_key = transition::Key { route: previous.route, list: previous.list };
+        let next_key = transition::Key { route, list };
+        if was_confirmation != confirmation || previous.route.owner != route.owner {
+            let forward = if was_confirmation != confirmation { confirmation }
+                else { route.owner.is_some() };
+            transition::start_page(retired, previous_key, next_key, forward, interrupted);
+        } else if previous.route == route
+            && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
+        {
+            components::refresh_content(SURFACE);
+        } else if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
+            let forward = if previous.route == route {
+                previous.list_navigation.zip(list_navigation)
+                    .is_none_or(|(old, new)| new.depth >= old.depth)
+            } else {
                 route.depth >= previous.route.depth
-            });
-            transition::start(retired, transition::Key { route: previous.route, list: previous.list },
-                transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
+            };
+            transition::start_body(retired, previous_key, next_key, outgoing, incoming, forward, interrupted);
         }
     }
     PRESENTED = Some(Presented { route, content, list, list_navigation,
         #[cfg(chaos_target_generated)]
         body,
+        #[cfg(chaos_target_generated)]
+        window,
     });
     #[cfg(chaos_target_generated)]
     keyboard_motion::finish_render();
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    if transition::active() && !crate::motion::in_tree(platform::motion_event_object(event), SURFACE) {
+        return;
+    }
     if clicked(event) && !back_within_tools() {
         ui::back_clicked(event);
     }
-}
-
-/// Only the tools index belongs directly to the launcher stack. Do not
-/// intercept drags in a module, keyboard, or in-flight local navigation.
-#[cfg(chaos_target_generated)]
-pub(crate) unsafe fn at_tools_index() -> bool {
-    VISIBLE && !DIRTY && SELECTED.is_none() && !transition::active()
-        && !keyboard_motion::closing() && matches!(INPUT_RETURN, None)
 }
 
 /// Step back within the Tools activity, without dispatching a firmware event.
@@ -553,7 +596,6 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         schedule_repaint();
         return true;
     }
-    if DEPTH == 0 && FROM_MANAGER { return false; }
     if matches!(SELECTED, None) {
         return false;
     }
@@ -569,8 +611,10 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         }
     }
     if DEPTH == 0 {
+        // A provider's folder hierarchy lives inside page zero. Only leave
+        // for the manager after the provider has no local Back action.
+        if FROM_MANAGER { return false; }
         SELECTED = None;
-        DIRTY = true;
     } else {
         DEPTH -= 1;
     }
@@ -760,6 +804,9 @@ unsafe extern "C" fn row(
     if frame.content as u32 != parent || frame.count >= ROWS || flags & !ROW_FLAGS != 0 {
         return 0;
     }
+    // The prefix is already mounted on the retained scrolling surface.
+    #[cfg(chaos_target_generated)]
+    if scrolling::refilling() && frame.window.is_none() { return parent; }
     if flags==ROW_INFO|ROW_GAP {
         if action>64 {return 0;}
         let space=chaos_ui::list_spacer(&components::backend(),frame.content,frame.y,action as i32);
@@ -770,6 +817,18 @@ unsafe extern "C" fn row(
         return 0;
     };
     let b = components::backend();
+    #[cfg(chaos_target_generated)]
+    if let Some(window) = &mut frame.window {
+        if flags & !(ROW_INFO | ROW_MARQUEE | ROW_WRAP | ROW_LINK) != 0 { return 0; }
+        let value = if subtitle.is_null() { b"\0" as &[u8] } else {
+            let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) else { return 0; };
+            value
+        };
+        let key = (flags & ROW_INFO == 0).then_some(action as u16);
+        let surface = window.add(frame.content, &mut frame.y, title, value, key);
+        frame.count += 1;
+        return surface;
+    }
     let button = if flags & (ROW_INFO | ROW_TEXT) == 0 {
         Some(CLICK[frame.count])
     } else {
@@ -1123,6 +1182,8 @@ unsafe extern "C" fn repaint_tick(timer: *mut c_void) {
 }
 
 unsafe fn cancel_repaint() {
+    #[cfg(chaos_target_generated)]
+    scrolling::cancel();
     let timer = ptr::replace(ptr::addr_of_mut!(REPAINT_TIMER), ptr::null_mut());
     if !timer.is_null() {
         platform::lv_timer_del(timer);
@@ -1353,6 +1414,9 @@ unsafe extern "C" fn text_panel(owner:u32,bytes:*const u8,length:u32,height:u32,
 unsafe extern "C" fn action_pair(owner:u32,left:*const u8,left_action:u32,right:*const u8,right_action:u32)->i32 {
     if !cube_runtime::is_ui_owner() {return -13;}
     let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().filter(|r|r.owner==owner) else{return -13;};
+    // Refill keeps the original prefix and its button callbacks alive.
+    #[cfg(chaos_target_generated)]
+    if scrolling::refilling() && frame.window.is_none() { return 0; }
     if frame.count+2>ACTIONS.len() || left_action>65535 || right_action>65535 {return -22;}
     let (Some(left),Some(right))=(text(left,64),text(right,64)) else{return -22;};
     let first=frame.count;

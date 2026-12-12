@@ -17,12 +17,11 @@ const SWIPE_EDGE_WIDTH: i32 = 44;
 struct Page {
     surface: *mut c_void,
     descriptor: *mut app::FirmwarePageDescriptor,
-    header: *mut c_void,
 }
 
 impl Page {
     const EMPTY: Self = Self {
-        surface: ptr::null_mut(), descriptor: ptr::null_mut(), header: ptr::null_mut(),
+        surface: ptr::null_mut(), descriptor: ptr::null_mut(),
     };
 
     unsafe fn pause(self) {
@@ -41,14 +40,9 @@ impl Page {
         }
     }
 
-    unsafe fn show_header(self, visible: bool) {
-        if !self.header.is_null() { set_visible(self.header, visible); }
-    }
-
     unsafe fn destroy(self) {
         if let Some(descriptor) = self.descriptor.as_ref() {
             if let Some(destroy) = descriptor.on_ui_destroy { destroy(self.descriptor.cast()); }
-            if !self.header.is_null() { platform::lvx_object_delete(self.header); }
             platform::lvx_object_delete(self.surface);
         }
     }
@@ -80,28 +74,6 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     STACK[0] = Page { surface: home, ..Page::EMPTY };
     bind_back_gesture(home);
     home
-}
-
-/// Headers are siblings of moving surfaces. Only the front route owns the
-/// clock, gradient and Back target while the two bodies share the screen.
-/// Standalone firmware pages and local subviews keep their own parent.
-pub(crate) unsafe fn header_host(surface: *mut c_void, fallback: *mut c_void) -> *mut c_void {
-    if ROOT.is_null() || STACK[DEPTH].surface != surface { return fallback; }
-    clear_header(surface);
-    let b = components::backend();
-    let host = chaos_ui::page_scrim(&b, ROOT);
-    if host.is_null() { return fallback; }
-    (b.object_set_size)(host, chaos_ui::THEME.screen_w, chaos_ui::SCROLLING_HEADER_HEIGHT);
-    platform::lv_obj_set_style_bg_opa(host, 0, 0);
-    STACK[DEPTH].header = host;
-    host
-}
-
-/// A tools-list repaint can replace its header without popping the route.
-pub(crate) unsafe fn clear_header(surface: *mut c_void) {
-    if ROOT.is_null() || STACK[DEPTH].surface != surface { return; }
-    let header = ptr::replace(ptr::addr_of_mut!(STACK[DEPTH].header), ptr::null_mut());
-    if !header.is_null() { platform::lvx_object_delete(header); }
 }
 
 pub(crate) unsafe fn open(id: u16) -> bool {
@@ -269,7 +241,7 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
                 if DEPTH == 0 { capture_gesture(STACK[0].surface, false); }
                 return;
             }
-            let next = Page { surface, descriptor, ..Page::EMPTY };
+            let next = Page { surface, descriptor };
             if let Some(index) = module { crate::cube_pages::prepare_opening(index); }
             if let Some(create) = (*descriptor).on_create {
                 if create(descriptor.cast(), surface, ptr::null_mut()) != 0 {
@@ -287,7 +259,6 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             next.resume();
             if !start_transition(true) {
                 if DEPTH == 1 { capture_gesture(previous.surface, false); }
-                previous.show_header(false);
                 set_visible(previous.surface, false);
             }
         }
@@ -304,8 +275,6 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 unsafe fn start_transition(forward: bool) -> bool {
     let lower = STACK[DEPTH - 1];
     let upper = STACK[DEPTH];
-    lower.show_header(false);
-    upper.show_header(true);
     set_visible(lower.surface, true);
     set_visible(upper.surface, true);
     let Some(mut transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
@@ -390,8 +359,6 @@ unsafe fn set_visible(surface: *mut c_void, visible: bool) {
 }
 
 unsafe fn show_layers(upper_visible: bool) {
-    STACK[DEPTH].show_header(upper_visible);
-    STACK[DEPTH - 1].show_header(!upper_visible);
     set_visible(STACK[DEPTH].surface, upper_visible);
     set_visible(STACK[DEPTH - 1].surface, !upper_visible);
 }
@@ -403,7 +370,6 @@ unsafe fn pop() {
     STACK[DEPTH] = Page::EMPTY;
     DEPTH -= 1;
     set_visible(STACK[DEPTH].surface, true);
-    STACK[DEPTH].show_header(true);
     STACK[DEPTH].resume();
 }
 

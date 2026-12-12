@@ -75,7 +75,7 @@ Core 在成功渲染后添加现有返回图标，插件不硬编码 Core 资源
 
 ```rust
 chaos_ui::action_card_with_background(
-    backend, content, y, 106, "进入插件页面\0".as_bytes(),
+    backend, content, y, 106, "进入模块页面\0".as_bytes(),
     chaos_ui::THEME.accent, Some(open),
 );
 ```

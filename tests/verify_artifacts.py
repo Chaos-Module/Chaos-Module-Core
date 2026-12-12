@@ -373,6 +373,11 @@ def verify_images(target_dir: Path) -> None:
         check(delta <= (8 if name=="about_logo" else 0), f"{name}: unexpected palette/pixel difference {delta}")
         print(f"  {name}.bin          export checked; max channel difference={delta}")
     legacy_home = (assets / "home_content.bin").exists()
+    if not legacy_home:
+        fade = decode_for_verify((assets / "scrolling_header.bin").read_bytes())
+        original_fade = decode_for_verify((sources / "scrolling_header.bin").read_bytes())
+        assert fade[1:] == original_fade[1:] == (336, 102)
+        assert fade[0][3::4] == original_fade[0][3::4], "header gradient changed"
     original, width, height = decode_for_verify((sources / "home_header.bin").read_bytes())
     packaged = decode_for_verify((assets / "home_header.bin").read_bytes())
     expected = original if legacy_home else transparent_home_header(original, width, height)

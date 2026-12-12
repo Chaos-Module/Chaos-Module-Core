@@ -68,16 +68,16 @@ def verify(ap,build):
     tap(header_button(258));m.frame(4_000)
     tap(visible_row('模块管理'));m.frame(4_000)
     tap(visible_row('键盘'));m.frame(4_000)
-    manager = route_of(visible_row('进入插件页面'))
-    assert '模块管理' in labels(manager) and '进入插件页面' in labels(manager),labels(manager)
+    manager = route_of(visible_row('进入模块页面'))
+    assert '模块管理' in labels(manager) and '进入模块页面' in labels(manager),labels(manager)
     assert '启用 版本号: '+item['version'] in labels(manager)
-    for title,color,y in [('进入插件页面',0xFF2478F5,240),('删除模块',0xFFF52427,354)]:
+    for title,color,y in [('进入模块页面',0xFF2478F5,240),('删除模块',0xFFF52427,354)]:
         legend,=[n for h,n in m.nodes.items() if under(h,manager) and n['text']==title]
         card=m.nodes[legend['parent']]
         assert card['size']==(324,106) and card['style'][32]==color
         assert (card['style'][7],card['style'][8],card['style'][11])==(6,y+80,36)
         assert card['events']
-    entry = visible_row('进入插件页面')
+    entry = visible_row('进入模块页面')
     tap(entry)
     tools = route_of(visible_row('混合输入测试'))
     assert m.nodes[tools]['style'][7] == 336
@@ -89,7 +89,7 @@ def verify(ap,build):
     m.frame(64)
     assert 0 < m.nodes[tools]['style'][7] < 336
     m.frame(4_000)
-    assert tools not in m.nodes and visible_row('进入插件页面') == entry
+    assert tools not in m.nodes and visible_row('进入模块页面') == entry
     tap(entry);m.frame(4_000)
     root = route_of(visible_row('混合输入测试'))
     assert '混合输入测试' in labels(root) and '请输入' not in labels(root)
@@ -358,7 +358,7 @@ def verify(ap,build):
         assert panel not in m.nodes
         m.frame()
         m.frame(4_000)
-        tap(visible_row('进入插件页面'))
+        tap(visible_row('进入模块页面'))
         m.frame(4_000)
         root = route_of(visible_row(control))
 
@@ -371,7 +371,7 @@ def verify(ap,build):
         tap(header_button(6));m.frame(4_000)
         tap(visible_row('模块管理'));m.frame(4_000)
         tap(visible_row('键盘'));m.frame(4_000)
-        tap(visible_row('进入插件页面'));m.frame(4_000)
+        tap(visible_row('进入模块页面'));m.frame(4_000)
         return route_of(visible_row('混合输入测试'))
 
     # Exercise the production reduced-motion toggle before opening either

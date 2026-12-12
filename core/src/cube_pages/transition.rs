@@ -1,8 +1,8 @@
-//! Animate the content beneath the Cube header. Retained image data lives
+//! Animate a Cube page or its content. Retained image data lives
 //! until the widget tree no longer draws it.
-use super::{platform, ListIdentity, Route, IMAGE, SURFACE};
-use crate::page_transition::PageTransition;
-pub(super) use crate::page_transition::ContentLayer as Body;
+use super::{platform, ListIdentity, Route, IMAGE, PAGE_LAYER, SURFACE};
+use crate::page_transition::{Layers, PageTransition};
+pub(super) use crate::page_transition::PageLayer as Body;
 use chaos_ui::motion::Spring;
 use core::{ffi::c_void, ptr};
 
@@ -13,20 +13,20 @@ pub(super) struct Key {
 }
 
 pub(super) struct Retired {
-    surface: *mut c_void,
+    layer: Option<Body>,
     image: Option<platform::file_image::Image>,
 }
 
 impl Retired {
     pub(super) unsafe fn take() -> Self {
-        Self { surface: ptr::replace(ptr::addr_of_mut!(SURFACE), ptr::null_mut()),
+        SURFACE = ptr::null_mut();
+        Self { layer: (*ptr::addr_of_mut!(PAGE_LAYER)).take(),
             image: (*ptr::addr_of_mut!(IMAGE)).take() }
     }
 
     pub(super) fn discard(&mut self) {
-        if !self.surface.is_null() {
-            unsafe { platform::lvx_object_delete(self.surface); }
-            self.surface = ptr::null_mut();
+        if let Some(layer) = self.layer.take() {
+            unsafe { layer.delete(); }
         }
         self.image = None;
     }
@@ -39,29 +39,41 @@ impl Drop for Retired {
 pub(super) struct Interrupted {
     previous: Key,
     forward: bool,
-    pagination: bool,
+    body_only: bool,
     spring: Spring,
 }
 
 struct Slide {
     previous: Key,
     forward: bool,
-    pagination: bool,
+    body_only: bool,
     retired: Retired,
     motion: PageTransition,
 }
 
 static mut SLIDE: Option<Slide> = None;
 
-pub(super) unsafe fn start(old: Retired, previous: Key, target: Key, outgoing: Body, incoming: Body,
-    forward: bool, pagination: bool, interrupted: Option<Interrupted>)
+pub(super) unsafe fn start_page(old: Retired, previous: Key, target: Key,
+    forward: bool, interrupted: Option<Interrupted>)
 {
-    let layers = outgoing.pair(incoming, forward, pagination);
+    let (Some(outgoing), Some(incoming)) = (old.layer, PAGE_LAYER) else { return; };
+    start(old, previous, target, outgoing.pair(incoming, forward), forward, interrupted, false);
+}
+
+pub(super) unsafe fn start_body(old: Retired, previous: Key, target: Key, outgoing: Body, incoming: Body,
+    forward: bool, interrupted: Option<Interrupted>)
+{
+    start(old, previous, target, outgoing.pair(incoming, forward), forward, interrupted, true);
+}
+
+unsafe fn start(old: Retired, previous: Key, target: Key, layers: Layers, forward: bool,
+    interrupted: Option<Interrupted>, body_only: bool)
+{
     let spring = interrupted.filter(|slide| slide.previous == target
-        && slide.forward != forward && slide.pagination == pagination).map(|slide| slide.spring);
+        && slide.forward != forward && slide.body_only == body_only).map(|slide| slide.spring);
     if let Some(motion) = PageTransition::with_layers(layers, forward, spring, tick) {
-        platform::lv_obj_set_style_bg_opa(SURFACE, 0, 0);
-        SLIDE = Some(Slide { previous, forward, pagination, retired: old, motion });
+        if body_only { platform::lv_obj_set_style_bg_opa(SURFACE, 0, 0); }
+        SLIDE = Some(Slide { previous, forward, body_only, retired: old, motion });
     }
 }
 
@@ -78,8 +90,8 @@ pub(super) unsafe fn finish() -> Option<Interrupted> {
     let slide = (*ptr::addr_of_mut!(SLIDE)).take()?;
     let spring = slide.motion.spring();
     slide.motion.finish();
-    platform::lv_obj_set_style_bg_opa(SURFACE, 255, 0);
+    if slide.body_only { platform::lv_obj_set_style_bg_opa(SURFACE, 255, 0); }
     drop(slide.retired);
-    Some(Interrupted { previous: slide.previous, forward: slide.forward,
-        pagination: slide.pagination, spring })
+    Some(Interrupted { previous: slide.previous, forward: slide.forward, body_only: slide.body_only,
+        spring })
 }

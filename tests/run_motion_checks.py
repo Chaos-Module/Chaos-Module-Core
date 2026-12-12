@@ -156,15 +156,8 @@ def check_navigation(probe, n67):
             probe.cpu.mem_write(indev + 0x40, bytes([direction << 4]))
         probe.event(target, gesture_code, indev)
 
-    def pinned_header():
-        button = header(6)
-        host = probe.nodes[button]['parent']
-        assert probe.nodes[host]['parent'] == root
-        assert probe.nodes[host]['size'] == (336, 102)
-        assert probe.nodes[host]['style'][7] == 0
-        return host
-
-    home_header = pinned_header()
+    home_more = header(258)
+    home_back = header(6)
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
@@ -178,15 +171,19 @@ def check_navigation(probe, n67):
                   and not any(child['parent'] == handle for child in probe.nodes.values())]
         return scrim
 
-    settings_header = pinned_header()
-    assert settings_header != home_header and not shown(home_header)
+    # Keep the actual controls attached to their moving page, including
+    # the first frame. No fixed overlay or replacement artwork.
+    assert probe.nodes[home_more]['parent'] == probe.nodes[home_back]['parent'] == home
+    settings_back, = [h for h,n in probe.nodes.items() if n['parent'] == settings
+                      and n.get('size') == (72, 72) and n['events']]
+    assert shown(home_more) and shown(home_back) and shown(settings_back)
     scrim = shade_of(home)
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
     before = probe.nodes[settings]['style'][7]
     home_x = struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
     assert -112 < home_x < 0 < before < 336
-    assert pinned_header() == settings_header
+    assert shown(home_more) and shown(home_back) and shown(settings_back)
     assert 0 < probe.nodes[scrim]['style'][33] < 148
     probe.frame(64)
     assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
@@ -241,7 +238,7 @@ def check_navigation(probe, n67):
     probe.frame(4_000)
     assert probe.navigation == baseline
     assert not rows('关于')
-    assert pinned_header() == home_header and settings_header not in probe.nodes
+    assert header(258) == home_more and header(6) == home_back and settings_back not in probe.nodes
     assert probe.nodes[home]['flags'] & 0x8000 and not probe.nodes[home]['flags'] & 2
     probe.event(header(258), 7)
     probe.frame()
@@ -359,28 +356,6 @@ def check_navigation(probe, n67):
     probe.frame()
     assert not rows('关于') and probe.nodes[home]['flags'] & 0x8000
     probe.pointer = (-1, -1)
-    # The lower More row opens the Cube tools index, not Settings. Both
-    # entry points must leave just one tappable Back button at a fixed x.
-    tools_row, = rows('更多')
-    probe.event(tools_row, 7)
-    probe.frame()
-    probe.frame(64)
-    tools_header = pinned_header()
-    assert not shown(home_header) and not rows('关于')
-    tools, = [handle for handle, node in probe.nodes.items()
-              if node['parent'] == root and node.get('size') == (336, 480) and handle != home]
-    assert 0 < probe.nodes[tools]['style'][7] < 336
-    probe.frame(4_000)
-    probe.pointer = (20, 251)
-    probe.event(tools, 1, indev)
-    probe.pointer = (185, 251)
-    probe.event(tools, 2, indev)
-    assert abs(probe.nodes[tools]['style'][7] - 153) <= 1
-    assert pinned_header() == tools_header and not shown(home_header)
-    probe.event(tools, 8, indev)
-    probe.frame(4_000)
-    assert tools_header not in probe.nodes and pinned_header() == home_header
-    probe.pointer = (-1, -1)
     probe.event(header(6), 7)
     assert probe.navigation == baseline + ['back']
 
@@ -448,20 +423,23 @@ def check_gallery(probe, n67):
     def check_choice(selected):
         assert tuple(not probe.nodes[ring]['flags'] & 1 for ring in rings) == (
             selected == 0, selected == 1)
-        assert all(probe.nodes[ring]['size'] == (36, 36) for ring in rings)
-        assert all(probe.nodes[dot]['size'] == (24, 24) for dot in dots)
         assert all(probe.nodes[option]['size'] == (324, 106) for option in options)
-        opacity = probe.nodes[rings[selected]]['style'][33]
-        assert probe.nodes[dots[selected]]['style'][33] == opacity
-        return opacity
+        ring, dot = probe.nodes[rings[selected]], probe.nodes[dots[selected]]
+        opacity = ring['style'][33]
+        assert dot['style'][33] == opacity
+        diameter = ring['size'][0]
+        x = struct.unpack('<i', struct.pack('<I', ring['style'][7]))[0]
+        assert x - diameter // 2 == -38, (x, diameter)
+        return opacity, diameter, dot['size'][0]
 
-    assert check_choice(0) == 255
+    final_mark = (255, 36, 24)
+    assert check_choice(0) == final_mark
     probe.event(options[1], 7)
     start = check_choice(1)
-    assert 200 <= start < 255
+    assert start == (160, 28, 18)
     probe.frame(40)
     middle = check_choice(1)
-    assert start < middle < 255
+    assert all(a < b <= c for a, b, c in zip(start, middle, final_mark))
     probe.event(options[1], 7)
     assert check_choice(1) == middle
     probe.event(options[0], 7)
@@ -471,7 +449,7 @@ def check_gallery(probe, n67):
     probe.event(options[1], 7)
     assert check_choice(1) == start
     probe.frame(240)
-    assert check_choice(1) == 255
+    assert check_choice(1) == final_mark
 
     bar = next(node for node in probe.nodes.values() if node.get('size') == (284, 13))
     probe.event(row('推进'), 7)
@@ -484,7 +462,7 @@ def check_gallery(probe, n67):
 
     probe.event(row('减少动态效果'), 7)
     probe.event(options[0], 7)
-    assert check_choice(0) == 255
+    assert check_choice(0) == final_mark
     probe.event(toggle, 7)
     assert probe.nodes[knob]['style'][7] == 35
     assert not any(entry[1] == 16 for entry in probe.timers.values())

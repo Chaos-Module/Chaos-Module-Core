@@ -323,7 +323,18 @@ typedef struct {
     int32_t (*preference)(uint32_t owner,const char *title,const char *detail,
                           const char *first,const char *second,uint32_t action,uint32_t selected);
 } cube_preference_ui_v1;
+/* Optional scrolling list. Call after identify_list and any fixed prefix,
+ * immediately before the item rows. Pass zero for unavailable directions.
+ * The host dispatches ordinary events near the edges, outside scroll callbacks.
+ * Render overlapping windows of up to 24 ordinary rows. offset is the absolute
+ * index of the first item. Keep overlapping item identities and order stable. */
+typedef struct {
+    cube_preference_ui_v1 preferences;
+    int32_t (*list_window)(uint32_t owner, uint32_t before, uint32_t after);
+} cube_scrolling_ui_v1;
 #if defined(__arm__)
+_Static_assert(offsetof(cube_scrolling_ui_v1,list_window)==88,"Cube scrolling tail");
+_Static_assert(sizeof(cube_scrolling_ui_v1)==92,"Cube scrolling UI ABI");
 _Static_assert(sizeof(cube_preference_ui_v1)==88,"Cube preference UI ABI");
 #endif
 

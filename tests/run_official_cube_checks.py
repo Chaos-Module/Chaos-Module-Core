@@ -65,7 +65,7 @@ class MultiCubeProbe(MotionProbe):
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
         # Core publishes every optional service tail; the 92-byte prefix stays intact.
-        self.expected_host_size=160
+        self.expected_host_size=184
         return super().on_activate(cpu,address,size,data)
 
 
@@ -82,7 +82,8 @@ def main():
         'time_settings', 'ultra_power_saver',
     }
     if report['target_id']=='p67-3.101.043':
-        expected.add('bluetooth_name')
+        expected.update({'bluetooth_name', 'quick_app_animation', 'screen_capture',
+                         'floating_dot', 'gyro_pointer'})
     assert {item['id'] for item in packages} == expected
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
@@ -188,7 +189,7 @@ def main():
     assert '67.5%' in names() and m.files[key(saved)]==b'preserve'
 
     # Verify a P67-only deployment can be removed before exercising the
-    # common catalog's fixed three-row pagination and card transition anchors.
+    # common catalog's continuous list and card transition anchors.
     if not n67:
         radio = next(item for item in packages if item['id']=='bluetooth_name')
         request(radio, 'disable_request', b'disabled\n')
@@ -246,18 +247,14 @@ def main():
         m.tick(period)
 
     def find_module(root, title):
-        for _ in range((len(packages) + 2) // 3):
-            if any(node['text'].replace('\n', '') == title and under_root(handle, root)
-                   for handle, node in m.nodes.items()):
-                return
-            tap_label(root, '下一页')
-            m.frame(4_000)
-        raise AssertionError(('module not found', title, names()))
+        assert any(node['text'].replace('\n', '') == title and under_root(handle, root)
+                   for handle, node in m.nodes.items()), (title, names())
+        assert not {'上一页', '下一页'} & names()
 
     def visible_surface(root):
         surface, = (handle for handle, node in m.nodes.items()
-                    if node['parent'] == root and node.get('size') == (336, 480)
-                    and under_root(handle, root))
+                    if node.get('size') == (336, 480) and node['parent'] in m.nodes
+                    and m.nodes[node['parent']]['parent'] == root and under_root(handle, root))
         return surface
 
     def matched_overlay(root):
@@ -288,62 +285,15 @@ def main():
               if node['text'] == '模块管理' and under_root(handle, manager_surface))
     title_y = m.nodes[title]['style'].get(8, 0)
 
-    def pagination_canvas(control):
-        label, = (node for handle, node in m.nodes.items()
-                  if node['text'] == control and under_root(handle, manager_surface))
-        row = m.nodes[label['parent']]
-        content = m.nodes[row['parent']]
-        return content['parent']
-
     def canvas_y(handle):
         node = m.nodes[handle]
         clip = m.nodes[node['parent']]
         offset = struct.unpack('<i', struct.pack('<I', node['style'][8]))[0]
         return offset + clip['style'][8]
 
-    def assert_page_overlap(previous, following):
-        previous_clip = m.nodes[m.nodes[previous]['parent']]
-        next_clip = m.nodes[m.nodes[following]['parent']]
-        split = previous_clip['size'][1] - 80
-        assert 0 < split < 400 and next_clip['size'] == (336, 400 - split)
-        assert next_clip['style'][8] == split + 80
-        assert canvas_y(previous) == split - 400
-        assert canvas_y(following) == split
-        for canvas in (previous, following):
-            assert not any(node['parent'] == canvas and node.get('size') == (336, 480)
-                           and node.get('scroll_dir') is None for node in m.nodes.values())
-
-    first_canvas = pagination_canvas('下一页')
-    original_content = next(node for node in m.nodes.values()
-                            if node['parent'] == first_canvas and node.get('scroll_dir') == 12)
-    original_content['scroll_y'] = 64
-    tap_label(management, '下一页', period=16)
-    m.frame(64)
-    second_canvas = pagination_canvas('上一页')
-    first_y = canvas_y(first_canvas)
-    second_y = canvas_y(second_canvas)
-    assert_page_overlap(first_canvas, second_canvas)
-    assert m.nodes[first_canvas]['style'][7] == m.nodes[second_canvas]['style'][7] == 0
-    assert m.nodes[title]['style'].get(8, 0) == title_y
-    tap_label(second_canvas, '上一页', period=16)
-    assert canvas_y(first_canvas) == first_y and canvas_y(second_canvas) == second_y
-    m.frame(32)
-    assert_page_overlap(first_canvas, second_canvas)
-    assert canvas_y(first_canvas) > first_y
-    m.frame(4_000)
-    assert second_canvas not in m.nodes and canvas_y(first_canvas) == 0
-    assert original_content['scroll_y'] == 64 and under_root(title, manager_surface)
-
-    tap_label(management, '下一页', period=16)
-    m.frame(4_000)
-    assert first_canvas not in m.nodes
-    second_canvas = pagination_canvas('上一页')
-    tap_label(management, '上一页', period=16)
-    m.frame(64)
-    assert 0 < canvas_y(second_canvas) < 400
-    m.frame(4_000)
-    assert second_canvas not in m.nodes and under_root(title, manager_surface)
-
+    # The former second page is already present in the same native list.
+    assert not {'上一页', '下一页'} & names()
+    assert under_root(title, manager_surface) and m.nodes[title]['style'].get(8, 0) == title_y
     resource_label = resources['name']
     find_module(management, resource_label)
     original_list = visible_surface(management)
@@ -351,8 +301,9 @@ def main():
                   if node['text'].replace('\n', '') == resource_label
                   and under_root(handle, original_list))
     list_content = m.nodes[list_card]['parent']
-    m.nodes[list_content]['scroll_y'] = 27
-    original_y = m.nodes[list_card]['style'][8] - 27 - 80
+    scroll = max(0, m.nodes[list_card]['style'][8] - 206)
+    m.nodes[list_content]['scroll_y'] = scroll
+    original_y = m.nodes[list_card]['style'][8] - scroll - 80
     tap_label(management, resource_label, period=16)
     overlay, proxy = matched_overlay(management)
     assert visible_surface(management) == original_list
@@ -370,7 +321,7 @@ def main():
     m.frame(4_000)
     assert visible_surface(management) == original_list
     assert overlay not in m.nodes and m.nodes[list_card]['style'][33] == 255
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     tap_label(management, resource_label, period=16)
     m.frame(4_000)
@@ -382,7 +333,7 @@ def main():
     m.frame(4_000)
     assert visible_surface(management) == original_list
     assert detail_surface not in m.nodes and overlay not in m.nodes
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     tap_label(management, resource_label, period=16)
     m.frame(160)
@@ -456,13 +407,22 @@ def main():
                 and under_root(handle, management)}
 
     def tap_box(x):
+        surface = visible_surface(management)
         pointer, = (handle for handle, node in m.nodes.items()
                     if node['events'] and node.get('size') == (72, 72)
-                    and node['style'].get(7) == x and under_root(handle, management))
+                    and node['style'].get(7) == x and under_root(handle, surface))
         m.click(pointer)
         m.tick(250)
+        m.frame(4_000)
 
     tap_label(management, '删除模块')
+    prompt, = (node for node in m.nodes.values() if node['text'] == '确认删除吗')
+    confirm_surface = prompt['parent']
+    assert m.nodes[confirm_surface]['style'][7] == 336
+    assert m.nodes[confirm_surface]['style'][8] == 0
+    m.frame(80)
+    assert 0 < m.nodes[confirm_surface]['style'][7] < 336
+    m.frame(4_000)
     assert '确认删除吗' in names() and resource_label in names(), names()
     # The delete frame keeps its full-page coordinates: the trash button shares
     # the header row with the back button instead of being pushed down.
@@ -485,6 +445,7 @@ def main():
     if not n67:
         m.fail_deactivate = True
         tap_label(management, '删除模块')
+        m.frame(4_000)
         tap_box(258)
         assert m.advance() == 1_000_000
         m.tick(150)
@@ -496,6 +457,7 @@ def main():
         m.fail_deactivate = False
 
     tap_label(management, '删除模块')
+    m.frame(4_000)
     tap_box(258)
     assert detail_status('正在处理')
     assert m.advance() == 1_000_000
@@ -511,7 +473,7 @@ def main():
     assert resource_label not in names(), names()
     assert '开启' not in names() and '模块管理' in names()
     assert visible_surface(management) == original_list
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
     assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
     assert key(resources['disable_request']) not in m.files
     assert m.files[key(resources['load_result'])] == b'active\n'
@@ -564,12 +526,12 @@ def main():
     m.frame(64)
     partial_y = m.nodes[resource_card]['style'][8]
     assert 86 < partial_y < previous_y
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
     m.frame(4_000)
     final_y = m.nodes[resource_card]['style'][8]
     assert 86 <= final_y < partial_y
     assert visible_surface(management) == original_list
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     put(nsh['inbox'], archives[nsh['id']])
     assert m.advance() == 1_000_000
@@ -585,7 +547,7 @@ def main():
     assert m.nodes[resource_card]['style'][8] == previous_y
     resume(7)
     assert visible_surface(management) == original_list
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     m.directories.add(key('/data/chaos'))
     preview = key('/data/photos/note.txt')
@@ -624,50 +586,74 @@ def main():
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
 
-    # Opening a module from Tools uses the exact same horizontal pair as
-    # an inner folder. Reverse it before the entrance reaches its endpoint.
-    index_canvas = browser_content()['parent']
-    browser_tap('系统关于界面', settle=False)
-    module_canvas = browser_content()['parent']
+    browser_tap('系统关于界面')
     assert {'设备名称', '手环型号', '手环系统', 'OS版本'} <= browser_labels()
-    assert m.nodes[module_canvas]['style'][7] == 336
-    m.frame(96)
-    in_flight = m.nodes[module_canvas]['style'][7]
-    assert 0 < in_flight < 336 and m.nodes[index_canvas]['style'][7] != 0
-    assert canvas_y(module_canvas) == canvas_y(index_canvas) == 0
-    back, = (handle for handle, node in m.nodes.items()
-             if node['events'] and node.get('size') == (72, 72)
-             and node['parent'] == m.nodes[m.nodes[module_canvas]['parent']]['parent'])
-    m.click(back)
-    m.tick(150)
-    assert m.nodes[module_canvas]['style'][7] == in_flight
-    m.frame(48)
-    assert in_flight < m.nodes[module_canvas]['style'][7] < 336
-    m.frame(4_000)
-    assert module_canvas not in m.nodes and '文件管理' in browser_labels()
+    browser_back()
 
     browser_tap('文件管理')
     browser_tap('刷新')
-    for index in range(12):
+    for index in range(42):
         m.directories.add(key(f'/data/zz-motion-{index:02}'))
     browser_tap('刷新')
-    browser_content()['scroll_y'] = 97
-    old_body = browser_content()['parent']
-    browser_tap('下一页', settle=False)
-    new_body = browser_content()['parent']
-    assert new_body != old_body
-    assert browser_content().get('scroll_y', 0) == 0
-    assert m.nodes[old_body]['style'][7] == 0
-    assert m.nodes[new_body]['style'][7] == 0
-    assert canvas_y(new_body) == 400 and canvas_y(old_body) == 0
-    m.frame(80)
-    assert_page_overlap(old_body, new_body)
-    m.frame(4_000)
-    assert old_body not in m.nodes
-    for _ in range(2):
-        if 'zz-motion-10' in browser_labels():
-            break
-        browser_tap('下一页')
+    assert not {'上一页', '下一页'} & browser_labels()
+    viewport = browser_content()
+    handle, = (h for h, node in m.nodes.items() if node is viewport)
+
+    def window_rows():
+        return {node['text']: node['parent'] for h, node in m.nodes.items()
+                if node['text'] and node['text'].startswith('zz-motion-')
+                and under_root(h, handle)}
+
+    def move_to_edge(y, remaining):
+        rows = window_rows()
+        viewport.update(scroll_y=y, scroll_bottom=remaining)
+        m.event(handle, 11 if n67 else 12)
+        assert rows == window_rows()  # Native dispatch never edits its own tree.
+        m.frame()
+        assert browser_content() is viewport and canvas_y(viewport['parent']) == 0
+        # New cards are appended to the list. The thumb is above the whole
+        # list, even after both directions of recycling and scroll correction.
+        siblings = [h for h, node in m.nodes.items() if node['parent'] == viewport['parent']]
+        track, = [h for h in siblings if m.nodes[h]['flags'] & 0x40000]
+        assert siblings.index(handle) < siblings.index(track)
+        assert m.nodes[track]['size'] == (14, 86)
+        assert not {'上一页', '下一页'} & browser_labels()
+        assert not m.handles
+
+    # Reverse before the scheduled refill. A stale bottom event must not
+    # advance the provider when the finger has already returned to mid-list.
+    first = window_rows()
+    viewport.update(scroll_y=2600, scroll_bottom=70)
+    m.event(handle, 11 if n67 else 12)
+    viewport.update(scroll_y=1100, scroll_bottom=1300)
+    m.frame()
+    assert window_rows() == first
+    assert 11 <= len(first) <= 24, first
+    anchor = first[sorted(first)[-4]]
+    y = m.nodes[anchor]['style'][8] - 40
+    move_to_edge(y, 90)
+    second = window_rows()
+    assert len(second) <= 24 and max(second) > max(first), (first, second)
+    assert anchor in second.values()
+    assert m.nodes[anchor]['style'][8] - viewport['scroll_y'] == 40
+    # Reach the final partial batch, then reverse over every recycled slot.
+    steps = 0
+    while 'zz-motion-41' not in window_rows():
+        steps += 1
+        assert steps <= 5
+        move_to_edge(2600, 80)
+        assert len(window_rows()) <= 24
+    last = window_rows()
+    move_to_edge(2200, 0)
+    assert window_rows() == last
+    for _ in range(steps):
+        move_to_edge(350, 2000)
+    assert window_rows().keys() == second.keys()
+    anchor = window_rows()[sorted(second)[0]]
+    offset = m.nodes[anchor]['style'][8] - 350
+    move_to_edge(350, 2000)
+    assert window_rows().keys() == first.keys()
+    assert m.nodes[anchor]['style'][8] - viewport['scroll_y'] == offset
     browser_content()['scroll_y'] = 172
     browser_tap('zz-motion-10')
     assert '/data/zz-motion-10' in browser_labels()
@@ -684,9 +670,7 @@ def main():
     assert browser_content()['scroll_y'] == 172
     assert sum(node.get('scroll_dir') == 12 and under_root(handle, browser)
                for handle, node in m.nodes.items()) == 1
-    while '上一页' in browser_labels():
-        browser_tap('上一页')
-    assert browser_content()['scroll_y'] == 97
+    assert not {'上一页', '下一页'} & browser_labels()
     browser_tap('photos')
     browser_content()['scroll_y'] = 81
     browser_tap('note.txt', settle=False)
@@ -718,9 +702,13 @@ def main():
     assert any('0x00000100' in label for label in browser_labels()), browser_labels()
     browser_tap('上一页', settle=False)
     current = browser_content()['parent']
-    assert m.nodes[m.nodes[current]['parent']]['size'] == (336, 80)
-    m.frame(80)
-    assert 80 < m.nodes[m.nodes[current]['parent']]['size'][1] < 480
+    for elapsed in (0, 80):
+        if elapsed:
+            m.frame(elapsed)
+        assert m.nodes[m.nodes[current]['parent']]['size'] == (336, 480)
+        assert canvas_y(current) == 0 and m.nodes[current]['style'][7] == 0
+        assert sum(node.get('scroll_dir') == 12 and under_root(h, browser)
+                   for h, node in m.nodes.items()) == 1
     m.frame(4_000)
     browser_back()
     assert browser_content()['scroll_y'] == 206
