@@ -162,10 +162,24 @@ def verify(ap,build):
     panel=m.nodes[preedit['parent']]
     assert panel['style'][8]+panel['size'][1]<=231 # native viewport visibility.
     assert '输入方式' not in labels(root)
+    def expand_candidates():
+        arrow, = (h for h,n in m.nodes.items() if visible(h) and n.get('size')==(37,60) and n['events'])
+        tap(arrow)
+        assert '收起' in labels(root) and 'Q' not in labels(root)
+        assert keyboard_panel()['style'][8]==231
+    expand_candidates()
+    tap(header_button(6));assert_scroll((330,170),176)
+    assert '拼音: nihao' in labels(root)
+    expand_candidates()
     m.select('你好');assert '你好' in labels(root);assert_scroll((330,170),176)
     for letter in 'SHI':m.select(letter)
-    m.select('下一组候选');assert_scroll((330,170),176)
-    m.select('上一组候选');assert_scroll((330,170),176)
+    assert '下一组候选' not in labels(root)
+    expand_candidates()
+    first_batch = labels(root)
+    m.select('下一组');assert '收起' in labels(root) and labels(root)!=first_batch
+    m.select('上一组');assert first_batch==labels(root)
+    m.select('收起');assert_scroll((330,170),176)
+    assert_scroll((152,56),0)
     # Backspace clears composition first and then one complete Chinese scalar.
     for _ in range(4):
         targets=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(60,60)
