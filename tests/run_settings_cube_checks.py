@@ -92,13 +92,17 @@ def verify(ap,build):
         if n67:m.owner(True)
         m.click(targets[0]);m.tick(150);m.frame(4_000)
     m.select=tap
+    def confirm():
+        button,=[h for h,n in m.nodes.items() if under(h) and n['events']
+                 and n.get('size')==(72,72) and n['style'].get(7)==258]
+        m.click(button);m.tick(150);m.frame(4_000)
     def back():
-        button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72)]
+        button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72) and n['style'].get(7)==6]
         m.click(button);m.tick(150);m.frame(4_000)
     def erase(count):
         for _ in range(count):
-            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(104,47)
-                     and n['style'].get(7)==226 and n['style'].get(8)==165]
+            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,63)
+                     and n['style'].get(7)==224 and n['style'].get(8)==201]
             m.click(button);m.tick(150);m.frame(4_000)
     # RTC file does not exist in ordinary VFS; model only that fd's native IO.
     old_open=m.open if not n67 else None
@@ -169,13 +173,13 @@ def verify(ap,build):
     stub('nuttx_ioctl',ioctl)
     tap('日期设置');assert '02/29' in texts();tap('设置日期');erase(4)
     for d in '1029':tap(d)
-    tap('确定');assert len(rtc)==1
+    confirm();assert len(rtc)==1
     tap('设置日期');erase(4)
     for d in '0230':tap(d)
-    tap('确定');assert len(rtc)==1 and '输入无效' in texts()
+    confirm();assert len(rtc)==1 and '输入无效' in texts()
     back();tap('时间设置');assert '09:28' in texts();tap('设置时间');erase(4)
     for d in '1530':tap(d)
-    tap('确定');assert len(rtc)==2
+    confirm();assert len(rtc)==2
     back()
     # Rotation model exposes only physical refresh leaves. Core owns/restores.
     disp,driver=0x20018000,0x20019000

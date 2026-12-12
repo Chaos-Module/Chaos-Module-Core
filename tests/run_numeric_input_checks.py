@@ -71,43 +71,49 @@ def verify(ap, build):
         button,=[n['parent'] for h,n in m.nodes.items() if under(h)
                  and n['text'].replace('\n','')==label and m.nodes[n['parent']]['events']]
         m.click(button);m.tick(150)
-        if label == '确定': m.frame(4_000)
     m.select=tap
+    def confirm():
+        button,=[h for h,n in m.nodes.items() if under(h) and n['events']
+                 and n.get('size')==(72,72) and n['style'].get(7)==258]
+        m.click(button);m.tick(150);m.frame(4_000)
     def back():
-        button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72)]
+        button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(72,72) and n['style'].get(7)==6]
         m.click(button);m.tick(150);m.frame(4_000)
     def erase(count):
         for _ in range(count):
-            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(104,47)
-                     and n['style'].get(7)==226 and n['style'].get(8)==165]
+            button,=[h for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,63)
+                     and n['style'].get(7)==224 and n['style'].get(8)==201]
             m.click(button);m.tick(150)
     def numeric():
-        assert {'1','2','3','4','5','6','7','8','9','0','确定'}<=texts()
+        assert {'1','2','3','4','5','6','7','8','9','0','调整至'}<=texts()
         assert not {'EN','中','123','Q','拼音'} & texts()
-        buttons=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(104,47)]
-        assert len(buttons)==12
+        buttons=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(106,63)]
+        assert len(buttons)==10
         assert {(n['style'][7],n['style'][8]) for n in buttons}=={
-            (6+110*c,6+53*r) for c in range(3) for r in range(4)}
-        panel=m.nodes[next(h for h,n in m.nodes.items() if under(h) and n.get('size')==(336,218))]
+            (6+109*c,67*r) for c in range(3) for r in range(3)} | {(224,201)}
+        zero,=[n for h,n in m.nodes.items() if under(h) and n['events'] and n.get('size')==(215,63)]
+        assert (zero['style'][7],zero['style'][8])==(6,201)
+        assert not any('%' in t for t in texts())
+        panel=m.nodes[next(h for h,n in m.nodes.items() if under(h) and n.get('size')==(336,271))]
         assert 430 < panel['style'][8] <= 480
         m.frame(4_000)
-        assert panel['style'][8]==262
-        assert any(n.get('size')==(336,182) for h,n in m.nodes.items() if under(h))
+        assert panel['style'][8]==209
+        assert any(n.get('size')==(324,112) for h,n in m.nodes.items() if under(h))
     m.select('亮度');m.select('自定义');numeric();erase(3)
     for digit in '888':m.select(digit)
     assert not writes
-    m.select('确定');assert writes==[('nit',888)] and '888nit' in texts()
+    confirm();assert writes==[('nit',888)] and '888nit' in texts()
     assert m.cpu.mem_read(state+4,1)==b'\1'
-    m.select('自定义');erase(3);m.select('0');m.select('确定')
+    m.select('自定义');erase(3);m.select('0');confirm()
     assert len(writes)==1 and '输入无效' in texts()
     m.select('自定义');erase(3);m.select('1');back()
     assert len(writes)==1 and '888nit' in texts()
     back();m.select('自动熄屏秒数');m.select('修改秒数');numeric();erase(1)
     for digit in '30':m.select(digit)
-    m.select('确定');assert writes[-1]==('ms',30000) and '30' in texts()
+    confirm();assert writes[-1]==('ms',30000) and '30' in texts()
     m.select('修改秒数');erase(2)
     for digit in '2147484':m.select(digit)
-    before=list(writes);m.select('确定');assert writes==before and '输入无效' in texts()
+    before=list(writes);confirm();assert writes==before and '输入无效' in texts()
     m.select('修改秒数');erase(2);m.select('9');back()
     assert writes==before and '30' in texts()
     # Disabling the provider while another module is editing cancels the
@@ -118,7 +124,7 @@ def verify(ap, build):
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000
     m.tick(150)
     m.frame(4_000)
-    assert writes==before and '当前值' in texts() and '确定' not in texts()
+    assert writes==before and '当前值' in texts() and '调整至' not in texts()
     m.select('修改秒数');assert '键盘不可用' in texts() and writes==before
     print(report['target_id']+': numeric grid geometry, cross-module return/apply, invalid/cancel, auto preservation and provider stop passed')
 
