@@ -7,7 +7,6 @@ use core::{ffi::c_void, ptr};
 pub(crate) struct Layers {
     pub background: *mut c_void,
     pub foreground: *mut c_void,
-    pub fixed_backdrop: bool,
     /// The incoming lower page is newer when a Cube view pops. Clip its
     /// viewport to the exposed area so the outgoing page stays above it.
     pub clip: *mut c_void,
@@ -48,7 +47,6 @@ impl ContentLayer {
         Layers {
             background: previous.canvas,
             foreground: next.canvas,
-            fixed_backdrop: !forward && !pagination,
             clip: if forward || pagination { ptr::null_mut() } else { previous.clip },
             pagination_clips: pagination.then_some([previous.clip, next.clip]),
         }
@@ -68,8 +66,7 @@ impl PageTransition {
     pub(crate) unsafe fn begin(background: *mut c_void, foreground: *mut c_void,
         forward: bool, tick: platform::LvTimerCb) -> Option<Self>
     {
-        let layers = Layers { background, foreground, fixed_backdrop: !forward,
-            clip: ptr::null_mut(), pagination_clips: None };
+        let layers = Layers { background, foreground, clip: ptr::null_mut(), pagination_clips: None };
         Self::with_layers(layers, forward, None, tick)
     }
 
@@ -179,9 +176,10 @@ impl PageTransition {
     #[inline(never)]
     unsafe fn paint_push(&self) {
         let b = components::backend();
+        // Both pages use the same bounded progress even when the spring has
+        // release velocity. The previous page can only approach x=0 from left.
         let frame = PagePush::at(self.spring.value());
-        let backdrop_x = if self.layers.fixed_backdrop { 0 } else { frame.background_x };
-        PagePush::place(&b, self.layers.background, backdrop_x);
+        PagePush::place(&b, self.layers.background, frame.background_x);
         PagePush::place(&b, self.layers.foreground, frame.foreground_x);
         let clip = self.layers.clip;
         if !clip.is_null() {

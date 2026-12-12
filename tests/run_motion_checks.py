@@ -282,19 +282,25 @@ def check_navigation(probe, n67):
     row, = rows('关于')
     surface = next(handle for handle, node in probe.nodes.items()
                    if handle != home and node['parent'] == root and node.get('size') == (336, 480))
+
+    def backdrop_x():
+        return struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
+
     probe.pointer = (125, 360)
     probe.event(row, 1, indev)
     probe.frame(48)
     probe.pointer = (205, 361)
     probe.event(row, 2, indev)
     assert shown(home) and abs(probe.nodes[surface]['style'][7] - 68) <= 1
-    assert probe.nodes[home]['style'][7] == 0
+    first_backdrop_x = backdrop_x()
+    assert -112 < first_backdrop_x < 0
     probe.frame(160)
     assert abs(probe.nodes[surface]['style'][7] - 68) <= 1
+    assert backdrop_x() == first_backdrop_x
     probe.pointer = (149, 360)
     probe.event(row, 2, indev)
     assert abs(probe.nodes[surface]['style'][7] - 12) <= 1
-    assert probe.nodes[home]['style'][7] == 0
+    assert -112 <= backdrop_x() < first_backdrop_x
     probe.event(row, 8, indev)
     probe.frame(4_000)
     assert shown(row) and not shown(home)
@@ -304,10 +310,19 @@ def check_navigation(probe, n67):
     probe.pointer = (278, 360)
     probe.event(row, 2, indev)
     assert shown(home) and abs(probe.nodes[surface]['style'][7] - 141) <= 1
-    assert probe.nodes[home]['style'][7] == 0
+    last_x = backdrop_x()
+    assert first_backdrop_x < last_x < 0
     probe.event(row, 8, indev)
+    for _ in range(28):
+        probe.frame(16)
+        x = backdrop_x()
+        assert last_x <= x <= 0
+        if surface in probe.nodes:
+            assert x + 336 >= probe.nodes[surface]['style'][7]
+        last_x = x
     probe.frame(4_000)
     assert surface not in probe.nodes and shown(home) and probe.navigation == baseline
+    assert backdrop_x() == 0
     # Stationary hit geometry lets a swipe interrupt the moving pages even if
     # the device sends pointer movement without a native Gesture event.
     probe.event(header(258), 7)
