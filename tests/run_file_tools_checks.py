@@ -199,7 +199,8 @@ def main():
     header_back(settle=False, surface=confirm_page)
     assert prompt in nodes() and old_page not in nodes() and victim in m.files
     assert x_of(confirm_page) == forward_x
-    detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
+    detail, = [h for h, n in nodes().items()
+               if n['text'] == '删除文件' and page_of(h) != confirm_page]
     detail_page = page_of(detail)
     clip = m.nodes[detail_page]['parent']
     assert m.nodes[clip]['size'] == (forward_x, 480)
