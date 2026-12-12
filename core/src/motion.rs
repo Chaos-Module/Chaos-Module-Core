@@ -126,7 +126,7 @@ pub(crate) unsafe fn bind_press(object: *mut c_void) {
     let Some(index) = find(object) else { return; };
     if NODES[index].bound || !NODES[index].has_background { return; }
     NODES[index].bound = true;
-    for code in [1, 3, 8] {
+    for code in [1, 2, 3, 8] {
         platform::lv_obj_add_event_cb(object, feedback as *const () as *const c_void,
             code, ptr::null_mut());
     }
@@ -158,11 +158,14 @@ unsafe extern "C" fn feedback(event: *mut c_void) {
     let object = platform::motion_event_object(event);
     let Some(index) = find(object) else { return; };
     let code = platform::lv_event_get_code(event);
+    #[cfg(feature = "cube-intake")]
+    if code != 1 { crate::navigation::pointer_event(event); }
     let pressed = match code { 1 => true, 3 | 8 => false, _ => return };
     let mut node = NODES[index];
     #[cfg(feature = "cube-intake")]
     if pressed {
         TAP = platform::touch_point(event).map(|start| Tap { key: node.key(), start, cancelled: false });
+        crate::navigation::pointer_event(event);
     }
     let key = matches!(node.paint, Paint::KeyPress(_));
     if key && pressed && node.value < ONE / 2 {

@@ -274,6 +274,37 @@ def check_navigation(probe, n67):
     probe.frame()
     probe.frame(4_000)
     assert not rows('关于') and probe.navigation == baseline
+    # A swipe starting on a row previews Back while held, and can reverse
+    # direction without handing off to a timed animation until release.
+    probe.event(header(258), 7)
+    probe.frame()
+    probe.frame(4_000)
+    row, = rows('关于')
+    surface = next(handle for handle, node in probe.nodes.items()
+                   if handle != home and node['parent'] == root and node.get('size') == (336, 480))
+    probe.pointer = (125, 360)
+    probe.event(row, 1, indev)
+    probe.frame(48)
+    probe.pointer = (205, 361)
+    probe.event(row, 2, indev)
+    assert shown(home) and abs(probe.nodes[surface]['style'][7] - 68) <= 1
+    probe.frame(160)
+    assert abs(probe.nodes[surface]['style'][7] - 68) <= 1
+    probe.pointer = (149, 360)
+    probe.event(row, 2, indev)
+    assert abs(probe.nodes[surface]['style'][7] - 12) <= 1
+    probe.event(row, 8, indev)
+    probe.frame(4_000)
+    assert shown(row) and not shown(home)
+    probe.pointer = (125, 360)
+    probe.event(row, 1, indev)
+    probe.frame(48)
+    probe.pointer = (278, 360)
+    probe.event(row, 2, indev)
+    assert shown(home) and abs(probe.nodes[surface]['style'][7] - 141) <= 1
+    probe.event(row, 8, indev)
+    probe.frame(4_000)
+    assert surface not in probe.nodes and shown(home) and probe.navigation == baseline
     # Stationary hit geometry lets a swipe interrupt the moving pages even if
     # the device sends pointer movement without a native Gesture event.
     probe.event(header(258), 7)
@@ -284,7 +315,7 @@ def check_navigation(probe, n67):
     assert probe.nodes[edge]['flags'] & 0x2000  # retain the press beyond x=44
     probe.pointer = (26, 280)
     probe.event(edge, 1, indev)
-    probe.pointer = (112, 282)
+    probe.pointer = (168, 282)
     probe.event(edge, 2, indev)
     probe.event(edge, 8, indev)
     probe.frame(4_000)
@@ -455,7 +486,7 @@ def main():
     label, = [node for node in probe.nodes.values() if node['text'] == '关于']
     target = label['parent']
     callbacks = probe.nodes[target]['events']
-    assert {code for _, code, _ in callbacks} == {1, 3, 7, 8}
+    assert {code for _, code, _ in callbacks} == {1, 2, 3, 7, 8}
     original_size = probe.nodes[target]['size']
     base = probe.nodes[target]['style'][32]
     probe.event(target, 1)

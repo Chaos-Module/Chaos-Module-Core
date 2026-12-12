@@ -4,6 +4,9 @@ use crate::page_transition::PageTransition;
 use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
+mod touch_back;
+pub(crate) use touch_back::pointer_event;
+
 const STACK_CAPACITY: usize = 8;
 const PRESS_LOCK: u32 = 0x2000;
 const GESTURE_BUBBLE: u32 = 0x8000;
@@ -83,6 +86,7 @@ pub(crate) unsafe fn open_module(index: usize) -> bool {
 unsafe fn open_route(id: u16, module: Option<usize>) -> bool {
     if ROOT.is_null() { return false; }
     let Some(page) = app::internal_page(id) else { return false; };
+    touch_back::cancel();
     if matches!(PENDING, Some(Request::Back)) && STACK[DEPTH].descriptor == page {
         cancel();
         FOLLOW_UP = None;
@@ -167,7 +171,13 @@ unsafe fn bind_back_gesture(surface: *mut c_void) {
     platform::lv_obj_add_event_cb(
         surface, gesture as *const () as *const c_void, platform::LV_EVENT_GESTURE, ptr::null_mut(),
     );
+    for code in [1, 2, 3, 8] {
+        platform::lv_obj_add_event_cb(surface, observe_pointer as *const () as *const c_void,
+            code, ptr::null_mut());
+    }
 }
+
+unsafe extern "C" fn observe_pointer(event: *mut c_void) { pointer_event(event); }
 
 unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
     if capture {
@@ -180,7 +190,8 @@ unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
 }
 
 unsafe extern "C" fn gesture(event: *mut c_void) {
-    if event.is_null() || (DEPTH == 0 && !matches!(PENDING, Some(Request::Open(..))))
+    if event.is_null() || touch_back::owns_pointer()
+        || (DEPTH == 0 && !matches!(PENDING, Some(Request::Open(..))))
         || !platform::consume_right_gesture(event)
     {
         return;
@@ -190,6 +201,7 @@ unsafe extern "C" fn gesture(event: *mut c_void) {
 }
 
 pub(crate) unsafe fn defer_swipe() {
+    touch_back::cancel();
     if matches!(PENDING, Some(Request::Open(..))) {
         cancel();
     } else if DEPTH > 0 {
@@ -293,6 +305,7 @@ unsafe fn install_swipe_edge() {
 }
 
 unsafe extern "C" fn swipe_edge(event: *mut c_void) {
+    if touch_back::pointer_event(event) || touch_back::owns_pointer() { return; }
     match platform::lv_event_get_code(event) {
         1 => EDGE_PRESS = platform::touch_point(event),
         3 => EDGE_PRESS = None,
@@ -320,6 +333,7 @@ unsafe fn remove_swipe_edge() {
 }
 
 unsafe extern "C" fn animate_transition(timer: *mut c_void) {
+    if touch_back::tracking() { return; }
     let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() else { return; };
     if timer == transition.timer && transition.advance() {
         finish_transition();
@@ -375,6 +389,7 @@ pub(crate) unsafe fn resume() -> bool {
 }
 
 pub(crate) unsafe fn pause() -> bool {
+    touch_back::cancel();
     cancel();
     FOLLOW_UP = None;
     finish_transition();
@@ -384,6 +399,7 @@ pub(crate) unsafe fn pause() -> bool {
 }
 
 pub(crate) unsafe fn destroy() {
+    touch_back::cancel();
     cancel();
     FOLLOW_UP = None;
     remove_swipe_edge();

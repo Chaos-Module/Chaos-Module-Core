@@ -123,6 +123,17 @@ impl PageTransition {
 
     pub(crate) fn spring(&self) -> Spring { self.spring }
 
+    pub(crate) unsafe fn follow_drag(&mut self, position: i32) {
+        self.spring.follow(position.clamp(0, ONE), 0);
+        self.paint();
+    }
+
+    pub(crate) fn release_drag(&mut self, back: bool, velocity: i32) {
+        self.spring.follow(self.spring.value(), velocity);
+        self.last_ms = unsafe { platform::motion_milliseconds() };
+        self.retarget(!back, Preset::Release);
+    }
+
     fn default_preset(&self) -> Preset {
         if self.layers.pagination_clips.is_some() { Preset::Layout } else { Preset::Navigation }
     }
