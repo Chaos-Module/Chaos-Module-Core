@@ -615,9 +615,27 @@ def main():
         assert not m.nodes[scrim]['flags'] & (2 | 16 | 0x4000)
         return scrim
 
-    browser_tap('系统关于界面')
+    # Opening a module from Tools uses the exact same horizontal pair as
+    # an inner folder. Reverse it before the entrance reaches its endpoint.
+    index_canvas = browser_content()['parent']
+    browser_tap('系统关于界面', settle=False)
+    module_canvas = browser_content()['parent']
     assert {'设备名称', '手环型号', '手环系统', 'OS版本'} <= browser_labels()
-    browser_back()
+    assert m.nodes[module_canvas]['style'][7] == 336
+    m.frame(96)
+    in_flight = m.nodes[module_canvas]['style'][7]
+    assert 0 < in_flight < 336 and m.nodes[index_canvas]['style'][7] != 0
+    assert canvas_y(module_canvas) == canvas_y(index_canvas) == 0
+    back, = (handle for handle, node in m.nodes.items()
+             if node['events'] and node.get('size') == (72, 72)
+             and node['parent'] == m.nodes[m.nodes[module_canvas]['parent']]['parent'])
+    m.click(back)
+    m.tick(150)
+    assert m.nodes[module_canvas]['style'][7] == in_flight
+    m.frame(48)
+    assert in_flight < m.nodes[module_canvas]['style'][7] < 336
+    m.frame(4_000)
+    assert module_canvas not in m.nodes and '文件管理' in browser_labels()
 
     browser_tap('文件管理')
     browser_tap('刷新')

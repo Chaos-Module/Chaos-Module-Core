@@ -326,12 +326,12 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let mut retired = transition::Retired::take();
     #[cfg(chaos_target_generated)]
-    if departure.is_none()
-        && (route.input || route.owner.is_none() || crate::motion::reduced_motion()
-            || !previous.as_ref().is_some_and(|p| !p.route.input && p.route.owner == route.owner))
-    {
-        retired.discard();
-    }
+    let slide = previous.as_ref().is_some_and(|old| {
+        !old.route.input && !route.input && !crate::motion::reduced_motion()
+            && (old.route.owner == route.owner || old.route.owner.is_none() || route.owner.is_none())
+    });
+    #[cfg(chaos_target_generated)]
+    if departure.is_none() && !slide { retired.discard(); }
     #[cfg(not(chaos_target_generated))]
     {
         if !SURFACE.is_null() { platform::lvx_object_delete(SURFACE); }
@@ -475,7 +475,7 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     if let Some(departure) = departure {
         keyboard_motion::return_to(departure, retired, SURFACE);
-    } else if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
+    } else if let Some(previous) = previous.filter(|view| slide
         && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
         let paging = match (previous.list, list) {
             (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
@@ -483,21 +483,19 @@ pub(crate) unsafe fn repaint() {
             _ => None,
         };
         if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
-            if route.owner.is_some() && previous.route.owner == route.owner {
-                let forward = paging.unwrap_or_else(|| {
-                    if previous.route == route {
-                        if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
-                            return new.depth >= old.depth;
-                        }
+            let forward = paging.unwrap_or_else(|| {
+                if previous.route.owner != route.owner {
+                    return route.owner.is_some();
+                }
+                if previous.route == route {
+                    if let Some((old, new)) = previous.list_navigation.zip(list_navigation) {
+                        return new.depth >= old.depth;
                     }
-                    route.depth >= previous.route.depth
-                });
-                transition::start(retired, transition::Key { route: previous.route, list: previous.list },
-                    transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
-            } else {
-                // Preserve the existing entrance from the tools list.
-                components::reveal_content(SURFACE, incoming.clip, route.owner.is_some());
-            }
+                }
+                route.depth >= previous.route.depth
+            });
+            transition::start(retired, transition::Key { route: previous.route, list: previous.list },
+                transition::Key { route, list }, outgoing, incoming, forward, paging.is_some(), interrupted);
         }
     }
     PRESENTED = Some(Presented { route, content, list, list_navigation,
