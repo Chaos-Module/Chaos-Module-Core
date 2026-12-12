@@ -65,7 +65,7 @@ class MultiCubeProbe(MotionProbe):
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
         # Core publishes every optional service tail; the 92-byte prefix stays intact.
-        self.expected_host_size=160
+        self.expected_host_size=184
         return super().on_activate(cpu,address,size,data)
 
 
@@ -82,7 +82,8 @@ def main():
         'time_settings', 'ultra_power_saver',
     }
     if report['target_id']=='p67-3.101.043':
-        expected.add('bluetooth_name')
+        expected.update({'bluetooth_name', 'quick_app_animation', 'screen_capture',
+                         'floating_dot', 'gyro_pointer'})
     assert {item['id'] for item in packages} == expected
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
@@ -188,7 +189,7 @@ def main():
     assert '67.5%' in names() and m.files[key(saved)]==b'preserve'
 
     # Verify a P67-only deployment can be removed before exercising the
-    # common catalog's fixed three-row pagination and card transition anchors.
+    # common catalog's continuous list and card transition anchors.
     if not n67:
         radio = next(item for item in packages if item['id']=='bluetooth_name')
         request(radio, 'disable_request', b'disabled\n')
@@ -246,13 +247,9 @@ def main():
         m.tick(period)
 
     def find_module(root, title):
-        for _ in range((len(packages) + 2) // 3):
-            if any(node['text'].replace('\n', '') == title and under_root(handle, root)
-                   for handle, node in m.nodes.items()):
-                return
-            tap_label(root, '下一页')
-            m.frame(4_000)
-        raise AssertionError(('module not found', title, names()))
+        assert any(node['text'].replace('\n', '') == title and under_root(handle, root)
+                   for handle, node in m.nodes.items()), (title, names())
+        assert not {'上一页', '下一页'} & names()
 
     def visible_surface(root):
         surface, = (handle for handle, node in m.nodes.items()
@@ -288,13 +285,6 @@ def main():
               if node['text'] == '模块管理' and under_root(handle, manager_surface))
     title_y = m.nodes[title]['style'].get(8, 0)
 
-    def pagination_canvas(control):
-        label, = (node for handle, node in m.nodes.items()
-                  if node['text'] == control and under_root(handle, manager_surface))
-        row = m.nodes[label['parent']]
-        content = m.nodes[row['parent']]
-        return content['parent']
-
     def canvas_y(handle):
         node = m.nodes[handle]
         clip = m.nodes[node['parent']]
@@ -313,37 +303,9 @@ def main():
             assert not any(node['parent'] == canvas and node.get('size') == (336, 480)
                            and node.get('scroll_dir') is None for node in m.nodes.values())
 
-    first_canvas = pagination_canvas('下一页')
-    original_content = next(node for node in m.nodes.values()
-                            if node['parent'] == first_canvas and node.get('scroll_dir') == 12)
-    original_content['scroll_y'] = 64
-    tap_label(management, '下一页', period=16)
-    m.frame(64)
-    second_canvas = pagination_canvas('上一页')
-    first_y = canvas_y(first_canvas)
-    second_y = canvas_y(second_canvas)
-    assert_page_overlap(first_canvas, second_canvas)
-    assert m.nodes[first_canvas]['style'][7] == m.nodes[second_canvas]['style'][7] == 0
-    assert m.nodes[title]['style'].get(8, 0) == title_y
-    tap_label(second_canvas, '上一页', period=16)
-    assert canvas_y(first_canvas) == first_y and canvas_y(second_canvas) == second_y
-    m.frame(32)
-    assert_page_overlap(first_canvas, second_canvas)
-    assert canvas_y(first_canvas) > first_y
-    m.frame(4_000)
-    assert second_canvas not in m.nodes and canvas_y(first_canvas) == 0
-    assert original_content['scroll_y'] == 64 and under_root(title, manager_surface)
-
-    tap_label(management, '下一页', period=16)
-    m.frame(4_000)
-    assert first_canvas not in m.nodes
-    second_canvas = pagination_canvas('上一页')
-    tap_label(management, '上一页', period=16)
-    m.frame(64)
-    assert 0 < canvas_y(second_canvas) < 400
-    m.frame(4_000)
-    assert second_canvas not in m.nodes and under_root(title, manager_surface)
-
+    # The former second page is already present in the same native list.
+    assert not {'上一页', '下一页'} & names()
+    assert under_root(title, manager_surface) and m.nodes[title]['style'].get(8, 0) == title_y
     resource_label = resources['name']
     find_module(management, resource_label)
     original_list = visible_surface(management)
@@ -351,8 +313,9 @@ def main():
                   if node['text'].replace('\n', '') == resource_label
                   and under_root(handle, original_list))
     list_content = m.nodes[list_card]['parent']
-    m.nodes[list_content]['scroll_y'] = 27
-    original_y = m.nodes[list_card]['style'][8] - 27 - 80
+    scroll = max(0, m.nodes[list_card]['style'][8] - 206)
+    m.nodes[list_content]['scroll_y'] = scroll
+    original_y = m.nodes[list_card]['style'][8] - scroll - 80
     tap_label(management, resource_label, period=16)
     overlay, proxy = matched_overlay(management)
     assert visible_surface(management) == original_list
@@ -370,7 +333,7 @@ def main():
     m.frame(4_000)
     assert visible_surface(management) == original_list
     assert overlay not in m.nodes and m.nodes[list_card]['style'][33] == 255
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     tap_label(management, resource_label, period=16)
     m.frame(4_000)
@@ -382,7 +345,7 @@ def main():
     m.frame(4_000)
     assert visible_surface(management) == original_list
     assert detail_surface not in m.nodes and overlay not in m.nodes
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     tap_label(management, resource_label, period=16)
     m.frame(160)
@@ -511,7 +474,7 @@ def main():
     assert resource_label not in names(), names()
     assert '开启' not in names() and '模块管理' in names()
     assert visible_surface(management) == original_list
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
     assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
     assert key(resources['disable_request']) not in m.files
     assert m.files[key(resources['load_result'])] == b'active\n'
@@ -564,12 +527,12 @@ def main():
     m.frame(64)
     partial_y = m.nodes[resource_card]['style'][8]
     assert 86 < partial_y < previous_y
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
     m.frame(4_000)
     final_y = m.nodes[resource_card]['style'][8]
     assert 86 <= final_y < partial_y
     assert visible_surface(management) == original_list
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     put(nsh['inbox'], archives[nsh['id']])
     assert m.advance() == 1_000_000
@@ -585,7 +548,7 @@ def main():
     assert m.nodes[resource_card]['style'][8] == previous_y
     resume(7)
     assert visible_surface(management) == original_list
-    assert m.nodes[list_content]['scroll_y'] == 27
+    assert m.nodes[list_content]['scroll_y'] == scroll
 
     m.directories.add(key('/data/chaos'))
     preview = key('/data/photos/note.txt')
