@@ -56,7 +56,6 @@ CORE_RESOURCES = [
     # 文件与模块共用的删除页图标（Figma 40:423）由 Core 渲染，必须随包部署。
     "delete_confirm.bin",
     "delete_symbol.bin",
-    "keyboard_hide.bin",
     "keyboard_collapse.bin",
     "keyboard_confirm.bin",
     "keyboard_send.bin",
