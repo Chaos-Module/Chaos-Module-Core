@@ -1,0 +1,47 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "lv_indev_active"
+address = 0x0C8BDBF1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "Lua get_act, AP[37B814], CA50462 calls veneer then tests R0 for null."
+
+[[symbol]]
+name = "lv_indev_get_point"
+address = 0x0C8BD9A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *indev, int32_t point[2])"
+status = "static_recovered"
+evidence = "Lua get_point, AP[37BCE4], CA50D92..A8 passes R1=stack and returns two signed 32-bit coordinates."
+
+[[symbol]]
+name = "lv_indev_get_gesture_dir"
+address = 0x0C8BBED1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const void *indev)"
+status = "static_recovered"
+evidence = "Lua get_gesture_dir, AP[37BCEC], CA50C58..66 passes input pointer and pushes unsigned result. Direction constants unverified."
+
+[[symbol]]
+name = "lv_indev_wait_release"
+address = 0x0C8BE331
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *indev)"
+status = "static_recovered"
+evidence = "Lua wait_release, AP[37BD14], CA50A88..92 passes input pointer and discards result."
+
+[[symbol]]
+name = "lv_obj_remove_style_all"
+address = 0x0C8BE461
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object)"
+status = "static_recovered"
+evidence = "Lua remove_style_all, AP[37BB2C], CA528F4..900 passes the validated object in R0, discards result."

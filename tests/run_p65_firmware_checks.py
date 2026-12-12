@@ -1,0 +1,122 @@
+"""Run the exact RW6 AP registry and page setup with modeled leaf services."""
+import hashlib
+from pathlib import Path
+import struct
+import sys
+import tomllib
+
+from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, UC_HOOK_CODE
+from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                               UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_LR)
+
+TARGET = "p65-3.100.031"
+ROOT = Path(__file__).resolve().parents[1] / "firmwares" / TARGET
+FLASH, XIP = 0x2C0C0000, 0x0C0C0000
+DATA, CODE = 0x3C000000, 0x1C000000
+
+
+def verify(ap):
+    profile = tomllib.loads((ROOT / "profile.toml").read_text())
+    assert len(ap) == profile["ap_size_bytes"] and hashlib.sha256(ap).hexdigest() == profile["ap_sha256"]
+    boot = profile["boot_identity"]
+    assert boot["readable_start"] == FLASH and boot["readable_end"] == FLASH + len(ap)
+    for key, prefix in (("version", b"ro.build.version="), ("build", b"REV_INFO=")):
+        start = boot[key + "_address"] - FLASH
+        expected = profile["firmware_" + key].encode() + b"\n"
+        assert ap[start-len(prefix):start+len(expected)] == prefix + expected
+    symbols = {}
+    for path in sorted((ROOT / "symbols").glob("*.toml")):
+        table = tomllib.loads(path.read_text())
+        assert table["target_id"] == TARGET
+        for item in table["symbol"]:
+            assert item["address"] & 1 and item["name"] not in symbols
+            symbols[item["name"]] = item["address"]
+
+    # Startup copy loop C0C0314..352. Test the published execution aliases.
+    src, dst, end = struct.unpack_from("<III", ap, 0x36C)
+    assert (src, dst, end) == (0x2C0EFDC4, DATA, 0x2C4C1E84)
+    copied = ap[src-FLASH:end-FLASH]
+    def word(off):
+        return struct.unpack_from("<I", ap, off)[0]
+    assert word(0x380958) == symbols["app_lookup"]
+    assert word(0x3FF758) == symbols["app_install"]
+    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
+    md.detail = True
+    for entry, name, call, binding in (
+        (0x1D42E0, "insmod", 0x0C6011FE, "nuttx_insmod"),
+        (0x37B814, "get_act", 0x0CA50462, "lv_indev_active"),
+        (0x37BCE4, "get_point", 0x0CA50D94, "lv_indev_get_point"),
+        (0x37BCEC, "get_gesture_dir", 0x0CA50C5C, "lv_indev_get_gesture_dir"),
+        (0x37BD14, "wait_release", 0x0CA50A8C, "lv_indev_wait_release"),
+        (0x37BB2C, "remove_style_all", 0x0CA528FA, "lv_obj_remove_style_all"),
+    ):
+        assert copied.startswith(name.encode()+b"\0", word(entry)-DATA)
+        wrapper = word(entry+4) & ~1
+        instructions = list(md.disasm(ap[wrapper-XIP:call-XIP+4], wrapper))
+        last = instructions[-1]
+        assert last.address == call and last.mnemonic == "bl"
+        assert last.operands[0].imm | 1 == symbols[binding]
+        if binding.startswith("lv_"):
+            veneer = symbols[binding] - 1 - XIP
+            assert word(veneer) == 0xF000F85F and word(veneer+4) & 1
+
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+    for base in (DATA, CODE):
+        cpu.mem_map(base, 0x500000)
+        cpu.mem_write(base, copied)
+    ram = 0x20000000
+    cpu.mem_map(ram, 0x10000)
+    def put(addr, *values):
+        cpu.mem_write(addr, struct.pack("<"+"I"*len(values), *values))
+    def get(addr):
+        return int.from_bytes(cpu.mem_read(addr, 4), "little")
+    head, desc, pages, record, registry = (ram+i for i in (0x100, 0x200, 0x300, 0x400, 0x500))
+    put(0x3C3CF974, head)
+    put(head, head, head)
+    page_list = [ram+0x600, ram+0x700]
+    put(pages, *page_list)
+    put(desc+8, ram+0x900, 0, 0x1A3)
+    cpu.mem_write(ram+0x900, b"chaos\0")
+    for index, page in enumerate(page_list):
+        put(page+16, ram+0x920+index*16, (0x1A3 << 16) | index)
+        cpu.mem_write(ram+0x920+index*16, f"page{index}\0".encode())
+
+    # Model allocation, zeroing, string duplication, map creation/insertion and logging.
+    # The actual registry lookup, descriptor copy, list links and page setup execute.
+    leaves = {0x1C167230: record, 0x1C167ED8: None, 0x1C167F70: None, 0x1C166ED0: None,
+              0x1C167740: registry, 0x1C168A60: ram+0x800, 0x1C167448: 0, 0x1C1347D8: 0}
+    calls = []
+    def leaf(cpu, pc, size, user):
+        calls.append(pc)
+        if leaves[pc] is not None:
+            cpu.reg_write(UC_ARM_REG_R0, leaves[pc])
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    for pc in leaves:
+        cpu.hook_add(UC_HOOK_CODE, leaf, begin=pc, end=pc)
+    def call(name, a, b=0, c=0):
+        stop = ram + 0xF000
+        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), (a, b, c)):
+            cpu.reg_write(reg, value)
+        cpu.reg_write(UC_ARM_REG_SP, ram + 0xE000)
+        cpu.reg_write(UC_ARM_REG_LR, stop | 1)
+        cpu.emu_start(symbols[name], stop, count=2000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == stop
+        return cpu.reg_read(UC_ARM_REG_R0)
+    assert call("app_lookup", 0x1A3) == 0
+    call("app_install", 0, pages, 2)
+    assert not calls
+    call("app_install", desc, pages, 2)
+    assert get(head+4) == get(head) == record and get(record+48) == registry
+    assert get(registry) == 2 and [get(registry+i) for i in (8, 12)] == page_list
+    for page in page_list:
+        assert cpu.mem_read(page+40, 3) == b"\x04\x04\x02"
+    assert call("app_lookup", 0x1A3) == record and call("app_lookup", 0xA3) == 0
+    calls.clear()
+    call("app_install", desc, pages, 2)
+    assert not calls and get(head+4) == record
+    print(f"{TARGET}: identity, {len(symbols)} bindings, registry and two stock page registrations passed")
+
+
+if __name__ == "__main__":
+    verify(Path(sys.argv[1]).read_bytes())
