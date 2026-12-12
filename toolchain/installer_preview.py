@@ -1,0 +1,60 @@
+"""Build a UI-only installer preview against the selected full OTA."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+import tomllib
+import zipfile
+
+from installer.package import build_installer_package
+from toolchain.preview import decode_preview, encode_preview
+
+
+def verify_firmware(ota, profile):
+    with ota.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != profile["ota_sha256"]:
+            raise ValueError("Wrong full OTA for installer preview")
+        with zipfile.ZipFile(stream) as archive:
+            ap = archive.read("vela_ap.bin")
+    if (len(ap) != profile["ap_size_bytes"]
+            or hashlib.sha256(ap).hexdigest() != profile["ap_sha256"]
+            or b"miwear.watch." + profile["device_id"].encode() + b"\0" not in ap):
+        raise ValueError("Wrong preview AP identity")
+    cells = profile["boot_identity"]
+    for key, prefix in (("version", b"ro.build.version="), ("build", b"REV_INFO=")):
+        offset = cells[key + "_address"] - cells["readable_start"]
+        record = prefix + profile["firmware_" + key].encode() + b"\n"
+        if offset < len(prefix) or not ap.startswith(record, offset - len(prefix)):
+            raise ValueError(f"Wrong AP {key} record")
+
+
+def build_preview(root: Path, target: str, ota: Path, render, prepare_assets) -> Path:
+    profile = tomllib.loads((root / "firmwares" / target / "profile.toml").read_text())
+    device_id = profile["device_id"]
+    if (profile["target_id"] != target or target != device_id + "-" + profile["firmware_version"]
+            or profile.get("native_ready") is not False or profile.get("preview") != "installer"):
+        raise ValueError("Invalid preview profile")
+    device = tomllib.loads((root / "devices" / device_id / "device.toml").read_text())
+    display = device["display"]
+    if device["device_id"] != device_id or (display["width"], display["height"]) != (432, 514):
+        raise ValueError("Invalid installer preview display")
+    verify_firmware(ota, profile)
+    work = root / "build" / target / "ui-preview"
+    assets = prepare_assets(target, "lvgl9", device_id, dist=work)
+    version = tomllib.loads((root / "core/Cargo.toml").read_text())["package"]["version"]
+    source = (root / "loader/watchface/preview.lua").read_text()
+    loader = assets / "loader.lua"
+    loader.write_text(render(source, version, device_id, profile["firmware_version"]), "utf-8")
+    names = ["loader_main.bin", "loader_settings.bin", "loader_log.bin", "loader_reset.bin"]
+    resources = [(name, (assets / name).read_bytes()) for name in names]
+    output = root / "dist" / target / "chaos-ui.bin"
+    report = build_installer_package(target, profile, loader, resources, output,
+                                     encode_preview(assets / "loader_main.bin"))
+    package = output.read_bytes()
+    if decode_preview(package, struct.unpack_from("<I", package, 32)[0])[:2] != (432, 514):
+        raise ValueError("Wrong RW6 preview geometry")
+    report.update(target=target, display=display, core_version=version, native=False,
+                  sha256=hashlib.sha256(package).hexdigest(), ap_sha256=profile["ap_sha256"],
+                  ota_sha256=profile["ota_sha256"], mode="installer-preview")
+    (output.parent / "ui-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n")
+    return output

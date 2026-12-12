@@ -921,11 +921,17 @@ def main() -> None:
                                    args.approve_module, args.approve_cube, args.check_cube,
                                    args.regen_assets, args.p2_probe)):
             parser.error("--ui-baseline requires --target only")
-        if args.target not in {p.parent.name for p in FIRMWARES_DIR.glob("*/ui.toml")}:
-            parser.error("unknown UI baseline target")
-        from toolchain.band_ui import build
         try:
-            print("[UI]", build(ROOT, args.target, args.ui_baseline))
+            if args.target in discover_targets(pending=True):
+                from toolchain.installer_preview import build_preview
+                result = build_preview(ROOT, args.target, args.ui_baseline,
+                                       render_presentation, prepare_target_assets)
+            elif args.target in {p.parent.name for p in FIRMWARES_DIR.glob("*/ui.toml")}:
+                from toolchain.band_ui import build
+                result = build(ROOT, args.target, args.ui_baseline)
+            else:
+                parser.error("unknown UI baseline target")
+            print("[UI]", result)
         except (OSError, ValueError, KeyError, ImportError) as exc:
             parser.error(str(exc))
         return

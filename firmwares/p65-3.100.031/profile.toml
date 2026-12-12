@@ -8,6 +8,7 @@ ap_size_bytes = 11797884
 ota_sha256 = "29136140c15c9493b496795e4eb9beda8a9b40d010f7ae31c5fcd0d9237530a8"
 os_family = "nuttx-derived"
 native_ready = false
+preview = "installer"
 
 [boot_identity]
 match_build = true
@@ -28,6 +29,7 @@ text_size_offset = 0x84
 [installer]
 container_version = 0x00010000
 container_flags = 0x00000800
+theme_word = 0x00400001
 watchface_id = "990000000065"
 watchface_style = "样式1"
 watchface_title = "Chaos RW6 界面预览"

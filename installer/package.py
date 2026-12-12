@@ -51,10 +51,14 @@ def _header(profile: dict, preview_off: int) -> bytes:
         raise ValueError("Invalid watchface ID or title")
     if not 0 < len(theme) < THEME_MAX:
         raise ValueError("Invalid watchface theme name")
+    # Keep the stock single-theme count and the target's upper header flags.
+    theme_word = values.get("theme_word", 1)
+    if type(theme_word) is not int or theme_word not in (1, 0x00400001):
+        raise ValueError("Unsupported single-theme header")
     header = bytearray(BASE_OFF)
     struct.pack_into("<II", header, 0x00, WF_MAGIC, values["container_version"])
     for offset, value in ((0x10, values["container_flags"]), (0x14, 0x10000),
-                          (0x1C, 1), (0x20, preview_off)):
+                          (0x1C, theme_word), (0x20, preview_off)):
         struct.pack_into("<I", header, offset, value)
     header[0x28:0x28 + len(identifier)] = identifier
     header[0x68:0x68 + len(title)] = title
