@@ -223,6 +223,37 @@ def verify(ap, elf):
     failed.services[0x0C782860] = lambda size: 0
     assert failed.load(image) == 0xFFFFFFFF and not failed.word(0x3C3D6808)
     assert failed.events == [b"waiting_ui\n", b"timer_unavailable\n"]
+    for reason in (b"app_ids_occupied\n", b"page_rejected\n", b"registration_rejected\n"):
+        conflict = RW6(ap)
+        assert conflict.load(image) == 0
+        handle = conflict.word(0x3C3D6808)
+        if reason == b"app_ids_occupied\n":
+            # Populate every candidate using the stock registry's circular list.
+            head = RAM + 0x100
+            previous = head
+            for candidate in profile["loader"]["manual"]["app_ids"]:
+                node = conflict.alloc(64)
+                conflict.put(node, previous, head, 0, 0, candidate)
+                conflict.put(previous + 4, node)
+                previous = node
+            conflict.put(head, previous)
+        else:
+            # Change the registry between installation and the confirming lookup.
+            def disrupt(cpu, pc, size, data):
+                record = conflict.word(RAM + 0x104)
+                if record == RAM + 0x100:
+                    return
+                if reason == b"page_rejected\n":
+                    conflict.put(conflict.word(record + 48) + 8, 0)
+                else:
+                    conflict.put(RAM + 0x104, RAM + 0x100)
+
+            conflict.cpu.hook_add(UC_HOOK_CODE, disrupt, begin=0x1C151108, end=0x1C151108)
+        conflict.put(0x3C452FD8, 100)
+        conflict.call(0x0C782041)
+        assert conflict.events == [b"waiting_ui\n", reason], conflict.events
+        assert not conflict.word(0x3C3BFA38) and not conflict.word(0x3C452F98)
+        assert conflict.word(0x3C3D6808) == handle
     print(
         f"{TARGET}: NSH insmod, ET_REL relocation, identity, duplicate rejection, timer, launcher and page passed"
     )

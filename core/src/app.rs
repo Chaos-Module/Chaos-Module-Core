@@ -463,14 +463,14 @@ pub fn register() -> i32 {
         // the launcher row, because calling app_launcher_add on a record that
         // is not there walks an empty pointer and takes the system down.
         let installed = platform::app_lookup(chosen as u32);
+        let rejected = installed.is_null();
         #[cfg(chaos_manual_entry)]
-        if !installed.is_null() && !platform::owns_page(installed, pages[0]) {
-            return -3;
-        }
-        if installed.is_null() {
-            REGISTERED.store(false, Ordering::SeqCst);
+        let rejected = rejected || !platform::owns_page(installed, pages[0]);
+        if rejected {
+            // Withdraw local state only. The registry may retain our descriptor.
             CHOSEN_APP_ID.store(0, Ordering::Release);
-            return -1;
+            REGISTERED.store(false, Ordering::SeqCst);
+            return if installed.is_null() { -1 } else { -3 };
         }
         // `app_launcher_add` is what the old supervisor calls "init_buffer":
         // registering the record is not enough, the launcher row has to be
