@@ -296,10 +296,42 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_hom
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> str:
+def render_presentation(source: str, core_version: str, device_id: str, firmware_version: str) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", device_id) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", firmware_version):
+        raise ValueError("invalid loader target identity")
+    display = tomllib.loads((DEVICES_DIR / device_id / "device.toml").read_text())["display"]
+    width, height = display["width"], display["height"]
+    if (width, height) not in ((336, 480), (432, 514)):
+        raise ValueError("unsupported installer display")
+    for key in ("presentation", "pages"):
+        token = f"-- @CHAOS_{key.upper()}@"
+        if source.count(token) != 1:
+            raise ValueError(f"missing shared {key} marker")
+        source = source.replace(token, (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8"))
+    replacements = {
+        '336, 480 -- @CHAOS_DISPLAY@': f"{width}, {height}",
+        '"p67" -- @CHAOS_TARGET_DEVICE@': json.dumps(device_id),
+        '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@': json.dumps(firmware_version),
+        marker: json.dumps(core_version),
+    }
+    for marker_name, component in {
+        'CHAOS_LOG_VIEW': 'log_view',
+        'CHAOS_STAGE_PROGRESS': 'stage_progress',
+        'CHAOS_CONTROL_MOTION': 'control_motion',
+    }.items():
+        path = ROOT / 'modules/Chaos-UI-Components/lua' / f'{component}.lua'
+        replacements[f'false -- @{marker_name}@'] = '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
+    for token,value in replacements.items():
+        if source.count(token)!=1: raise ValueError("invalid loader template marker")
+        source=source.replace(token,value)
+    return source
+
+
+def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> str:
+    source = render_presentation(source, core_version, device_id, firmware_version)
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
@@ -314,18 +346,13 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         if type(size) is not int or size <= 0 or type(checksum) is not int or not 0 <= checksum <= 0xffffffff:
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", device_id) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", firmware_version):
-        raise ValueError("invalid loader target identity")
-    replacements = {'false -- @CHAOS_LOG_VIEW@': '(function()\n' + (ROOT / 'modules/Chaos-UI-Components/lua/log_view.lua').read_text(encoding='utf-8') + '\nend)()', 'false -- @CHAOS_NATIVE_LOADER@':str(native_loader).lower(),'"p67" -- @CHAOS_TARGET_DEVICE@':json.dumps(device_id),
-                    '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@':json.dumps(firmware_version),marker:json.dumps(core_version),asset_marker:json.dumps(asset_dir),
-                    'false -- @CHAOS_CORE_ASSETS@': '{'+', '.join(json.dumps(name) for name in core_resources(legacy_home, bundled))+'}',
-                    'false -- @CHAOS_PAYLOADS@':"{\n"+"\n".join(rows)+"\n}"}
-    for marker_name, component in {
-        'CHAOS_STAGE_PROGRESS': 'stage_progress',
-        'CHAOS_CONTROL_MOTION': 'control_motion',
-    }.items():
-        path = ROOT / 'modules/Chaos-UI-Components/lua' / f'{component}.lua'
-        replacements[f'false -- @{marker_name}@'] = '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
+    assets = core_resources(legacy_home, bundled)
+    replacements = {
+        'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
+        asset_marker: json.dumps(asset_dir),
+        'false -- @CHAOS_CORE_ASSETS@': '{' + ', '.join(map(json.dumps, assets)) + '}',
+        'false -- @CHAOS_PAYLOADS@': "{\n" + "\n".join(rows) + "\n}",
+    }
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
         source=source.replace(token,value)
@@ -809,7 +836,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     # The preview slot is a decoded image, not a file: encode the loader's own
     # first page into it so the watchface list shows what actually runs.
     preview_path = dist_target / "preview.bin"
-    preview_stats = write_preview(ASSET_SRC / "loader_main.bin", preview_path)
+    preview_source = assets_out if display["width"] == 432 else ASSET_SRC
+    preview_stats = write_preview(preview_source / "loader_main.bin", preview_path)
 
     installer_out = dist_target / "chaos-installer.bin"
     build_installer_package(
