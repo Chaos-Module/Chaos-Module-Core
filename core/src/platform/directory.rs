@@ -40,6 +40,15 @@ pub(crate) fn directory_exists(path: &[u8]) -> Option<bool> {
     }
 }
 
+/// Read a bounded batch, closing the stream before any migration rename.
+#[cfg(feature = "cube-intake")]
+pub(crate) fn legacy_chaos_entries(offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+    let fd = unsafe { fs_open(b"/data/chaos\0".as_ptr(), OPEN_DIRECTORY, 0) };
+    if fd < 0 { return Err(IO_ERROR); }
+    let result = read_entries(fd, offset, rows);
+    if unsafe { fs_close(fd) } == 0 { result } else { Err(IO_ERROR) }
+}
+
 #[cfg(feature = "cube-intake")]
 pub(crate) fn first_directory_entry(path: &[u8]) -> Result<Option<DirectoryEntry>, i32> {
     let fd = unsafe { fs_open(path.as_ptr(), OPEN_DIRECTORY, 0) };

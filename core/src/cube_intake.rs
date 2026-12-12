@@ -3,6 +3,8 @@
 
 #[path = "cube_resources.rs"]
 mod resources;
+#[path = "cube_storage.rs"]
+mod storage;
 
 use crate::{
     cube_abi::{Registration, Resident},
@@ -118,6 +120,7 @@ struct WorkerSlot {
     prepared_resources: bool,
     protects_resources: bool,
     deployed: bool,
+    storage_ready: bool,
     restart_required: bool,
     request: Request,
     finished: u8,
@@ -301,6 +304,7 @@ fn save_enabled(package: &ApprovedPackage, slot: &mut WorkerSlot, enabled: bool)
 
 impl WorkerSlot {
     fn state(&self) -> ModuleState {
+        if !self.storage_ready { return ModuleState::Unavailable; }
         match self.pending {
             Pending::Cleanup => ModuleState::CleanupPending,
             Pending::Idle if self.restart_required => ModuleState::RestartRequired,
@@ -339,6 +343,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         prepared_resources: false,
         protects_resources: false,
         deployed: false,
+        storage_ready: false,
         restart_required: false,
         request: Request::Local,
         finished: 0,
@@ -346,24 +351,21 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         enabled: None,
         auto: false,
     }; COUNT];
-    unlink_if_present(CATALOG_PATH);
     unlink_if_present(STATUS_PATH);
     unlink_if_present(STATUS_REPLY);
     for (package, slot) in APPROVED_PACKAGES.iter().zip(&mut slots) {
-        unlink_if_present(package.load_result);
-        slot.deployed = request_state(package.published) == Some(true)
-            && request_state(package.module_path) == Some(true);
-        slot.enabled = desired_enabled(package);
-        // A bundled package self-deploys once per boot, but only when this
-        // installer actually deployed its asset and the user left it on.
-        slot.auto = slot.enabled.unwrap_or(false)
-            && package.bundled.is_some_and(|path| request_state(path) == Some(true));
+        storage::prepare(package, slot);
     }
+    unlink_if_present(CATALOG_PATH);
+    storage::collect_legacy_images(&slots);
     let mut catalog_published = false;
     let mut published = None;
     loop {
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
-            process_package(index, package, slot, driver_ready);
+            if !slot.storage_ready { storage::prepare(package, slot); }
+            if slot.storage_ready {
+                process_package(index, package, slot, driver_ready);
+            }
             let state = slot.state();
             if state == ModuleState::Disabled {
                 slot.watch_failed = false;

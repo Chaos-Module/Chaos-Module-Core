@@ -95,7 +95,9 @@ class CubeProbe(CoreProbe):
         managed = (b"/data/cube", self.paths["data_directory"], self.paths["settings_directory"],
                    self.resource_root, self.resource_stage, self.resource_previous)
         resource_file = any(path.startswith(root + b"/") for root in managed[3:])
-        if path not in managed and not resource_file:
+        module_dir = path.startswith(b"/data/cube/") and path.count(b"/") == 3
+        if path not in managed and not resource_file and not (flags == 0x1C01 and
+                (module_dir or path == b"/data/chaos")):
             return super().open(pointer, flags)
         assert not self.ui_phase
         if flags == 0x1C01:
@@ -713,6 +715,59 @@ def verify_resource_monitor(ap, package, core, contents):
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
 
 
+def verify_upgrade(ap, package, core, contents, image, report):
+    probe = CubeProbe(ap, package)
+    p = probe.paths
+    probe.directories.update({b"/data/chaos", b"/data/cube", p["data_directory"],
+                              p["settings_directory"]})
+    old = b"/data/chaos/cube-file_management"
+    legacy_image = old + b"-" + hashlib.sha256(image).hexdigest().encode() + b".ko"
+    archived = b"old image"
+    history = hashlib.sha256(archived).hexdigest().encode() + b".ko"
+    other = b"/data/chaos/unknown.ko"
+    mismatch = old + b"-" + b"0" * 64 + b".ko"
+    saved = p["settings_directory"] + b"/saved"
+    asset = (report["core_asset_directory"] + "/" + package["bundled_asset"]).encode() if package["bundled_asset"] else None
+    if asset:
+        probe.files[asset] = contents
+    probe.files.update({old + b".enabled": b"0", old + b".cube": contents,
+                        old + b".state": b"verified\n", legacy_image: image,
+                        old + b"-" + history: archived, other: image,
+                        mismatch: b"preserve", saved: b"keep"})
+    probe.boot(core)
+    assert not probe.registrations and not probe.handles
+    assert b"file_management inactive_with_files\n" in probe.files[SNAPSHOT]
+    assert probe.files[p["published"]] == contents and probe.files[p["module_path"]] == image
+    assert probe.files[p["data_directory"] + b"/" + history] == archived
+    assert probe.files[p["enabled_path"]] == b"0" and probe.files[p["status"]] == b"verified\n"
+    assert probe.files[other] == image and probe.files[mismatch] == b"preserve"
+    assert not {legacy_image, old + b".cube", old + b".enabled", old + b".state",
+                old + b"-" + history} & probe.files.keys()
+    assert probe.files[saved] == b"keep"
+    # Interrupted migration cannot interpret a failed rename as a fresh install.
+    retry = CubeProbe(ap, package)
+    retry.files[old + b".enabled"] = b"0"
+    if asset:
+        retry.files[asset] = contents
+    retry.rename_failures.add(p["enabled_path"])
+    retry.boot(core)
+    assert retry.files[old + b".enabled"] == b"0" and not retry.registrations
+    retry.rename_failures.clear()
+    assert retry.advance() == 1_000_000
+    assert retry.files[p["enabled_path"]] == b"0" and not retry.registrations
+    assert p["published"] not in retry.files
+    if asset:
+        closed = CubeProbe(ap, package)
+        prior = b"previous catalogued archive"
+        head = f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
+        closed.files[CATALOG] = (head + "file_management " + hashlib.sha256(prior).hexdigest() + "\n").encode()
+        closed.files.update({old + b".cube": prior, asset: contents, old + b".enabled": b"0"})
+        closed.boot(core)
+        assert closed.files[p["published"]] == contents and not closed.registrations
+        assert closed.files[p["enabled_path"]] == b"0" and old + b".cube" not in closed.files
+    print("P67 flat upgrade passed: disabled, settings, history, unknown files and retry")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
@@ -735,6 +790,7 @@ def main():
     if args.resource_monitor:
         verify_resource_monitor(ap, package, core, contents)
         return
+    verify_upgrade(ap, package, core, contents, image, report)
     probe = CubeProbe(ap, package)
     paths = probe.paths
     probe.files[paths["load_result"]] = b"active\n"
@@ -812,14 +868,15 @@ def main():
     # A deployed image that no longer matches the approved digest is treated as
     # undelivered so a new delivery can replace it.
     probe.request_lifecycle(b"delivery_required\n")
-    assert not probe.registrations and not probe.created_directories
+    assert not probe.registrations and paths["settings_directory"] not in probe.created_directories
     probe.files[paths["module_path"]] = image
     probe.files[paths["settings_directory"]] = b"directory path occupied"
     probe.request_lifecycle(b"io_error\n")
     assert not probe.registrations
     assert probe.files.pop(paths["settings_directory"]) == b"directory path occupied"
     probe.request_lifecycle(b"waiting_ui\n", service_ui=False, pending=True)
-    assert probe.created_directories[:3] == [b"/data/cube", paths["data_directory"], paths["settings_directory"]]
+    assert probe.created_directories == [b"/data/cube"] + [
+        p["data_directory"].encode() for p in PACKAGES] + [paths["settings_directory"]]
     descriptor, = probe.registrations
     assert bytes(probe.cpu.mem_read(descriptor + 4, 4)) == b"CBA1"
     assert struct.unpack("<I", probe.cpu.mem_read(descriptor + 16, 4))[0] & 0xFFFF == 6
