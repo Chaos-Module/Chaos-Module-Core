@@ -6,7 +6,7 @@ use crate::{cube_pages, platform};
 use core::ptr;
 
 #[repr(C)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32 }
-#[repr(C)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32 }
+#[derive(Clone,Copy)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32 }
 pub type MotionHandler = unsafe extern "C" fn(*const MotionSample,*mut PointerResult);
 pub type TransitionHandler = unsafe extern "C" fn(u32,u32,u32)->u32;
 static MOTION: AtomicU32=AtomicU32::new(0);
