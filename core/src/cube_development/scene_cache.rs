@@ -56,6 +56,22 @@ pub(super) fn signature(frame: &[u32]) -> u32 {
 mod tests {
     use super::*;
     #[test]
+    fn split_sampling() {
+        let mut background = Cache::new();
+        let mut buttons = Cache::new();
+        for t in [0, 150, 300, 450, 600, 750, 900, 1050, 1200] {
+            assert_eq!(background.due(t, 5, 600), t % 600 == 0);
+            assert_eq!(buttons.due(t, 5, 300), t % 300 == 0);
+            if t == 0 {
+                background.publish(5, 22);
+                buttons.publish(5, 22);
+            }
+        }
+        buttons.publish(5, 44);
+        assert!(!buttons.changed(5, 44) && background.changed(5, 44));
+        assert!(buttons.due(1201, 6, 300) && background.due(1201, 6, 600));
+    }
+    #[test]
     fn static_and_live() {
         let mut c = Cache::new();
         let mut pixels = [0x112233; 84 * 120];

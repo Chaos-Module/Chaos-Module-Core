@@ -14,6 +14,8 @@ type Obj = *mut c_void;
 pub(crate) type Filter = unsafe extern "C" fn(*mut u8, u32, u32) -> i32;
 pub(crate) type Configure =
     extern "C" fn(u32, u32, u32, Option<Filter>, Option<Filter>, u32) -> i32;
+pub(crate) type SplitConfigure =
+    extern "C" fn(u32, u32, u32, Option<Filter>, Option<Filter>, u32, u32) -> i32;
 const AREA: usize = 84 * 120;
 const DELETE: u32 = 36;
 #[derive(Clone, Copy)]
@@ -21,6 +23,7 @@ struct Config {
     owner: u32,
     flags: u32,
     period: u32,
+    glass_period: u32,
     back: Option<Filter>,
     glass: Option<Filter>,
     alpha: u32,
@@ -55,6 +58,7 @@ static mut ACTIVE: usize = 0;
 static mut GENERATION: u32 = 0;
 static mut SETTINGS: Option<Config> = None;
 static mut CACHE: Cache = Cache::new();
+static mut GLASS_CACHE: Cache = Cache::new();
 #[path = "scene_cache.rs"]
 mod cache;
 use cache::Cache;
@@ -154,6 +158,7 @@ unsafe fn reset() {
         }
     }
     CACHE = Cache::new();
+    GLASS_CACHE = Cache::new();
 }
 pub(crate) extern "C" fn register(owner: u32, filter: Option<Filter>, interval: u32) -> i32 {
     configure(owner, filter.is_some() as u32, interval, filter, None, 0)
@@ -166,6 +171,17 @@ pub(crate) extern "C" fn configure(
     glass: Option<Filter>,
     alpha: u32,
 ) -> i32 {
+    configure_split(owner, flags, period, back, glass, alpha, period)
+}
+pub(crate) extern "C" fn configure_split(
+    owner: u32,
+    flags: u32,
+    period: u32,
+    back: Option<Filter>,
+    glass: Option<Filter>,
+    alpha: u32,
+    glass_period: u32,
+) -> i32 {
     unsafe {
         if !cube_runtime::service_owner(owner) {
             return -13;
@@ -175,6 +191,7 @@ pub(crate) extern "C" fn configure(
         }
         if flags > 255
             || alpha > 100
+            || (glass_period != 0 && !(100..=5000).contains(&glass_period))
             || (period != 0 && !(100..=5000).contains(&period))
             || (flags & 15 != 0 && flags & 64 == 0) != back.is_some()
             || (flags & 48 != 0) != glass.is_some()
@@ -193,6 +210,7 @@ pub(crate) extern "C" fn configure(
                 owner,
                 flags,
                 period,
+                glass_period,
                 back,
                 glass,
                 alpha,
@@ -206,39 +224,40 @@ unsafe fn update(cfg: Config, now: u32) {
         return;
     }
     let id = home::dial_id();
-    if !(&mut *ptr::addr_of_mut!(CACHE)).due(now, id, cfg.period) {
+    let back = cfg
+        .back
+        .filter(|_| (&mut *ptr::addr_of_mut!(CACHE)).due(now, id, cfg.period));
+    let glass = cfg
+        .glass
+        .filter(|_| (&mut *ptr::addr_of_mut!(GLASS_CACHE)).due(now, id, cfg.glass_period));
+    if back.is_none() && glass.is_none() {
         return;
     }
+    // Borrow at most one snapshot for both clocks. Only publish a layer
+    // once its filter succeeds. A failed callback cannot corrupt live pixels.
     let raw = &mut *ptr::addr_of_mut!(RAW);
     if !display::thumbnail(&mut raw.0) {
         return;
     }
     let hash = cache::signature(&raw.0);
-    if !(&*ptr::addr_of!(CACHE)).changed(id, hash) {
-        return;
-    }
-    let next = ACTIVE ^ 1;
-    let frame = &mut *ptr::addr_of_mut!(FRAMES[next]);
-    if let Some(f) = cfg.back {
+    if let Some(f) = back.filter(|_| (&*ptr::addr_of!(CACHE)).changed(id, hash)) {
+        let next = ACTIVE ^ 1;
+        let frame = &mut *ptr::addr_of_mut!(FRAMES[next]);
         frame.0.copy_from_slice(&raw.0);
-        if f(frame.0.as_mut_ptr().cast(), 84, 120) != 0 {
-            return;
+        if f(frame.0.as_mut_ptr().cast(), 84, 120) == 0 {
+            home::clean(frame);
+            SOURCE[next].publish(84, 120, frame.0.as_ptr());
+            ACTIVE = next;
+            (&mut *ptr::addr_of_mut!(CACHE)).publish(id, hash);
         }
     }
-    if let Some(f) = cfg.glass {
-        let glass = &mut *ptr::addr_of_mut!(GLASS);
-        glass.0.copy_from_slice(&raw.0);
-        if f(glass.0.as_mut_ptr().cast(), 84, 120) != 0 {
-            return;
+    if let Some(f) = glass.filter(|_| (&*ptr::addr_of!(GLASS_CACHE)).changed(id, hash)) {
+        if f(raw.0.as_mut_ptr().cast(), 84, 120) == 0 {
+            (&mut *ptr::addr_of_mut!(GLASS)).0.copy_from_slice(&raw.0);
+            GENERATION = GENERATION.wrapping_add(1);
+            (&mut *ptr::addr_of_mut!(GLASS_CACHE)).publish(id, hash);
         }
     }
-    if cfg.back.is_some() {
-        home::clean(frame);
-        SOURCE[next].publish(84, 120, frame.0.as_ptr());
-    }
-    ACTIVE = next;
-    GENERATION = GENERATION.wrapping_add(1);
-    (&mut *ptr::addr_of_mut!(CACHE)).publish(id, hash);
 }
 pub(crate) unsafe fn tick() {
     let Some(cfg) = SETTINGS else {
@@ -294,7 +313,7 @@ pub(crate) unsafe fn tick() {
         }
     });
     dirty |= surfaces::update(now, parents, transparent);
-    if cfg.glass.is_some() && CACHE.ready {
+    if cfg.glass.is_some() && GLASS_CACHE.ready {
         dirty |= controls::update(
             roots,
             cfg.flags,
