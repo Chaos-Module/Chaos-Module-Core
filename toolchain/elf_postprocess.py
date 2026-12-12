@@ -89,7 +89,8 @@ def _check_memory_helper_calls(data: bytes, sections: list[dict]) -> int:
     return len(roots)
 
 
-def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None) -> dict:
+def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None,
+                      entry_symbol: str | None = None) -> dict:
     data = elf_path.read_bytes()
     if len(data) < 52 or data[:4] != b"\x7fELF":
         raise ValueError(f"Not a valid ELF file: {elf_path}")
@@ -155,7 +156,33 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None) -> di
                 if sym_name == "CHAOS_MODULE_DESCRIPTOR":
                     descriptors.append((st_shndx, st_value, st_size, st_info))
 
-    if descriptor_id is None and not has_init_array:
+    if entry_symbol is not None:
+        from elftools.elf.elffile import ELFFile
+        import io
+
+        elf = ELFFile(io.BytesIO(data))
+        symbols = elf.get_section_by_name(".symtab")
+        entries = symbols.get_symbol_by_name(entry_symbol) if symbols else None
+        if descriptor_id is not None or has_init_array or not entries or len(entries) != 1:
+            raise ValueError("Expected one explicit ET_REL entry and no constructors")
+        fn = entries[0]
+        entry = elf["e_entry"]
+        text = elf.get_section_by_name(".text")
+        if (fn["st_info"]["type"] != "STT_FUNC" or fn["st_info"]["bind"] != "STB_GLOBAL"
+                or fn["st_shndx"] != 1 or not text or elf.get_section(1).name != ".text"
+                or text["sh_flags"] & 7 != 6 or not entry & 1 or entry != fn["st_value"]
+                or not fn["st_size"] or (entry & ~1) + fn["st_size"] > text["sh_size"]):
+            raise ValueError("Invalid ET_REL Thumb entry in executable .text")
+        for section in elf.iter_sections():
+            if section["sh_type"] == "SHT_RELA":
+                raise ValueError("Manual loader requires REL relocations")
+            if section["sh_type"] == "SHT_REL":
+                target = elf.get_section(section["sh_info"])
+                for item in section.iter_relocations():
+                    if (item["r_info_type"] not in (2, 10)
+                            or item["r_offset"] + 4 > target["sh_size"]):
+                        raise ValueError("Unverified manual Core relocation")
+    if entry_symbol is None and descriptor_id is None and not has_init_array:
         raise ValueError("Missing non-empty .init_array section required for NuttX insmod")
     if descriptor_id is not None:
         if has_init_array or len(descriptors) != 1:

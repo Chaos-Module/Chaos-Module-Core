@@ -25,6 +25,9 @@ use crate::platform;
 /// already registered" is exactly how a launcher entry ends up pointing at
 /// callbacks that no longer exist: the icon is there, tapping it shows a blank
 /// page. So the id is chosen at registration time from the first free slot.
+#[cfg(chaos_manual_entry)]
+use crate::generated_symbols::APP_ID_CANDIDATES;
+#[cfg(not(chaos_manual_entry))]
 pub const APP_ID_CANDIDATES: [u16; 4] = [0xCD, 0xC8, 0xCE, 0xCF];
 
 static CHOSEN_APP_ID: AtomicU16 = AtomicU16::new(0);
@@ -164,21 +167,30 @@ static PAGE_LIVE: AtomicBool = AtomicBool::new(false);
 static PAGE_BUILT: AtomicBool = AtomicBool::new(false);
 static PAGE_ROOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Stash the root and return; do not build here.
+/// The manual, single-page build draws only during creation and retains no root.
 ///
 /// The firmware has already stored root_object before this callback. Keeping
 /// creation and mounting separate is our lifecycle policy: create records the
-/// instance, resume mounts once, and UI destruction cancels its timers.
+/// instance, resume mounts once, and UI destruction cancels its timers on full builds.
 extern "C" fn chaos_on_create(page: *mut c_void, root: *mut c_void, _data: *mut c_void) -> i32 {
     #[cfg(all(feature = "cube-intake", chaos_target_generated))]
     let root = unsafe { crate::navigation::create(root) };
-    PAGE_ROOT.store(root, Ordering::Release);
-    PAGE_BUILT.store(false, Ordering::Release);
-    PAGE_LIVE.store(true, Ordering::SeqCst);
+    #[cfg(chaos_manual_entry)]
+    if !root.is_null() {
+        // RW6 supplies the root during create. Children are owned by that root.
+        unsafe { homepage::mount(root) };
+    }
+    #[cfg(not(chaos_manual_entry))]
+    {
+        PAGE_ROOT.store(root, Ordering::Release);
+        PAGE_BUILT.store(false, Ordering::Release);
+        PAGE_LIVE.store(true, Ordering::SeqCst);
+    }
     let _ = page;
     0
 }
 
+#[cfg(not(chaos_manual_entry))]
 extern "C" fn chaos_on_resume(page: *mut c_void) -> i32 {
     let _ = page;
     if !PAGE_BUILT.load(Ordering::Acquire) {
@@ -195,6 +207,7 @@ extern "C" fn chaos_on_resume(page: *mut c_void) -> i32 {
     0
 }
 
+#[cfg(not(chaos_manual_entry))]
 extern "C" fn chaos_on_pause(_page: *mut c_void) -> i32 {
     #[cfg(all(feature = "cube-intake", chaos_target_generated))]
     if unsafe { crate::navigation::pause() } { return 0; }
@@ -202,6 +215,7 @@ extern "C" fn chaos_on_pause(_page: *mut c_void) -> i32 {
     0
 }
 
+#[cfg(not(chaos_manual_entry))]
 extern "C" fn chaos_on_ui_destroy(page: *mut c_void) -> i32 {
     #[cfg(all(feature = "cube-intake", chaos_target_generated))]
     unsafe { crate::navigation::destroy() };
@@ -258,11 +272,23 @@ const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     registry_next: core::ptr::null(),
     runtime_parent: core::ptr::null(),
     on_create: Some(chaos_on_create),
+    #[cfg(chaos_manual_entry)]
+    on_resume: None,
+    #[cfg(not(chaos_manual_entry))]
     on_resume: Some(chaos_on_resume),
     on_foreground_data: core::ptr::null(),
     on_start: None,
+    #[cfg(chaos_manual_entry)]
+    on_pause: None,
+    #[cfg(not(chaos_manual_entry))]
     on_pause: Some(chaos_on_pause),
+    #[cfg(chaos_manual_entry)]
+    on_stop: None,
+    #[cfg(not(chaos_manual_entry))]
     on_stop: Some(chaos_on_pause),
+    #[cfg(chaos_manual_entry)]
+    on_ui_destroy: None,
+    #[cfg(not(chaos_manual_entry))]
     on_ui_destroy: Some(chaos_on_ui_destroy),
     extension_104: core::ptr::null(),
     extension_108: core::ptr::null(),
@@ -270,18 +296,21 @@ const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
 };
 
 static mut PAGE_DESC: FirmwarePageDescriptor = PAGE_TEMPLATE;
+#[cfg(not(chaos_manual_entry))]
 static mut SETTINGS_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     page_name:b"chaos_settings\0".as_ptr(), page_id:crate::core_pages::SETTINGS_ID,
     on_create:Some(crate::core_pages::on_create),on_resume:Some(crate::core_pages::on_resume),
     on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
     on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
 };
+#[cfg(not(chaos_manual_entry))]
 static mut ABOUT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     page_name:b"chaos_about\0".as_ptr(), page_id:crate::core_pages::ABOUT_ID,
     on_create:Some(crate::core_pages::on_create),on_resume:Some(crate::core_pages::on_resume),
     on_pause:Some(crate::core_pages::on_pause),on_stop:Some(crate::core_pages::on_pause),
     on_ui_destroy:Some(crate::core_pages::on_destroy),..PAGE_TEMPLATE
 };
+#[cfg(not(chaos_manual_entry))]
 static mut TOOLS_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     page_name:b"chaos_tools\0".as_ptr(), page_id:crate::core_pages::TOOLS_ID,
     on_create:Some(crate::core_pages::on_create),on_resume:Some(crate::core_pages::on_resume),
@@ -385,9 +414,12 @@ pub fn register() -> i32 {
         let page = &mut *core::ptr::addr_of_mut!(PAGE_DESC);
         page.app_id = chosen;
         page.page_id = CHAOS_PAGE_ID;
-        (*core::ptr::addr_of_mut!(SETTINGS_DESC)).app_id=chosen;
-        (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id=chosen;
-        (*core::ptr::addr_of_mut!(TOOLS_DESC)).app_id=chosen;
+        #[cfg(not(chaos_manual_entry))]
+        {
+            (*core::ptr::addr_of_mut!(SETTINGS_DESC)).app_id = chosen;
+            (*core::ptr::addr_of_mut!(ABOUT_DESC)).app_id = chosen;
+            (*core::ptr::addr_of_mut!(TOOLS_DESC)).app_id = chosen;
+        }
         #[cfg(feature = "cube-intake")]
         {
             (*core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC)).app_id = chosen;
@@ -402,7 +434,11 @@ pub fn register() -> i32 {
         { (*core::ptr::addr_of_mut!(PLUGINS_DESC)).app_id=chosen; }
 
         let pages = [core::ptr::addr_of!(PAGE_DESC).cast::<c_void>(),
-            core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>(),
+            #[cfg(not(chaos_manual_entry))]
+            core::ptr::addr_of!(SETTINGS_DESC).cast::<c_void>(),
+            #[cfg(not(chaos_manual_entry))]
+            core::ptr::addr_of!(ABOUT_DESC).cast::<c_void>(),
+            #[cfg(not(chaos_manual_entry))]
             core::ptr::addr_of!(TOOLS_DESC).cast::<c_void>(),
             #[cfg(feature="p2-probe")]
             core::ptr::addr_of!(PLUGINS_DESC).cast::<c_void>(),
@@ -426,7 +462,12 @@ pub fn register() -> i32 {
         // question. The old supervisor verifies with app_lookup before touching
         // the launcher row, because calling app_launcher_add on a record that
         // is not there walks an empty pointer and takes the system down.
-        if platform::app_lookup(chosen as u32).is_null() {
+        let installed = platform::app_lookup(chosen as u32);
+        #[cfg(chaos_manual_entry)]
+        if !installed.is_null() && !platform::owns_page(installed, pages[0]) {
+            return -3;
+        }
+        if installed.is_null() {
             REGISTERED.store(false, Ordering::SeqCst);
             CHOSEN_APP_ID.store(0, Ordering::Release);
             return -1;
