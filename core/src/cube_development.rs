@@ -125,7 +125,7 @@ unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
     // for the media browser and later APNG/GIF packaging.
     let mut path=[0u8;64]; let prefix=b"/data/chaos/media/record-"; path[..prefix.len()].copy_from_slice(prefix);
     let mut n=RECORD_FRAME; let mut digits=[b'0';8]; for i in (0..8).rev(){digits[i]=b'0'+(n%10) as u8;n/=10;} path[prefix.len()..prefix.len()+8].copy_from_slice(&digits);path[prefix.len()+8]=b'.';path[prefix.len()+9]=b'b';path[prefix.len()+10]=b'm';path[prefix.len()+11]=b'p';path[prefix.len()+12]=0;
-    if RECORD_FORMAT==0 { if unsafe {apng_frame()} { RECORD_FRAME=RECORD_FRAME.wrapping_add(1); } } else if capture_bmp(&path[..prefix.len()+13]) == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
+    if RECORD_FORMAT==0 { let _=capture_bmp(b"/data/chaos/media/.record-stage.bmp\0"); if unsafe {apng_frame()} { RECORD_FRAME=RECORD_FRAME.wrapping_add(1); } } else if capture_bmp(&path[..prefix.len()+13]) == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
 }
 unsafe fn start_recording() -> i32 {
     if !RECORD_TIMER.is_null() { return 0; }
