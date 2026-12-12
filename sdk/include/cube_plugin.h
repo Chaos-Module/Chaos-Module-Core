@@ -283,6 +283,18 @@ typedef struct {
     int32_t (*list_navigation)(uint32_t owner, uint32_t depth, uint32_t back_action);
 } cube_list_navigation_ui_v1;
 
+/* Optional 84-byte UI tail. The provider supplies one ranked batch and
+ * indicates which adjacent batches exist. The host owns presentation and the
+ * expand/collapse action. Selection still uses 256..267 within this batch. */
+#define CUBE_CANDIDATES_HAS_PREVIOUS 1u
+#define CUBE_CANDIDATES_HAS_NEXT 2u
+#define CUBE_KEYBOARD_PREVIOUS_BATCH 137u
+#define CUBE_KEYBOARD_NEXT_BATCH 138u
+typedef struct {
+    cube_list_navigation_ui_v1 navigation;
+    int32_t (*candidate_page)(uint32_t owner, const cube_candidates_v1 *candidates, uint32_t flags);
+} cube_candidate_ui_v1;
+
 typedef struct {
     uint32_t size, magic, abi;
     const char *id;
@@ -313,6 +325,8 @@ _Static_assert(sizeof(cube_input_ui_v1)==64,"Cube input preview UI ABI");
 _Static_assert(offsetof(cube_list_ui_v1, identify_list)==72,"Cube list identity tail offset");
 _Static_assert(sizeof(cube_list_ui_v1)==76,"Cube list identity UI ABI");
 _Static_assert(sizeof(cube_list_navigation_ui_v1)==80,"Cube nested list UI ABI");
+_Static_assert(offsetof(cube_candidate_ui_v1,candidate_page)==80,"Cube candidate page tail offset");
+_Static_assert(sizeof(cube_candidate_ui_v1)==84,"Cube candidate paging UI ABI");
 _Static_assert(sizeof(cube_candidates_v1)==596,"Cube candidate data ABI");
 _Static_assert(sizeof(cube_ui_v1)==20,"Cube UI ABI");
 _Static_assert(sizeof(cube_directory_ui_v1)==24,"Cube directory ABI");
