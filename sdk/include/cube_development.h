@@ -103,6 +103,19 @@ typedef struct {
 #if defined(__arm__)
 _Static_assert(sizeof(cube_grid_host)==216,"grid ABI");
 #endif
+/* Optional scene provider. Bits 0..3 launcher, controls, widgets, messages;
+ * bit 4 controls glass, bit 5 launcher glass, bit 6 transparent roots,
+ * bit 7 native layout selector. No flags and NULL filters release all layers.
+ * Both filters receive separate copies of the same dial thumbnail. */
+typedef struct {
+    cube_grid_host base;
+    int32_t (*scene)(uint32_t owner, uint32_t flags, uint32_t interval_ms,
+                     cube_background_filter backdrop, cube_background_filter buttons,
+                     uint32_t active_opacity);
+} cube_scene_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_scene_host)==220,"scene ABI");
+#endif
 static inline int32_t cube_previous(const cube_host_v1 *h,uint8_t *bytes,uint32_t capacity) {
     const cube_model_host *model=(const void*)h;
     if(!h || h->size<sizeof(*model) || !model->read_legacy)return -2;

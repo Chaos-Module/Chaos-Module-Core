@@ -89,6 +89,13 @@ def main():
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
                  "modules/Chaos-Module-"+module+"/tests.c",*extra,"-o",binary])
             run([binary])
+        run(["rustc", "--edition=2021", "--test", "tests/scene_cache.rs", "-o", out/"scene_cache"])
+        run([out/"scene_cache"])
+        for suite in ("grid", "blur"):
+            target = out / ("appearance_" + suite)
+            run(["rustc", "--edition=2021", "--test",
+                 f"modules/Chaos-Module-SystemAppearance/tests/{suite}.rs", "-o", target])
+            run([target])
         for module in ("DateSettings", "TimeSettings"):
             binary=out/("cube_"+module)
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include","-I",str(ROOT),

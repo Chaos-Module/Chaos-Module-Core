@@ -1,142 +1,296 @@
-//! Host-owned dial thumbnails and native launcher lifetime. The Cube owns
-//! the filtering policy, settings and user-facing controls.
+//! UI-owner scene compositor. Only the native dial API supplies pixels.
+//! The independent filters come from the owning Cube. Never sample an overlay.
 use crate::{
     components, cube_runtime,
-    platform::{self, p67_display as display},
+    platform::{
+        self,
+        p67_display::{self as display, home},
+    },
 };
-use core::{
-    ffi::c_void,
-    mem,
-    ptr::{self, null_mut},
-};
+use core::{ffi::c_void, ptr};
+mod controls;
+type Obj = *mut c_void;
 pub(crate) type Filter = unsafe extern "C" fn(*mut u8, u32, u32) -> i32;
-struct Registration {
+pub(crate) type Configure =
+    extern "C" fn(u32, u32, u32, Option<Filter>, Option<Filter>, u32) -> i32;
+const AREA: usize = 84 * 120;
+const DELETE: u32 = 36;
+#[derive(Clone, Copy)]
+struct Config {
     owner: u32,
-    filter: Filter,
-    interval: u32,
-    last: u32,
-    ready: bool,
+    flags: u32,
+    period: u32,
+    back: Option<Filter>,
+    glass: Option<Filter>,
+    alpha: u32,
 }
-static mut SERVICE: Option<Registration> = None;
-static mut VIEW: *mut c_void = null_mut();
-static mut PARENT: *mut c_void = null_mut();
-// Stable addresses for outstanding draw commands, even if the Cube stops.
-static mut PIXELS: [u32; 84 * 120] = [0; 84 * 120];
-static mut SOURCE: [u32; 6] = [0; 6];
-
-unsafe extern "C" fn gone(ev: *mut c_void) {
-    if platform::motion_event_object(ev) == VIEW {
-        VIEW = null_mut();
-        PARENT = null_mut();
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Descriptor([u32; 7]);
+impl Descriptor {
+    unsafe fn publish(&mut self, w: usize, h: usize, pixels: *const u32) {
+        if self.0[0] != 0 {
+            home::drop_image(self as *const Self as u32);
+        }
+        self.0 = [
+            0x1019,
+            ((h as u32) << 16) | w as u32,
+            4 * w as u32,
+            (w * h * 4) as u32,
+            pixels as u32,
+            0,
+            0,
+        ];
+        home::clean(self);
     }
 }
-unsafe fn detach() {
-    let view = VIEW;
-    VIEW = null_mut();
-    PARENT = null_mut();
-    if !view.is_null() {
-        crate::motion::forget_tree(view);
-        platform::lvx_object_delete(view);
+#[repr(align(64))]
+struct Pixels([u32; AREA]);
+static mut SOURCE: [Descriptor; 2] = [Descriptor([0; 7]); 2];
+static mut FRAMES: [Pixels; 2] = [const { Pixels([0; AREA]) }; 2];
+static mut RAW: Pixels = Pixels([0; AREA]);
+static mut GLASS: Pixels = Pixels([0; AREA]);
+static mut ACTIVE: usize = 0;
+static mut GENERATION: u32 = 0;
+static mut SETTINGS: Option<Config> = None;
+static mut CACHE: Cache = Cache::new();
+#[path = "scene_cache.rs"]
+mod cache;
+use cache::Cache;
+#[derive(Clone, Copy, Default)]
+struct Layer {
+    parent: u32,
+    view: u32,
+    opacity: u32,
+    texture: u32,
+}
+static mut LAYERS: [Layer; 5] = [Layer {
+    parent: 0,
+    view: 0,
+    opacity: 0,
+    texture: 0,
+}; 5];
+unsafe extern "C" fn gone(e: Obj) {
+    let obj = platform::motion_event_object(e) as u32;
+    for layer in &mut *ptr::addr_of_mut!(LAYERS) {
+        if layer.view == obj {
+            layer.view = 0;
+            layer.texture = 0;
+        }
+        if layer.parent == obj {
+            *layer = Layer::default();
+        }
     }
+}
+unsafe fn dispose(i: usize) {
+    let last = core::mem::take(&mut LAYERS[i]);
+    if last.parent == 0 {
+        return;
+    }
+    if last.view != 0 && home::contains(last.parent, last.view) {
+        platform::lvx_object_delete(last.view as Obj);
+    }
+    if last.opacity != 0 && home::style(last.parent, 0x1d) == 0 {
+        home::set(last.parent, 0x1d, last.opacity);
+    }
+    home::unlisten(last.parent, gone);
+}
+unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool {
+    let mut dirty = false;
+    if LAYERS[i].parent != p {
+        dispose(i);
+        if p == 0 {
+            return false;
+        }
+        if !home::listen(p, gone, DELETE) {
+            return false;
+        }
+        LAYERS[i].parent = p;
+        dirty = true;
+    }
+    if p == 0 {
+        return false;
+    }
+    if transparent {
+        let old = home::style(p, 0x1d);
+        if old != 0 {
+            LAYERS[i].opacity = old;
+            home::set(p, 0x1d, 0);
+            dirty = true;
+        }
+    } else if texture != 0 {
+        let v = LAYERS[i].view;
+        if v == 0 {
+            let obj = (components::image_backend().create)(p as Obj, texture as _);
+            if obj.is_null() {
+                return false;
+            }
+            if !home::listen(obj as u32, gone, DELETE) {
+                platform::lvx_object_delete(obj);
+                return false;
+            }
+            LAYERS[i].view = obj as u32;
+            display::fit_backdrop(obj);
+            LAYERS[i].texture = texture;
+            dirty = true;
+        } else if LAYERS[i].texture != texture {
+            platform::lv_image_set_src(v as Obj, texture as _);
+            LAYERS[i].texture = texture;
+            dirty = true;
+        }
+    }
+    dirty
+}
+unsafe fn reset() {
+    SETTINGS = None;
+    controls::clear();
+    for i in 0..5 {
+        let p = LAYERS[i].parent;
+        dispose(i);
+        if p != 0 && home::stable() {
+            home::refresh(i, p);
+        }
+    }
+    CACHE = Cache::new();
 }
 pub(crate) extern "C" fn register(owner: u32, filter: Option<Filter>, interval: u32) -> i32 {
+    configure(owner, filter.is_some() as u32, interval, filter, None, 0)
+}
+pub(crate) extern "C" fn configure(
+    owner: u32,
+    flags: u32,
+    period: u32,
+    back: Option<Filter>,
+    glass: Option<Filter>,
+    alpha: u32,
+) -> i32 {
     unsafe {
         if !cube_runtime::service_owner(owner) {
             return -13;
         }
-        if (&*ptr::addr_of!(SERVICE))
-            .as_ref()
-            .is_some_and(|v| v.owner != owner)
-        {
+        if SETTINGS.is_some_and(|cfg| cfg.owner != owner) {
             return -16;
         }
-        if let Some(f) = filter {
-            if !cube_runtime::valid_handler(owner, f as usize) {
+        if flags > 255
+            || alpha > 100
+            || (period != 0 && !(100..=5000).contains(&period))
+            || (flags & 15 != 0 && flags & 64 == 0) != back.is_some()
+            || (flags & 48 != 0) != glass.is_some()
+            || flags & 0xa0 == 0xa0
+        {
+            return -22;
+        }
+        for callback in [back, glass].into_iter().flatten() {
+            if !cube_runtime::valid_handler(owner, callback as usize) {
                 return -13;
             }
-            if interval != 0 && !(100..=5000).contains(&interval) {
-                return -22;
-            }
         }
-        detach();
-        SERVICE = filter.map(|f| Registration {
-            owner,
-            filter: f,
-            interval,
-            last: 0,
-            ready: false,
-        });
+        reset();
+        if flags != 0 {
+            SETTINGS = Some(Config {
+                owner,
+                flags,
+                period,
+                back,
+                glass,
+                alpha,
+            });
+        }
         0
     }
 }
+unsafe fn update(cfg: Config, now: u32) {
+    if cfg.back.is_none() && cfg.glass.is_none() {
+        return;
+    }
+    let id = home::dial_id();
+    if !(&mut *ptr::addr_of_mut!(CACHE)).due(now, id, cfg.period) {
+        return;
+    }
+    let raw = &mut *ptr::addr_of_mut!(RAW);
+    if !display::thumbnail(&mut raw.0) {
+        return;
+    }
+    let hash = cache::signature(&raw.0);
+    if !(&*ptr::addr_of!(CACHE)).changed(id, hash) {
+        return;
+    }
+    let next = ACTIVE ^ 1;
+    let frame = &mut *ptr::addr_of_mut!(FRAMES[next]);
+    if let Some(f) = cfg.back {
+        frame.0.copy_from_slice(&raw.0);
+        if f(frame.0.as_mut_ptr().cast(), 84, 120) != 0 {
+            return;
+        }
+    }
+    if let Some(f) = cfg.glass {
+        let glass = &mut *ptr::addr_of_mut!(GLASS);
+        glass.0.copy_from_slice(&raw.0);
+        if f(glass.0.as_mut_ptr().cast(), 84, 120) != 0 {
+            return;
+        }
+    }
+    if cfg.back.is_some() {
+        home::clean(frame);
+        SOURCE[next].publish(84, 120, frame.0.as_ptr());
+    }
+    ACTIVE = next;
+    GENERATION = GENERATION.wrapping_add(1);
+    (&mut *ptr::addr_of_mut!(CACHE)).publish(id, hash);
+}
 pub(crate) unsafe fn tick() {
-    let Some(service) = (&mut *ptr::addr_of_mut!(SERVICE)).as_mut() else {
+    let Some(cfg) = SETTINGS else {
         return;
     };
-    if !cube_runtime::live_owner(service.owner) {
-        detach();
-        SERVICE = None;
+    if !cube_runtime::live_owner(cfg.owner) {
+        reset();
         return;
     }
     if display::power() != 2 {
         return;
     }
-    let Some(ms) = platform::motion_milliseconds() else {
+    let Some(now) = platform::motion_milliseconds() else {
         return;
     };
-    if display::showing_dial() {
-        if !VIEW.is_null() {
-            detach();
-            service.last = ms;
-            return;
-        }
-        let period = if service.ready {
-            service.interval
-        } else {
-            1000
-        };
-        if period == 0 || ms.wrapping_sub(service.last) < period {
-            return;
-        }
-        service.last = ms;
-        let pixels = ptr::addr_of_mut!(PIXELS);
-        service.ready = false;
-        if !display::thumbnail(&mut *pixels) {
-            return;
-        }
-        if (service.filter)(pixels.cast(), 84, 120) != 0 {
-            return;
-        }
-        let invalidate: unsafe extern "C" fn(*const c_void) =
-            mem::transmute(crate::generated_symbols::SYMBOLS.image_cache_drop);
-        invalidate(ptr::addr_of!(SOURCE).cast());
-        SOURCE = [
-            0x1019,
-            480u32 / 4 << 16 | 84,
-            84 * 4,
-            84 * 120 * 4,
-            pixels as u32,
-            0,
-        ];
-        service.ready = true;
+    let roots = home::roots();
+    if cfg.flags & 128 != 0 {
+        controls::selector(roots[0]);
+    }
+    if !home::stable() || home::moving(&roots) {
+        (&mut *ptr::addr_of_mut!(CACHE)).motion(now);
         return;
     }
-    if !service.ready {
+    if !(&*ptr::addr_of!(CACHE)).settled(now) {
         return;
     }
-    let parent = display::launcher_root();
-    if parent != PARENT {
-        detach();
+    if roots[..4].iter().any(|&v| v != 0) {
+        update(cfg, now);
     }
-    if parent.is_null() || !VIEW.is_null() {
-        return;
+    let texture = if CACHE.ready && cfg.back.is_some() {
+        ptr::addr_of!(SOURCE[ACTIVE]) as u32
+    } else {
+        0
+    };
+    let transparent = cfg.flags & 64 != 0;
+    let mut dirty = 0;
+    for (i, &p) in roots.iter().enumerate() {
+        let enabled = cfg.flags & (1 << i.min(3)) != 0 && (texture != 0 || transparent);
+        if apply_layer(i, if enabled { p } else { 0 }, transparent, texture) {
+            dirty |= 1 << i;
+        }
     }
-    let view = (components::image_backend().create)(parent, ptr::addr_of!(SOURCE).cast());
-    if view.is_null() {
-        return;
+    if cfg.glass.is_some() && CACHE.ready {
+        dirty |= controls::update(
+            roots,
+            cfg.flags,
+            cfg.alpha,
+            GENERATION,
+            &*ptr::addr_of!(GLASS.0),
+        );
     }
-    VIEW = view;
-    PARENT = parent;
-    platform::lv_obj_add_event_cb(view, gone as *const () as *const c_void, 0x23, null_mut());
-    display::fit_backdrop(view);
+    for i in 1..4 {
+        if dirty & (1 << i) != 0 {
+            home::refresh(i, roots[i]);
+        }
+    }
 }

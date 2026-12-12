@@ -1,0 +1,141 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "home_scene"
+address = 0x200D0948
+isa = "data"
+prototype = "home page descriptor"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_notifications"
+address = 0x200D10C0
+isa = "data"
+prototype = "notification list descriptor"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_control_root"
+address = 0x2010FE50
+isa = "data"
+prototype = "control center root slot"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_widget_root"
+address = 0x201100E0
+isa = "data"
+prototype = "widget root slot"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_notice_root"
+address = 0x20110EF4
+isa = "data"
+prototype = "message root slot"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_panel_table"
+address = 0x2011012C
+isa = "data"
+prototype = "four panel records stride 20"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_box_class"
+address = 0x2CDBA8B4
+isa = "data"
+prototype = "business container class"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_page_class"
+address = 0x2CCE0308
+isa = "data"
+prototype = "directional container class"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_button_class"
+address = 0x2CDB9D6C
+isa = "data"
+prototype = "P67 button class"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/background_surfaces.rs and tools/verify_honeycomb_abi.py, button at 98848C."
+
+[[symbol]]
+name = "home_img_class"
+address = 0x2CCE61EC
+isa = "data"
+prototype = "P67 image class"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/background_surfaces.rs and home.rs."
+
+[[symbol]]
+name = "home_dial_id"
+address = 0x20119770
+isa = "data"
+prototype = "active dial identity"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_cc_preview"
+address = 0x2010FE64
+isa = "data"
+prototype = "control center preview slot"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_widget_preview"
+address = 0x201100CC
+isa = "data"
+prototype = "widget preview slot"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_notice_preview"
+address = 0x20110ED4
+isa = "data"
+prototype = "message preview slot"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_redraw"
+address = 0x0CA5FB41
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*,uint32_t,buffer*)"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/home.rs panel validation, descriptors and snapshot refresh."
+
+[[symbol]]
+name = "home_style_set"
+address = 0x0CAC0BB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*,uint32_t,uint32_t,uint32_t)"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/fwaddr.rs and gfx.rs obj_set_local_style_prop, boot copy A00BB0."
+
+[[symbol]]
+name = "home_cache_clean"
+address = 0x0C588F89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t,void*,uint32_t)"
+status = "static_recovered"
+evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/capture.rs s541_clean_pixels."

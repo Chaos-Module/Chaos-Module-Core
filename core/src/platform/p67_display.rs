@@ -1,5 +1,6 @@
 //! 3.101.043 only. UI owner except the read-only screen-state byte and VFS.
 pub(crate) mod grid;
+pub(crate) mod home;
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
@@ -170,13 +171,16 @@ pub(crate) unsafe fn launcher_root() -> *mut c_void {
     root as *mut c_void
 }
 pub(crate) unsafe fn fit_backdrop(image: *mut c_void) {
+    fit_image(image, 1024);
+}
+pub(crate) unsafe fn fit_image(image: *mut c_void, zoom: i32) {
     let pivot: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_pivot);
     let scale: unsafe extern "C" fn(*mut c_void, i32, i32) = mem::transmute(SYMBOLS.image_scale);
     let order: unsafe extern "C" fn(*mut c_void, i32) = mem::transmute(SYMBOLS.child_move);
     platform::lvx_object_add_flag(image, 1 << 18);
     platform::lvx_object_align(image, platform::LV_ALIGN_TOP_LEFT, 0, 0);
     pivot(image, 0, 0);
-    scale(image, 1024, 1024);
+    scale(image, zoom, zoom);
     order(image, 0);
 }
 

@@ -89,6 +89,8 @@ struct HostV1 {
     grid: unsafe extern "C" fn(u32,*const f32,Option<platform::p67_display::grid::Model>)->i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    scene: crate::cube_development::background::Configure,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -102,7 +104,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 216);
+    assert!(mem::size_of::<HostV1>() == 220);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -164,6 +166,8 @@ impl HostV1 {
             grid: platform::p67_display::grid::register,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             legacy_slot,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            scene: crate::cube_development::background::configure,
         }
     }
 }
