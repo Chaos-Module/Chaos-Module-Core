@@ -46,7 +46,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
             skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
             continue
         recipe = tomllib.loads((repository / "cube/build.toml").read_text(encoding="utf-8"))
-        if set(recipe) - {"schema", "source", "targets", "icon", "licenses", "blocked"}:
+        if set(recipe) - {"schema", "source", "rust_model", "targets", "icon", "licenses", "blocked"}:
             raise ValueError(f"Unsupported fields in Cube build recipe: {relative}")
         if (repository / "cube/resources").exists():
             raise ValueError(f"Cube resources need an explicit packaging recipe: {relative}")
