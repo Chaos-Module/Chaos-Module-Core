@@ -494,6 +494,8 @@ def main():
     # The deleted module leaves the list; no placeholder row or page remains.
     assert resource_label not in names(), names()
     assert '开启' not in names() and '模块管理' in names()
+    assert visible_surface(management) == original_list
+    assert m.nodes[list_content]['scroll_y'] == 27
     assert key(resources['published']) not in m.files and key(resources['module_path']) not in m.files
     assert key(resources['disable_request']) not in m.files
     assert m.files[key(resources['load_result'])] == b'active\n'

@@ -365,7 +365,9 @@ unsafe fn refresh(page: &mut Page) {
                 index,
             }
         }
-        _ => Screen::List(0),
+        Screen::Details { offset, .. } | Screen::Confirm { offset, .. } => {
+            Screen::List(clamp_offset(offset, count))
+        }
     };
     // Identity matters even if newly inserted/replaced rows have the same
     // states as the old rows. Otherwise a restored module stays invisible.
