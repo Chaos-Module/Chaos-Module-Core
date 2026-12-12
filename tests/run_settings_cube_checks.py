@@ -22,7 +22,7 @@ def verify(ap,build):
     assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     n67=report['device_id']=='n67'
     selected=[p for p in report['cube_intake']['packages'] if p['id'] in
-              ('keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal')]
+              ('keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal','ultra_power_saver')]
     m=N67MotionProbe(ap,selected[0]['module_path']) if n67 else MultiCubeProbe(ap,report['cube_intake']['packages'])
     symbols={s['name']:s['address'] for path in (ROOT/'firmwares'/report['target_id']/'symbols').glob('*.toml')
              for s in tomllib.loads(path.read_text()).get('symbol',[])}
@@ -171,6 +171,28 @@ def verify(ap,build):
         assert fd==70 and req==0x1902
         rtc.append(struct.unpack('<11i',m.cpu.mem_read(arg,44)));return 0
     stub('nuttx_ioctl',ioctl)
+    power=next(p for p in selected if p['id']=='ultra_power_saver')
+    preference=key(power['settings_directory']+'/config.bin')
+    tap('省电模式')
+    fail_config=True
+    tap('极致省电模式')
+    assert '设置失败' in texts() and preference not in m.files
+    fail_config=False
+    tap('极致省电模式')
+    assert m.files[preference]==b'\x01'
+    # A queued phone status request waits for the fifth idle poll.
+    status=key('/data/chaos/cube.status.request')
+    m.files[status]=b'0123456789abcdef\n'
+    for _ in range(4):
+        assert m.advance()==1_000_000 and status in m.files
+    assert m.advance()==1_000_000 and status not in m.files
+    m.tick(150)  # Return to the UI owner after running the worker.
+    tap('极致省电模式')
+    assert m.files[preference]==b'\x00'
+    m.files[status]=b'0123456789abcdef\n'
+    assert m.advance()==1_000_000 and status not in m.files
+    m.tick(150)  # Return to the UI owner after running the worker.
+    back()
     tap('日期设置');assert '02/29' in texts();tap('设置日期');erase(4)
     for d in '1029':tap(d)
     confirm();assert len(rtc)==1
