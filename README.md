@@ -24,7 +24,25 @@ python3 build.py --all --approve-cube all
 |---|---|---|
 | Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
 | Xiaomi Smart Band 9 Pro / N67 | `n67-3.1.190` | 主机、静态检查通过；分阶段加载器为内部实验，真机未测 |
-| Redmi Watch 6 / P65 | `p65-3.100.031` | 适配中。仅提供 432×514 安装器界面预览，原生 ABI 待核验 |
+| Redmi Watch 6 / P65 | `p65-3.100.031` | 手动加载单页 Core，已通过原厂 AP 的 ARM 模拟和包内 Lua 检查，整机待测 |
+
+### Redmi Watch 6 手动注入
+
+使用完整 OTA 构建，复核时传入同一 OTA 解出的 AP。主机需要 Rust 的
+`thumbv8m.main-none-eabi` 目标、ld.lld、Python 的 pyelftools、Capstone、Unicorn 和 Lua。
+
+```sh
+python3 build.py --target p65-3.100.031 --manual-core /path/to/miwear.watch.p65_v3.100.031_full_29136140.bin
+python3 tests/verify_p65_manual.py /path/to/vela_ap.bin --lua lua
+```
+
+安装包在 `dist/p65-3.100.031/manual/chaos-installer.bin`，同目录有 `chaos_core.ko`
+和 `build-report.json`。手动版 1.0.1 与下方预览版共用表盘 ID `990000000065`，
+按升级安装会替换预览。打开安装器点「注入 Chaos」，等待注册回执，再从应用列表打开
+Chaos 核对 Core 版本、机型和固件。失败时查看「注入日志」。模块已驻留时须重启后再试。
+
+本版只注册启动器和一个信息页。重启后需要重新手动注入。尚未接入设置入口、自动启动、
+Cube 和 ChaosConnect，暂不参加 `--all` 或常规 `--core` 构建。
 
 ### Redmi Watch 6 界面预览
 
