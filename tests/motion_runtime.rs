@@ -76,11 +76,13 @@ fn feedback_reverses_cancels_and_cleans_up_through_the_production_owner() {
         motion::bind_press(11 as _);
         motion::bind_press(11 as _);
     }
-    assert_eq!(STATE.lock().unwrap().filters, [1, 3, 8]);
+    assert_eq!(STATE.lock().unwrap().filters, [1, 2, 3, 8]);
     event(11, 1);
     advance(40);
     let pressed = STATE.lock().unwrap().colors.last().unwrap().1;
     assert!(pressed > 0x262626 && pressed < 0x3e3e3e);
+    event(11, 2);
+    assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, pressed)));
     event(11, 8);
     advance(16);
     for _ in 0..80 { advance(16); }
