@@ -26,6 +26,8 @@ static mut MOTION_INPUT: u32 = 0;
 static mut MOTION_RESULT: PointerResult = PointerResult{x:168,y:240,progress:0,gesture:0};
 static mut RECORD_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut RECORD_FRAME: u32 = 0;
+static mut RECORD_FORMAT: u32 = 0;
+static mut RECORD_STARTED: u32 = 0;
 static mut OVERLAY_ROOT: *mut core::ffi::c_void = core::ptr::null_mut();
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
@@ -107,6 +109,8 @@ unsafe fn capture_bmp(path: &[u8])->i32 {
 }
 unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
     if MEDIA.load(Ordering::Acquire) & 1 == 0 { return; }
+    let now=platform::motion_milliseconds().unwrap_or(RECORD_STARTED);
+    if RECORD_FRAME>=300 || now.wrapping_sub(RECORD_STARTED)>=300_000 { stop_recording(); MEDIA.fetch_and(!1,Ordering::AcqRel); return; }
     // Capture is performed on the LVGL timer task. The same validated fb0
     // reader is used for screenshots, while each frame receives a stable name
     // for the media browser and later APNG/GIF packaging.
@@ -116,7 +120,8 @@ unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
 }
 unsafe fn start_recording() -> i32 {
     if !RECORD_TIMER.is_null() { return 0; }
-    RECORD_FRAME=0;
+    RECORD_FRAME=0; RECORD_STARTED=platform::motion_milliseconds().unwrap_or(0);
+    let mkdir:unsafe extern "C" fn(*const u8,u32)->i32=core::mem::transmute(0x0C1D05E9usize); let _=mkdir(b"/data/chaos/media\0".as_ptr(),0o755);
     RECORD_TIMER=platform::lv_timer_create(record_tick, 67, ptr::null_mut());
     if RECORD_TIMER.is_null() { -12 } else { 0 }
 }
@@ -126,7 +131,7 @@ unsafe fn stop_recording() {
 pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
     if !supported() || !owner(o) || a>4 { return -95; }
     if a==2 { unsafe { let rc=capture_bmp(b"/data/chaos/media/screenshot.bmp\0"); if rc<0{return rc;} } return 0; }
-    if a==1 { unsafe { let rc=start_recording(); if rc<0{return rc;} } }
+    if a==1 { unsafe { RECORD_FORMAT=_format; let rc=start_recording(); if rc<0{return rc;} } }
     if a==0 || a==4 { unsafe { stop_recording(); } }
     let old=MEDIA.load(Ordering::Acquire);
     let next=match a { 0=>old&!1, 1=>old|1, 3=>old&!2, 4=>0, _=>old };
