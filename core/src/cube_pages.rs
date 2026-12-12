@@ -506,14 +506,19 @@ pub(crate) unsafe fn repaint() {
     if let Some(departure) = departure {
         keyboard_motion::return_to(departure, retired, SURFACE);
     } else if let Some(previous) = previous.filter(|view| {
-        // The delete prompt and its confirm button belong to the full surface.
-        // Mount and retire it as a unit, outside the sliding list animation.
-        !was_confirmation && matches!(CONFIRMATION, None)
-            && !route.input && !view.route.input
+        !route.input && !view.route.input
             && (view.route != route
                 || matches!((view.list, list), (Some(old), Some(new)) if old != new))
     }) {
-        if previous.route == route
+        let confirmation = matches!(CONFIRMATION, Some(_));
+        if was_confirmation || confirmation {
+            // A file prompt and its header share one non-scrolling surface.
+            // Retire the old view together, including on a rapid cancellation.
+            if previous.route.owner == route.owner && was_confirmation != confirmation {
+                retired.discard();
+                components::fade_confirmation(SURFACE, confirmation);
+            }
+        } else if previous.route == route
             && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
         {
             components::refresh_content(SURFACE);
