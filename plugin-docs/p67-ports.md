@@ -13,7 +13,7 @@
 | ScreenCapture 0.4.0 · 28f6fbb | capture_format.rs、capture_settings.rs 中的设置结构和解析器 | GIF89a 差分与静帧合并，APNG 全帧。截屏与录屏各自保存目录和格式，灵动点读取同一套偏好。两个媒体目录合并、按类型分页，可预览 PNG/BMP。确认删除后回原列表。 |
 | SystemAppearance 0.6.0 · 1ea332a | desktop_scale、honeycomb 几何与相机、background_pixels 分批任务、blur_params 参数校验 | 蜂窝与三项 RW6 设置互斥。启动器、控制中心、通知和小部件共用受控表盘快照。按钮和背景各自调色、采样，可按组重置。 |
 
-构建配方 `rust_model` 只接受同一固定仓库内的 Rust 文件，入口仍为 C，使用稳定的 C ABI。P67 的宿主表扩展到 232 字节，第 228 字节偏移处追加双间隔接口，保留旧单间隔接口。N67 继续使用 184 字节宿主。新包应和同一批次的 Core 配套使用。
+构建配方 `rust_model` 只接受同一固定仓库内的 Rust 文件，入口仍为 C，使用稳定的 C ABI。P67 的宿主表扩展到 236 字节，第 232 字节偏移处追加[字体与图标接口](theme.md)，第 228 字节偏移处追加双间隔接口，保留旧单间隔接口。N67 继续使用 184 字节宿主。新包应和同一批次的 Core 配套使用。
 
 旧设置由固件目录的 `legacy-settings.toml` 按内置模块分配。激活时先读自身的 `/data/cube/<id>/settings/config.bin`。仅在私有设置缺失时读取对应历史文件，旧文件保持原状。首次修改写入模块私有目录。损坏的旧记录不覆盖新配置。
 
@@ -33,7 +33,7 @@
 
 ## 已验证范围
 
-- 构建使用 `python build.py --target p67-3.101.043 --approve-cube all`。N67 回归使用 `n67-3.1.190`。分别有 18 和 12 个包。运行 `python tests/verify_full_cube_targets.py` 核对精确版本、包摘要和安装资源。
+- 构建使用 `python build.py --target p67-3.101.043 --approve-cube all`。N67 回归使用 `n67-3.1.190`。加入字体和图标后分别有 20 和 12 个包。运行 `python tests/verify_full_cube_targets.py` 核对精确版本、包摘要和安装资源。
 - `python tests/run_native_checks.py` 通过，含 C、Rust 与 74 项 Python 测试。`python modules/Chaos-Module-ScreenCapture/test_encoder.py` 对照 16 组编码图像。
 - `python tests/run_appearance_checks.py <P67-AP> dist/p67-3.101.043/cube-intake` 运行四个模块和 Core 的 ARM 代码。覆盖网格保护、色值、动态冻结、通知图标回收、弧形菜单、常亮、亮度、触控点默认状态、两套媒体设置、双目录同名文件取消与确认删除。GUI、传感器外围、存储与显示使用模型。
 - `python tests/run_official_cube_checks.py <AP> dist/<target>/cube-intake` 验证官方模块及管理器。`python tests/run_surface_firmware_checks.py <P67-AP>` 执行精确 AP 的布局、震动和电量指令。Mirage 先前的 18 模块注册记录对应 `8e647b6`，本轮不沿用该结果。
