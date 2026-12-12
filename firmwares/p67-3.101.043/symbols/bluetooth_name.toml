@@ -1,0 +1,20 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "bt_local_name_set"
+address = 0x0C3AF5C9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, const char *name)"
+status = "static_recovered"
+evidence = "Exact AP bttool caller at 0x0C6F393A; command 34. tests/run_bluetooth_name_firmware_checks.py checks rejection, payload and transport/service errors."
+
+[[symbol]]
+name = "bt_local_name_get"
+address = 0x0C3AF61D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *client, char *out, unsigned int capacity)"
+status = "static_recovered"
+evidence = "Exact AP command 35 copies 64 bytes only on transport success with capacity >=64. No defined status return. tests/run_bluetooth_name_firmware_checks.py checks the sentinel and copied extent."
