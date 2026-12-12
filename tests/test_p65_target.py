@@ -11,11 +11,38 @@ TARGET = "p65-3.100.031"
 
 
 class P65Target(unittest.TestCase):
-    def test_pending_target_is_never_an_installable_core(self):
+    def test_pending_target_is_excluded_from_full_core_builds(self):
         self.assertIn(TARGET, build.discover_targets(pending=True))
         self.assertNotIn(TARGET, build.discover_targets())
         with self.assertRaisesRegex(SystemExit, "native ABI"):
             build.load_target_config(TARGET)
+
+    def test_manual_core_requires_an_exclusive_target_and_exact_ota(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, "prepare_target_assets") as assets:
+            ota = Path(tmp) / "wrong.bin"
+            ota.write_bytes(b"wrong full OTA")
+            target = ["--target", TARGET]
+            for args, error in [
+                (["--all"], "requires --target only"),
+                (target + ["--core"], "requires --target only"),
+                (target + ["--ui-baseline", str(ota)], "requires --target only"),
+                (target + ["--approve-cube", "all"], "requires --target only"),
+                (["--target", "p67-3.101.043"], "No manual ET_REL adapter"),
+                (target, "Wrong full OTA"),
+            ]:
+                stderr = StringIO()
+                with self.subTest(args=args), redirect_stderr(stderr), patch(
+                    "sys.argv", ["build.py", *args, "--manual-core", str(ota)]
+                ):
+                    with self.assertRaises(SystemExit) as failure:
+                        build.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn(error, stderr.getvalue())
+            assets.assert_not_called()
 
     def test_core_compares_both_lines_and_keeps_property_strings_terminated(self):
         device = tomllib.loads((build.DEVICES_DIR / "p65/device.toml").read_text())
