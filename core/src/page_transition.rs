@@ -190,7 +190,8 @@ impl PageTransition {
 
     unsafe fn paint_module(&self, module: &ModuleDrawing) {
         let fraction = self.spring.value().clamp(0, ONE);
-        if fraction < ONE / 2 {
+        let handoff = ONE / 2;
+        if fraction < handoff {
             platform::lv_obj_clear_flag(self.layers.background, chaos_ui::FLAG_HIDDEN);
             platform::lvx_object_add_flag(self.layers.foreground, chaos_ui::FLAG_HIDDEN);
         } else {
@@ -202,7 +203,13 @@ impl PageTransition {
         platform::lv_obj_set_style_bg_opa(self.shade, shade, 0);
         let opacity = (255 * (3 * (ONE - fraction)).min(ONE) / ONE) as u8;
         platform::lv_obj_set_style_bg_opa(module.visual.card, opacity, 0);
-        if !module.visual.title.is_null() { platform::text_opacity(module.visual.title, opacity); }
+        if !module.visual.title.is_null() {
+            // The destination uses its own labels. Clear the proxy title
+            // before revealing them and fade it back when returning.
+            let fade_window = ONE / 4;
+            let title_opacity = 255 * (handoff - fraction).clamp(0, fade_window) / fade_window;
+            platform::text_opacity(module.visual.title, title_opacity as u8);
+        }
     }
 
     pub(crate) unsafe fn finish(self) {

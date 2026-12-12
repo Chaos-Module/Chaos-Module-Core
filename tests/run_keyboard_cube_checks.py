@@ -63,25 +63,32 @@ def verify(ap,build):
     def entrance_proxy():
         overlay, = (h for h,n in m.nodes.items() if n['parent']==app and n.get('size')==(336,400))
         card, = (h for h,n in m.nodes.items() if n['parent']==overlay)
-        assert '进入模块' in labels(card)
-        return card
+        title, = (h for h,n in m.nodes.items() if n['parent']==card and n['text']=='进入模块')
+        return card, title
 
     tap(header_button(258));m.frame(4_000)
     tap(visible_row('模块管理'));m.frame(4_000)
     tap(visible_row('键盘'));m.frame(4_000)
     entry = visible_row('进入模块')
     tap(entry)
-    proxy = entrance_proxy()
+    proxy, proxy_title = entrance_proxy()
     start_y = m.nodes[proxy]['style'][8]
     assert m.nodes[entry]['style'][33] == 0
+    assert m.nodes[proxy_title]['style'][86] == 255
     m.frame(64)
     assert m.nodes[proxy]['style'][8] < start_y
+    for _ in range(16):
+        if any(n['text']=='测试' and visible(h) for h,n in m.nodes.items()):
+            break
+        m.frame()
+    test_row = visible_row('测试')
+    assert m.nodes[proxy_title]['style'][86] == 0
     m.frame(4_000)
     assert proxy not in m.nodes
-    test_row = visible_row('测试')
     tap(header_button(6))
-    proxy = entrance_proxy()
+    proxy, proxy_title = entrance_proxy()
     assert m.nodes[proxy]['style'][8] == 6
+    assert m.nodes[proxy_title]['style'][86] == 0
     m.frame(64)
     assert m.nodes[proxy]['style'][8] > 6
     m.frame(4_000)
