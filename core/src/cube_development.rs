@@ -5,8 +5,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use crate::platform;
 use core::ptr;
 
-#[repr(C)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32 }
-#[repr(C)] #[derive(Clone,Copy)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32 }
+#[repr(C)] #[derive(Default)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32,pub raw:[u32;5],pub flipped:u32 }
+#[repr(C)] #[derive(Clone,Copy,Default)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32,pub raw_x:i32,pub raw_y:i32,pub direct:u32,pub down:u32,pub reset:u32 }
 pub type MotionHandler = unsafe extern "C" fn(*const MotionSample,*mut PointerResult);
 pub type TransitionHandler = unsafe extern "C" fn(u32,u32,u32)->u32;
 static TRANSITIONS: AtomicU32=AtomicU32::new(0);

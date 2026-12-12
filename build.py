@@ -488,6 +488,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     specs = BUILD_DIR / firmware["target_id"] / variant / "approved.rs"
     specs.parent.mkdir(parents=True, exist_ok=True)
     entries, packages, bundle_assets = [], [], []
+    migration_file = FIRMWARES_DIR / firmware["target_id"] / "legacy-settings.toml"
+    migration = tomllib.loads(migration_file.read_text(encoding="utf-8")) if bundled and migration_file.is_file() else {}
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
@@ -532,8 +534,14 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         nul = "\\0"
         bundle_field = (f'Some(concat!(env!("CHAOS_ASSET_DIR"), "/{bundled_asset}{nul}").as_bytes())'
                         if bundled_asset else "None")
+        legacy = "None"
+        if identifier in migration:
+            name = migration[identifier]
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]{1,48}\.cfg", name):
+                raise ValueError(f"Invalid legacy preference for {identifier}")
+            legacy = f'Some(b"/data/chaos/{name}{nul}")'
         entries.append(
-            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, "
+            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '

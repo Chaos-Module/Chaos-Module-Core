@@ -14,6 +14,11 @@ use core::{
 
 type Obj = *mut c_void;
 type Choose = unsafe extern "C" fn(u32);
+pub(crate) type Dock = unsafe extern "C" fn(i32, i32) -> u32;
+static mut SAVING: u32 = 0;
+pub(crate) unsafe fn saving(owner: u32) -> bool {
+    owner != 0 && SAVING == owner
+}
 const LABELS: [&str; 9] = [
     "显示时间\0",
     "亮度\0",
@@ -41,6 +46,10 @@ struct Dot {
     y: i32,
     grip: Option<(i32, i32, i32, i32)>,
     dragged: bool,
+    pressed_at: u32,
+    released: bool,
+    target: Option<(i32, i32)>,
+    dock: Option<Dock>,
     visible: bool,
     open: bool,
     close: bool,
@@ -72,7 +81,7 @@ fn now() -> u32 {
 impl Dot {
     unsafe fn place(&mut self) {
         self.x = self.x.clamp(2, 334 - self.size);
-        self.y = self.y.clamp(18, 462 - self.size);
+        self.y = self.y.clamp(12, 468 - self.size);
         align(self.ring.root, self.x, self.y);
     }
     fn release_timeout(&mut self) -> i32 {
@@ -187,14 +196,18 @@ impl Dot {
             return None;
         }
         if self.grip.is_none() {
-            let dest = if self.x * 2 + self.size < 336 {
-                2
-            } else {
-                334 - self.size
-            };
-            let delta = dest - self.x;
-            if delta != 0 {
-                self.x += delta.signum() * ((delta.abs() + 2) / 3);
+            let (x, y) = self.target.unwrap_or((
+                if self.x * 2 + self.size < 336 {
+                    2
+                } else {
+                    334 - self.size
+                },
+                self.y,
+            ));
+            let step = |d: i32| d.signum() * ((d.abs() + 2) / 3);
+            if self.x != x || self.y != y {
+                self.x += step(x - self.x);
+                self.y += step(y - self.y);
                 self.place();
             }
         }
@@ -232,11 +245,13 @@ unsafe extern "C" fn ring_event(event: Obj) {
     match platform::lv_event_get_code(event) {
         1 => {
             d.dragged = false;
+            d.pressed_at = now();
             d.grip = platform::touch_point(event).map(|(x, y)| (x, y, d.x, d.y));
         }
         2 => {
             if let (Some((x, y)), Some((px, py, ox, oy))) = (platform::touch_point(event), d.grip) {
-                d.dragged |= (x - px).abs().max((y - py).abs()) >= 8;
+                d.dragged |= now().wrapping_sub(d.pressed_at) >= 450
+                    && (x - px).abs().max((y - py).abs()) >= 5;
                 if d.dragged {
                     d.x = ox + x - px;
                     d.y = oy + y - py;
@@ -253,7 +268,10 @@ unsafe extern "C" fn ring_event(event: Obj) {
                 d.open = true;
             }
         }
-        8 => d.grip = None,
+        8 => {
+            d.released = d.grip.is_some() && d.dragged;
+            d.grip = None;
+        }
         _ => {}
     }
 }
@@ -263,6 +281,17 @@ unsafe extern "C" fn tick(timer: Obj) {
     };
     if timer != d.timer {
         return;
+    }
+    if d.released {
+        d.released = false;
+        if let Some(release) = d.dock {
+            if cube_runtime::live_owner(d.owner) {
+                SAVING = d.owner;
+                let anchor = release(d.x, d.y);
+                SAVING = 0;
+                d.target = unpack(anchor, d.size);
+            }
+        }
     }
     let Some((o, choose, i)) = d.update(now()) else {
         return;
@@ -275,6 +304,36 @@ unsafe extern "C" fn tick(timer: Obj) {
     DISPATCH = None;
 }
 
+fn unpack(point: u32, size: i32) -> Option<(i32, i32)> {
+    let x = (point & 65535) as i32;
+    let y = (point >> 16) as i32;
+    ((2..=334 - size).contains(&x) && (12..=468 - size).contains(&y)).then_some((x, y))
+}
+pub extern "C" fn dock(o: u32, point: u32, cb: Option<Dock>) -> i32 {
+    unsafe {
+        let Some(callback) = cb else {
+            return -22;
+        };
+        if !cube_runtime::valid_handler(o, callback as usize) {
+            return -13;
+        }
+        let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+            return -19;
+        };
+        if d.owner != o {
+            return -13;
+        }
+        let Some((x, y)) = unpack(point, d.size) else {
+            return -22;
+        };
+        d.dock = cb;
+        d.target = Some((x, y));
+        d.x = x;
+        d.y = y;
+        d.place();
+        0
+    }
+}
 pub extern "C" fn slots(o: u32, top: u32, middle: u32, bottom: u32) -> i32 {
     unsafe {
         if !cube_runtime::service_owner(o) {
@@ -357,6 +416,10 @@ pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> 
                 y: 216,
                 grip: None,
                 dragged: false,
+                pressed_at: 0,
+                released: false,
+                target: None,
+                dock: None,
                 visible: true,
                 open: false,
                 close: false,

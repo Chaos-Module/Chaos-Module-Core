@@ -81,6 +81,10 @@ struct HostV1 {
     slots: extern "C" fn(u32,u32,u32,u32)->i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     background: extern "C" fn(u32,Option<crate::cube_development::background::Filter>,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    dock: extern "C" fn(u32,u32,Option<crate::cube_development::dot::Dock>)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -94,7 +98,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 200);
+    assert!(mem::size_of::<HostV1>() == 208);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -148,6 +152,10 @@ impl HostV1 {
             slots: crate::cube_development::dot::slots,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             background: crate::cube_development::background::register,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            read_legacy,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            dock: crate::cube_development::dot::dock,
         }
     }
 }
@@ -275,6 +283,20 @@ unsafe fn config_path(owner:u32,suffix:&[u8])->Option<[u8;160]> {
 }
 unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
+    read_setting(&path,out,capacity)
+}
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
+    let Some((index,id))=STARTING else{return -13;};
+    if !is_ui_owner() || id!=owner {return -13;}
+    let Some(path)=crate::cube_intake::legacy_setting(index) else{return -2;};
+    if let Some(local)=config_path(owner,b"/config.bin"){
+        let mut existing=[0u8;1];
+        if read_setting(&local,existing.as_mut_ptr(),1)!=-2 {return -13;}
+    }else{return -13;}
+    read_setting(path,out,capacity)
+}
+unsafe fn read_setting(path:&[u8],out:*mut u8,capacity:u32)->i32 {
     if out.is_null() || capacity==0 || capacity>512 {return -22;}
     let fd=platform::fs_open(path.as_ptr(),platform::O_RDONLY|crate::generated_symbols::FS_O_NOFOLLOW,0);
     if fd<0 {return if platform::native_modules::missing_file(fd) {-2}else{-5};}
@@ -289,7 +311,11 @@ unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
     ptr::copy_nonoverlapping(bytes.as_ptr(),out,count);count as i32
 }
 unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
-    if !is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
+    if !is_ui_owner(){return -13;}
+    let allowed=cube_pages::event_owner(owner);
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    let allowed=allowed || crate::cube_development::dot::saving(owner);
+    if !allowed{return -13;}
     if bytes.is_null() || length==0 || length>512 {return -22;}
     let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
     let stage=config_path(owner,b"/config.new").unwrap();

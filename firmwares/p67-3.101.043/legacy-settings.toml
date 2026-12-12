@@ -1,0 +1,5 @@
+# One read-only, explicitly assigned pre-Cube preference per bundled owner.
+gyro_pointer = "gyro-pointer.cfg"
+floating_dot = "floating-ball.cfg"
+screen_capture = "capture.cfg"
+system_appearance = "blur_v2_params.cfg"

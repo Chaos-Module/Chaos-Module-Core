@@ -9,10 +9,15 @@ typedef struct {
     uint32_t ms, page;
     int32_t dx, dy; /* calibrated displacement at 100%, in hundredths of px */
     uint32_t contact, valid;
+    /* cube_model_host only. Latest uORB timestamp and IEEE 754 axis bits. */
+    uint32_t lo, hi, gx, gy, gz, flipped;
 } cube_motion_sample;
 typedef struct {
     int32_t x, y;
     uint32_t progress, gesture; /* percent; 0 none, 1 tap, 2..5 left/right/up/down */
+    /* Host initializes to zero. direct=1 uses the returned raw touch instead. */
+    int32_t raw_x, raw_y;
+    uint32_t direct, down, reset;
 } cube_pointer_result;
 typedef void (*cube_motion_handler)(const cube_motion_sample *,cube_pointer_result *);
 typedef struct {
@@ -61,7 +66,21 @@ typedef struct {
      * resampling when the dial is visible. Zero keeps a static snapshot. */
     int32_t (*background)(uint32_t owner,cube_background_filter filter,uint32_t interval_ms);
 } cube_background_host;
+typedef uint32_t (*cube_dock_callback)(int32_t x,int32_t y);
+typedef struct {
+    cube_background_host base;
+    /* Only for first activation without Cube settings. No path argument. */
+    int32_t (*read_legacy)(uint32_t owner,uint8_t *bytes,uint32_t capacity);
+    /* Points pack X low, Y high. Callback on release supplies the snapped target. */
+    int32_t (*dock)(uint32_t owner,uint32_t anchor,cube_dock_callback release);
+} cube_model_host;
+static inline int32_t cube_previous(const cube_host_v1 *h,uint8_t *bytes,uint32_t capacity) {
+    const cube_model_host *model=(const void*)h;
+    if(!h || h->size<sizeof(*model) || !model->read_legacy)return -2;
+    return model->read_legacy(h->owner,bytes,capacity);
+}
 #if defined(__arm__)
+_Static_assert(sizeof(cube_model_host)==208,"model ABI");
 _Static_assert(sizeof(cube_surface_host)==192,"surface ABI");
 _Static_assert(sizeof(cube_background_host)==200,"background ABI");
 #endif

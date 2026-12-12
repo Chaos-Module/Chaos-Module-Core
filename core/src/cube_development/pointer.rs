@@ -21,6 +21,7 @@ struct Device {
     x: i32,
     y: i32,
     progress: u32,
+    direct: Option<(i32, i32, bool)>,
 }
 static mut DEVICE: Option<Device> = None;
 unsafe fn physical(input: u32) -> bool {
@@ -49,7 +50,9 @@ unsafe extern "C" fn read(input: u32, data: *mut u8) {
         return;
     }
     let now = platform::motion_milliseconds().unwrap_or(0);
-    let (x, y, down) = gyro::point(dev.gesture, dev.x, dev.y, now.wrapping_sub(dev.started));
+    let (x, y, down) = dev
+        .direct
+        .unwrap_or_else(|| gyro::point(dev.gesture, dev.x, dev.y, now.wrapping_sub(dev.started)));
     if !down {
         dev.gesture = 0;
     }
@@ -91,7 +94,7 @@ unsafe fn open_sensor() -> i32 {
     fd
 }
 unsafe fn suspend(dev: &mut Device, now: u32) {
-    if dev.gesture != 0 {
+    if dev.gesture != 0 || dev.direct.take().is_some_and(|t| t.2) {
         dev.gesture = 0;
         let reset: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_reset);
         reset(dev.input, 0);
@@ -104,6 +107,7 @@ unsafe fn suspend(dev: &mut Device, now: u32) {
         y: 0,
         gesture: 0,
         progress: 0,
+        ..Default::default()
     };
     (dev.handler)(
         &MotionSample {
@@ -113,6 +117,7 @@ unsafe fn suspend(dev: &mut Device, now: u32) {
             dy: 0,
             valid: 0,
             contact: 1,
+            ..Default::default()
         },
         &mut result,
     );
@@ -158,6 +163,7 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
     let mut dx = 0;
     let mut dy = 0;
     let mut samples = 0;
+    let mut latest = [0u32; 5];
     let mut invalid =
         rotation < 0 || hand || dev.context != page || now.wrapping_sub(dev.last) > 160;
     for _ in 0..8 {
@@ -171,6 +177,7 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
             break;
         }
         samples += 1;
+        latest.copy_from_slice(&event[..5]);
         let stamp = ((event[1] as u64) << 32) | event[0] as u64;
         let delta = stamp.wrapping_sub(dev.stamp);
         if dev.stamp != 0 {
@@ -215,6 +222,7 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
         y: 240,
         progress: 0,
         gesture: 0,
+        ..Default::default()
     };
     (dev.handler)(
         &MotionSample {
@@ -224,11 +232,22 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
             dy,
             contact: 0,
             valid: 1,
+            raw: latest,
+            flipped: rotation as u32,
         },
         &mut result,
     );
     dev.x = result.x.clamp(24, 312);
     dev.y = result.y.clamp(24, 456);
+    if result.reset != 0 {
+        let reset: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_reset);
+        reset(dev.input, 0);
+    }
+    dev.direct = (result.direct == 1).then_some((
+        result.raw_x.clamp(0, 335),
+        result.raw_y.clamp(0, 479),
+        result.down == 1,
+    ));
     dev.gesture = if result.gesture <= 5 {
         result.gesture
     } else {
@@ -263,6 +282,7 @@ pub extern "C" fn motion(owner: u32, h: Option<MotionHandler>) -> i32 {
                 // Defer deletion if a pointer dispatch itself toggled the switch.
                 dev.owner = 0;
                 dev.gesture = 0;
+                dev.direct = None;
                 platform::lvx_object_add_flag(dev.ring.root, 1);
             }
             return 0;
@@ -316,6 +336,7 @@ pub extern "C" fn motion(owner: u32, h: Option<MotionHandler>) -> i32 {
             x: 168,
             y: 240,
             progress: 0,
+            direct: None,
         });
         if timer.is_null() {
             close_device();
