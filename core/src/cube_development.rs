@@ -30,6 +30,8 @@ static mut RECORD_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut RECORD_FRAME: u32 = 0;
 static mut RECORD_FORMAT: u32 = 0;
 static mut RECORD_STARTED: u32 = 0;
+static mut RECORD_STREAM_FD: i32 = -1;
+static mut RECORD_SEQUENCE: u32 = 0;
 static mut OVERLAY_ROOT: *mut core::ffi::c_void = core::ptr::null_mut();
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
@@ -91,6 +93,11 @@ unsafe fn p67_ioctl(fd:i32, request:u32, arg:*mut u32)->i32 {
 unsafe fn write_all(fd:i32, bytes:&[u8])->bool {
     let mut at=0; while at<bytes.len() { let n=platform::fs_write(fd,bytes[at..].as_ptr().cast(),(bytes.len()-at) as u32); if n<=0{return false} at+=n as usize; } true
 }
+unsafe fn crc32(bytes:&[u8])->u32 { let mut c=!0u32; for &b in bytes {c^=b as u32;for _ in 0..8{c=(c>>1)^((0xedb88320u32)&(0u32.wrapping_sub(c&1)));}} !c }
+unsafe fn apng_chunk(fd:i32,tag:[u8;4],data:&[u8])->bool { let mut h=[0u8;8];h[..4].copy_from_slice(&(data.len() as u32).to_be_bytes());h[4..].copy_from_slice(&tag);let mut both=[0u8;4];both.copy_from_slice(&tag);write_all(fd,&h)&&write_all(fd,data)&&write_all(fd,&crc32(&both).to_be_bytes()) }
+unsafe fn apng_start()->i32 { let fd=platform::fs_open(b"/data/chaos/media/record.apng\0".as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640);if fd<0{return fd;}if !write_all(fd,b"\x89PNG\r\n\x1a\n"){platform::fs_close(fd);return -5;}let mut ih=[0u8;13];ih[..4].copy_from_slice(&336u32.to_be_bytes());ih[4..8].copy_from_slice(&480u32.to_be_bytes());ih[8]=8;ih[9]=2;if !apng_chunk(fd,*b"IHDR",&ih){platform::fs_close(fd);return -5;}let mut actl=[0u8;8];actl[..4].copy_from_slice(&300u32.to_be_bytes());if !apng_chunk(fd,*b"acTL",&actl){platform::fs_close(fd);return -5;}RECORD_SEQUENCE=0;RECORD_STREAM_FD=fd;0 }
+unsafe fn apng_frame()->bool { let fd=RECORD_STREAM_FD;if fd<0{return false;}let seq=RECORD_SEQUENCE;let mut ctl=[0u8;26];ctl[..4].copy_from_slice(&seq.to_be_bytes());ctl[4..8].copy_from_slice(&336u32.to_be_bytes());ctl[8..12].copy_from_slice(&480u32.to_be_bytes());ctl[20..22].copy_from_slice(&6u16.to_be_bytes());ctl[22..24].copy_from_slice(&1u16.to_be_bytes());if !apng_chunk(fd,*b"fcTL",&ctl){return false;}RECORD_SEQUENCE+=1;let mut z=[0u8;1024];z[0]=0x78;z[1]=1;let mut ad_a=1u32;let mut ad_b=0u32;for y in 0..480usize {let n=1+336*3;let final_block=y==479;z[2]=if final_block{1}else{0};z[3..5].copy_from_slice(&(n as u16).to_le_bytes());z[5..7].copy_from_slice((!(n as u16)).to_le_bytes().as_ref());z[7]=0;for x in 0..1008usize{let v=FRAME[y*1008+x];z[8+x]=v;ad_a=(ad_a+v as u32)%65521;ad_b=(ad_b+ad_a)%65521;}let end=8+1008;if !apng_chunk(fd,if y==0{*b"IDAT"}else{*b"IDAT"},&z[..end]){return false;}}let ad=(ad_b<<16)|ad_a;write_all(fd,&ad.to_be_bytes())}
+unsafe fn apng_finish(){if RECORD_STREAM_FD<0{return;}let fd=RECORD_STREAM_FD;let _=apng_chunk(fd,*b"IEND",&[]);platform::fs_close(fd);RECORD_STREAM_FD=-1;}
 unsafe fn capture_bmp(path: &[u8])->i32 {
     let fb=b"/dev/fb0\0"; let fd=platform::fs_open(fb.as_ptr(),platform::O_RDONLY,0); if fd<0{return fd;}
     let mut video=[0u32;8]; if p67_ioctl(fd,0x2801,video.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
@@ -118,17 +125,17 @@ unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
     // for the media browser and later APNG/GIF packaging.
     let mut path=[0u8;64]; let prefix=b"/data/chaos/media/record-"; path[..prefix.len()].copy_from_slice(prefix);
     let mut n=RECORD_FRAME; let mut digits=[b'0';8]; for i in (0..8).rev(){digits[i]=b'0'+(n%10) as u8;n/=10;} path[prefix.len()..prefix.len()+8].copy_from_slice(&digits);path[prefix.len()+8]=b'.';path[prefix.len()+9]=b'b';path[prefix.len()+10]=b'm';path[prefix.len()+11]=b'p';path[prefix.len()+12]=0;
-    if capture_bmp(&path[..prefix.len()+13]) == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
+    if RECORD_FORMAT==0 { if unsafe {apng_frame()} { RECORD_FRAME=RECORD_FRAME.wrapping_add(1); } } else if capture_bmp(&path[..prefix.len()+13]) == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
 }
 unsafe fn start_recording() -> i32 {
     if !RECORD_TIMER.is_null() { return 0; }
-    RECORD_FRAME=0; RECORD_STARTED=platform::motion_milliseconds().unwrap_or(0);
+    RECORD_FRAME=0; RECORD_STARTED=platform::motion_milliseconds().unwrap_or(0); if RECORD_FORMAT==0 {if apng_start()<0{return -5;}}
     let mkdir:unsafe extern "C" fn(*const u8,u32)->i32=core::mem::transmute(0x0C1D05E9usize); let _=mkdir(b"/data/chaos/media\0".as_ptr(),0o755);
     RECORD_TIMER=platform::lv_timer_create(record_tick, 67, ptr::null_mut());
     if RECORD_TIMER.is_null() { -12 } else { 0 }
 }
 unsafe fn stop_recording() {
-    if !RECORD_TIMER.is_null() { platform::lv_timer_del(RECORD_TIMER); RECORD_TIMER=ptr::null_mut(); }
+    if !RECORD_TIMER.is_null() { platform::lv_timer_del(RECORD_TIMER); RECORD_TIMER=ptr::null_mut(); } if RECORD_FORMAT==0 { apng_finish(); }
 }
 pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
     if !supported() || !owner(o) || a>4 { return -95; }
