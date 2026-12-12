@@ -19,12 +19,14 @@ pub fn read_model(read:fn(&[u8],&mut[u8;256])->bool,output:&mut[u8;256])->bool {
 /// Read only the selected target's immutable identity cells. No firmware API or
 /// heap access is allowed until this succeeds (manual and boot-time loading).
 pub fn matches_boot_identity(read: impl Fn(usize) -> u8) -> bool {
-    use crate::generated_identity::{BOOT_VERSION_ADDRESS, BOOT_BUILD_ADDRESS};
+    use crate::generated_identity::{BOOT_VERSION_ADDRESS, BOOT_BUILD_ADDRESS, BOOT_TERMINATOR};
     for (address, expected) in [(BOOT_VERSION_ADDRESS, FIRMWARE_VERSION),
                                 (BOOT_BUILD_ADDRESS, FIRMWARE_BUILD)] {
         if address == BOOT_BUILD_ADDRESS && !REQUIRE_BUILD_IDENTITY { continue; }
         for (offset, byte) in expected.iter().enumerate() {
-            if read(address + offset) != *byte { return false; }
+            // Property values stay C strings even when the flash record ends in LF.
+            let expected_byte = if *byte == 0 { BOOT_TERMINATOR } else { *byte };
+            if read(address + offset) != expected_byte { return false; }
         }
     }
     true

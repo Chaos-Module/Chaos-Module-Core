@@ -1,0 +1,4 @@
+schema = 1
+target_id = "p65-3.100.031"
+# No native capability is released until the complete registration path is checked.
+capabilities = []

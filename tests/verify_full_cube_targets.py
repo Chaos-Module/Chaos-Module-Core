@@ -44,5 +44,6 @@ def verify(target):
 
 
 if __name__ == '__main__':
-    for profile in sorted((ROOT / 'firmwares').glob('*/profile.toml')):
-        verify(profile.parent.name)
+    from build import discover_targets
+    for target in discover_targets():
+        verify(target)

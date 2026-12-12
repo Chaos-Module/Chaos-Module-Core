@@ -71,13 +71,18 @@ CORE_RESOURCES = [
 ]
 
 
-def discover_targets() -> list[str]:
+def discover_targets(*, pending: bool = False) -> list[str]:
     if not FIRMWARES_DIR.exists():
         return []
-    return [
-        p.name for p in sorted(FIRMWARES_DIR.iterdir())
-        if p.is_dir() and (p / "profile.toml").exists()
-    ]
+    targets = []
+    for path in sorted(FIRMWARES_DIR.glob("*/profile.toml")):
+        with path.open("rb") as stream:
+            ready = tomllib.load(stream).get("native_ready", True)
+        if type(ready) is not bool:
+            raise ValueError(f"invalid native_ready in {path}")
+        if ready != pending:
+            targets.append(path.parent.name)
+    return targets
 
 
 def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
@@ -91,6 +96,8 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
     if fw_profile.get("schema") != 1 or fw_profile.get("target_id") != target_id:
         raise SystemExit(f"Error: firmware profile target/schema mismatch for {target_id}")
 
+    if fw_profile.get("native_ready", True) is not True:
+        raise SystemExit(f"Error: {target_id} native ABI verification incomplete")
     device_id = fw_profile["device_id"]
     device_path = DEVICES_DIR / device_id / "device.toml"
     if not device_path.exists():
@@ -251,12 +258,17 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
     if type(match_build) is not bool:
         raise ValueError("invalid runtime identity policy")
     lines.append(f"pub const REQUIRE_BUILD_IDENTITY: bool = {str(match_build).lower()};")
+    terminator = cells.get("terminator", "nul")
+    if terminator not in ("nul", "lf"):
+        raise ValueError("invalid boot identity terminator")
+    lines.append(f"pub const BOOT_TERMINATOR: u8 = {10 if terminator == 'lf' else 0};")
     start, end = cells["readable_start"], cells["readable_end"]
     if any(type(v) is not int for v in (start, end)) or not 0 < start < end <= 0x100000000:
         raise ValueError("invalid boot identity read-only range")
     for key in ("version_address", "build_address"):
         address = cells[key]
-        if type(address) is not int or not start <= address < end - 256:
+        value = fields["FIRMWARE_VERSION" if key == "version_address" else "FIRMWARE_BUILD"]
+        if type(address) is not int or not start <= address <= end - len(value.encode()) - 1:
             raise ValueError("invalid read-only boot identity cell")
         lines.append(f"pub const BOOT_{key.upper()}: usize = 0x{address:08X};")
     if resident := firmware["loader"].get("resident_image"):
@@ -906,12 +918,16 @@ def main() -> None:
     if args.list_targets:
         for t in discover_targets():
             print(t)
+        for t in discover_targets(pending=True):
+            print(f"{t} (native ABI pending)")
         return
 
     available = discover_targets()
     # Validate before cleanup: joining an arbitrary --target such as ../keep
     # must never turn a target-specific clean into deletion outside its output.
     if args.target and args.target not in available:
+        if args.target in discover_targets(pending=True):
+            parser.error(f"{args.target} native ABI verification incomplete")
         parser.error(f"unknown target '{args.target}'")
     targets = available if args.all else [args.target]
     if not targets:

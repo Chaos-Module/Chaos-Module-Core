@@ -24,7 +24,6 @@ shape = "rounded_rect"
 color_depth = 24
 
 [loader]
-# RW6 is a NuttX modlib target like the 10 Pro: `insmod` loads the KO, so the
-# 10 Pro loading chain and Lua pages apply. The previous rw6 port used the same
-# family; the loader entry path still has to be re-verified on 3.100.031.
+# The .031 AP contains the modlib command and registry. Relocations, the
+# constructor contract and device execution remain separate acceptance checks.
 family = "nuttx-modlib-elf32-rel"
