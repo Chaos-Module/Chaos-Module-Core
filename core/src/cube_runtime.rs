@@ -77,6 +77,8 @@ struct HostV1 {
     launcher: extern "C" fn(u32, i32) -> i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    slots: extern "C" fn(u32,u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -90,7 +92,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 192);
+    assert!(mem::size_of::<HostV1>() == 196);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -140,6 +142,8 @@ impl HostV1 {
             launcher: crate::platform::p67_display::launcher,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             register_encoder: crate::cube_development::capture::register,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            slots: crate::cube_development::dot::slots,
         }
     }
 }
@@ -307,6 +311,9 @@ pub(crate) extern "C" fn get_screen_flip(owner:u32)->i32 {
 }
 pub(crate) extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    apply_screen_flip(owner,enabled)
+}
+pub(crate) fn apply_screen_flip(owner:u32,enabled:u32)->i32 {
     unsafe {
         if ROTATION_OWNER.is_some_and(|(other,_)|other!=owner) {return -16;}
         let original=platform::rotation::get();if original<0 {return original;}

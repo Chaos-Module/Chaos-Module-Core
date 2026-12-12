@@ -124,3 +124,39 @@ calling_convention = "arm-aapcs"
 prototype = "int64_t(int32_t,int64_t,uint32_t)"
 status = "static_recovered"
 evidence = "NuttX VFS seek wrapper at AP 110524. Signed 64 bit offset in R2:R3."
+
+
+[[symbol]]
+name = "mute_get"
+address = 0x0C5EAF85
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "AP 52af84 reads the runtime vibration mute byte."
+
+[[symbol]]
+name = "mute_set"
+address = 0x0C5EAF71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "AP 52af70 stores the runtime vibration mute byte."
+
+[[symbol]]
+name = "home_prepare"
+address = 0x0C50FD7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "AP 564b4c native return-home sequence, argument zero."
+
+[[symbol]]
+name = "home_request_slot"
+address = 0x200EB6F0
+isa = "data"
+prototype = "return home service pointer"
+status = "static_recovered"
+evidence = "AP 564b50 dispatches slot +10 after preparing the panels."

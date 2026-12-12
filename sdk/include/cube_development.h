@@ -46,6 +46,11 @@ typedef struct {
     /* 0..3 begin BMP, PNG, APNG, GIF. 4 frame, 5 finish. */
     int32_t (*register_encoder)(uint32_t owner,cube_encoder encoder);
 } cube_surface_host;
+typedef struct {
+    cube_surface_host surface;
+    /* Three ordered action IDs copied while this owner configures the dot. */
+    int32_t (*slots)(uint32_t owner, uint32_t top, uint32_t middle, uint32_t bottom);
+} cube_overlay_host;
 #if defined(__arm__)
 _Static_assert(sizeof(cube_surface_host)==192,"surface ABI");
 #endif

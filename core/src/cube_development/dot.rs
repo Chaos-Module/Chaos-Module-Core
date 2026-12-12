@@ -1,0 +1,450 @@
+//! UI-thread overlay driver. LVGL events only queue commands. Ownership and
+//! callback lifetime are rechecked on the UI timer before dispatch.
+use super::capture;
+use crate::{
+    brightness, cube_runtime,
+    platform::{self, p67_display as display},
+    screen_timeout,
+};
+use chaos_ui::floating::{chip, surface, Ring};
+use core::{
+    ffi::c_void,
+    ptr::{self, null_mut},
+};
+
+type Obj = *mut c_void;
+type Choose = unsafe extern "C" fn(u32);
+const LABELS: [&str; 9] = [
+    "显示时间\0",
+    "亮度\0",
+    "截屏\0",
+    "常亮\0",
+    "回到表盘\0",
+    "震动开关\0",
+    "自动亮度\0",
+    "录屏开关\0",
+    "屏幕翻转\0",
+];
+const LEASE: u32 = 300_000;
+const FLOAT: u32 = 1 << 18;
+const PRESS_LOCK: u32 = 1 << 13;
+struct Dot {
+    owner: u32,
+    choose: Choose,
+    actions: [u32; 3],
+    ring: Ring,
+    timer: Obj,
+    panel: Obj,
+    buttons: [Obj; 3],
+    size: i32,
+    x: i32,
+    y: i32,
+    grip: Option<(i32, i32, i32, i32)>,
+    dragged: bool,
+    visible: bool,
+    open: bool,
+    close: bool,
+    selection: Option<usize>,
+    last_battery: u32,
+    active_since: u32,
+    toast: Obj,
+    toast_at: u32,
+    restore: Option<(u32, u32)>,
+}
+static mut DOT: Option<Dot> = None;
+static mut DISPATCH: Option<(u32, u32)> = None;
+
+unsafe fn delete(obj: Obj) {
+    if !obj.is_null() {
+        crate::motion::forget_tree(obj);
+        platform::lvx_object_delete(obj);
+    }
+}
+unsafe fn align(obj: Obj, x: i32, y: i32) {
+    platform::lvx_object_align(obj, platform::LV_ALIGN_TOP_LEFT, x, y);
+}
+unsafe fn listen(obj: Obj, f: unsafe extern "C" fn(Obj), code: u32) {
+    platform::lv_obj_add_event_cb(obj, f as *const () as *const c_void, code, null_mut());
+}
+fn now() -> u32 {
+    unsafe { platform::motion_milliseconds().unwrap_or(0) }
+}
+impl Dot {
+    unsafe fn place(&mut self) {
+        self.x = self.x.clamp(2, 334 - self.size);
+        self.y = self.y.clamp(18, 462 - self.size);
+        align(self.ring.root, self.x, self.y);
+    }
+    fn release_timeout(&mut self) -> i32 {
+        if let Some((old, _)) = self.restore {
+            if screen_timeout::get_ms() == LEASE as i32 {
+                let rc = screen_timeout::set_ms(old);
+                if rc < 0 {
+                    return rc;
+                }
+            }
+            self.restore = None;
+        }
+        0
+    }
+    fn toggle_timeout(&mut self) -> i32 {
+        if self.restore.is_some() {
+            return self.release_timeout();
+        }
+        let old = screen_timeout::get_ms();
+        if old <= 0 {
+            return -19;
+        }
+        let rc = screen_timeout::set_ms(LEASE);
+        if rc == 0 {
+            self.restore = Some((old as u32, now()));
+        }
+        rc
+    }
+    unsafe fn hide_menu(&mut self) {
+        self.open = false;
+        self.close = false;
+        self.buttons = [null_mut(); 3];
+        delete(core::mem::replace(&mut self.panel, null_mut()));
+    }
+    unsafe fn menu(&mut self, ms: u32) {
+        self.hide_menu();
+        let b = crate::components::backend();
+        let parent = surface(&b, display::layer(), 336, 480, 0, 0, false);
+        if parent.is_null() {
+            return;
+        }
+        self.panel = parent;
+        self.active_since = ms;
+        platform::lvx_object_add_flag(parent, FLOAT | platform::LV_OBJ_FLAG_CLICKABLE);
+        platform::lv_obj_set_style_bg_opa(parent, 0, 0);
+        align(parent, 0, 0);
+        listen(parent, menu_event, 7);
+        let y = (self.y + self.size / 2 - 98).clamp(28, 256);
+        for i in 0..3 {
+            let action = self.actions[i];
+            let title = if action == 7 && capture::recording() {
+                "停止录屏\0"
+            } else if action == 3 && self.restore.is_some() {
+                "关闭常亮\0"
+            } else {
+                LABELS[action as usize]
+            };
+            let child = chip(&b, parent, title.as_bytes(), 144, true);
+            if child.is_null() {
+                self.hide_menu();
+                return;
+            }
+            self.buttons[i] = child;
+            let offset = if i == 1 { 24 } else { 0 };
+            let x = if self.x * 2 + self.size < 336 {
+                self.size + 14 + offset
+            } else {
+                178 - self.size - offset
+            };
+            align(child, x, y + 68 * i as i32);
+            listen(child, menu_event, 7);
+        }
+    }
+    unsafe fn notify(&mut self, text: &[u8]) {
+        delete(self.toast);
+        self.toast = chip(
+            &crate::components::backend(),
+            display::layer(),
+            text,
+            172,
+            false,
+        );
+        if !self.toast.is_null() {
+            platform::lvx_object_add_flag(self.toast, FLOAT);
+            align(self.toast, 82, 210);
+            self.toast_at = now();
+        }
+    }
+    unsafe fn update(&mut self, ms: u32) -> Option<(u32, Choose, usize)> {
+        let visible = display::power() == 2;
+        if visible != self.visible {
+            self.visible = visible;
+            if visible {
+                platform::lv_obj_clear_flag(self.ring.root, platform::LV_OBJ_FLAG_HIDDEN);
+            } else {
+                platform::lvx_object_add_flag(self.ring.root, platform::LV_OBJ_FLAG_HIDDEN);
+                self.grip = None;
+                self.selection = None;
+                self.hide_menu();
+            }
+        }
+        if !self.toast.is_null() && (!visible || ms.wrapping_sub(self.toast_at) > 1200) {
+            delete(core::mem::replace(&mut self.toast, null_mut()));
+        }
+        if self
+            .restore
+            .is_some_and(|(_, start)| !visible || ms.wrapping_sub(start) >= LEASE)
+        {
+            self.release_timeout();
+        }
+        if !visible {
+            return None;
+        }
+        if self.grip.is_none() {
+            let dest = if self.x * 2 + self.size < 336 {
+                2
+            } else {
+                334 - self.size
+            };
+            let delta = dest - self.x;
+            if delta != 0 {
+                self.x += delta.signum() * ((delta.abs() + 2) / 3);
+                self.place();
+            }
+        }
+        if ms.wrapping_sub(self.last_battery) >= 5000 {
+            self.ring
+                .draw(&crate::components::backend(), self.size, display::battery());
+            self.last_battery = ms;
+        }
+        if self.close || (!self.panel.is_null() && ms.wrapping_sub(self.active_since) > 6000) {
+            self.hide_menu();
+        } else if self.open {
+            self.menu(ms);
+        }
+        self.selection.take().map(|i| (self.owner, self.choose, i))
+    }
+}
+unsafe extern "C" fn menu_event(event: Obj) {
+    let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+        return;
+    };
+    if d.close {
+        return;
+    }
+    let target = platform::motion_event_object(event);
+    d.selection = d.buttons.iter().position(|&o| o == target);
+    d.close = true;
+}
+unsafe extern "C" fn ring_event(event: Obj) {
+    let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+        return;
+    };
+    if !d.panel.is_null() {
+        return;
+    }
+    match platform::lv_event_get_code(event) {
+        1 => {
+            d.dragged = false;
+            d.grip = platform::touch_point(event).map(|(x, y)| (x, y, d.x, d.y));
+        }
+        2 => {
+            if let (Some((x, y)), Some((px, py, ox, oy))) = (platform::touch_point(event), d.grip) {
+                d.dragged |= (x - px).abs().max((y - py).abs()) >= 8;
+                if d.dragged {
+                    d.x = ox + x - px;
+                    d.y = oy + y - py;
+                    d.place();
+                }
+            }
+        }
+        3 => {
+            d.dragged = true;
+            d.grip = None;
+        }
+        7 => {
+            if !d.dragged {
+                d.open = true;
+            }
+        }
+        8 => d.grip = None,
+        _ => {}
+    }
+}
+unsafe extern "C" fn tick(timer: Obj) {
+    let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+        return;
+    };
+    if timer != d.timer {
+        return;
+    }
+    let Some((o, choose, i)) = d.update(now()) else {
+        return;
+    };
+    if !cube_runtime::live_owner(o) {
+        return;
+    }
+    DISPATCH = Some((o, d.actions[i]));
+    choose(i as u32);
+    DISPATCH = None;
+}
+
+pub extern "C" fn slots(o: u32, top: u32, middle: u32, bottom: u32) -> i32 {
+    unsafe {
+        if !cube_runtime::service_owner(o) {
+            return -13;
+        }
+        let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+            return -19;
+        };
+        if d.owner != o {
+            return -13;
+        }
+        if top > 8 || middle > 8 || bottom > 8 || top == middle || top == bottom || middle == bottom
+        {
+            return -22;
+        }
+        d.actions = [top, middle, bottom];
+        d.selection = None;
+        d.hide_menu();
+        0
+    }
+}
+pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> i32 {
+    unsafe {
+        if !cube_runtime::service_owner(o) {
+            return -13;
+        }
+        let state = &mut *ptr::addr_of_mut!(DOT);
+        if state.as_ref().is_some_and(|d| d.owner != o) {
+            return -16;
+        }
+        if size == 0 {
+            if let Some(d) = state.as_mut() {
+                let rc = d.release_timeout();
+                if rc < 0 {
+                    return rc;
+                }
+            }
+            if let Some(mut d) = state.take() {
+                platform::lv_timer_del(d.timer);
+                d.hide_menu();
+                delete(d.toast);
+                delete(d.ring.root);
+            }
+            return 0;
+        }
+        let Some(choose) = cb else {
+            return -22;
+        };
+        if !cube_runtime::valid_handler(o, choose as usize) {
+            return -13;
+        }
+        if !(32..=72).contains(&size) || !(1..=100).contains(&alpha) {
+            return -22;
+        }
+        let size = size as i32;
+        let b = crate::components::backend();
+        if state.is_none() {
+            let Some(ring) = Ring::create(&b, display::layer(), size, true) else {
+                return -12;
+            };
+            let timer = platform::lv_timer_create(tick, 33, null_mut());
+            if timer.is_null() {
+                delete(ring.root);
+                return -12;
+            }
+            platform::lvx_object_add_flag(ring.root, FLOAT | PRESS_LOCK);
+            for code in [1, 2, 3, 7, 8] {
+                listen(ring.root, ring_event, code);
+            }
+            *state = Some(Dot {
+                owner: o,
+                choose,
+                actions: [0, 3, 1],
+                ring,
+                timer,
+                panel: null_mut(),
+                buttons: [null_mut(); 3],
+                size,
+                x: 334 - size,
+                y: 216,
+                grip: None,
+                dragged: false,
+                visible: true,
+                open: false,
+                close: false,
+                selection: None,
+                last_battery: now(),
+                active_since: 0,
+                toast: null_mut(),
+                toast_at: 0,
+                restore: None,
+            });
+        }
+        if let Some(d) = state.as_mut() {
+            d.choose = choose;
+            d.size = size;
+            d.ring.draw(&b, size, display::battery());
+            platform::lv_obj_set_style_bg_opa(d.ring.root, (alpha * 255 / 100) as u8, 0);
+            d.place();
+        }
+        0
+    }
+}
+pub extern "C" fn shortcut(o: u32, action: u32) -> i32 {
+    unsafe {
+        if !cube_runtime::is_ui_owner() || DISPATCH != Some((o, action)) {
+            return -13;
+        }
+        DISPATCH = None;
+        let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+            return -19;
+        };
+        if o != d.owner {
+            return -13;
+        }
+        let rc = match action {
+            0 => {
+                let mut clock = *b"--:--\0";
+                if crate::ui::format_clock(&mut clock) {
+                    d.notify(&clock);
+                    0
+                } else {
+                    -19
+                }
+            }
+            1 => {
+                let current = brightness::get();
+                if current < 0 {
+                    current
+                } else {
+                    brightness::set(if current < 600 { 1200 } else { 400 })
+                }
+            }
+            2 => capture::run(5, 1, 1),
+            3 => d.toggle_timeout(),
+            4 => display::return_home(),
+            5 => display::toggle_mute(),
+            6 => {
+                let auto = brightness::get_auto();
+                if auto < 0 {
+                    auto
+                } else {
+                    brightness::set_auto((auto == 0) as u32)
+                }
+            }
+            7 => capture::run(if capture::recording() { 0 } else { 1 }, 1, 1),
+            8 => {
+                let current = platform::rotation::get();
+                if current < 0 {
+                    current
+                } else {
+                    cube_runtime::apply_screen_flip(o, (current == 0) as u32)
+                }
+            }
+            _ => -22,
+        };
+        if let Some(dot) = (&mut *ptr::addr_of_mut!(DOT))
+            .as_mut()
+            .filter(|d| d.owner == o)
+        {
+            if rc < 0 {
+                dot.notify("暂不可用\0".as_bytes());
+            } else if action == 3 {
+                dot.notify(if dot.restore.is_some() {
+                    "常亮 5 分钟\0".as_bytes()
+                } else {
+                    "已恢复\0".as_bytes()
+                });
+            }
+        }
+        rc
+    }
+}

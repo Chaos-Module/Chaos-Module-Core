@@ -113,3 +113,30 @@ pub(crate) unsafe fn snapshot(frame: &mut [u8; FRAME_SIZE]) -> bool {
     })();
     platform::fs_close(fd) == 0 && ok
 }
+
+pub(crate) unsafe fn toggle_mute() -> i32 {
+    let get: unsafe extern "C" fn() -> u32 = mem::transmute(SYMBOLS.mute_get);
+    let set: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.mute_set);
+    let old = get();
+    if old > 1 {
+        return -95;
+    }
+    set(old ^ 1);
+    if get() == old ^ 1 {
+        0
+    } else {
+        -5
+    }
+}
+
+pub(crate) unsafe fn return_home() -> i32 {
+    let slot = ptr::read_volatile(SYMBOLS.home_request_slot as *const usize);
+    if slot & 1 == 0 || !(0x0c0c0001..0x0cde8190).contains(&slot) {
+        return -19;
+    }
+    let prepare: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.home_prepare);
+    let request: unsafe extern "C" fn(u32) = mem::transmute(slot);
+    prepare(0);
+    request(0);
+    0
+}

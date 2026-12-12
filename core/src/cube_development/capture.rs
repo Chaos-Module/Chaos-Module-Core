@@ -117,6 +117,9 @@ pub extern "C" fn media(o: u32, op: u32, path: u32, format: u32) -> i32 {
     }
     run(op, path, format)
 }
+pub(super) fn recording() -> bool {
+    STATE.load(Acquire) == RECORD
+}
 pub(super) fn run(op: u32, path: u32, format: u32) -> i32 {
     if path > 1 || format > 1 {
         return -22;

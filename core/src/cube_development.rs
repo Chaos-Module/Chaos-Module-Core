@@ -2,14 +2,13 @@
 //! The module boundary carries lifecycle and configuration ownership. Firmware
 //! work remains in this Core adapter and is guarded by the generated target.
 use core::sync::atomic::{AtomicU32, Ordering};
-use crate::{cube_pages, platform};
+use crate::platform;
 use core::ptr;
 
 #[repr(C)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32 }
 #[repr(C)] #[derive(Clone,Copy)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32 }
 pub type MotionHandler = unsafe extern "C" fn(*const MotionSample,*mut PointerResult);
 pub type TransitionHandler = unsafe extern "C" fn(u32,u32,u32)->u32;
-static OVERLAY: AtomicU32=AtomicU32::new(0);
 static TRANSITIONS: AtomicU32=AtomicU32::new(0);
 static mut TRANSITION_HANDLER: Option<TransitionHandler> = None;
 static mut APP_TABLE: [u32;15] = [0;15];
@@ -18,7 +17,6 @@ static mut APP_HOOKED: bool = false;
 static mut APP_SHOW_ORIGINAL: u32 = 0;
 static mut TRANSITION_OVERLAY: *mut core::ffi::c_void = core::ptr::null_mut();
 static mut TRANSITION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
-static mut OVERLAY_ROOT: *mut core::ffi::c_void = core::ptr::null_mut();
 
 #[derive(Clone, Copy)]
 struct AppCallbacks {
@@ -40,7 +38,6 @@ const EMPTY_CALLBACKS: AppCallbacks = AppCallbacks {
 static mut APP_CALLBACKS: [AppCallbacks; 32] = [EMPTY_CALLBACKS; 32];
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
-fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
 fn transition_owner(o:u32)->bool { unsafe { crate::cube_runtime::live_owner(o) } }
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
 mod gyro;
@@ -50,31 +47,14 @@ mod pointer;
 pub use pointer::motion;
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
 pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
-pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)->i32 {
-    if !supported()||!owner(o)||d>256||a>100{return -95}
-    unsafe {
-        if d==0 { if !OVERLAY_ROOT.is_null(){platform::lvx_object_delete(OVERLAY_ROOT);OVERLAY_ROOT=ptr::null_mut();} OVERLAY.store(0,Ordering::Release);return 0; }
-        if OVERLAY_ROOT.is_null() {
-            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(0x1C02F869usize);
-            let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
-            let layer=system(display()); if layer.is_null(){return -5;} OVERLAY_ROOT=platform::object_create(layer); if OVERLAY_ROOT.is_null(){return -12;}
-            platform::lvx_object_add_flag(OVERLAY_ROOT,1<<18); platform::lv_obj_set_style_bg_color(OVERLAY_ROOT,0x32D583,0);
-        }
-        platform::lvx_object_set_size(OVERLAY_ROOT,d as i32,d as i32); platform::lv_obj_set_style_bg_opa(OVERLAY_ROOT,(a*255/100) as u8,0); platform::lv_obj_set_style_radius(OVERLAY_ROOT,(d/2) as i32,0);
-    }
-    OVERLAY.store(o,Ordering::Release);0
-}
-pub extern "C" fn shortcut(o:u32,a:u32)->i32 {
-    if !supported()||!owner(o)||a>8{return -95}
-    match a {
-        1 => { let current=crate::brightness::get(); if current<0{return current} crate::brightness::set(if current<600{1200}else{400}) },
-        2 => crate::cube_development::media(o,2,0,0),
-        3 => { let current=crate::screen_timeout::get_ms(); if current<0{return current} crate::screen_timeout::set_ms(if current==0{60000}else{0}) },
-        7 => crate::cube_development::media(o,1,0,0),
-        8 => { let current=crate::cube_runtime::get_screen_flip(o); if current<0{return current} crate::cube_runtime::set_screen_flip(o,(current==0) as u32) },
-        _ => 0,
-    }
-}
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) mod dot;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub use dot::{overlay,shortcut};
+#[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
+pub extern "C" fn overlay(_:u32,_:u32,_:u32,_:Option<unsafe extern "C" fn(u32)>)->i32{-95}
+#[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
+pub extern "C" fn shortcut(_:u32,_:u32)->i32{-95}
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) mod capture;
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
