@@ -22,7 +22,7 @@ def verify(ap,build):
     assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     n67=report['device_id']=='n67'
     selected=[p for p in report['cube_intake']['packages'] if p['id'] in
-              ('keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal','ultra_power_saver')]
+              ('keyboard','screen_flip','date_settings','time_settings','system_about','nsh_terminal','ultra_power_saver','bluetooth_name')]
     m=N67MotionProbe(ap,selected[0]['module_path']) if n67 else MultiCubeProbe(ap,report['cube_intake']['packages'])
     symbols={s['name']:s['address'] for path in (ROOT/'firmwares'/report['target_id']/'symbols').glob('*.toml')
              for s in tomllib.loads(path.read_text()).get('symbol',[])}
@@ -171,6 +171,61 @@ def verify(ap,build):
         assert fd==70 and req==0x1902
         rtc.append(struct.unpack('<11i',m.cpu.mem_read(arg,44)));return 0
     stub('nuttx_ioctl',ioctl)
+    if not n67:
+        radio = next(p for p in selected if p['id']=='bluetooth_name')
+        worker = []
+        adapter = [b'Stock']
+        clients = []
+        def radio_spawn(name,entry,actions,attr):
+            assert string(name)=='chaos.name' and not worker and actions==0
+            worker.append(entry)
+            return 91
+        def radio_open(*_):
+            assert not m.ui_phase and not clients
+            clients.append(0x2001b000)
+            return clients[0]
+        def radio_read(client,out,cap,*_):
+            assert client==clients[0] and cap==64 and not m.ui_phase
+            m.cpu.mem_write(out,adapter[0].ljust(64,b'\0'))
+        def radio_write(client,name,*_):
+            assert client==clients[0] and not m.ui_phase
+            adapter[0]=string(name).encode()
+            return 0
+        def radio_close(client,*_):
+            assert client==clients.pop()
+        def finish_radio():
+            assert len(worker)==1
+            m.ui_phase=False
+            assert m.call(worker.pop(),0,0)==0 and not clients
+            m.tick(150);m.frame(4000)
+        stub('nuttx_task_spawn',radio_spawn)
+        stub('bt_client_create',radio_open)
+        stub('bt_client_destroy',radio_close)
+        stub('bt_local_name_get',radio_read)
+        stub('bt_local_name_set',radio_write)
+        tap('设备蓝牙名称')
+        assert '处理中' in texts()
+        finish_radio()
+        assert 'Stock' in texts()
+        back()
+        request('bluetooth_name','disable_request',b'disabled\n')
+        m.files[key(radio['inbox'])]=(build/radio['artifact']).read_bytes()
+        m.files[key(radio['settings_directory']+'/config.bin')]=b'\x01\x04Band'
+        assert m.advance()==1_000_000
+        request('bluetooth_name','load_request')
+        finish_radio()
+        assert adapter[0]==b'Band'
+        root=m.mount(3);tap('设备蓝牙名称')
+        assert 'Band' in texts()
+        tap('自定义名称');finish_radio()
+        assert adapter[0]==b'Stock'
+        tap('自定义名称');finish_radio()
+        assert adapter[0]==b'Band'
+        tap('恢复设备名称');finish_radio()
+        assert adapter[0]==b'Stock'
+        back()
+    else:
+        assert '设备蓝牙名称' not in texts()
     power=next(p for p in selected if p['id']=='ultra_power_saver')
     preference=key(power['settings_directory']+'/config.bin')
     tap('省电模式')
