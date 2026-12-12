@@ -50,3 +50,6 @@
 [submodule "modules/Chaos-Module-ScreenCapture"]
 	path = modules/Chaos-Module-ScreenCapture
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-ScreenCapture
+[submodule "modules/Chaos-Module-QuickAppAnimation"]
+	path = modules/Chaos-Module-QuickAppAnimation
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-QuickAppAnimation
