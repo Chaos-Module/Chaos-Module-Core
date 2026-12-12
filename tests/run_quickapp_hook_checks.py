@@ -14,9 +14,9 @@ def main():
  ap=a.ap.read_bytes();profile=tomllib.loads((ROOT/'firmwares/p67-3.101.043/profile.toml').read_text())
  assert hashlib.sha256(ap).hexdigest()==profile['ap_sha256']
  out=ROOT/'build/transition-probe.elf'
- subprocess.run(['ld.lld','-Ttext=0x20200000','-Tdata=0x20300000','-Tbss=0x20310000','-e','chaos_core_init','-o',str(out),str(a.core)],check=True)
+ subprocess.run(['ld.lld','-Ttext=0x1d000000','-Tdata=0x3d100000','-Tbss=0x3d200000','-e','chaos_core_init','-o',str(out),str(a.core)],check=True)
  m=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
- m.mem_map(0x10000,0x1000);m.mem_map(0x20000000,0x400000);m.mem_map(0x1c000000,0x100000)
+ m.mem_map(0x10000,0x1000);m.mem_map(0x20000000,0x400000);m.mem_map(0x1c000000,0x2000000);m.mem_map(0x3c000000,0x2000000)
  for base in (0xc0c0000,0x2c0c0000):m.mem_map(base,(len(ap)+4095)&~4095);m.mem_write(base,ap)
  with out.open('rb') as stream:
   elf=ELFFile(stream)
@@ -24,7 +24,7 @@ def main():
    if seg['p_type']=='PT_LOAD':m.mem_write(seg['p_vaddr'],seg.data())
   symbols={s.name:s['st_value'] for s in elf.get_section_by_name('.symtab').iter_symbols()}
  configure=next(v for k,v in symbols.items() if 'p67_transitions9configure' in k)
- owner,registry,table,node,app,proxy=7,0x200eb640,0x20004000,0x20005000,0x20006000,0x20007000
+ owner,registry,table,node,app,proxy=7,0x200eb640,0x3c004000,0x3c005000,0x3c006000,0x3c007000
  stop,handler,lookup=0x20001000,0xc0c1000,0xc0c1100
  def word(p,v):m.mem_write(p,struct.pack('<I',v))
  def read(p):return struct.unpack('<I',m.mem_read(p,4))[0]
@@ -90,6 +90,14 @@ def main():
  assert call(configure,owner,0)==0
  assert read(0x200eb688)==ours and read(ours+4)==0x0c0c1201
  assert read(ours+24)==0x0ca6cc99
+ # Native completion structures are allocated in PSRAM as well.
+ objects=next(v for k,v in symbols.items() if 'p67_transitions7OBJECTS' in k)
+ events=next(v for k,v in symbols.items() if 'p67_transitions6EVENTS' in k)
+ done=next(v for k,v in symbols.items() if 'p67_transitions9completed' in k)
+ object,animation=0x3c010000,0x3c020000
+ word(objects,object);word(events,0);word(animation,object)
+ call(done,animation);assert read(events)==2
+ word(objects,0);word(events,0)
  # Execute exact firmware IN/OUT recipe readers, with rendering as a modeled leaf.
  ctx=0x2000b000
  call(0xca45609,ctx)
