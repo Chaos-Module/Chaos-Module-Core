@@ -38,3 +38,6 @@
 [submodule "modules/Chaos-Module-PowerSaver"]
 	path = modules/Chaos-Module-PowerSaver
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-PowerSaver
+[submodule "modules/Chaos-Module-GyroPointer"]
+	path = modules/Chaos-Module-GyroPointer
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-GyroPointer
