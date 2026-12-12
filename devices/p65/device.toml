@@ -24,6 +24,5 @@ shape = "rounded_rect"
 color_depth = 24
 
 [loader]
-# The .031 AP contains the modlib command and registry. Relocations, the
-# constructor contract and device execution remain separate acceptance checks.
+# The .031 manual entry and relocations have passed the AP model only.
 family = "nuttx-modlib-elf32-rel"

@@ -1,4 +1,4 @@
 schema = 1
 target_id = "p65-3.100.031"
-# No native capability is released until the complete registration path is checked.
+# The manual single-page build does not expose the full Core or Cube SDK.
 capabilities = []
