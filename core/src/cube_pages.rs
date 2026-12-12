@@ -44,6 +44,11 @@ static mut SELECTED: Option<usize> = None;
 static mut FROM_MANAGER: bool = false;
 static mut OPENING: Option<usize> = None;
 static mut STACK: [u32; PAGE_DEPTH] = [0; PAGE_DEPTH];
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) unsafe fn pointer_page()->u32 {
+    if !VISIBLE {return 0;}
+    ((SELECTED.map_or(0,|i| i+1) as u32)<<16) | ((DEPTH as u32)<<8) | STACK[DEPTH]
+}
 static mut DEPTH: usize = 0;
 static mut EVENT: Option<(u32, u32)> = None;
 static mut NEXT_PAGE: Option<u32> = None;
