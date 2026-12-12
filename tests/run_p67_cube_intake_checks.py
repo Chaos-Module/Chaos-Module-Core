@@ -452,7 +452,23 @@ def verify_connect_pages(ap, package, build):
 
 
 def verify_tools(ap, package, core, contents):
-    probe = CubeUiProbe(ap, package)
+    # A push keeps the outgoing tree mounted for the duration of the spring.
+    # Advance the mock clock before checking which labels remain on screen.
+    class ToolsProbe(CubeUiProbe):
+        seconds = 91680
+
+        def clock_gettime(self, clock_id, out):
+            assert self.ui_phase
+            self.cpu.mem_write(out, struct.pack("<qi", self.seconds, 0))
+            return 0
+
+        def tick(self, period):
+            super().tick(period)
+            if period == 150:
+                self.seconds += 4
+                super().tick(16)
+
+    probe = ToolsProbe(ap, package)
     probe.boot(core)
     probe.files[b"/data"] = struct.pack("<B97s", 4, b"photos") + b"".join(
         struct.pack("<B97s", 8, f"root{index}".encode()) for index in range(9)
@@ -466,9 +482,8 @@ def verify_tools(ap, package, core, contents):
     assert probe.visible("文件管理") and not probe.visible("暂无已启用功能")
     probe.select("文件管理")
     assert probe.visible("文件管理", "当前路径", "/data", "photos", "目录")
-    probe.select("下一页")
-    assert probe.visible("上一页", "root8") and not probe.visible("photos")
-    probe.select("上一页")
+    assert probe.visible("root8", "photos")
+    assert not probe.visible("上一页") and not probe.visible("下一页")
     probe.select("photos")
     assert probe.visible("/data/photos", PREVIEW_NAME, "文件") and not probe.visible("photos")
     wrapped_title = probe.label(PREVIEW_NAME)
