@@ -94,7 +94,8 @@ unsafe fn open_sensor() -> i32 {
     fd
 }
 unsafe fn suspend(dev: &mut Device, now: u32) {
-    if dev.gesture != 0 || dev.direct.take().is_some_and(|t| t.2) {
+    let direct_down = dev.direct.take().is_some_and(|t| t.2);
+    if dev.gesture != 0 || direct_down {
         dev.gesture = 0;
         let reset: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_reset);
         reset(dev.input, 0);
