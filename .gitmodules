@@ -44,3 +44,6 @@
 [submodule "modules/Chaos-Module-BluetoothName"]
 	path = modules/Chaos-Module-BluetoothName
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-BluetoothName
+[submodule "modules/Chaos-Module-FloatingDot"]
+	path = modules/Chaos-Module-FloatingDot
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-FloatingDot
