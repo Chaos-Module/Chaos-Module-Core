@@ -220,13 +220,58 @@ def verify(ap,build):
     assert 262 < m.nodes[numeric]['style'][8] < 480 and visible_row('数字测试')
     m.frame(4_000)
     assert '数字测试' in labels(root) and numeric not in m.nodes
+
+    # Leaving while the panel is still entering must start at its displayed
+    # position. The returning page keeps its new widgets through the handoff.
+    tap(visible_row('测试'))
+    m.frame(112)
+    entering_panel = keyboard_panel()
+    interrupted_y = entering_panel['style'][8]
+    assert 284 < interrupted_y < 480
+    m.click(header_button(6))
+    m.frame(0)
+    assert keyboard_panel() is entering_panel
+    assert entering_panel['style'][8] == interrupted_y
+    for _ in range(24):
+        m.frame()
+        if any(n['text']=='测试' and visible(h) for h,n in m.nodes.items()):
+            break
+    caller_row = visible_row('测试')
+    m.frame(4_000)
+    assert visible_row('测试') == caller_row
+    assert not any(n is entering_panel for n in m.nodes.values())
+
+    def toggle_motion_from_keyboard():
+        # Keyboard, module details and module list each own one return step.
+        for _ in range(3):
+            tap(header_button(6));m.frame(4_000)
+        tap(visible_row('动效预览'));m.frame(4_000)
+        tap(visible_row('减少动态效果'))
+        tap(header_button(6));m.frame(4_000)
+        tap(visible_row('模块管理'));m.frame(4_000)
+        tap(visible_row('键盘'));m.frame(4_000)
+        tap(visible_row('进入模块'));m.frame(4_000)
+        return route_of(visible_row('测试'))
+
+    # Exercise the production reduced-motion toggle before opening either
+    # editor again. Return should commit in one repaint without a retire timer.
+    root = toggle_motion_from_keyboard()
+    for control, height in [('测试',196),('数字测试',218)]:
+        tap(visible_row(control))
+        panel, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,height))
+        assert m.nodes[panel]['style'][8] == 480-height
+        tap(header_button(6))
+        assert panel not in m.nodes and visible_row(control)
+        assert not any(timer[1]==16 for timer in m.timers.values())
+
+    root = toggle_motion_from_keyboard()
     m.select('测试');m.tick(150)
     m.files[key(item['disable_request'])]=b'1'
     assert m.advance()==1_000_000;m.tick(150);assert m.advance()==1_000_000
     m.frame(4_000)
     assert m.files[key(item['load_result'])]==b'disabled\n'
     assert '请输入' not in labels(root) and '123' not in labels(root)
-    print(report['target_id']+': module entrance and return, keyboard panel, Chinese and Latin input, candidate paging, retained scroll and stop passed')
+    print(report['target_id']+': keyboard handoff, interrupted entry, reduced motion, Chinese and Latin input, candidate paging, retained scroll and stop passed')
 
 
 if __name__=='__main__':
