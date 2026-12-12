@@ -73,6 +73,18 @@ struct HostV1 {
     media: extern "C" fn(u32,u32,u32,u32) -> i32,
     media_state: extern "C" fn(u32) -> i32,
     transitions: extern "C" fn(u32,Option<crate::cube_development::TransitionHandler>) -> i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    launcher: extern "C" fn(u32, i32) -> i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    slots: extern "C" fn(u32,u32,u32,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    background: extern "C" fn(u32,Option<crate::cube_development::background::Filter>,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    dock: extern "C" fn(u32,u32,Option<crate::cube_development::dot::Dock>)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -85,6 +97,9 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    assert!(mem::size_of::<HostV1>() == 208);
+    #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
 
@@ -129,6 +144,18 @@ impl HostV1 {
             media: crate::cube_development::media,
             media_state: crate::cube_development::media_state,
             transitions: crate::cube_development::transitions,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            launcher: crate::platform::p67_display::launcher,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            register_encoder: crate::cube_development::capture::register,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            slots: crate::cube_development::dot::slots,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            background: crate::cube_development::background::register,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            read_legacy,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            dock: crate::cube_development::dot::dock,
         }
     }
 }
@@ -210,6 +237,21 @@ extern "C" fn terminal_close(owner:u32)->i32 {
 }
 
 static mut STARTING:Option<(usize,u32)>=None;
+static mut ACTIVATING_IMAGE: Option<Resident> = None;
+static mut STOPPING: u32 = 0;
+
+pub(crate) unsafe fn service_owner(owner:u32) -> bool {
+    owner != 0 && is_ui_owner() && (cube_pages::callback_owner(owner) ||
+        STOPPING == owner || STARTING.is_some_and(|(_,id)| id==owner))
+}
+pub(crate) unsafe fn valid_handler(owner:u32, address:usize)->bool {
+    if !service_owner(owner) {return false;}
+    if STARTING.is_some_and(|(_,id)| id==owner) {
+        return ACTIVATING_IMAGE.is_some_and(|image|image.contains_callback(address));
+    }
+    owner_index(owner).and_then(|index|active(index))
+        .is_some_and(|(image,_)|image.contains_callback(address))
+}
 fn owner_index(owner:u32)->Option<usize> {
     if !is_ui_owner() {return None;}
     unsafe {
@@ -241,6 +283,20 @@ unsafe fn config_path(owner:u32,suffix:&[u8])->Option<[u8;160]> {
 }
 unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
+    read_setting(&path,out,capacity)
+}
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
+    let Some((index,id))=STARTING else{return -13;};
+    if !is_ui_owner() || id!=owner {return -13;}
+    let Some(path)=crate::cube_intake::legacy_setting(index) else{return -2;};
+    if let Some(local)=config_path(owner,b"/config.bin"){
+        let mut existing=[0u8;1];
+        if read_setting(&local,existing.as_mut_ptr(),1)!=-2 {return -13;}
+    }else{return -13;}
+    read_setting(path,out,capacity)
+}
+unsafe fn read_setting(path:&[u8],out:*mut u8,capacity:u32)->i32 {
     if out.is_null() || capacity==0 || capacity>512 {return -22;}
     let fd=platform::fs_open(path.as_ptr(),platform::O_RDONLY|crate::generated_symbols::FS_O_NOFOLLOW,0);
     if fd<0 {return if platform::native_modules::missing_file(fd) {-2}else{-5};}
@@ -255,7 +311,11 @@ unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
     ptr::copy_nonoverlapping(bytes.as_ptr(),out,count);count as i32
 }
 unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
-    if !is_ui_owner() || !cube_pages::event_owner(owner) {return -13;}
+    if !is_ui_owner(){return -13;}
+    let allowed=cube_pages::event_owner(owner);
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    let allowed=allowed || crate::cube_development::dot::saving(owner);
+    if !allowed{return -13;}
     if bytes.is_null() || length==0 || length>512 {return -22;}
     let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
     let stage=config_path(owner,b"/config.new").unwrap();
@@ -281,6 +341,9 @@ pub(crate) extern "C" fn get_screen_flip(owner:u32)->i32 {
 }
 pub(crate) extern "C" fn set_screen_flip(owner:u32,enabled:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
+    apply_screen_flip(owner,enabled)
+}
+pub(crate) fn apply_screen_flip(owner:u32,enabled:u32)->i32 {
     unsafe {
         if ROTATION_OWNER.is_some_and(|(other,_)|other!=owner) {return -16;}
         let original=platform::rotation::get();if original<0 {return original;}
@@ -450,6 +513,10 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    crate::cube_development::capture::refresh();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    crate::cube_development::background::tick();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
     }
@@ -492,7 +559,10 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
         (Slot::Active(_), Action::Enable(_)) => Outcome::Active,
         (Slot::Disabled, Action::Disable) => Outcome::Disabled,
         (Slot::Active(resident), Action::Disable) => {
-            if (resident.deactivate)() != 0 {
+            STOPPING=(*ptr::addr_of!(HOSTS).cast::<HostV1>().add(index)).owner;
+            let status=(resident.deactivate)();
+            STOPPING=0;
+            if status != 0 {
                 return Outcome::DeactivationFailed;
             }
             let host = ptr::addr_of!(HOSTS).cast::<HostV1>().add(index);
@@ -513,8 +583,10 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             let host = ptr::addr_of_mut!(HOSTS).cast::<HostV1>().add(index);
             host.write(HostV1::new(owner, resident.resource_sampler));
             STARTING=Some((index,owner));
+            ACTIVATING_IMAGE=Some(resident);
             let activated=crate::cube_input::activate(index,owner,resident,|| cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast())));
             STARTING=None;
+            ACTIVATING_IMAGE=None;
             if activated == 0 {
                 slot.write(Slot::Active(resident));
                 cube_pages::mark_changed(index);
@@ -522,7 +594,10 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             }
             release_system(owner);
             platform::about::remove(owner);
-            if (resident.deactivate)() != 0 {
+            STOPPING=owner;
+            let stopped=(resident.deactivate)();
+            STOPPING=0;
+            if stopped != 0 {
                 slot.write(Slot::CleanupFailed);
                 return Outcome::RestartRequired;
             }

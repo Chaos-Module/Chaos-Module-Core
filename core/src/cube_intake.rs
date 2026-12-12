@@ -50,6 +50,7 @@ struct ApprovedPackage {
     enabled_stage: &'static [u8],
     /// Installer asset carrying this exact approved archive, when bundled.
     bundled: Option<&'static [u8]>,
+    legacy: Option<&'static [u8]>,
     id: &'static [u8],
     name: &'static [u8],
     version: &'static [u8],
@@ -88,6 +89,11 @@ pub(crate) fn prepare_configuration_directory(index:usize)->bool {
 
 pub(crate) fn configuration_directory(index:usize)->Option<&'static [u8]> {
     APPROVED_PACKAGES.get(index).map(|p|p.settings_directory)
+}
+
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) fn legacy_setting(index:usize)->Option<&'static [u8]> {
+    APPROVED_PACKAGES.get(index)?.legacy
 }
 
 /// The approved catalog entry a ChaosConnect peer may ask for.

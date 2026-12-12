@@ -59,6 +59,8 @@ enum Request {
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut STACK: [Page; STACK_CAPACITY] = [Page::EMPTY; STACK_CAPACITY];
 static mut DEPTH: usize = 0;
+#[cfg(not(chaos_lvgl8))]
+pub(crate) unsafe fn pointer_page()->u32 { STACK[DEPTH].surface as u32 }
 static mut PENDING: Option<Request> = None;
 static mut FOLLOW_UP: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();

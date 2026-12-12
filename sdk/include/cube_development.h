@@ -2,17 +2,23 @@
 #ifndef CHAOS_CUBE_DEVELOPMENT_H
 #define CHAOS_CUBE_DEVELOPMENT_H
 #include "cube_plugin.h"
-/* Optional services exposed by Core on targets with verified adapters.
+/* Optional native services exposed by Core on targets with verified adapters.
+ * Check host size before accessing any tail.
  * Each provider copies inputs before returning. Events run on the UI task.
  * Unsubscribe must quiesce callbacks before returning success. */
 typedef struct {
     uint32_t ms, page;
     int32_t dx, dy; /* calibrated displacement at 100%, in hundredths of px */
     uint32_t contact, valid;
+    /* cube_model_host only. Latest uORB timestamp and IEEE 754 axis bits. */
+    uint32_t lo, hi, gx, gy, gz, flipped;
 } cube_motion_sample;
 typedef struct {
     int32_t x, y;
     uint32_t progress, gesture; /* percent; 0 none, 1 tap, 2..5 left/right/up/down */
+    /* Host initializes to zero. direct=1 uses the returned raw touch instead. */
+    int32_t raw_x, raw_y;
+    uint32_t direct, down, reset;
 } cube_pointer_result;
 typedef void (*cube_motion_handler)(const cube_motion_sample *,cube_pointer_result *);
 typedef struct {
@@ -35,6 +41,52 @@ typedef struct {
      * Core owns lifecycle event coalescing, captured frames and cleanup. */
     int32_t (*transitions)(uint32_t,uint32_t (*)(uint32_t app,uint32_t event,uint32_t now));
 } cube_development_host;
+/* P67 surface extension. Encoders run on the capture worker. Sink and pixels
+ * are borrowed only for the duration of the callback. Offset UINT32_MAX
+ * appends, otherwise it patches previously emitted bytes on finalization. */
+typedef int32_t (*cube_sink)(const uint8_t *,uint32_t,uint32_t);
+typedef int32_t (*cube_encoder)(uint32_t command,const uint8_t *bgr,
+                                uint32_t delay_ms,cube_sink sink);
+typedef struct {
+    cube_development_host base;
+    /* -1 read; 0 icons, 1 list, 2 icons with text. Returns current layout. */
+    int32_t (*launcher)(uint32_t owner,int32_t preference);
+    /* 0..3 begin BMP, PNG, APNG, GIF. 4 frame, 5 finish. */
+    int32_t (*register_encoder)(uint32_t owner,cube_encoder encoder);
+} cube_surface_host;
+typedef struct {
+    cube_surface_host surface;
+    /* Three ordered action IDs copied while this owner configures the dot. */
+    int32_t (*slots)(uint32_t owner, uint32_t top, uint32_t middle, uint32_t bottom);
+} cube_overlay_host;
+/* UI-thread callback. Storage is borrowed for this call only. The host
+ * supplies a downsampled watch face, never arbitrary application content.
+ * BGRA8888 with tightly packed rows. */
+typedef int32_t (*cube_background_filter)(uint8_t *bgra,uint32_t width,uint32_t height);
+typedef struct {
+    cube_overlay_host overlay;
+    /* NULL removes this owner's background. A nonzero interval allows
+     * resampling when the dial is visible. Zero keeps a static snapshot. */
+    int32_t (*background)(uint32_t owner,cube_background_filter filter,uint32_t interval_ms);
+} cube_background_host;
+typedef uint32_t (*cube_dock_callback)(int32_t x,int32_t y);
+typedef struct {
+    cube_background_host base;
+    /* Only for first activation without Cube settings. No path argument. */
+    int32_t (*read_legacy)(uint32_t owner,uint8_t *bytes,uint32_t capacity);
+    /* Points pack X low, Y high. Callback on release supplies the snapped target. */
+    int32_t (*dock)(uint32_t owner,uint32_t anchor,cube_dock_callback release);
+} cube_model_host;
+static inline int32_t cube_previous(const cube_host_v1 *h,uint8_t *bytes,uint32_t capacity) {
+    const cube_model_host *model=(const void*)h;
+    if(!h || h->size<sizeof(*model) || !model->read_legacy)return -2;
+    return model->read_legacy(h->owner,bytes,capacity);
+}
+#if defined(__arm__)
+_Static_assert(sizeof(cube_model_host)==208,"model ABI");
+_Static_assert(sizeof(cube_surface_host)==192,"surface ABI");
+_Static_assert(sizeof(cube_background_host)==200,"background ABI");
+#endif
 #if defined(__arm__)
 _Static_assert(offsetof(cube_development_host,motion)==sizeof(cube_radio_host_v1),"radio prefix");
 _Static_assert(sizeof(cube_development_host)==184,"development ABI");

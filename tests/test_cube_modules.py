@@ -37,6 +37,25 @@ class OfficialCubeModules(unittest.TestCase):
         self.command(self.root,'update-index','--add','--cacheinfo',f'160000,{revision},modules/{name}')
         return repository,revision
 
+    def test_mixed_language_recipe_stays_inside_pinned_repository(self):
+        repo, _ = self.module('Mixed', 'mixed')
+        recipe = repo/'cube/build.toml'
+        original = recipe.read_text()
+        (repo/'model.rs').write_text('// no_std model\n')
+        for value in ('model.rs', '../model.rs', 'main.c'):
+            recipe.write_text('rust_model='+json.dumps(value)+'\n'+original)
+            self.command(repo,'add','.')
+            self.command(repo,'-c','user.name=Test','-c','user.email=test@example.invalid',
+                         'commit','--quiet','-m','recipe')
+            revision=self.command(repo,'rev-parse','HEAD')
+            self.command(self.root,'update-index','--add','--cacheinfo',f'160000,{revision},modules/Mixed')
+            if value == 'model.rs':
+                chosen, _ = cube_modules.discover(self.root, 'p67')
+                self.assertEqual(chosen[0]['rust_model'], (repo/value).resolve())
+            else:
+                with self.assertRaises(ValueError):
+                    cube_modules.discover(self.root, 'p67')
+
     def test_full_build_never_compiles_undeclared_or_blocked_targets(self):
         n67, p67 = 'n67-3.1.190', 'p67-3.101.043'
         self.module('OnlyP67', 'bluetooth_name', (p67,), declared=(p67,))

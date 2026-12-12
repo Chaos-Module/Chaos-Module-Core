@@ -3,6 +3,8 @@
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 
+// One 336x480 BGR screenshot with PNG chunk overhead. Keep the smaller
+// allocation for other files and targets.
 const INPUT_LIMIT:usize=256*1024;
 unsafe extern "C" fn allocate(length:u32)->*mut u8 {
     let call:unsafe extern "C" fn(u32,u32)->*mut u8=mem::transmute(SYMBOLS.user_memalign);
@@ -25,19 +27,23 @@ pub(crate) struct Image {
 }
 impl Image {
     pub(crate) fn read(path:&[u8])->Result<Self,i32> {
+        let limit=if cfg!(not(chaos_lvgl8)) &&
+            (path.starts_with(b"chaos/media/chaos-") || path.starts_with(b"offlinelog/chaos-")) {
+            512*1024
+        }else{INPUT_LIMIT};
         unsafe {
-            let input=allocate((INPUT_LIMIT+1) as u32);
+            let input=allocate((limit+1) as u32);
             if input.is_null() {return Err(-12);}
-            let bytes=core::slice::from_raw_parts_mut(input,INPUT_LIMIT+1);
+            let bytes=core::slice::from_raw_parts_mut(input,limit+1);
             let read=platform::directory::read_cube_at(path,0,bytes);
             let mut width=0;let mut height=0;
             let mut error=-22;
             let pixels=match read {
-                Ok(length) if length<=INPUT_LIMIT => chaos_decode_image(input,length as u32,&mut width,&mut height,allocate,release,&mut error),
+                Ok(length) if length<=limit => chaos_decode_image(input,length as u32,&mut width,&mut height,allocate,release,&mut error),
                 _=>ptr::null_mut(),
             };
             release(input);
-            match read {Err(error)=>return Err(error),Ok(length) if length>INPUT_LIMIT=>return Err(-27),_=>{}}
+            match read {Err(error)=>return Err(error),Ok(length) if length>limit=>return Err(-27),_=>{}}
             if pixels.is_null() {return Err(error);}
             let descriptor=allocate(24);
             if descriptor.is_null() {release(pixels);return Err(-12);}

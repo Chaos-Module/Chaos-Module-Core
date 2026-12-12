@@ -1,153 +1,44 @@
 //! P67-only adapters for the four legacy Cube services.
 //! The module boundary carries lifecycle and configuration ownership. Firmware
 //! work remains in this Core adapter and is guarded by the generated target.
-use core::sync::atomic::{AtomicU32, Ordering};
-use crate::{cube_pages, platform};
-use core::ptr;
+use crate::platform;
 
-#[repr(C)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32 }
-#[derive(Clone,Copy)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32 }
+#[repr(C)] #[derive(Default)] pub struct MotionSample { pub ms:u32,pub page:u32,pub dx:i32,pub dy:i32,pub contact:u32,pub valid:u32,pub raw:[u32;5],pub flipped:u32 }
+#[repr(C)] #[derive(Clone,Copy,Default)] pub struct PointerResult { pub x:i32,pub y:i32,pub progress:u32,pub gesture:u32,pub raw_x:i32,pub raw_y:i32,pub direct:u32,pub down:u32,pub reset:u32 }
 pub type MotionHandler = unsafe extern "C" fn(*const MotionSample,*mut PointerResult);
 pub type TransitionHandler = unsafe extern "C" fn(u32,u32,u32)->u32;
-static MOTION: AtomicU32=AtomicU32::new(0);
-static OVERLAY: AtomicU32=AtomicU32::new(0);
-static MEDIA: AtomicU32=AtomicU32::new(0);
-static mut FRAME: [u8; 336*480*3] = [0; 336*480*3];
-static mut MOTION_FD: i32 = -1;
-static mut MOTION_HANDLER: Option<MotionHandler> = None;
-static mut MOTION_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
-static mut MOTION_CURSOR: *mut core::ffi::c_void = core::ptr::null_mut();
-static mut MOTION_INPUT: u32 = 0;
-static mut MOTION_RESULT: PointerResult = PointerResult{x:168,y:240,progress:0,gesture:0};
-static mut RECORD_TIMER: *mut core::ffi::c_void = core::ptr::null_mut();
-static mut RECORD_FRAME: u32 = 0;
-static mut RECORD_FORMAT: u32 = 0;
-static mut RECORD_STARTED: u32 = 0;
-static mut RECORD_STREAM_FD: i32 = -1;
-static mut RECORD_SEQUENCE: u32 = 0;
-static mut OVERLAY_ROOT: *mut core::ffi::c_void = core::ptr::null_mut();
 
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))] fn supported()->bool{true}
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))] fn supported()->bool{false}
-fn owner(o:u32)->bool { o!=0 && unsafe{cube_pages::callback_owner(o)} }
 fn transition_owner(o:u32)->bool { unsafe { crate::cube_runtime::live_owner(o) } }
-unsafe extern "C" fn motion_read(input:u32,data:*mut u8) {
-    if input==0 || data.is_null() || MOTION_INPUT!=input{return;}
-    core::ptr::write_bytes(data,0,20);
-    let x=MOTION_RESULT.x.to_le_bytes();let y=MOTION_RESULT.y.to_le_bytes();
-    core::ptr::copy_nonoverlapping(x.as_ptr(),data,4);core::ptr::copy_nonoverlapping(y.as_ptr(),data.add(4),4);
-    *data.add(16)=if MOTION_RESULT.gesture==1{1}else{0};*data.add(18)=0;*data.add(19)=0;
-}
-unsafe fn motion_input_create()->u32 {
-    let create:unsafe extern "C" fn()->u32=core::mem::transmute(0x0CAC0C91usize);let input=create();if input==0{return 0;}
-    let set_type:unsafe extern "C" fn(u32,u32)=core::mem::transmute(0x1C050799usize);let set_read:unsafe extern "C" fn(u32,u32)=core::mem::transmute(0x1C0507B1usize);set_type(input,1);set_read(input,motion_read as *const () as u32);MOTION_INPUT=input;input
-}
-unsafe fn motion_input_delete(){if MOTION_INPUT!=0{let reset:unsafe extern "C" fn(u32,u32)=core::mem::transmute(0x0C587DC9usize);let delete:unsafe extern "C" fn(u32)=core::mem::transmute(0x1C0506D5usize);reset(MOTION_INPUT,0);delete(MOTION_INPUT);MOTION_INPUT=0;}}
-unsafe extern "C" fn motion_tick(_timer:*mut core::ffi::c_void) {
-    if MOTION_FD < 0 { return; }
-    let mut event=[0u8;24]; let n=platform::fs_read(MOTION_FD,event.as_mut_ptr().cast(),24); if n!=24{return;}
-    let now=platform::motion_milliseconds().unwrap_or(0); let dx=i32::from_le_bytes([event[8],event[9],event[10],event[11]]); let dy=i32::from_le_bytes([event[12],event[13],event[14],event[15]]);
-    if let Some(handler)=MOTION_HANDLER { let sample=MotionSample{ms:now,page:0,dx,dy,contact:0,valid:1};let mut result=PointerResult{x:168,y:240,progress:0,gesture:0};handler(&sample,&mut result);MOTION_RESULT=result;
-        if !MOTION_CURSOR.is_null() { platform::lvx_object_align(MOTION_CURSOR,platform::LV_ALIGN_TOP_LEFT,result.x-24,result.y-24); }
-    }
-}
-pub extern "C" fn motion(o:u32,h:Option<MotionHandler>)->i32 { if !supported()||!owner(o){return -95} unsafe { if let Some(handler)=h { if MOTION_FD<0 { MOTION_FD=platform::fs_open(b"/dev/uorb/sensor_gyro0\0".as_ptr(),platform::O_RDONLY|0x40,0); if MOTION_FD<0{return -5;} let f:unsafe extern "C" fn(i32,u32,usize)->i32=core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl); if f(MOTION_FD,0x0A81,20000)<0{return -5;} MOTION_HANDLER=Some(handler); if motion_input_create()==0{return -5;}
-            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(0x1C02F869usize);
-            let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
-            let layer=system(display()); if !layer.is_null(){ MOTION_CURSOR=platform::object_create(layer); if !MOTION_CURSOR.is_null(){platform::lvx_object_set_size(MOTION_CURSOR,48,48);platform::lvx_object_add_flag(MOTION_CURSOR,1<<18);platform::lv_obj_set_style_bg_color(MOTION_CURSOR,0x32D583,0);platform::lv_obj_set_style_bg_opa(MOTION_CURSOR,220,0);platform::lv_obj_set_style_radius(MOTION_CURSOR,24,0);platform::lvx_object_align(MOTION_CURSOR,platform::LV_ALIGN_TOP_LEFT,144,216);} }
-            MOTION_TIMER=platform::lv_timer_create(motion_tick,20,ptr::null_mut()); if MOTION_TIMER.is_null(){return -12;} } MOTION.store(o,Ordering::Release); } else { if MOTION_TIMER.is_null(){return -16;} platform::lv_timer_del(MOTION_TIMER);MOTION_TIMER=ptr::null_mut(); motion_input_delete(); if !MOTION_CURSOR.is_null(){platform::lvx_object_delete(MOTION_CURSOR);MOTION_CURSOR=ptr::null_mut();} if MOTION_FD>=0{platform::fs_close(MOTION_FD);MOTION_FD=-1;} MOTION_HANDLER=None; if MOTION.compare_exchange(o,0,Ordering::AcqRel,Ordering::Acquire).is_err(){return -16;} } } 0 }
-pub extern "C" fn overlay(o:u32,d:u32,a:u32,_:Option<unsafe extern "C" fn(u32)>)->i32 {
-    if !supported()||!owner(o)||d>256||a>100{return -95}
-    unsafe {
-        if d==0 { if !OVERLAY_ROOT.is_null(){platform::lvx_object_delete(OVERLAY_ROOT);OVERLAY_ROOT=ptr::null_mut();} OVERLAY.store(0,Ordering::Release);return 0; }
-        if OVERLAY_ROOT.is_null() {
-            let display:unsafe extern "C" fn()->*mut core::ffi::c_void=core::mem::transmute(0x1C02F869usize);
-            let system:unsafe extern "C" fn(*mut core::ffi::c_void)->*mut core::ffi::c_void=core::mem::transmute(0x0C588DC9usize);
-            let layer=system(display()); if layer.is_null(){return -5;} OVERLAY_ROOT=platform::object_create(layer); if OVERLAY_ROOT.is_null(){return -12;}
-            platform::lvx_object_add_flag(OVERLAY_ROOT,1<<18); platform::lv_obj_set_style_bg_color(OVERLAY_ROOT,0x32D583,0);
-        }
-        platform::lvx_object_set_size(OVERLAY_ROOT,d as i32,d as i32); platform::lv_obj_set_style_bg_opa(OVERLAY_ROOT,(a*255/100) as u8,0); platform::lv_obj_set_style_radius(OVERLAY_ROOT,(d/2) as i32,0);
-    }
-    OVERLAY.store(o,Ordering::Release);0
-}
-pub extern "C" fn shortcut(o:u32,a:u32)->i32 {
-    if !supported()||!owner(o)||a>8{return -95}
-    match a {
-        1 => { let current=crate::brightness::get(); if current<0{return current} crate::brightness::set(if current<600{1200}else{400}) },
-        2 => crate::cube_development::media(o,2,0,0),
-        3 => { let current=crate::screen_timeout::get_ms(); if current<0{return current} crate::screen_timeout::set_ms(if current==0{60000}else{0}) },
-        7 => crate::cube_development::media(o,1,0,0),
-        8 => { let current=crate::cube_runtime::get_screen_flip(o); if current<0{return current} crate::cube_runtime::set_screen_flip(o,(current==0) as u32) },
-        _ => 0,
-    }
-}
-unsafe fn p67_ioctl(fd:i32, request:u32, arg:*mut u32)->i32 {
-    let f: unsafe extern "C" fn(i32,u32,usize)->i32 = core::mem::transmute(crate::generated_symbols::SYMBOLS.nuttx_ioctl);
-    f(fd,request,arg as usize)
-}
-unsafe fn write_all(fd:i32, bytes:&[u8])->bool {
-    let mut at=0; while at<bytes.len() { let n=platform::fs_write(fd,bytes[at..].as_ptr().cast(),(bytes.len()-at) as u32); if n<=0{return false} at+=n as usize; } true
-}
-unsafe fn crc32(bytes:&[u8])->u32 { let mut c=!0u32; for &b in bytes {c^=b as u32;for _ in 0..8{c=(c>>1)^((0xedb88320u32)&(0u32.wrapping_sub(c&1)));}} !c }
-unsafe fn apng_chunk(fd:i32,tag:[u8;4],data:&[u8])->bool { let mut h=[0u8;8];h[..4].copy_from_slice(&(data.len() as u32).to_be_bytes());h[4..].copy_from_slice(&tag);let mut c=!0u32;for &b in &tag{c^=b as u32;for _ in 0..8{c=(c>>1)^((0xedb88320u32)&(0u32.wrapping_sub(c&1)));}}for &b in data{c^=b as u32;for _ in 0..8{c=(c>>1)^((0xedb88320u32)&(0u32.wrapping_sub(c&1)));}}let crc=!c;write_all(fd,&h)&&write_all(fd,data)&&write_all(fd,&crc.to_be_bytes()) }
-unsafe fn apng_start()->i32 { let fd=platform::fs_open(b"/data/chaos/media/record.apng\0".as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640);if fd<0{return fd;}if !write_all(fd,b"\x89PNG\r\n\x1a\n"){platform::fs_close(fd);return -5;}let mut ih=[0u8;13];ih[..4].copy_from_slice(&336u32.to_be_bytes());ih[4..8].copy_from_slice(&480u32.to_be_bytes());ih[8]=8;ih[9]=2;if !apng_chunk(fd,*b"IHDR",&ih){platform::fs_close(fd);return -5;}let mut actl=[0u8;8];actl[..4].copy_from_slice(&300u32.to_be_bytes());if !apng_chunk(fd,*b"acTL",&actl){platform::fs_close(fd);return -5;}RECORD_SEQUENCE=0;RECORD_STREAM_FD=fd;0 }
-unsafe fn apng_frame()->bool {
-    let fd=RECORD_STREAM_FD;if fd<0{return false;}
-    let seq=RECORD_SEQUENCE;let mut ctl=[0u8;26];ctl[..4].copy_from_slice(&seq.to_be_bytes());ctl[4..8].copy_from_slice(&336u32.to_be_bytes());ctl[8..12].copy_from_slice(&480u32.to_be_bytes());ctl[20..22].copy_from_slice(&6u16.to_be_bytes());ctl[22..24].copy_from_slice(&1u16.to_be_bytes());if !apng_chunk(fd,*b"fcTL",&ctl){return false;}RECORD_SEQUENCE+=1;
-    let mut z=[0u8;1024];let mut ad_a=1u32;let mut ad_b=0u32;
-    for y in 0..480usize { let n=1+336*3;let final_block=y==479;let start=if y==0{z[0]=0x78;z[1]=1;2}else{0};let p=start;z[p]=if final_block{1}else{0};z[p+1..p+3].copy_from_slice(&(n as u16).to_le_bytes());z[p+3..p+5].copy_from_slice((!(n as u16)).to_le_bytes().as_ref());z[p+5]=0;for x in 0..1008usize{let v=FRAME[y*1008+x];z[p+6+x]=v;ad_a=(ad_a+v as u32)%65521;ad_b=(ad_b+ad_a)%65521;}if !apng_chunk(fd,*b"IDAT",&z[..p+6+1008]){return false;} }
-    write_all(fd,&((ad_b<<16)|ad_a).to_be_bytes())
-}
-unsafe fn apng_finish(){if RECORD_STREAM_FD<0{return;}let fd=RECORD_STREAM_FD;let _=apng_chunk(fd,*b"IEND",&[]);platform::fs_close(fd);RECORD_STREAM_FD=-1;}
-unsafe fn capture_bmp(path: &[u8])->i32 {
-    let fb=b"/dev/fb0\0"; let fd=platform::fs_open(fb.as_ptr(),platform::O_RDONLY,0); if fd<0{return fd;}
-    let mut video=[0u32;8]; if p67_ioctl(fd,0x2801,video.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
-    let mut plane=[0u32;8]; if p67_ioctl(fd,0x2802,plane.as_mut_ptr())<0 {platform::fs_close(fd);return -95;}
-    let vb=core::slice::from_raw_parts(video.as_ptr().cast::<u8>(),32);
-    let pb=core::slice::from_raw_parts(plane.as_ptr().cast::<u8>(),32);
-    if vb[0]!=12 || u16::from_le_bytes([vb[2],vb[3]])!=336 || u16::from_le_bytes([vb[4],vb[5]])!=480
-        || u16::from_le_bytes([pb[8],pb[9]])!=1008 || pb[11]!=24 {platform::fs_close(fd);return -95;}
-    let seek:unsafe extern "C" fn(i32,i64,u32)->i64=core::mem::transmute(0x0C1D0525usize);
-    let x=plane[5] as u64; let y=plane[6] as u64; let offset=y*1008+x*3;
-    if x!=0 || offset+(FRAME.len() as u64)>plane[1] as u64 {platform::fs_close(fd);return -95;}
-    if seek(fd,offset as i64,0)!=offset as i64 {platform::fs_close(fd);return -5;}
-    let mut used=0usize; while used<FRAME.len(){let n=platform::fs_read(fd,FRAME.as_mut_ptr().add(used).cast(),(FRAME.len()-used) as u32);if n<=0{platform::fs_close(fd);return -5}used+=n as usize;}
-    platform::fs_close(fd);
-    let fallback=b"/data/offlinelog/screenshot.bmp\0"; let mut out=platform::fs_open(path.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); if out<0 { out=platform::fs_open(fallback.as_ptr(),platform::O_WRONLY|platform::O_CREAT|platform::O_TRUNC,0o640); } if out<0{return out;}
-    let mut head=[0u8;54]; head[0]=b'B';head[1]=b'M';let total=(54+FRAME.len()) as u32;head[2..6].copy_from_slice(&total.to_le_bytes());head[10..14].copy_from_slice(&(54u32).to_le_bytes());head[14..18].copy_from_slice(&(40u32).to_le_bytes());head[18..22].copy_from_slice(&(336u32).to_le_bytes());head[22..26].copy_from_slice(&(480u32).to_le_bytes());head[26..28].copy_from_slice(&(1u16).to_le_bytes());head[28..30].copy_from_slice(&(24u16).to_le_bytes());head[34..38].copy_from_slice(&(FRAME.len() as u32).to_le_bytes());
-    let ok=write_all(out,&head)&&write_all(out,&FRAME);platform::fs_close(out);if ok{0}else{-5}
-}
-unsafe extern "C" fn record_tick(_timer:*mut core::ffi::c_void) {
-    if MEDIA.load(Ordering::Acquire) & 1 == 0 { return; }
-    let now=platform::motion_milliseconds().unwrap_or(RECORD_STARTED);
-    if RECORD_FRAME>=300 || now.wrapping_sub(RECORD_STARTED)>=300_000 { stop_recording(); MEDIA.fetch_and(!1,Ordering::AcqRel); return; }
-    // Capture is performed on the LVGL timer task. The same validated fb0
-    // reader is used for screenshots, while each frame receives a stable name
-    // for the media browser and later APNG/GIF packaging.
-    let mut path=[0u8;64]; let prefix=b"/data/chaos/media/record-"; path[..prefix.len()].copy_from_slice(prefix);
-    let mut n=RECORD_FRAME; let mut digits=[b'0';8]; for i in (0..8).rev(){digits[i]=b'0'+(n%10) as u8;n/=10;} path[prefix.len()..prefix.len()+8].copy_from_slice(&digits);path[prefix.len()+8]=b'.';path[prefix.len()+9]=b'b';path[prefix.len()+10]=b'm';path[prefix.len()+11]=b'p';path[prefix.len()+12]=0;
-    if RECORD_FORMAT==0 { let _=capture_bmp(b"/data/chaos/media/.record-stage.bmp\0"); if unsafe {apng_frame()} { RECORD_FRAME=RECORD_FRAME.wrapping_add(1); } } else if capture_bmp(&path[..prefix.len()+13]) == 0 { RECORD_FRAME = RECORD_FRAME.wrapping_add(1); }
-}
-unsafe fn start_recording() -> i32 {
-    if !RECORD_TIMER.is_null() { return 0; }
-    RECORD_FRAME=0; RECORD_STARTED=platform::motion_milliseconds().unwrap_or(0); if RECORD_FORMAT==0 {if apng_start()<0{return -5;}}
-    let mkdir:unsafe extern "C" fn(*const u8,u32)->i32=core::mem::transmute(0x0C1D05E9usize); let _=mkdir(b"/data/chaos/media\0".as_ptr(),0o755);
-    RECORD_TIMER=platform::lv_timer_create(record_tick, 67, ptr::null_mut());
-    if RECORD_TIMER.is_null() { -12 } else { 0 }
-}
-unsafe fn stop_recording() {
-    if !RECORD_TIMER.is_null() { platform::lv_timer_del(RECORD_TIMER); RECORD_TIMER=ptr::null_mut(); } if RECORD_FORMAT==0 { apng_finish(); }
-}
-pub extern "C" fn media(o:u32,a:u32,_path:u32,_format:u32)->i32 {
-    if !supported() || !owner(o) || a>4 { return -95; }
-    if a==2 { unsafe { let rc=capture_bmp(b"/data/chaos/media/screenshot.bmp\0"); if rc<0{return rc;} } return 0; }
-    if a==1 { unsafe { RECORD_FORMAT=_format; let rc=start_recording(); if rc<0{return rc;} } }
-    if a==0 || a==4 { unsafe { stop_recording(); } }
-    let old=MEDIA.load(Ordering::Acquire);
-    let next=match a { 0=>old&!1, 1=>old|1, 3=>old&!2, 4=>0, _=>old };
-    MEDIA.store(next,Ordering::Release); 0
-}
-pub extern "C" fn media_state(o:u32)->i32 { if !supported()||!owner(o){-95}else{MEDIA.load(Ordering::Acquire) as i32} }
+
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+mod gyro;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+mod pointer;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub use pointer::motion;
+#[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
+pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) mod dot;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) mod background;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub use dot::{overlay,shortcut};
+#[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
+pub extern "C" fn overlay(_:u32,_:u32,_:u32,_:Option<unsafe extern "C" fn(u32)>)->i32{-95}
+#[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
+pub extern "C" fn shortcut(_:u32,_:u32)->i32{-95}
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) mod capture;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub use capture::{media, media_state};
+#[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+pub extern "C" fn media(_:u32,_:u32,_:u32,_:u32)->i32{-95}
+#[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+pub extern "C" fn media_state(_:u32)->i32{-95}
+
 pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 {
     if !supported() || !transition_owner(o) { return -95; }
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]

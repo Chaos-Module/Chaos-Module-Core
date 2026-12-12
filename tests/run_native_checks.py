@@ -75,10 +75,19 @@ def main():
         run(["clang","-Wall","-Wextra","-Werror","modules/Chaos-Module-Keyboard/tests/pinyin.c","-o",dictionary])
         run([dictionary])
         for module in ("ScreenFlip", "SystemAbout", "NSHTerminal", "PowerSaver",
-                       "GyroPointer", "BluetoothName", "FloatingDot", "ScreenCapture", "QuickAppAnimation"):
+                       "GyroPointer", "BluetoothName", "FloatingDot", "ScreenCapture", "QuickAppAnimation", "SystemAppearance"):
             binary=out/("cube_"+module)
+            directory=ROOT/("modules/Chaos-Module-"+module)
+            recipe=tomllib.loads((directory/"cube/build.toml").read_text(encoding="utf-8"))
+            extra=[]
+            if "rust_model" in recipe:
+                source=directory/recipe["rust_model"]
+                lib=out/(module+(".lib" if os.name=="nt" else ".a"))
+                run(["rustc","--edition=2021","--crate-type=staticlib","-C","panic=abort",
+                     "-C","opt-level=2",source,"-o",lib])
+                extra=[lib]
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
-                 "modules/Chaos-Module-"+module+"/tests.c","-o",binary])
+                 "modules/Chaos-Module-"+module+"/tests.c",*extra,"-o",binary])
             run([binary])
         for module in ("DateSettings", "TimeSettings"):
             binary=out/("cube_"+module)

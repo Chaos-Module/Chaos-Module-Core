@@ -18,7 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 RUST_TARGET = "thumbv8m.main-none-eabi"
 
 
-def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict]) -> bytes:
+def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict],
+                   rust_model: Path | None = None) -> bytes:
+    if rust_model is not None and (source.suffix != ".c" or rust_model.suffix != ".rs"):
+        raise ValueError("Cube rust_model requires a C entry and Rust model")
     library = output / "module.a"
     if source.suffix == ".c":
         library = output / "module.o"
@@ -54,9 +57,19 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
             "-c", str(ROOT / "loader/p67/cube_entry.c"), "-o", str(entry),
         ], check=True)
         objects = [str(entry), "-u", "chaos_cube_entry"]
+    models = []
+    if rust_model:
+        model = output / "model.a"
+        subprocess.run([
+            "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=cube_model",
+            "--target", RUST_TARGET, "-C", "opt-level=z", "-C", "panic=abort",
+            "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
+            "--remap-path-prefix", f"{rust_model.parent}=src", str(rust_model), "-o", str(model),
+        ], cwd=ROOT, check=True)
+        models = [str(model)]
     subprocess.run([
         shutil.which("ld.lld") or "ld.lld", "-r", "--gc-sections", "-u", "cube_plugin", "-T",
-        str(ROOT / "toolchain/module.ld"), "-o", str(native), *objects, str(library),
+        str(ROOT / "toolchain/module.ld"), "-o", str(native), *objects, str(library), *models,
     ], check=True)
     return native.read_bytes()
 
@@ -107,6 +120,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=("p67-3.101.043", "n67-3.1.190"))
     parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--rust-model", type=Path)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--icon", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -115,7 +129,8 @@ def main() -> None:
     metadata = json.loads(args.manifest.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="chaos-cube-authoring-") as directory:
         work = Path(directory)
-        native = native_archive(args.source.resolve(), work, firmware, symbols)
+        native = native_archive(args.source.resolve(), work, firmware, symbols,
+                                args.rust_model.resolve() if args.rust_model else None)
         built = work / "module.cube"
         package(built, metadata, firmware, native, args.icon.read_bytes())
         report = inspect_package(built, firmware)

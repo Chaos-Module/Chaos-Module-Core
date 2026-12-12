@@ -76,7 +76,9 @@ static void *decode_image(const uint8_t *data, uint32_t length, uint32_t *width,
                           uint32_t *height, allocate_fn alloc,
                           release_fn free_buffer) {
   int w, h, components;
-  if (!data || !length || length > 256 * 1024 || !width || !height || !alloc ||
+  /* The caller still limits normal files to 256 KiB. Full P67 stills use
+     uncompressed scanlines and need up to 512 KiB including chunk framing. */
+  if (!data || !length || length > 512 * 1024 || !width || !height || !alloc ||
       !free_buffer)
     return NULL;
   allocate = alloc;
