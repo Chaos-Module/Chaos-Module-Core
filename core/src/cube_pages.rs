@@ -268,6 +268,8 @@ pub(crate) unsafe fn repaint() {
         return;
     }
     cancel_repaint();
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing() { return; }
     let page = SELECTED.and_then(active_pages);
     let route = Route {
         owner: page.map(|(_, owner)| owner),
@@ -276,7 +278,7 @@ pub(crate) unsafe fn repaint() {
         input: matches!(INPUT_RETURN, Some(_)),
     };
     #[cfg(chaos_target_generated)]
-    if keyboard_motion::hold_for_dismissal(route.input) { return; }
+    let departure = keyboard_motion::take_departure(route.input);
     DIRTY = false;
     #[cfg(chaos_target_generated)]
     let interrupted = transition::finish();
@@ -314,8 +316,9 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let mut retired = transition::Retired::take();
     #[cfg(chaos_target_generated)]
-    if route.input || route.owner.is_none() || crate::motion::reduced_motion()
-        || !previous.as_ref().is_some_and(|p| !p.route.input && p.route.owner == route.owner)
+    if departure.is_none()
+        && (route.input || route.owner.is_none() || crate::motion::reduced_motion()
+            || !previous.as_ref().is_some_and(|p| !p.route.input && p.route.owner == route.owner))
     {
         retired.discard();
     }
@@ -453,7 +456,9 @@ pub(crate) unsafe fn repaint() {
         }
     }
     #[cfg(chaos_target_generated)]
-    if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
+    if let Some(departure) = departure {
+        keyboard_motion::return_to(departure, retired, SURFACE);
+    } else if let Some(previous) = previous.filter(|view| !route.input && !view.route.input
         && (view.route != route || matches!((view.list, list), (Some(old), Some(new)) if old != new))) {
         let paging = match (previous.list, list) {
             (Some(old), Some(new)) if previous.route == route && old.same_collection(new) =>
@@ -561,7 +566,9 @@ pub(crate) unsafe fn prepare_opening(index: usize) {
 unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     if !clicked(event) {return;}
     #[cfg(chaos_target_generated)]
-    if transition::active() && !crate::motion::in_tree(platform::motion_event_object(event), SURFACE) {
+    if keyboard_motion::closing()
+        || transition::active() && !crate::motion::in_tree(platform::motion_event_object(event), SURFACE)
+    {
         return;
     }
     // While waiting for the deferred repaint, the visible key objects and their

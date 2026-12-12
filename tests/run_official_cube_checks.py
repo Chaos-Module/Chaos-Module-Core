@@ -285,7 +285,23 @@ def main():
         return content['parent']
 
     def canvas_y(handle):
-        return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][8]))[0]
+        node = m.nodes[handle]
+        clip = m.nodes[node['parent']]
+        offset = struct.unpack('<i', struct.pack('<I', node['style'][8]))[0]
+        return offset + clip['style'][8] - 80
+
+    def assert_page_overlap(previous, following):
+        previous_clip = m.nodes[m.nodes[previous]['parent']]
+        next_clip = m.nodes[m.nodes[following]['parent']]
+        split = previous_clip['size'][1]
+        assert 0 < split < 400 and next_clip['size'] == (336, 400 - split)
+        assert next_clip['style'][8] == split + 80
+        assert canvas_y(previous) < 0 < canvas_y(following) < split
+        assert canvas_y(previous) + 400 >= split
+        for canvas in (previous, following):
+            scrim, = (node for node in m.nodes.values()
+                       if node['parent'] == canvas and node.get('size') == (336, 480))
+            assert 0 < scrim['style'][33] < 142
 
     first_canvas = pagination_canvas('下一页')
     original_content = next(node for node in m.nodes.values()
@@ -296,7 +312,7 @@ def main():
     second_canvas = pagination_canvas('上一页')
     first_y = canvas_y(first_canvas)
     second_y = canvas_y(second_canvas)
-    assert first_y < 0 < second_y and 400 < second_y - first_y <= 408
+    assert_page_overlap(first_canvas, second_canvas)
     assert m.nodes[first_canvas]['style'][7] == m.nodes[second_canvas]['style'][7] == 0
     assert m.nodes[title]['style'].get(8, 0) == title_y
     tap_label(second_canvas, '上一页', period=16)
@@ -575,10 +591,9 @@ def main():
     assert browser_content().get('scroll_y', 0) == 0
     assert m.nodes[old_body]['style'][7] == 0
     assert m.nodes[new_body]['style'][7] == 0
-    assert canvas_y(new_body) == 400 and canvas_y(old_body) == 0
+    assert canvas_y(new_body) == 276 and canvas_y(old_body) == 0
     m.frame(80)
-    new_y = canvas_y(new_body)
-    assert 0 < new_y < 400 and 400 < new_y - canvas_y(old_body) <= 408
+    assert_page_overlap(old_body, new_body)
     m.frame(4_000)
     assert old_body not in m.nodes
     for _ in range(2):

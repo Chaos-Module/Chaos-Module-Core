@@ -190,11 +190,13 @@ def verify(ap,build):
     m.click(english);m.tick(150);assert_scroll((324,133),176)
     m.frame(4_000)
     keycap(6,6)
-    assert '测试' not in labels(root)
+    caller, = (h for h,n in m.nodes.items() if under(h,root) and n['text']=='测试')
+    assert not visible(caller)
     m.frame(64)
     assert 310 < keyboard_panel()['style'][8] < 480
     m.frame(128)
     assert 420 < keyboard_panel()['style'][8] < 480
+    assert visible(caller)
     m.frame(4_000)
     assert '测试' in labels(root) and 'qwE “' in labels(root)
     m.select('测试');m.tick(150)
@@ -213,7 +215,10 @@ def verify(ap,build):
     assert m.nodes[numeric_editor]['style'][33] < 144
     m.frame(4_000)
     assert m.nodes[numeric]['style'][8] == 262 and numeric_editor not in m.nodes
-    tap(header_button(6));m.frame(4_000)
+    tap(header_button(6))
+    m.frame(160)
+    assert 262 < m.nodes[numeric]['style'][8] < 480 and visible_row('数字测试')
+    m.frame(4_000)
     assert '数字测试' in labels(root) and numeric not in m.nodes
     m.select('测试');m.tick(150)
     m.files[key(item['disable_request'])]=b'1'

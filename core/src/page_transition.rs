@@ -10,7 +10,7 @@ pub(crate) struct Layers {
     /// The incoming lower page is newer when a Cube view pops. Clip its
     /// viewport to the exposed area so the outgoing page stays above it.
     pub clip: *mut c_void,
-    pub pagination: bool,
+    pub pagination_clips: Option<[*mut c_void; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,12 +43,12 @@ impl ContentLayer {
     }
 
     pub(crate) fn pair(self, incoming: Self, forward: bool, pagination: bool) -> Layers {
-        if forward {
-            Layers { background: self.canvas, foreground: incoming.canvas,
-                clip: ptr::null_mut(), pagination }
-        } else {
-            Layers { background: incoming.canvas, foreground: self.canvas,
-                clip: incoming.clip, pagination }
+        let (previous, next) = if forward { (self, incoming) } else { (incoming, self) };
+        Layers {
+            background: previous.canvas,
+            foreground: next.canvas,
+            clip: if forward || pagination { ptr::null_mut() } else { previous.clip },
+            pagination_clips: pagination.then_some([previous.clip, next.clip]),
         }
     }
 }
@@ -58,6 +58,7 @@ pub(crate) struct PageTransition {
     spring: Spring,
     layers: Layers,
     shade: *mut c_void,
+    next_shade: *mut c_void,
     last_ms: Option<u32>,
 }
 
@@ -65,7 +66,7 @@ impl PageTransition {
     pub(crate) unsafe fn begin(background: *mut c_void, foreground: *mut c_void,
         forward: bool, tick: platform::LvTimerCb) -> Option<Self>
     {
-        let layers = Layers { background, foreground, clip: ptr::null_mut(), pagination: false };
+        let layers = Layers { background, foreground, clip: ptr::null_mut(), pagination_clips: None };
         Self::with_layers(layers, forward, None, tick)
     }
 
@@ -73,18 +74,27 @@ impl PageTransition {
         interrupted: Option<Spring>, tick: platform::LvTimerCb) -> Option<Self>
     {
         if crate::motion::reduced_motion() { return None; }
-        let shade = if layers.pagination { ptr::null_mut() } else {
-            let shade = chaos_ui::page_scrim(&components::backend(), layers.background);
-            if shade.is_null() { return None; }
-            shade
+        let b = components::backend();
+        let shade = chaos_ui::page_scrim(&b, layers.background);
+        if shade.is_null() { return None; }
+        let next_shade = if layers.pagination_clips.is_some() {
+            let next = chaos_ui::page_scrim(&b, layers.foreground);
+            if next.is_null() {
+                platform::lvx_object_delete(shade);
+                return None;
+            }
+            next
+        } else {
+            ptr::null_mut()
         };
         let timer = platform::lv_timer_create(tick, 16, core::ptr::null_mut());
         if timer.is_null() {
-            if !shade.is_null() { platform::lvx_object_delete(shade); }
+            platform::lvx_object_delete(shade);
+            if !next_shade.is_null() { platform::lvx_object_delete(next_shade); }
             return None;
         }
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
-        let mut transition = Self { timer, spring, layers, shade,
+        let mut transition = Self { timer, spring, layers, shade, next_shade,
             last_ms: platform::motion_milliseconds() };
         transition.retarget(forward);
         transition.paint();
@@ -109,7 +119,7 @@ impl PageTransition {
         if (forward && velocity < 0) || (!forward && velocity > 0) {
             self.spring.follow(self.spring.value(), 0);
         }
-        let preset = if self.layers.pagination { Preset::Layout } else { Preset::Navigation };
+        let preset = if self.layers.pagination_clips.is_some() { Preset::Layout } else { Preset::Navigation };
         self.spring.retarget(if forward { ONE } else { 0 }, preset, Mode::Full);
     }
 
@@ -134,13 +144,15 @@ impl PageTransition {
         let b = components::backend();
         let clip = self.layers.clip;
         let content_height = THEME.screen_h - THEME.header_h;
-        if self.layers.pagination {
+        if let Some([previous_clip, next_clip]) = self.layers.pagination_clips {
             let frame = PageStep::at(self.spring.value());
+            (b.object_set_size)(previous_clip, THEME.screen_w, frame.split_y.max(1));
+            (b.object_set_size)(next_clip, THEME.screen_w, (content_height - frame.split_y).max(1));
+            (b.object_align)(next_clip, chaos_ui::ALIGN_TOP_LEFT, 0, THEME.header_h + frame.split_y);
             (b.object_align)(self.layers.background, chaos_ui::ALIGN_TOP_LEFT, 0, frame.previous_y);
-            (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y);
-            if !clip.is_null() {
-                (b.object_set_size)(clip, THEME.screen_w, frame.next_y.clamp(1, content_height));
-            }
+            (b.object_align)(self.layers.foreground, chaos_ui::ALIGN_TOP_LEFT, 0, frame.next_y - frame.split_y);
+            platform::lv_obj_set_style_bg_opa(self.shade, frame.previous_shade, 0);
+            platform::lv_obj_set_style_bg_opa(self.next_shade, frame.next_shade, 0);
         } else {
             let frame = PagePush::at(self.spring.value());
             PagePush::place(&b, self.layers.background, frame.background_x);
@@ -159,7 +171,14 @@ impl PageTransition {
         if !self.layers.clip.is_null() {
             (b.object_set_size)(self.layers.clip, THEME.screen_w, THEME.screen_h - THEME.header_h);
         }
+        if let Some(clips) = self.layers.pagination_clips {
+            for clip in clips {
+                (b.object_set_size)(clip, THEME.screen_w, THEME.screen_h - THEME.header_h);
+                (b.object_align)(clip, chaos_ui::ALIGN_TOP_LEFT, 0, THEME.header_h);
+            }
+            platform::lvx_object_delete(self.next_shade);
+        }
         platform::lv_timer_del(self.timer);
-        if !self.shade.is_null() { platform::lvx_object_delete(self.shade); }
+        platform::lvx_object_delete(self.shade);
     }
 }

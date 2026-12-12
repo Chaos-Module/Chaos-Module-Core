@@ -1,8 +1,9 @@
 //! The input panel rises from the bottom while its editor becomes visible.
 //! The heading and text geometry stay stable across redraws.
-use crate::{motion, platform};
+use super::transition::Retired;
+use crate::{components, motion, platform};
 use chaos_ui::motion::{Mode, Preset, Spring, ONE};
-use chaos_ui::{KeyboardReveal, THEME};
+use chaos_ui::{KeyboardReturn, KeyboardReveal, FLAG_HIDDEN, THEME};
 use core::{ffi::c_void, ptr};
 
 #[derive(Clone, Copy)]
@@ -17,6 +18,20 @@ impl Panel {
     fn travel(self) -> i32 {
         (THEME.screen_h - self.rest_y) * ONE
     }
+
+    unsafe fn draw(&mut self, y: i32, shade: u8) {
+        platform::lvx_object_align(self.object, chaos_ui::ALIGN_TOP_LEFT, 0, y);
+        if self.editor_scrim.is_null() && shade > 0 {
+            let backend = components::backend();
+            self.editor_scrim = chaos_ui::content_scrim(&backend, self.page);
+            if !self.editor_scrim.is_null() {
+                (backend.object_set_size)(self.editor_scrim, THEME.screen_w, self.rest_y - THEME.header_h);
+            }
+        }
+        if !self.editor_scrim.is_null() {
+            platform::lv_obj_set_style_bg_opa(self.editor_scrim, shade, 0);
+        }
+    }
 }
 
 struct Slide {
@@ -25,39 +40,59 @@ struct Slide {
     last_ms: Option<u32>,
 }
 
+pub(super) struct Departure {
+    panel: Panel,
+    position: Spring,
+}
+
+struct Handoff {
+    panel: Panel,
+    incoming: *mut c_void,
+    caller_scrim: *mut c_void,
+    start_offset: i32,
+    _outgoing: Retired,
+}
+
 static mut PANEL: Option<Panel> = None;
 static mut SLIDE: Option<Slide> = None;
+static mut HANDOFF: Option<Handoff> = None;
 static mut OPENED: bool = false;
 
-/// Called before destroying the last render. A completed input session keeps
-/// its panel alive for dismissal, after its business callback has run.
-pub(super) unsafe fn hold_for_dismissal(input: bool) -> bool {
-    if input {
-        PANEL = None;
-        return false;
-    }
-    let Some(panel) = PANEL else {
+/// Detach input motion before the caller's refreshed UI is rendered. The
+/// leaving surface remains owned by the render until the handoff starts.
+pub(super) unsafe fn take_departure(input: bool) -> Option<Departure> {
+    let panel = (*ptr::addr_of_mut!(PANEL)).take();
+    if input { return None; }
+    let Some(panel) = panel else {
         reset();
-        return false;
+        return None;
     };
+    let position = take_slide().unwrap_or_else(|| Spring::new(0));
+    OPENED = false;
     if motion::reduced_motion() {
-        reset();
-        return false;
+        return None;
     }
-    let target = panel.travel();
-    if let Some(slide) = (&mut *ptr::addr_of_mut!(SLIDE)).as_mut() {
-        slide.position.retarget(target, Preset::Keyboard, Mode::Full);
-        return true;
+    Some(Departure { panel, position })
+}
+
+pub(super) unsafe fn return_to(departure: Departure, outgoing: Retired, incoming: *mut c_void) {
+    let caller_scrim = chaos_ui::content_scrim(&components::backend(), incoming);
+    if caller_scrim.is_null() { return; }
+    let start_offset = departure.position.value();
+    if !begin(departure.position, departure.panel.travel()) {
+        platform::lvx_object_delete(caller_scrim);
+        return;
     }
-    if begin(0, target) { return true; }
-    reset();
-    false
+    HANDOFF = Some(Handoff {
+        panel: departure.panel, incoming, caller_scrim, start_offset, _outgoing: outgoing,
+    });
+    draw(start_offset);
 }
 
 pub(super) unsafe fn attach(page: *mut c_void, object: *mut c_void, rest_y: i32) {
     let panel = Panel { page, object, editor_scrim: ptr::null_mut(), rest_y };
     PANEL = Some(panel);
-    if !OPENED && !motion::reduced_motion() { begin(panel.travel(), 0); }
+    if !OPENED && !motion::reduced_motion() { begin(Spring::new(panel.travel()), 0); }
     OPENED = true;
     if let Some(slide) = (&*ptr::addr_of!(SLIDE)).as_ref() {
         draw(slide.position.value());
@@ -65,43 +100,46 @@ pub(super) unsafe fn attach(page: *mut c_void, object: *mut c_void, rest_y: i32)
 }
 
 pub(super) unsafe fn finish_render() {
-    let panel = PANEL;
-    if panel.is_none() { reset(); }
+    if PANEL.is_none() && !closing() { reset(); }
 }
 
 pub(super) unsafe fn closing() -> bool {
-    (&*ptr::addr_of!(SLIDE)).as_ref().is_some_and(|slide| slide.position.target() != 0)
+    (&*ptr::addr_of!(HANDOFF)).is_some()
 }
 
-unsafe fn begin(initial: i32, target: i32) -> bool {
+unsafe fn begin(mut position: Spring, target: i32) -> bool {
     let timer = platform::lv_timer_create(tick, 16, ptr::null_mut());
     if timer.is_null() { return false; }
-    let mut position = Spring::new(initial);
     position.retarget(target, Preset::Keyboard, Mode::Full);
     SLIDE = Some(Slide { timer, position, last_ms: platform::motion_milliseconds() });
     true
 }
 
 unsafe fn draw(position: i32) {
-    let Some(panel) = (&mut *ptr::addr_of_mut!(PANEL)).as_mut() else { return; };
-    let frame = KeyboardReveal::at(panel.rest_y, position);
-    platform::lvx_object_align(panel.object, chaos_ui::ALIGN_TOP_LEFT, 0, frame.panel_y);
-    if panel.editor_scrim.is_null() && frame.editor_shade > 0 {
-        let backend = crate::components::backend();
-        panel.editor_scrim = chaos_ui::content_scrim(&backend, panel.page);
-        if !panel.editor_scrim.is_null() {
-            (backend.object_set_size)(panel.editor_scrim, THEME.screen_w, panel.rest_y - THEME.header_h);
+    if let Some(handoff) = (&mut *ptr::addr_of_mut!(HANDOFF)).as_mut() {
+        let frame = KeyboardReturn::at(handoff.panel.rest_y, handoff.start_offset, position);
+        handoff.panel.draw(frame.panel_y, frame.editor_shade);
+        (components::backend().object_set_size)(handoff.incoming, THEME.screen_w, frame.panel_y);
+        if frame.caller_visible {
+            platform::lv_obj_clear_flag(handoff.incoming, FLAG_HIDDEN);
+        } else {
+            platform::lvx_object_add_flag(handoff.incoming, FLAG_HIDDEN);
         }
-    }
-    if !panel.editor_scrim.is_null() {
-        platform::lv_obj_set_style_bg_opa(panel.editor_scrim, frame.editor_shade, 0);
+        platform::lv_obj_set_style_bg_opa(handoff.caller_scrim, frame.caller_shade, 0);
+    } else if let Some(panel) = (&mut *ptr::addr_of_mut!(PANEL)).as_mut() {
+        let frame = KeyboardReveal::at(panel.rest_y, position);
+        panel.draw(frame.panel_y, frame.editor_shade);
     }
 }
 
+unsafe fn take_slide() -> Option<Spring> {
+    let slide = (*ptr::addr_of_mut!(SLIDE)).take()?;
+    platform::lv_timer_del(slide.timer);
+    Some(slide.position)
+}
+
 unsafe fn stop() {
-    if let Some(slide) = (*ptr::addr_of_mut!(SLIDE)).take() {
-        platform::lv_timer_del(slide.timer);
-    }
+    take_slide();
     if let Some(panel) = (&mut *ptr::addr_of_mut!(PANEL)).as_mut() {
         let scrim = ptr::replace(&mut panel.editor_scrim, ptr::null_mut());
         if !scrim.is_null() { platform::lvx_object_delete(scrim); }
@@ -110,6 +148,11 @@ unsafe fn stop() {
 
 pub(super) unsafe fn reset() {
     stop();
+    if let Some(handoff) = (*ptr::addr_of_mut!(HANDOFF)).take() {
+        (components::backend().object_set_size)(handoff.incoming, THEME.screen_w, THEME.screen_h);
+        platform::lv_obj_clear_flag(handoff.incoming, FLAG_HIDDEN);
+        platform::lvx_object_delete(handoff.caller_scrim);
+    }
     PANEL = None;
     OPENED = false;
 }
@@ -127,7 +170,7 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
         return;
     }
     draw(target);
-    if target != 0 {
+    if closing() {
         reset();
         super::repaint();
     } else {
