@@ -236,6 +236,8 @@ unsafe fn start_splash(id:u32)->bool {
     platform::lvx_object_set_size(cover,336,480);
     platform::lvx_object_align(cover,platform::LV_ALIGN_TOP_LEFT,0,0);
     platform::lvx_object_add_flag(cover,0x40000|0x2);
+    let set_local_style:unsafe extern "C" fn(u32,u32,u32,u32)=core::mem::transmute(0x200BD925usize);
+    set_local_style(cover as u32,0x1c,0,0);
     platform::lv_obj_set_style_bg_opa(cover,255,0);
     platform::lv_obj_add_event_cb(cover,splash_event as *const core::ffi::c_void,0,core::ptr::null_mut());
     let image_create:unsafe extern "C" fn(*mut core::ffi::c_void,u32)->*mut core::ffi::c_void=core::mem::transmute(0x0C588D59usize);
