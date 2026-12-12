@@ -11,6 +11,8 @@ mod transition;
 
 const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
+#[cfg(chaos_target_generated)]
+pub(crate) mod scrolling;
 const ROWS: usize = 32;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
@@ -94,6 +96,8 @@ struct Presented {
     list_navigation: Option<ListNavigation>,
     #[cfg(chaos_target_generated)]
     body: Option<transition::Body>,
+    #[cfg(chaos_target_generated)]
+    window: Option<scrolling::Window>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,6 +146,8 @@ struct Render {
     list_navigation: Option<ListNavigation>,
     #[cfg(chaos_target_generated)]
     previous_choices: [Option<Choice>; ROWS],
+    #[cfg(chaos_target_generated)]
+    window: Option<scrolling::Window>,
 }
 
 #[repr(C)]
@@ -173,6 +179,7 @@ struct FileUiV1 {
     list_navigation: unsafe extern "C" fn(u32, u32, u32) -> i32,
     candidate_page: unsafe extern "C" fn(u32, *const CandidateBar, u32) -> i32,
     preference: unsafe extern "C" fn(u32,*const u8,*const u8,*const u8,*const u8,u32,u32)->i32,
+    list_window: unsafe extern "C" fn(u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -186,9 +193,34 @@ const _: () = {
     assert!(mem::offset_of!(FileUiV1, list_navigation) == 76);
     assert!(mem::offset_of!(FileUiV1, candidate_page) == 80);
     assert!(mem::offset_of!(FileUiV1, preference) == 84);
-    assert!(mem::size_of::<FileUiV1>() == 88);
+    assert!(mem::offset_of!(FileUiV1, list_window) == 88);
+    assert!(mem::size_of::<FileUiV1>() == 92);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
+
+fn file_ui(owner: u32, content: *mut c_void) -> FileUiV1 {
+    let size = mem::size_of::<FileUiV1>();
+    FileUiV1 {
+        ui: UiV1 {
+            size: size as u32,
+            abi: 1,
+            owner,
+            parent: content as u32,
+            row,
+        },
+        read_directory,
+        read_preview,
+        read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
+        identify_list, list_navigation: configure_list_navigation, candidate_page, preference, list_window,
+    }
+}
+
+unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
+    #[cfg(chaos_target_generated)]
+    { scrolling::register(owner, before, after) }
+    #[cfg(not(chaos_target_generated))]
+    { let _ = (owner, before, after); -38 }
+}
 
 pub(crate) unsafe fn create(root: *mut c_void) {
     cancel_repaint();
@@ -386,6 +418,8 @@ pub(crate) unsafe fn repaint() {
     clock();
     let top = ui::HEADER_H;
 
+    #[cfg(chaos_target_generated)]
+    let mut window = None;
     let (list, list_navigation) = if let Some((resident, owner)) = page {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
@@ -402,23 +436,10 @@ pub(crate) unsafe fn repaint() {
             list_navigation: None,
             #[cfg(chaos_target_generated)]
             previous_choices,
+            #[cfg(chaos_target_generated)]
+            window: None,
         });
-        // Optional common layout tail follows the existing file-tools prefix;
-        // earlier callbacks and all offsets retain their original contracts.
-        let size = mem::size_of::<FileUiV1>();
-        let api = FileUiV1 {
-            ui: UiV1 {
-                size: size as u32,
-                abi: 1,
-                owner,
-                parent: content as u32,
-                row,
-            },
-            read_directory,
-            read_preview,
-            read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
-            identify_list, list_navigation: configure_list_navigation, candidate_page, preference,
-        };
+        let api = file_ui(owner, content);
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
@@ -438,7 +459,14 @@ pub(crate) unsafe fn repaint() {
             chaos_ui::section_heading(&b, content, y, "页面读取失败\0".as_bytes());
             y += 48;
         }
-        chaos_ui::list_spacer(&b, content, y, 20);
+        let _spacer = chaos_ui::list_spacer(&b, content, y, 20);
+        #[cfg(chaos_target_generated)]
+        if status == 0 {
+            window = frame.window.map(|mut w| {
+                w.spacer = _spacer;
+                w
+            });
+        }
         if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
         chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
@@ -510,6 +538,8 @@ pub(crate) unsafe fn repaint() {
     PRESENTED = Some(Presented { route, content, list, list_navigation,
         #[cfg(chaos_target_generated)]
         body,
+        #[cfg(chaos_target_generated)]
+        window,
     });
     #[cfg(chaos_target_generated)]
     keyboard_motion::finish_render();
@@ -760,6 +790,9 @@ unsafe extern "C" fn row(
     if frame.content as u32 != parent || frame.count >= ROWS || flags & !ROW_FLAGS != 0 {
         return 0;
     }
+    // The prefix is already mounted on the retained scrolling surface.
+    #[cfg(chaos_target_generated)]
+    if scrolling::refilling() && frame.window.is_none() { return parent; }
     if flags==ROW_INFO|ROW_GAP {
         if action>64 {return 0;}
         let space=chaos_ui::list_spacer(&components::backend(),frame.content,frame.y,action as i32);
@@ -770,6 +803,15 @@ unsafe extern "C" fn row(
         return 0;
     };
     let b = components::backend();
+    #[cfg(chaos_target_generated)]
+    if let Some(window) = &mut frame.window {
+        if flags & !(ROW_INFO | ROW_MARQUEE | ROW_WRAP | ROW_LINK) != 0 { return 0; }
+        let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) else { return 0; };
+        let key = (flags & ROW_INFO == 0).then_some(action as u16);
+        let surface = window.add(frame.content, &mut frame.y, title, value, key);
+        frame.count += 1;
+        return surface;
+    }
     let button = if flags & (ROW_INFO | ROW_TEXT) == 0 {
         Some(CLICK[frame.count])
     } else {
@@ -1123,6 +1165,8 @@ unsafe extern "C" fn repaint_tick(timer: *mut c_void) {
 }
 
 unsafe fn cancel_repaint() {
+    #[cfg(chaos_target_generated)]
+    scrolling::cancel();
     let timer = ptr::replace(ptr::addr_of_mut!(REPAINT_TIMER), ptr::null_mut());
     if !timer.is_null() {
         platform::lv_timer_del(timer);
