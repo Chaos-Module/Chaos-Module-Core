@@ -22,7 +22,7 @@ Apple [Motion 的 watchOS 专节](https://developer.apple.com/design/human-inter
 | W27-05 | watchOS 27 设置、输入及确认操作的完整手表录像 | M07、M09–M11、M17–M27 | 待补充与逐项核对 |
 | W27-06 | [Apple Pickers 的 watchOS 专节](https://developer.apple.com/design/human-interface-guidelines/pickers#watchOS) | M10 | 官方图示明确列表中的当前选项。动效沿用 Motion 的短反馈、起止缓动与可减少原则 |
 | W27-07 | [Apple 手表导航演示 10:06](https://developer.apple.com/videos/play/wwdc2023/10138/?time=606) 与 [watchOS 27 Group Lab 37:42](https://developer.apple.com/videos/play/wwdc2026/8014/?time=2262) | M01–M03 | 手表的导航栈会突出并移动选中的视图。27 版公开资料确认材质与可读性调整，具体 Push/Pop 轨迹仍待该版本画面对照 |
-| W27-08 | [Apple Scroll views 的 watchOS 专节](https://developer.apple.com/design/human-interface-guidelines/scroll-views) 与 [watchOS 27 手表镜像 7:26 附近](https://twit.tv/shows/hands-on-apple/episodes/245) | M14 | 官方指南描述纵向分页。镜像逐帧显示 Smart Stack 卡片由下方接入并缓慢归位，时钟保持固定。完整的系统分页曲线待专门样本 |
+| W27-08 | [Apple Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)、[Tab views 的 watchOS 专节](https://developer.apple.com/design/human-interface-guidelines/tab-views#watchOS) 与 [watchOS 27 手表镜像 7:26 附近](https://twit.tv/shows/hands-on-apple/episodes/245) | M14 | 官方指南描述纵向分页和页码指示器。Chaos 通过上一页和下一页按钮触发。镜像逐帧显示 Smart Stack 卡片由下方接入并缓慢归位，时钟保持固定。完整的系统分页曲线待专门样本 |
 
 Apple通用弹簧讲解用于数学实现与连续性验证。初始参数的单元测试只证明计算行为，
 与watchOS 27视觉一致的结论须另有参考样本和对照结果。
@@ -177,6 +177,15 @@ Apple 手表演示展示了选中行与目标页的层次交接。Chaos 的距�
 5. 输入与异步业务。中英文、符号与数字，安装/权限/启停/删除和断连，正确传递业务状态。
 6. 页面审计与性能。P67/N67分别记录主机、ARM、Mirage和真机证据，以及帧耗时、延迟、
    内存和重复操作；与Apple参考对照轨迹、主要运动完成时间、过冲和收尾。
+
+| 步骤 | 当前证据 | 仍待验收 |
+|---|---|---|
+| 1 | 已登记 30 项控件和对应参考 | 补齐 W27-05 的手表录像，并核对具体控件 |
+| 2 | 共享定点运动与取消机制；两目标 ARM 检查 | 真机帧耗时与熄屏恢复 |
+| 3 | 原生动效预览；两目标 ARM 检查按压、选择、开关、进度和减少动态效果 | 真机逐控件观察 |
+| 4 | 模块卡片、分页、目录与阅读位置恢复；两目标 ARM 和 P67 Mirage 记录 | 持续操作稳定性、N67 屏幕验证与真机双向滑动 |
+| 5 | 两目标 ARM 输入和模块状态回归；Lua 安装步骤和主机断连检查 | 真机输入、表盘安装和蓝牙反馈 |
+| 6 | 已测 P67 Mirage 页面到达时间、重复操作和整机内存 | 实体 P67/N67 渲染测量及 watchOS 27 逐项对照 |
 
 ## 验证记录
 
@@ -346,3 +355,30 @@ P67、N67 的动效、键盘、数字输入和官方模块 ARM 回归均通过�
 22 次键盘闭合均采集到原页面与下沉键盘同屏的帧。第 0、6、12、18 轮在同一详情页读取内存，
 GImageCache 已用固定为 3,207,092 B，Umem 已用在 20,664,984 至 20,676,280 B 之间。
 时长取自宿主帧缓冲采样。内存为整机读数，真机阶段仍需分别复核。
+
+### 暂停恢复与原厂显示对照
+
+P67、N67 的 ARM 回归在数字键盘下沉途中触发固件暂停，确认退场树和 16 ms 定时器
+均已移除。手动投递迟到回调并恢复应用后，调用页维持原有的控件对象，键盘没有重新绘制。
+66 项 Python 主机回归重新执行通过。
+
+指定 P67 Mirage 实例在未加载 Core 时连续滚动原厂设置 60 次，持续约 168 秒。
+60 次帧缓冲采样均读到可见画面，前后均确认原厂显示线程存在。该次对照只覆盖原厂滚动，
+无法判定此前长循环结束前的黑屏原因。
+
+随后重新加载同一 Core 并执行混合路线，完成 11 轮。在第 12 轮，文字与数字输入累积已通过
+12 次收起检查，模块页也返回到第 2 页。测试随后尝试滚动寻找「上一页」，结果停在
+NSH 终端模块详情。此时帧缓冲仍有画面，Core 注册和原厂显示线程均存在。结束后，休眠中的
+实例可由按键唤醒。另起一轮只测模块列表，36 次上下拖动均停留在列表并产生滚动。
+
+复测脚本在发送滑动轨迹前先按住 60 ms，确保 Mirage 能区分接触与移动。同一 Core 随后
+连续通过 24 轮、192 次界面状态核对，期间未再次进入意外页面或出现黑屏。24 次收起均录到
+调用页与键盘同屏。从释放操作到识别画面的中位数，文字键盘为 258 ms，数字键盘为 250 ms，
+上一页为 386 ms，下一页为 379 ms。五次同页采样中，GImageCache 已用均为 3,207,092 B，
+Umem 已用在 20,661,464 至 20,672,872 B 之间。该复测只有一场，早前的异常仍待定位。
+
+分页的帧级抽样使用接入页第一行文字作为标记。下一页首次可辨认后，标记上沿依次为
+y172、144、130、120、114、109、103；上一页抽样为 y83、93、99、103。两段可辨认区间
+均逐步收尾，采样中未见越过静止位置。watchOS 27 镜像在对应的上行方向，Smart Stack
+白卡上沿在 16 帧间隔内从 y365 到 y302，最后数帧每次只变化 1–2 个录屏像素。
+两段的视口、手势及采样不同，这里只对照运动方向与收尾。[Hands-On Apple 245](https://twit.tv/shows/hands-on-apple/episodes/245)
