@@ -13,14 +13,14 @@ from unicorn import UC_HOOK_CODE
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(ap, build):
+def check(ap, build, identifier="system_appearance"):
     report = json.loads((build / "build-report.json").read_text())
     assert (
         report["target_id"] == "p67-3.101.043"
         and hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
     )
     packages = report["cube_intake"]["packages"]
-    pkg = next(p for p in packages if p["id"] == "system_appearance")
+    pkg = next(p for p in packages if p["id"] == identifier)
     m = MultiCubeProbe(ap, packages)
     symbols = {
         s["name"]: s["address"]
@@ -132,6 +132,8 @@ def check(ap, build):
         ]
         click(button)
 
+    if identifier == "floating_dot":
+        return dot(m, stub, symbols, word, tap, request)
     tap("系统美化")
     tap("应用列表设置")
     labels = ["蜂窝视图", "缩放同RW6", "排距同RW6", "内缩同RW6"]
@@ -449,5 +451,119 @@ def check(ap, build):
     )
 
 
+def dot(m, stub, symbols, word, tap, request):
+    display = 0x3C010000
+    m.cpu.mem_map(display, 4096)
+    root = m.node("system")
+    stub("display_get_default", lambda: display)
+    stub("system_layer", lambda p: root)
+    stub("battery_level", lambda: 62)
+
+    def children(p):
+        return [h for h, n in m.nodes.items() if n["parent"] == p]
+
+    def timer(cb, ms, ctx):
+        if ms != 33:
+            return m.create_timer(cb, ms, ctx)
+        handle = m.alloc(4)
+        m.timers[handle] = (cb, ms)
+        return handle
+
+    def src(p, image):
+        if m.words(image)[0] == 0x11019:
+            m.nodes[p]["bitmap"] = m.words(image, 7)
+            return 0
+        return m.gui("lv_image_set_src", p, image, 0, 0)
+
+    def set_style(p, k, v, part):
+        m.nodes[p]["style"][k] = v
+        return 0
+
+    def timeout(value):
+        word(symbols["screen_dimmer_timeout_ms"], value)
+        return 0
+
+    brightness = symbols["brightness_state"]
+
+    def apply(value):
+        word(brightness + 16, value)
+        return 0
+
+    def step(ms=33):
+        m.milliseconds += ms
+        m.tick(33)
+
+    def gesture(p, x, y):
+        m.pointer = (x, y)
+        for code in (1, 8, 7):
+            m.event(p, code)
+        step()
+
+    stub("lv_timer_create", timer)
+    stub("lv_image_set_src", src)
+    stub("home_style_set", set_style)
+    stub("brightness_apply", apply)
+    stub("screen_dimmer_timeout_set", timeout)
+    for name in ["image_scale", "image_pivot", "home_cache_clean", "image_cache_drop"]:
+        stub(name, lambda: 0)
+    timeout(12000)
+    apply(456)
+    m.cpu.mem_write(symbols["power_state"], bytes([2]))
+    tap("灵动点")
+    tap("启用")
+    (ball,) = children(root)
+    m.callback_budgets = {
+        cb: 16_000_000 for cb, period in m.timers.values() if period == 33
+    }
+    step()
+    assert m.nodes[ball]["size"] == (48, 48)
+    assert any(
+        m.nodes[p].get("bitmap", [0, 0])[1] == 64 << 16 | 64 for p in children(ball)
+    )
+    gesture(ball, 300, 36)
+    step(200)
+    _, panel = children(root)
+    (arc,) = children(panel)
+    assert (
+        m.nodes[arc]["bitmap"][1] == 128 << 16 | 128
+        and m.nodes[arc]["style"][95] == 255
+    )
+    for pos, duration in [
+        ((205, 61), 300000),
+        ((231, 105), 600000),
+        ((274, 130), 900000),
+        ((274, 130), 12000),
+    ]:
+        gesture(panel, 231, 105)
+        gesture(panel, *pos)
+        assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == duration
+    gesture(panel, 274, 130)
+    m.pointer = (231, 105)
+    m.event(panel, 1)
+    step()
+    assert m.words(brightness + 16)[0] == 456
+    m.event(panel, 5)
+    m.pointer = (231, 106)
+    m.event(panel, 2)
+    m.event(panel, 8)
+    step()
+    assert m.words(brightness + 16)[0] == 457
+    gesture(panel, 300, 36)
+    gesture(panel, 231, 105)
+    gesture(panel, 205, 61)
+    assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == 300000
+    timeout(18000)
+    step()
+    request("disable_request", b"disabled\n")
+    assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == 18000
+    assert not children(root) and not any(
+        period == 33 for cb, period in m.timers.values()
+    )
+    print(
+        "ARM P67: battery texture, fan, 5/10/15 min, external override, relative nit adjustment and owner cleanup passed."
+    )
+
+
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]))
+    for name in sys.argv[3:] or ("floating_dot", "system_appearance"):
+        check(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]), name)
