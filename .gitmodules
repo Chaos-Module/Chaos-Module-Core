@@ -47,3 +47,6 @@
 [submodule "modules/Chaos-Module-FloatingDot"]
 	path = modules/Chaos-Module-FloatingDot
 	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-FloatingDot
+[submodule "modules/Chaos-Module-ScreenCapture"]
+	path = modules/Chaos-Module-ScreenCapture
+	url = /Users/ikun_cxkpro/Projects/Chaos-Module2/modules/Chaos-Module-ScreenCapture
