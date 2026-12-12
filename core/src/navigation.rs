@@ -5,6 +5,7 @@ use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
 mod touch_back;
+mod header;
 pub(crate) use touch_back::pointer_event;
 
 const STACK_CAPACITY: usize = 8;
@@ -100,6 +101,7 @@ pub(crate) unsafe fn header_host(surface: *mut c_void, fallback: *mut c_void) ->
 /// A tools-list repaint can replace its header without popping the route.
 pub(crate) unsafe fn clear_header(surface: *mut c_void) {
     if ROOT.is_null() || STACK[DEPTH].surface != surface { return; }
+    header::finish();
     let header = ptr::replace(ptr::addr_of_mut!(STACK[DEPTH].header), ptr::null_mut());
     if !header.is_null() { platform::lvx_object_delete(header); }
 }
@@ -304,7 +306,9 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 unsafe fn start_transition(forward: bool) -> bool {
     let lower = STACK[DEPTH - 1];
     let upper = STACK[DEPTH];
-    lower.show_header(false);
+    // A route with its own moving header covers the old one as it enters.
+    // For pinned routes keep one live Back target and blend only the artwork.
+    lower.show_header(upper.header.is_null());
     upper.show_header(true);
     set_visible(lower.surface, true);
     set_visible(upper.surface, true);
@@ -312,6 +316,7 @@ unsafe fn start_transition(forward: bool) -> bool {
         else { return false; };
     if !forward && matches!(FOLLOW_UP, Some(Request::Back)) { transition.expedite(); }
     if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
+    header::begin(lower, upper, transition.spring().value());
     TRANSITION = Some(transition);
     install_swipe_edge();
     true
@@ -367,9 +372,12 @@ unsafe fn remove_swipe_edge() {
 unsafe extern "C" fn animate_transition(timer: *mut c_void) {
     if touch_back::tracking() { return; }
     let Some(transition) = (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut() else { return; };
-    if timer == transition.timer && transition.advance() {
+    if timer != transition.timer { return; }
+    if transition.advance() {
         finish_transition();
         dispatch_follow_up();
+    } else {
+        header::paint(transition.spring().value());
     }
 }
 
@@ -411,6 +419,7 @@ unsafe fn finish_transition() {
     let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() else { return; };
     let forward = transition.going_forward();
     remove_swipe_edge();
+    header::finish();
     transition.finish();
     show_layers(forward);
     if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
@@ -438,6 +447,7 @@ pub(crate) unsafe fn destroy() {
     cancel();
     FOLLOW_UP = None;
     remove_swipe_edge();
+    header::finish();
     if let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() { transition.finish(); }
     while DEPTH > 0 {
         STACK[DEPTH].destroy();

@@ -164,6 +164,14 @@ def check_navigation(probe, n67):
         assert probe.nodes[host]['style'][7] == 0
         return host
 
+    def more_mask(host):
+        slot, = [h for h, node in probe.nodes.items() if node['parent'] == host
+                 and node.get('size') == (72, 72) and node['style'].get(7) == 258]
+        assert not probe.nodes[slot]['flags'] & 2
+        mask, = [node for node in probe.nodes.values() if node['parent'] == slot
+                 and node.get('size') == (72, 72)]
+        return mask['style'][33]
+
     home_header = pinned_header()
     probe.event(header(258), 7)
     assert not rows('关于')
@@ -180,6 +188,7 @@ def check_navigation(probe, n67):
 
     settings_header = pinned_header()
     assert settings_header != home_header and not shown(home_header)
+    assert more_mask(settings_header) == 0
     scrim = shade_of(home)
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
@@ -187,6 +196,7 @@ def check_navigation(probe, n67):
     home_x = struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
     assert -112 < home_x < 0 < before < 336
     assert pinned_header() == settings_header
+    assert abs(more_mask(settings_header) - (336 - before) * 255 / 336) < 2
     assert 0 < probe.nodes[scrim]['style'][33] < 148
     probe.frame(64)
     assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
@@ -377,6 +387,7 @@ def check_navigation(probe, n67):
     probe.event(tools, 2, indev)
     assert abs(probe.nodes[tools]['style'][7] - 153) <= 1
     assert pinned_header() == tools_header and not shown(home_header)
+    assert abs(more_mask(tools_header) - (336 - 153) * 255 / 336) < 2
     probe.event(tools, 8, indev)
     probe.frame(4_000)
     assert tools_header not in probe.nodes and pinned_header() == home_header
