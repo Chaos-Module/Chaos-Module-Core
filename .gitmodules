@@ -53,3 +53,6 @@
 [submodule "modules/Chaos-Module-QuickAppAnimation"]
 	path = modules/Chaos-Module-QuickAppAnimation
 	url = https://github.com/Chaos-Module/Chaos-Module-QuickAppAnimation
+[submodule "modules/Chaos-Module-SystemAppearance"]
+	path = modules/Chaos-Module-SystemAppearance
+	url = https://github.com/Chaos-Module/Chaos-Module-SystemAppearance.git
