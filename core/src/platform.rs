@@ -22,6 +22,8 @@ pub(crate) mod p67_proxy;
 pub(crate) mod p67_spp;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67_local_name;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) mod p67_transitions;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod directory;
 
