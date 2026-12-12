@@ -20,6 +20,9 @@ def check(ap, build, identifier="system_appearance"):
         and hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
     )
     packages = report["cube_intake"]["packages"]
+    theme = identifier == "theme"
+    if theme:
+        identifier = "system_appearance"
     pkg = next(p for p in packages if p["id"] == identifier)
     m = MultiCubeProbe(ap, packages)
     symbols = {
@@ -87,6 +90,16 @@ def check(ap, build, identifier="system_appearance"):
     m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
     assert m.advance() == 1_000_000
     request("load_request", b"active\n")
+    if theme:
+        from theme_model import Theme
+        fixture = Theme(m, symbols, stub, word)
+        appearance = pkg
+        for key in ("font_management", "icon_management"):
+            pkg = next(p for p in packages if p["id"] == key)
+            m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
+            assert m.advance() == 1_000_000
+            request("load_request", b"active\n")
+        pkg = appearance
     root = m.mount(3)
 
     def under(h):
@@ -193,6 +206,13 @@ def check(ap, build, identifier="system_appearance"):
         return
     if identifier == "floating_dot":
         return dot(m, stub, symbols, word, tap, request)
+    if theme:
+        fixture.exercise(tap, back, texts, click, under)
+        for key in ("icon_management", "font_management"):
+            pkg = next(p for p in packages if p["id"] == key)
+            request("disable_request", b"disabled\n")
+        fixture.stopped()
+        return
     tap("系统美化")
     tap("应用列表设置")
     labels = ["蜂窝视图", "缩放同RW6", "排距同RW6", "内缩同RW6"]
@@ -672,5 +692,5 @@ def dot(m, stub, symbols, word, tap, request):
 
 
 if __name__ == "__main__":
-    for name in sys.argv[3:] or ("floating_dot", "system_appearance", "screen_capture", "gyro_pointer"):
+    for name in sys.argv[3:] or ("floating_dot", "system_appearance", "screen_capture", "gyro_pointer", "theme"):
         check(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]), name)
