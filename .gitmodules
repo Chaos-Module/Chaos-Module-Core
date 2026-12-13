@@ -62,6 +62,3 @@
 [submodule "modules/Chaos-Module-IconManagement"]
 	path = modules/Chaos-Module-IconManagement
 	url = https://github.com/Chaos-Module/Chaos-Module-IconManagement.git
-[submodule "modules/Chaos-Module-AppInstallLimit"]
-	path = modules/Chaos-Module-AppInstallLimit
-	url = https://github.com/Chaos-Module/Chaos-Module-AppInstallLimit.git
