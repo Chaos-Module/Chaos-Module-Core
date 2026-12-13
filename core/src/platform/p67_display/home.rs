@@ -214,3 +214,92 @@ pub(crate) unsafe fn moving(roots: &[u32; 5]) -> bool {
     }
     false
 }
+
+// P67 .043 stock empty-list asset. Only read the exact firmware-owned
+// resource. No file path or native object is supplied by a Cube.
+pub(crate) const NOTICE_PATH: &[u8] = b"/resource/app/notifications/no_message.bin\0";
+pub(crate) unsafe fn notice_source(obj: u32) -> Option<u32> {
+    if valid(obj) && word(obj, 0) == S.home_img_class as u32 {
+        Some(word(obj, 0x34))
+    } else {
+        None
+    }
+}
+pub(crate) unsafe fn is_notice_path(src: u32) -> bool {
+    let Some(end) = src.checked_add(NOTICE_PATH.len() as u32) else {
+        return false;
+    };
+    if ![
+        (0x20000000, 0x20160000),
+        (0x38000000, 0x3a000000),
+        (0x3c000000, 0x3e000000),
+        (0x2c0c0000, 0x2c0c0000 + 13795728),
+        (0x0c0c0000, 0x0c0c0000 + 13795728),
+    ]
+    .iter()
+    .any(|&(lo, hi)| src >= lo && end <= hi)
+    {
+        return false;
+    }
+    NOTICE_PATH
+        .iter()
+        .enumerate()
+        .all(|(i, &b)| ptr::read_volatile((src as *const u8).add(i)) == b)
+}
+#[repr(C, align(64))]
+struct Asset {
+    header: [u32; 16],
+    payload: [u8; 10240],
+}
+static mut EMPTY: Asset = Asset {
+    header: [0; 16],
+    payload: [0; 10240],
+};
+pub(crate) unsafe fn notification_image() -> u32 {
+    let asset = &mut *ptr::addr_of_mut!(EMPTY);
+    if asset.header[0] != 0 {
+        return asset.header.as_ptr() as u32;
+    }
+    let fd = platform::fs_open(NOTICE_PATH.as_ptr(), platform::O_RDONLY, 0);
+    if fd < 0 {
+        return 0;
+    }
+    let mut header = [0u8; 12];
+    let mut extra = 0u8;
+    let read = |out: &mut [u8]| {
+        let mut pos = 0;
+        for _ in 0..16 {
+            let ask = (out.len() - pos).min(4096);
+            let n = platform::fs_read(fd, out.as_mut_ptr().add(pos).cast(), ask as u32);
+            if n <= 0 || n as usize > ask {
+                return false;
+            }
+            pos += n as usize;
+            if pos == out.len() {
+                return true;
+            }
+        }
+        false
+    };
+    let valid = read(&mut header)
+        && header == [25, 10, 0, 0, 96, 0, 96, 0, 96, 0, 0, 0]
+        && read(&mut asset.payload)
+        && platform::fs_read(fd, ptr::addr_of_mut!(extra).cast(), 1) == 0;
+    if platform::fs_close(fd) != 0 || !valid {
+        return 0;
+    }
+    for color in asset.payload[..1024].chunks_exact_mut(4) {
+        if color[..3] == [0, 0, 0] {
+            color[3] = 0
+        }
+    }
+    asset.header[..5].copy_from_slice(&[
+        0x0a19,
+        96 << 16 | 96,
+        96,
+        10240,
+        asset.payload.as_ptr() as u32,
+    ]);
+    clean(asset);
+    asset.header.as_ptr() as u32
+}

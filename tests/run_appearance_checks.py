@@ -1,4 +1,4 @@
-"""Production ARM Core and SystemAppearance with modeled P67 panel tree, VFS and GPU."""
+"""Production ARM Core and four P67 Cubes with modeled panel tree, VFS and GPU."""
 
 import hashlib
 import json
@@ -20,6 +20,9 @@ def check(ap, build, identifier="system_appearance"):
         and hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
     )
     packages = report["cube_intake"]["packages"]
+    theme = identifier == "theme"
+    if theme:
+        identifier = "system_appearance"
     pkg = next(p for p in packages if p["id"] == identifier)
     m = MultiCubeProbe(ap, packages)
     symbols = {
@@ -87,6 +90,16 @@ def check(ap, build, identifier="system_appearance"):
     m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
     assert m.advance() == 1_000_000
     request("load_request", b"active\n")
+    if theme:
+        from theme_model import Theme
+        fixture = Theme(m, symbols, stub, word)
+        appearance = pkg
+        for key in ("font_management", "icon_management"):
+            pkg = next(p for p in packages if p["id"] == key)
+            m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
+            assert m.advance() == 1_000_000
+            request("load_request", b"active\n")
+        pkg = appearance
     root = m.mount(3)
 
     def under(h):
@@ -132,8 +145,74 @@ def check(ap, build, identifier="system_appearance"):
         ]
         click(button)
 
+    if identifier == "gyro_pointer":
+        tap("触控点")
+        fields = ["启用", "移动灵敏度", "点击确认时间", "点击位移灵敏度", "切页暂停时间"]
+        assert set(fields) <= texts(), texts()
+        # No simulated touch injection. The pointer stays opt-in until the
+        # physical user enables it, including after returning to tools.
+        assert config not in m.files
+        back()
+        tap("触控点")
+        assert set(fields) <= texts() and config not in m.files
+        print("ARM P67: pointer controls, safe defaults and re-entry passed.")
+        return
+    if identifier == "screen_capture":
+        tap("截屏与录屏")
+        assert {"管理截屏", "管理录屏", "开始录屏", "遮盖截屏"} <= texts(), texts()
+        for title, field in [("录屏设置", "录屏模式"), ("截图设置", "截图转换为PNG")]:
+            tap(title)
+            assert {field, "存放到Chaos文件夹"} <= texts(), texts()
+            assert "页面读取失败" not in texts()
+            back()
+        m.directories.update([b"/data/offlinelog", b"/data/chaos", b"/data/chaos/media"])
+        victim = b"/data/chaos/media/clip.gif"
+        other = b"/data/offlinelog/clip.gif"
+        shot = b"/data/offlinelog/other.png"
+        m.files.update({victim: b"video", other: b"other", shot: b"image",
+                        shot + b".part": b"busy"})
+        tap("管理截屏")
+        assert "other.png" in texts() and "clip.gif" not in texts(), texts()
+        assert "other.png.part" not in texts()
+        back()
+        tap("管理录屏")
+        assert "other.png" not in texts() and "clip.gif" in texts(), texts()
+
+        def unlink(pointer):
+            assert m.name(pointer) == victim
+            assert m.files.pop(victim) == b"video"
+            return 0
+
+        stub("nuttx_unlink", unlink)
+        # Identical filenames in different albums must stay distinguishable.
+        tap("媒体")
+        assert "/data/chaos/media" in texts(), texts()
+        tap("删除文件")
+        assert "确认删除吗" in texts() and victim in m.files
+        back()
+        assert victim in m.files
+        tap("删除文件")
+        (confirm,) = [p for p, node in m.nodes.items() if under(p)
+                      and node["events"] and node.get("size") == (72, 72)
+                      and node["style"].get(7) == 258]
+        click(confirm)
+        for _ in range(3):
+            m.tick(150)
+            m.frame(4000)
+        assert victim not in m.files and m.files[other] == b"other"
+        assert {"管理录屏", "clip.gif", "日志"} <= texts(), texts()
+        assert not {"页面读取失败", "媒体详情", "删除文件", "确认删除吗"} & texts()
+        print("ARM P67: both capture preferences, mixed albums, cancellation and confirmed return passed.")
+        return
     if identifier == "floating_dot":
         return dot(m, stub, symbols, word, tap, request)
+    if theme:
+        fixture.exercise(tap, back, texts, click, under)
+        for key in ("icon_management", "font_management"):
+            pkg = next(p for p in packages if p["id"] == key)
+            request("disable_request", b"disabled\n")
+        fixture.stopped()
+        return
     tap("系统美化")
     tap("应用列表设置")
     labels = ["蜂窝视图", "缩放同RW6", "排距同RW6", "内缩同RW6"]
@@ -173,6 +252,10 @@ def check(ap, build, identifier="system_appearance"):
     assert {"通知列表", "启动器", "控制中心", "控制中心按钮", "小部件"} <= texts(), (
         texts()
     )
+    # Legacy defaults have messages enabled and CC glass disabled.
+    assert struct.unpack_from("<4H", m.files[config], 26) == (1, 1, 1, 0)
+    tap("通知列表")
+    tap("控制中心按钮")
     back()
     tap("模糊参数")
     assert {
@@ -180,6 +263,9 @@ def check(ap, build, identifier="system_appearance"):
         "按钮模糊",
         "状态底色不透明度",
         "背景采集间隔",
+        "按钮采集间隔",
+        "恢复背景默认参数",
+        "恢复按钮默认参数",
         "恢复默认参数",
     } <= texts(), texts()
     back()
@@ -215,6 +301,16 @@ def check(ap, build, identifier="system_appearance"):
     control = panel(20, "home_control_root")
     widget = panel(0, "home_widget_root")
     notice = panel(60, "home_notice_root")
+    widget_card = native(widget, "home_page_class")
+    widget_detail = native(widget_card, "home_page_class")
+    notice_card = native(notice, "home_page_class")
+    notice_icon = native(notice_card, "home_img_class")
+    notice_path = b"/resource/app/notifications/no_message.bin"
+    address = 0x3C010800
+    word(notice_icon + 52, address)
+    m.files[notice_path] = bytes(
+        [25, 10, 0, 0, 96, 0, 96, 0, 96, 0, 0, 0, 0, 0, 0, 255, 0, 1, 0, 255]
+    ) + bytes(10232)
     button = native(control, "home_button_class", 14, 100, 156, 128)
     m.nodes[button]["style"][12] = 36
     grid = m.alloc(0x900)
@@ -271,6 +367,9 @@ def check(ap, build, identifier="system_appearance"):
         return view
 
     def set_src(p, src):
+        if p == notice_icon:
+            word(p + 52, src)
+            return 0
         if m.nodes[p]["parent"] in (launcher, control, widget, notice, button):
             m.nodes[p]["descriptor"] = src
             return 0
@@ -288,6 +387,7 @@ def check(ap, build, identifier="system_appearance"):
     stub("obj_remove_event_callback", unlisten)
     display = 0x3C010000
     m.cpu.mem_map(display, 4096)
+    m.cpu.mem_write(address, notice_path + bytes(1))
     stub("display_get_default", lambda: display)
     m.cpu.mem_write(symbols["power_state"], bytes([2]))
     m.tick(150)
@@ -366,6 +466,14 @@ def check(ap, build, identifier="system_appearance"):
     assert texture(launcher) == texture(widget) == texture(control) and not texture(
         notice
     )
+    assert (
+        m.nodes[widget_card]["style"][29] == 150
+        and m.nodes[widget_detail]["style"][29] == 0
+    )
+    assert m.nodes[notice_card]["style"][29] == 255
+    m.nodes[widget_card]["style"][29] = 67
+    m.event(widget_detail, 36)
+    del m.nodes[widget_detail]
     assert texture(button) and m.nodes[button]["style"][29] == 97
     first = texture(launcher)
     wait()
@@ -386,6 +494,7 @@ def check(ap, build, identifier="system_appearance"):
     word(image + 8, 1008)
     tap("静态背景")
     wait()
+    assert m.nodes[widget_card]["style"][29] == 67
     assert not texture(button) and m.nodes[button]["style"][29] == 255
     n = len(borrowed)
     color((0, 0, 255))
@@ -438,13 +547,31 @@ def check(ap, build, identifier="system_appearance"):
     tap("实时模糊")
     wait()
     assert texture(notice) and texture(control) and texture(button)
+    assert m.nodes[notice_card]["style"][29] == 150
+    icon = m.words(notice_icon + 52)[0]
+    assert m.words(icon)[0] == 0xA19
+    palette = m.words(icon + 16)[0]
+    assert bytes(m.cpu.mem_read(palette, 8)) == bytes([0, 0, 0, 0, 0, 1, 0, 255])
+    assert m.files[notice_path][15] == 255
     request("disable_request", b"disabled\n")
     assert table() == planes
     assert (
         m.nodes[layout_button]["style"][95] == 255
         and m.nodes[layout_button]["flags"] & 2
     )
-    for p in [launcher, control, widget, notice, button, layout_button]:
+    assert m.name(m.words(notice_icon + 52)[0]) == notice_path
+    assert m.nodes[notice_card]["style"][29] == 255
+    for p in [
+        launcher,
+        control,
+        widget,
+        notice,
+        button,
+        layout_button,
+        notice_icon,
+        notice_card,
+        widget_card,
+    ]:
         assert not texture(p) and not m.nodes[p]["events"]
     print(
         "ARM P67: layout selector order, region change and full disable restored all owned objects."
@@ -565,5 +692,5 @@ def dot(m, stub, symbols, word, tap, request):
 
 
 if __name__ == "__main__":
-    for name in sys.argv[3:] or ("floating_dot", "system_appearance"):
+    for name in sys.argv[3:] or ("floating_dot", "system_appearance", "screen_capture", "gyro_pointer", "theme"):
         check(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]), name)

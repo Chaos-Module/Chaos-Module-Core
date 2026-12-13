@@ -1,0 +1,4 @@
+# Only exact-target official bundled archives get a theme service.
+font_management = 1
+icon_management = 2
+system_appearance = 3

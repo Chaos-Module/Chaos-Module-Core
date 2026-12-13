@@ -32,6 +32,7 @@ const STATUS_REPLY: &[u8] = b"/data/chaos/cube.status.reply\0";
 const STATUS_REPLY_STAGE: &[u8] = b"/data/chaos/cube.status.reply.stage\0";
 
 struct ApprovedPackage {
+    role:u8,
     inbox: &'static [u8],
     claimed: &'static [u8],
     stage: &'static [u8],
@@ -75,6 +76,11 @@ struct CopySpan {
 
 include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
+
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) fn theme_role(index:usize)->u8 {
+    APPROVED_PACKAGES.get(index).map_or(0, |p| p.role)
+}
 
 /// Display version from the same verified package manifest as this catalog.
 pub(crate) fn module_version(index:usize)->Option<&'static [u8]> {

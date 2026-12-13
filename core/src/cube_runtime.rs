@@ -95,6 +95,10 @@ struct HostV1 {
     fan: extern "C" fn(u32,Option<crate::cube_development::dot::Fan>)->i32,
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     media_defaults: extern "C" fn(u32,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    scene_split: crate::cube_development::background::SplitConfigure,
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::p67_display::theme::List)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -108,7 +112,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 228);
+    assert!(mem::size_of::<HostV1>() == 236);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -176,6 +180,10 @@ impl HostV1 {
             fan: crate::cube_development::dot::fan,
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             media_defaults: crate::cube_development::capture::defaults,
+            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            scene_split: crate::cube_development::background::configure_split,
+            #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+            theme:platform::p67_display::theme::command,
         }
     }
 }
@@ -272,7 +280,11 @@ pub(crate) unsafe fn valid_handler(owner:u32, address:usize)->bool {
     owner_index(owner).and_then(|index|active(index))
         .is_some_and(|(image,_)|image.contains_callback(address))
 }
-fn owner_index(owner:u32)->Option<usize> {
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) unsafe fn starting(owner:u32)->bool{STARTING.is_some_and(|(_,id)|id==owner)}
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) unsafe fn stopping(owner:u32)->bool{STOPPING==owner}
+pub(crate) fn owner_index(owner:u32)->Option<usize> {
     if !is_ui_owner() {return None;}
     unsafe {
         if let Some((index,id))=STARTING {if owner==id {return Some(index);}}
@@ -546,6 +558,8 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     platform::p67_display::grid::poll();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     crate::cube_development::background::tick();
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    platform::p67_display::theme::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);

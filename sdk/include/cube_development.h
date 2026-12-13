@@ -136,6 +136,17 @@ typedef struct {
 #if defined(__arm__)
 _Static_assert(sizeof(cube_fan_host)==228 && sizeof(cube_fan_request)==28,"fan ABI");
 #endif
+/* Optional P67 tail. Independent dial sampling periods in ms, 100..5000
+ * or zero for a frozen image. The old scene callback keeps one period. */
+typedef struct {
+    cube_fan_host base;
+    int32_t (*scene_split)(uint32_t owner, uint32_t flags, uint32_t interval_ms,
+                           cube_background_filter backdrop, cube_background_filter buttons,
+                           uint32_t active_opacity, uint32_t button_interval_ms);
+} cube_split_scene_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_split_scene_host)==232,"split scene ABI");
+#endif
 static inline int32_t cube_previous(const cube_host_v1 *h,uint8_t *bytes,uint32_t capacity) {
     const cube_model_host *model=(const void*)h;
     if(!h || h->size<sizeof(*model) || !model->read_legacy)return -2;

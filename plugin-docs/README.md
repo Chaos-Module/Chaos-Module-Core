@@ -2,6 +2,8 @@
 
 这里记录 `--p2-probe` 隔离构建，用于复现迁移前的 Core 插件行为。现行业务开发使用 [Cube SDK](https://github.com/Chaos-Module/Cube/blob/main/docs/DEVELOPMENT.md) 并交付 `.cube` 包。
 
+P67 的字体、桌面图标、Chaos 应用图标和重启开关见[字体与图标](theme.md)。
+
 默认内置键盘、模块管理专属测试入口与公共输入接口见[键盘 Cube](keyboard.md)。
 
 标准 Core 的管理入口、全量安装与默认启用见 [Cube 插件管理](cube-management.md)。

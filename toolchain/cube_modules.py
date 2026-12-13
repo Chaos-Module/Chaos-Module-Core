@@ -46,10 +46,17 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
             skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
             continue
         recipe = tomllib.loads((repository / "cube/build.toml").read_text(encoding="utf-8"))
-        if set(recipe) - {"schema", "source", "rust_model", "targets", "icon", "licenses", "blocked"}:
+        if set(recipe) - {"schema", "source", "rust_model", "targets", "icon", "licenses", "resources", "blocked"}:
             raise ValueError(f"Unsupported fields in Cube build recipe: {relative}")
         if (repository / "cube/resources").exists():
             raise ValueError(f"Cube resources need an explicit packaging recipe: {relative}")
+        resources = recipe.get("resources", [])
+        if (not isinstance(resources, list) or any(not isinstance(name, str) or not name.startswith("assets/")
+                or Path(name).as_posix() != name or "\\" in name for name in resources)
+                or len(set(resources)) != len(resources)):
+            raise ValueError(f"Invalid Cube resources: {relative}")
+        for name in resources:
+            source_file(repository, name)
         licenses=recipe.get("licenses",[])
         if (not isinstance(licenses,list) or any(not isinstance(name,str) for name in licenses)
                 or len(set(licenses))!=len(licenses)):
@@ -105,7 +112,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
         else:
             source_file(repository, value)
         selected.append({"repository": repository, "relative": relative, "revision": revision, "rust_model": model,
-                         "metadata": metadata, "supported_targets": supported, "source": source, "icon": icon,"licenses":licenses})
+                         "metadata": metadata, "supported_targets": supported, "source": source, "icon": icon,"licenses":licenses, "resources": resources})
     return sorted(selected, key=lambda item: item["metadata"]["id"]), skipped
 
 
@@ -151,6 +158,8 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
             native = native_archive(module["source"], work, firmware, symbols, module.get("rust_model"))
             staged = work / (identifier + ".cube")
             resources={"resources/licenses/"+name:source_file(repository,name).read_bytes() for name in module["licenses"]}
+            for name in module.get("resources", []):
+                resources["resources/" + name] = source_file(repository, name).read_bytes()
             if resources:package(staged, metadata, firmware, native, icon,resources=resources)
             else:package(staged, metadata, firmware, native, icon)
             report = inspect_package(staged, firmware)

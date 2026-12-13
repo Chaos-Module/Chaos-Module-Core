@@ -1,5 +1,6 @@
 //! 3.101.043 only. UI owner except the read-only screen-state byte and VFS.
 pub(crate) mod grid;
+pub(crate) mod theme;
 pub(crate) mod home;
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
