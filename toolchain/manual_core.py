@@ -11,7 +11,7 @@ from toolchain.elf_postprocess import validate_artifact
 from toolchain.installer_preview import verify_firmware
 
 TARGET = "p65-3.100.031"
-ASSETS = ("about_logo.bin", "chaos_icon.bin")
+ASSETS = ("about_logo.bin", "chaos_icon.bin", "home_header.bin")
 
 
 def compile_core(build, target, ota):

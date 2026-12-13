@@ -23,15 +23,14 @@ mod homepage {
             text: platform::text,
             align: platform::align,
         };
-        chaos_ui::identity_stack(
+        chaos_ui::rw6_core_home(
             &backend,
             root,
-            concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes(),
-            [
-                concat!("Chaos Core ", env!("CHAOS_VERSION"), "\0").as_bytes(),
-                generated_identity::DEVICE_NAME,
-                generated_identity::FIRMWARE_VERSION,
-            ],
+            concat!(env!("CHAOS_ASSET_DIR"), "/home_header.bin\0").as_bytes(),
+            b"Chaos\0",
+            ["CPU占用 67%\0".as_bytes(), "内存占用 91M/78M\0".as_bytes(), "存储占用 91M/78M\0".as_bytes()],
+            "工具\0".as_bytes(),
+            ["系统美化\0".as_bytes(), "应用管理\0".as_bytes(), "更多\0".as_bytes()],
         );
     }
 }

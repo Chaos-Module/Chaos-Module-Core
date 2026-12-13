@@ -15,7 +15,7 @@ local function run(scenario)
   local mock = dofile("tests/mock_lvgl.lua")
   local files = {["/etc/build.prop"] = read("build.prop"), ["/proc/modules"] = "",
                  [status] = "registered\n", [core] = "previous"}
-  for _, name in ipairs({"about_logo.bin", "chaos_icon.bin", "chaos_core.bin"}) do
+  for _, name in ipairs({"about_logo.bin", "chaos_icon.bin", "home_header.bin", "chaos_core.bin"}) do
     files["/package/" .. name] = read(name)
   end
   if scenario == "wrong" then files["/etc/build.prop"] = files["/etc/build.prop"]:gsub("320","360") end
@@ -76,7 +76,7 @@ local function run(scenario)
     if cmd:match("^mkdir /data/chaos") then return 0 end
     assert(cmd == "insmod " .. core .. " chaos_core",cmd)
     assert(files[core] == read("chaos_core.bin") and not files[status])
-    for _, name in ipairs({"chaos_icon.bin", "about_logo.bin"}) do
+    for _, name in ipairs({"chaos_icon.bin", "about_logo.bin", "home_header.bin"}) do
       assert(files[generation .. "/" .. name] == read(name))
     end
     calls = calls + 1
@@ -106,7 +106,7 @@ local function run(scenario)
   if scenario == "success" or scenario == "first" then
     assert(state.registered and state.loaded and state.last_result and calls == 1 and polls == 3)
     tap()
-    assert(calls == 1 and writes == 3)
+    assert(calls == 1 and writes == 4)
   elseif scenario == "wrong" or scenario == "unknown" or scenario == "resident" then
     assert(not state.registered and calls == 0 and writes == 0)
   elseif scenario == "bad-ko" or scenario == "bad-icon" or scenario == "rename" or scenario == "oversize" then

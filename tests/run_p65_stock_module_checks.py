@@ -111,7 +111,7 @@ class RW6(StockLoader):
         return 0
 
     def align(self, obj, mode, x, y):
-        assert mode == 9 and x == 0
+        assert (mode, x) in ((9, 0), (1, 0), (1, 20))
         self.events.append(y)
         return 0
 
@@ -205,14 +205,24 @@ def verify(ap, elf):
         "version"
     ]
     assert m.events[2:] == [
-        icon.rsplit(b"/", 1)[0] + b"/about_logo.bin",
-        (-96) & 0xFFFFFFFF,
-        f"Chaos Core {version}".encode(),
+        icon.rsplit(b"/", 1)[0] + b"/home_header.bin",
         0,
-        b"Redmi Watch 6",
-        50,
-        b"3.100.031",
-        100,
+        b"Chaos",
+        38,
+        "CPU占用 67%".encode(),
+        103,
+        "内存占用 91M/78M".encode(),
+        225,
+        "存储占用 91M/78M".encode(),
+        347,
+        "工具".encode(),
+        469,
+        "系统美化".encode(),
+        516,
+        "应用管理".encode(),
+        598,
+        "更多".encode(),
+        680,
     ]
     for key in ["version_address", "build_address"]:
         wrong = RW6(ap)

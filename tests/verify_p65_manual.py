@@ -39,6 +39,7 @@ def check(directory, ap, lua):
         "loader_log.bin",
         "about_logo.bin",
         "chaos_icon.bin",
+        "home_header.bin",
         "chaos_core.bin",
     ]
     assert (
