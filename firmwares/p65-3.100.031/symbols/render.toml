@@ -81,3 +81,12 @@ calling_convention = "arm-aapcs"
 prototype = "int(int, void *)"
 status = "static_recovered"
 evidence = "C604D76 date command, C4C20B4..FA realtime=0, 64-bit seconds followed by nanoseconds."
+
+[[symbol]]
+name = "activity_page_back"
+address = 0x1C153EAD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void)"
+status = "static_recovered"
+evidence = "lvx_page_title_create 1C12B69A selects stock back handler 1C12B329. It calls 1C153EAC with no arguments. This posts event 0x48 from +12 of a zeroed 32-byte message via 1C152FA4."

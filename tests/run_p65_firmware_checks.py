@@ -102,6 +102,10 @@ def verify(ap):
     assert symbols["lv_label_set_text"] == 0x0C7B0C39
     assert next(md.disasm(ap[0x544D76:0x544D7A], XIP + 0x544D76)).operands[0].imm | 1 == symbols["clock_gettime"]
 
+    assert word(0x15B4A0) == 0x1C12B329
+    call = next(md.disasm(copied[0x12B32C:0x12B330], CODE + 0x12B32C))
+    assert call.mnemonic == "bl" and call.operands[0].imm | 1 == symbols["activity_page_back"]
+    assert copied[0x153EBC:0x153EC2] == bytes.fromhex("48233846bb81")
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     for base in (DATA, CODE):
         cpu.mem_map(base, 0x500000)

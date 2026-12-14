@@ -193,3 +193,7 @@ pub unsafe extern "C" fn chaos_fs_read(path: *const u8, out: *mut u8, cap: u32) 
     transmute::<usize, unsafe extern "C" fn(i32) -> i32>(NUTTX_CLOSE)(fd);
     n
 }
+
+pub unsafe fn back() {
+    transmute::<usize, unsafe extern "C" fn()>(ACTIVITY_PAGE_BACK)()
+}
