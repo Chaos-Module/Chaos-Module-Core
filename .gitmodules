@@ -62,3 +62,6 @@
 [submodule "modules/Chaos-Module-IconManagement"]
 	path = modules/Chaos-Module-IconManagement
 	url = https://github.com/Chaos-Module/Chaos-Module-IconManagement.git
+[submodule "modules/Chaos-Module-HealthDataEdit"]
+	path = modules/Chaos-Module-HealthDataEdit
+	url = https://github.com/Chaos-Module/Chaos-Module-HealthDataEdit.git
