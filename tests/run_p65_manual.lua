@@ -15,7 +15,7 @@ local function run(scenario)
   local mock = dofile("tests/mock_lvgl.lua")
   local files = {["/etc/build.prop"] = read("build.prop"), ["/proc/modules"] = "",
                  [status] = "registered\n", [core] = "previous"}
-  for _, name in ipairs({"about_logo.bin", "chaos_icon.bin", "home_header.bin", "chaos_core.bin"}) do
+  for _, name in ipairs({"about_logo.bin", "chaos_icon.bin", "home_header.bin", "nav_back.bin", "keyboard_more.bin", "chaos_core.bin"}) do
     files["/package/" .. name] = read(name)
   end
   if scenario == "wrong" then files["/etc/build.prop"] = files["/etc/build.prop"]:gsub("320","360") end
