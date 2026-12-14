@@ -1,6 +1,8 @@
 """Build a manual-only Core against the verified RW6 module contract."""
 
 import hashlib
+from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +13,7 @@ from toolchain.elf_postprocess import validate_artifact
 from toolchain.installer_preview import verify_firmware
 
 TARGET = "p65-3.100.031"
-ASSETS = ("about_logo.bin", "chaos_icon.bin", "home_header.bin", "nav_back.bin", "keyboard_more.bin")
+ASSETS = ("about_logo.bin", "chaos_icon.bin", "nav_back.bin", "keyboard_more.bin")
 
 
 def compile_core(build, target, ota):
@@ -39,6 +41,16 @@ def compile_core(build, target, ota):
     version = tomllib.loads((root / "core/Cargo.toml").read_text())["package"][
         "version"
     ]
+    provider = root / "modules/Chaos-Module-ResourceMonitor"
+    manifest = tomllib.loads((provider / "module.toml").read_text())
+    if target not in manifest["manual_home"]["targets"]:
+        raise ValueError("Home provider does not support " + target)
+    metadata = json.loads((provider / "cube/manifest.json").read_text())
+    if manifest["id"] != metadata["id"] or manifest["entry"]["sdk_abi"] != 1:
+        raise ValueError("Home provider identity or ABI mismatch")
+    zone = timezone(timedelta(hours=8))
+    stamp = os.environ.get("SOURCE_DATE_EPOCH")
+    built = datetime.fromtimestamp(int(stamp), zone) if stamp else datetime.now(zone)
     assets = build.prepare_target_assets(target, "lvgl9", "p65", dist=work)
     digest = hashlib.sha256(target.encode() + b"\0")
     for name in ASSETS:
@@ -81,6 +93,9 @@ def compile_core(build, target, ota):
         os.environ,
         CHAOS_BINDINGS_DIR=str(work),
         CHAOS_VERSION=version,
+        CHAOS_BUILD_TIME=built.strftime("%Y-%m-%d %H:%M"),
+        CHAOS_PROVIDER_NAME=metadata["name"],
+        CHAOS_PROVIDER_VERSION=metadata["version"],
         CHAOS_ASSET_DIR=asset_dir,
         CARGO_TARGET_DIR=str(work / "cargo"),
     )
@@ -102,6 +117,12 @@ def compile_core(build, target, ota):
         check=True,
     )
     ui = work / "cargo" / arch / "release/libchaos_ui.rlib"
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "--target", arch,
+         "-p", "chaos-module-resource-monitor", "-p", "chaos-sdk",
+         "--features", "chaos-module-resource-monitor/manual-home"],
+        cwd=root, env=env, check=True,
+    )
     obj, elf = work / "core.a", work / "chaos_core.elf"
     subprocess.run(
         [
@@ -114,6 +135,9 @@ def compile_core(build, target, ota):
             "chaos_manual_entry",
             "--extern",
             f"chaos_ui={ui}",
+            "-L", f"dependency={ui.parent / 'deps'}",
+            "--extern", f"chaos_sdk={ui.parent / 'libchaos_sdk.rlib'}",
+            "--extern", f"home_provider={ui.parent / 'libchaos_module_resource_monitor.rlib'}",
             "-Cpanic=abort",
             "-Copt-level=z",
             "-Clto=fat",
@@ -151,7 +175,6 @@ def compile_core(build, target, ota):
 
 
 def build_manual(build, target, ota):
-    import json
     import sys
     import tempfile
     from installer.package import build_installer_package
@@ -243,6 +266,9 @@ def build_manual(build, target, ota):
         ap_sha256=profile["ap_sha256"],
         ota_sha256=profile["ota_sha256"],
         core_asset_directory=asset_dir,
+        home_provider_commit=subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root / "modules/Chaos-Module-ResourceMonitor", text=True
+        ).strip(),
         source_commit=subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=root, text=True
         ).strip(),
