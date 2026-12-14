@@ -49,6 +49,8 @@ def verify(ap):
     md.detail = True
     for entry, name, call, binding in (
         (0x1D42E0, "insmod", 0x0C6011FE, "nuttx_insmod"),
+        (0x37BE74, "Object", 0x0CA57640, "lv_obj_create"),
+        (0x37BBCC, "onevent", 0x0CA519A8, "lv_obj_add_event_cb"),
         (0x37B9D4, "set_text_static", 0x0CA50EDA, "lv_label_set_text_static"),
         (0x37BE94, "Image", 0x0CA57508, "lv_image_create"),
         (0x37B994, "set_src", 0x0CA51D5C, "lv_image_set_src"),
@@ -80,6 +82,25 @@ def verify(ap):
         ins = next(md.disasm(ap[call-XIP:call-XIP+4], call))
         assert ins.mnemonic == "bl" and ins.operands[0].imm | 1 == symbols[binding]
         assert word(symbols[binding]-1-XIP) == 0xF000F85F
+
+    for key, target in {
+        "lv_obj_create": 0x387B79, "lv_obj_set_local_style_prop": 0x37E409,
+        "lv_obj_add_event_cb": 0x388099, "lv_obj_set_scroll_dir": 0x37AFD9,
+        "lv_obj_set_scrollbar_mode": 0x37AFAD, "nuttx_read": 0x1C158721,
+    }.items():
+        veneer = symbols[key] - XIP - 1
+        assert word(veneer) == 0xF000F85F and word(veneer + 4) == target
+    for entry, name, prop in (
+        (0x37B3F8, b"width", 1), (0x37B410, b"height", 2),
+        (0x37B4C0, b"bg_color", 28), (0x37B4C8, b"bg_opa", 29),
+        (0x37B600, b"text_color", 88), (0x37B608, b"text_opa", 89),
+        (0x37B610, b"text_font", 90), (0x37B638, b"radius", 12),
+    ):
+        assert copied.startswith(name + b"\0", word(entry) - DATA)
+        assert word(entry + 4) & 255 == prop
+    assert symbols["lvx_font_create"] == 0x0C2188ED
+    assert symbols["lv_label_set_text"] == 0x0C7B0C39
+    assert next(md.disasm(ap[0x544D76:0x544D7A], XIP + 0x544D76)).operands[0].imm | 1 == symbols["clock_gettime"]
 
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     for base in (DATA, CODE):

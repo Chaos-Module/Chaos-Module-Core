@@ -1,0 +1,83 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "lv_obj_create"
+address = 0x0C8BD699
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *, uint32_t)"
+status = "static_recovered"
+evidence = "Object AP[37BE74], CA5763C..40 passes parent,0 to ROM 387B79."
+
+[[symbol]]
+name = "lv_obj_set_local_style_prop"
+address = 0x0C8BEB21
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t, uint32_t, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 378964 alignment via 37EDDE passes obj,10,align,selector to 37E409. Property table AP[37B3F8..37B638]."
+
+[[symbol]]
+name = "lv_obj_add_event_cb"
+address = 0x0C8BE729
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *, void (*)(void *), uint32_t, void *)"
+status = "static_recovered"
+evidence = "onevent AP[37BBCC], CA519A0..A8 supplies object, handler, filter, data. ROM 37FE84 and 37FAF0 send DELETE=35 before recursive teardown."
+
+[[symbol]]
+name = "lv_obj_set_scroll_dir"
+address = 0x0C8BBB19
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 37AFD8 sets scroll direction bits 6..9 at +46."
+
+[[symbol]]
+name = "lv_obj_set_scrollbar_mode"
+address = 0x0C8BC191
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 37AFAC sets scrollbar bits 0..1 at +46."
+
+[[symbol]]
+name = "lv_label_set_text"
+address = 0x0C7B0C39
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, const char *)"
+status = "static_recovered"
+evidence = "C7B0C4A..8E allocates a label-owned copy for non-null text."
+
+[[symbol]]
+name = "lvx_font_create"
+address = 0x0C2188ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *, uint32_t, uint32_t)"
+status = "static_recovered"
+evidence = "C21890A..14 stores family, height, style in font cache key. C92D280 references MiSans-Regular."
+
+[[symbol]]
+name = "nuttx_read"
+address = 0x0C8BD451
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int, void *, unsigned int)"
+status = "static_recovered"
+evidence = "Stock modlib reads fd, buffer, size through 1C158721 in run_p65_stock_module_checks."
+
+[[symbol]]
+name = "clock_gettime"
+address = 0x0C4C209D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int, void *)"
+status = "static_recovered"
+evidence = "C604D76 date command, C4C20B4..FA realtime=0, 64-bit seconds followed by nanoseconds."
