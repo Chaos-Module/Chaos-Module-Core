@@ -184,7 +184,7 @@ impl Pref {
     pub const DEFAULT: Self = Self {
         flags: 7,
         slots: [0; 2],
-        app: 1,
+        app: 0, // 默认原版图标，不动态
     };
     pub unsafe fn load() -> Self {
         let mut raw = [0; 16];
