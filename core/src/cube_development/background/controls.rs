@@ -107,9 +107,26 @@ pub(super) unsafe fn selector(root: u32) {
         BAR.alpha = home::style(b, 95);
         BAR.hit = home::flags(b) & 2 != 0;
         let backend = components::backend();
+        // 旧版 s541_launcher 先在 root 上创建一个336×480的全屏透明层（LAYER），
+        // 再在LAYER上创建288×96的控制条容器（VIEW），防止 launcher root 的
+        // overflow clipping 裁掉屏幕边缘附近的控制条。
+        let layer = {
+            let obj = platform::object_create(root as Obj);
+            if obj.is_null() {
+                release();
+                return;
+            }
+            platform::object_remove_styles(obj);
+            platform::lv_obj_set_style_bg_opa(obj, 0, 0);
+            platform::lvx_object_set_size(obj, chaos_ui::THEME.screen_w, chaos_ui::THEME.screen_h);
+            platform::lvx_object_align(obj, platform::LV_ALIGN_TOP_LEFT, 0, 0);
+            platform::lv_obj_clear_flag(obj, platform::LV_OBJ_FLAG_CLICKABLE | platform::LV_OBJ_FLAG_SCROLLABLE);
+            platform::lvx_object_add_flag(obj, platform::LV_OBJ_FLAG_FLOATING | 0x8000);
+            obj
+        };
         let track = chaos_ui::floating::surface(
             &backend,
-            root as Obj,
+            layer,
             288,
             96,
             48,
@@ -117,11 +134,10 @@ pub(super) unsafe fn selector(root: u32) {
             false,
         );
         if track.is_null() {
+            platform::lvx_object_delete(layer);
             release();
             return;
         }
-        // 彻底移除 track 所有 LVGL 样式（背景、边框、圆角、阴影），
-        // 使容器完全透明，仅靠 RLE 图像自身渲染。
         platform::object_remove_styles(track);
         platform::lv_obj_set_style_bg_opa(track, 0, 0);
         BAR.track = track as u32;
@@ -129,7 +145,7 @@ pub(super) unsafe fn selector(root: u32) {
             release();
             return;
         }
-        platform::lvx_object_add_flag(track, 0x40000 | 0x8000);
+        platform::lvx_object_add_flag(track, 0x8000); // GESTURE_BUBBLE only, no OVERFLOW_HIDDEN
         // flush 回调：将指定范围从 CPU D-cache 写回，供 GPU 读取
         unsafe fn flush_buf(p: *const core::ffi::c_void, n: usize) {
             home::clean_buf(p.cast(), n);
