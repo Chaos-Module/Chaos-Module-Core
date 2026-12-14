@@ -16,6 +16,11 @@ struct Selector {
     hit: bool,
     x: i32,
     y: i32,
+    // Glass backdrop for the selector bar.
+    // `glass_view` is a background_image child of `track`; 0 when not set.
+    // `glass_epoch` is the GENERATION value when it was last updated.
+    glass_view: u32,
+    glass_epoch: u32,
 }
 const NONE: Selector = Selector {
     root: 0,
@@ -27,6 +32,8 @@ const NONE: Selector = Selector {
     hit: false,
     x: -1,
     y: -1,
+    glass_view: 0,
+    glass_epoch: 0,
 };
 static mut BAR: Selector = NONE;
 unsafe extern "C" fn selected(event: Obj) {
@@ -155,6 +162,96 @@ pub(super) unsafe fn selector(root: u32) {
         BAR.x = x;
         BAR.y = y;
     }
+    selector_glass(x, y);
+}
+
+/// Frosted backdrop for the s541 selector bar. Old Chaos rendered its bar
+/// over a blurred, alpha-masked capture of the underlying desktop; here the
+/// same effect reuses the independently filtered dial thumbnail that the
+/// glass filter already publishes. No new capture path is introduced.
+unsafe fn selector_glass(x: i32, y: i32) {
+    let track = BAR.track;
+    if track == 0 {
+        return;
+    }
+    let Some((glass, epoch)) = super::glass_state() else {
+        // No glass texture available: drop any stale backdrop so the bar
+        // falls back to its plain surface colour instead of keeping pixels
+        // from a scene that no longer exists.
+        if BAR.glass_view != 0 {
+            let view = BAR.glass_view;
+            BAR.glass_view = 0;
+            BAR.glass_epoch = 0;
+            if home::contains(track, view) {
+                home::unlisten(view, selector_glass_gone);
+                crate::motion::forget_tree(view as Obj);
+                platform::lvx_object_delete(view as Obj);
+            }
+        }
+        return;
+    };
+    let geometry = (x, y, 288, 96);
+    if BAR.glass_view != 0 && BAR.glass_epoch == epoch {
+        return;
+    }
+    let tex = &mut *ptr::addr_of_mut!(SELECTOR_GLASS_TEX);
+    let input = &*glass.cast::<[u32; AREA]>();
+    let (w, h) = crop_selector(&mut tex.0, input, x, y);
+    let image = &mut *ptr::addr_of_mut!(SELECTOR_GLASS_IMG);
+    home::clean(ptr::addr_of!(image));
+    image.publish(w, h, ptr::addr_of!(tex.0).cast());
+    let src = ptr::addr_of!(image).cast();
+    if BAR.glass_view == 0 {
+        let view = (components::image_backend().create)(track as Obj, src);
+        if view.is_null() || !home::listen(view as u32, selector_glass_gone, DELETE) {
+            if !view.is_null() {
+                platform::lvx_object_delete(view);
+            }
+            return;
+        }
+        BAR.glass_view = view as u32;
+    } else {
+        platform::lv_image_set_src(BAR.glass_view as Obj, src);
+    }
+    BAR.glass_epoch = epoch;
+    platform::lvx_object_add_flag(BAR.glass_view as Obj, 0x40000);
+}
+
+unsafe extern "C" fn selector_glass_gone(_e: Obj) {
+    BAR.glass_view = 0;
+    BAR.glass_epoch = 0;
+}
+
+/// Crop the 84×120 dial thumbnail to the selector bar footprint at 1/8
+/// resolution with a rounded-corner alpha mask, mirroring `crop()` semantics
+/// for the bar's fixed 288×96 geometry.
+unsafe fn crop_selector(
+    out: &mut [u32; SELECTOR_CAP],
+    input: &[u32; AREA],
+    x: i32,
+    y: i32,
+) -> (usize, usize) {
+    let w = 36usize;
+    let h = 12usize;
+    let radius = 48i32;
+    for j in 0..h {
+        for i in 0..w {
+            let x0 = i as i32 * 8 + 4;
+            let y0 = j as i32 * 8 + 4;
+            let dx = x0 - x0.clamp(radius, 288 - radius);
+            let dy = y0 - y0.clamp(radius, 96 - radius);
+            let sx = (x + x0).clamp(0, 335) as usize / 4;
+            let sy = (y + y0).clamp(0, 479) as usize / 4;
+            let px = input[sy * 84 + sx];
+            let a = if dx * dx + dy * dy <= radius * radius {
+                px >> 24
+            } else {
+                0
+            };
+            out[j * w + i] = (px & 0xffffff) | (a << 24);
+        }
+    }
+    (w, h)
 }
 
 #[derive(Clone, Copy)]
@@ -177,10 +274,16 @@ const EMPTY: Glass = Glass {
     applied_opacity: 0,
 };
 const CAP: usize = 42 * 18;
+// Selector bar glass: 288×96 → 36×12 at 1/8 resolution per dimension.
+const SELECTOR_CAP: usize = 36 * 12;
 #[repr(align(64))]
 struct Texture([u32; CAP]);
+#[repr(align(64))]
+struct SelectorGlass([u32; SELECTOR_CAP]);
 static mut TEXTURES: [Texture; ITEMS] = [const { Texture([0; CAP]) }; ITEMS];
 static mut IMAGES: [Descriptor; ITEMS] = [Descriptor([0; 7]); ITEMS];
+static mut SELECTOR_GLASS_TEX: SelectorGlass = SelectorGlass([0; SELECTOR_CAP]);
+static mut SELECTOR_GLASS_IMG: Descriptor = Descriptor([0; 7]);
 static mut ROWS: [Glass; ITEMS] = [EMPTY; ITEMS];
 unsafe extern "C" fn gone(e: Obj) {
     let id = platform::motion_event_object(e) as u32;

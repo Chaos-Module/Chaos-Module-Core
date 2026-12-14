@@ -259,6 +259,18 @@ unsafe fn update(cfg: Config, now: u32) {
         }
     }
 }
+/// Glass snapshot for the s541 selector bar: the last independently filtered
+/// dial thumbnail plus its generation counter, when a glass filter is active.
+pub(super) unsafe fn glass_state() -> Option<(*const Pixels, u32)> {
+    if SETTINGS.is_some_and(|c| c.glass.is_some())
+        && GLASS_CACHE.ready
+        && GENERATION != 0
+    {
+        Some((ptr::addr_of!(GLASS), GENERATION))
+    } else {
+        None
+    }
+}
 pub(crate) unsafe fn tick() {
     let Some(cfg) = SETTINGS else {
         return;
