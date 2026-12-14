@@ -120,8 +120,9 @@ pub(super) unsafe fn selector(root: u32) {
             release();
             return;
         }
-        // 控制条背景透明：RLE 像素资产本身带有圆角遮罩，不需要 surface 底色
-        platform::lv_obj_set_style_bg_opa(track, 0, 0);
+        // 彻底移除 track 所有 LVGL 样式（背景、边框、圆角、阴影），
+        // 使容器完全透明，仅靠 RLE 图像自身渲染。
+        platform::object_remove_styles(track);
         BAR.track = track as u32;
         if !home::listen(BAR.track, removed, DELETE) {
             release();
