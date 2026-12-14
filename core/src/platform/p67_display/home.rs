@@ -151,6 +151,12 @@ pub(crate) unsafe fn clean<T>(p: *const T) {
     f(1, p.cast(), core::mem::size_of::<T>() as u32);
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 }
+/// Clean an arbitrary-length buffer (for pixel data whose size is not a single type).
+pub(crate) unsafe fn clean_buf(p: *const u8, n: usize) {
+    let f: unsafe extern "C" fn(u32, *const u8, u32) -> i32 = transmute(S.home_cache_clean);
+    f(1, p, n as u32);
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+}
 pub(crate) unsafe fn drop_image(p: u32) {
     let invalidate: unsafe extern "C" fn(u32) = transmute(S.image_cache_drop);
     invalidate(p);

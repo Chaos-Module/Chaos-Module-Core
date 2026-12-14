@@ -126,7 +126,17 @@ pub(super) unsafe fn selector(root: u32) {
             return;
         }
         platform::lvx_object_add_flag(track, 0x40000 | 0x8000);
-        let Some(cells) = chaos_ui::layout_selector(&backend, track, index) else {
+        // flush 回调：将指定范围从 CPU D-cache 写回，供 GPU 读取
+        unsafe fn flush_buf(p: *const core::ffi::c_void, n: usize) {
+            home::clean_buf(p.cast(), n);
+        }
+        let Some(cells) = chaos_ui::layout_selector(
+            &backend,
+            &components::image_backend(),
+            flush_buf,
+            track,
+            index,
+        ) else {
             release();
             return;
         };
