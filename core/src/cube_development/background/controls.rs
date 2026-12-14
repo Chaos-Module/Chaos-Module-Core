@@ -120,6 +120,8 @@ pub(super) unsafe fn selector(root: u32) {
             release();
             return;
         }
+        // 控制条背景透明：RLE 像素资产本身带有圆角遮罩，不需要 surface 底色
+        platform::lv_obj_set_style_bg_opa(track, 0, 0);
         BAR.track = track as u32;
         if !home::listen(BAR.track, removed, DELETE) {
             release();
