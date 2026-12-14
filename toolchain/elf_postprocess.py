@@ -179,6 +179,17 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None,
             if section["sh_type"] == "SHT_REL":
                 target = elf.get_section(section["sh_info"])
                 for item in section.iter_relocations():
+                    if item["r_info_type"] == 30:  # R_ARM_THM_JUMP24
+                        callee = elf.get_section(section["sh_link"]).get_symbol(item["r_info_sym"])
+                        at = item["r_offset"]
+                        if (section["sh_info"] != 1 or callee["st_shndx"] != 1
+                                or callee["st_info"]["type"] != "STT_FUNC"
+                                or not callee["st_value"] & 1 or at & 1
+                                or callee["st_value"] >= text["sh_size"]
+                                or abs((callee["st_value"] & ~1) - at - 4) >= 1 << 24
+                                or text.data()[at:at+4] != bytes.fromhex("fff7febf")):
+                            raise ValueError("Invalid manual Thumb tail branch")
+                        continue
                     if (item["r_info_type"] not in (2, 10)
                             or item["r_offset"] + 4 > target["sh_size"]):
                         raise ValueError("Unverified manual Core relocation")
