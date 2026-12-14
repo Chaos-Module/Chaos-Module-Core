@@ -182,6 +182,21 @@ def verify(ap, elf):
     entry = struct.unpack_from("<I", image, 24)[0]
     assert base in m.allocations and 0 < entry < size <= m.allocations[base]
     assert m.word(handle + 0x64) == base + entry
+    # Check every actual tail branch after .031 modlib has relocated it.
+    from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
+    from elftools.elf.elffile import ELFFile
+    import io
+    obj = ELFFile(io.BytesIO(image))
+    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
+    md.detail = True
+    rel = obj.get_section_by_name(".rel.text")
+    for item in rel.iter_relocations():
+        if item["r_info_type"] == 30:
+            sym = obj.get_section(rel["sh_link"]).get_symbol(item["r_info_sym"])
+            pc = base + item["r_offset"]
+            branch = next(md.disasm(bytes(m.cpu.mem_read(pc, 4)), pc))
+            assert branch.mnemonic == "b.w" and branch.operands[0].imm == base + (sym["st_value"] & ~1)
+
     assert m.load(image) == 0xFFFFFFFF and m.word(SCRATCH + 0x200) == 17
     assert m.word(0x3C3D6808) == handle
     m.put(0x3C452FD8, 99)
