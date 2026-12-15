@@ -13,25 +13,31 @@ def verify(ap,target):
     getter,setter=(0xc23bcc9,0xc2426b5) if n67 else (0x1c02cce9,0x1c02dfed)
     get_y=0xc23bd03 if n67 else 0x1c02ccfd
     set_y=0xc242ca1 if n67 else 0x1c02e1a1
+    v4=target=="p67-4.103.053"
+    if v4:
+        getter,get_y,setter,set_y=0x1c02d431,0x1c02d445,0x1c02eaf1,0x1c02eca5
     for current,requested in [(0,176),(93,176),(176,50),(176,176),(0,0),(93,1200)]:
         m=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
         m.mem_map(0xc080000,0x1000000);m.mem_write(0xc080000,ap)
         if not n67:
-            m.mem_map(0x1c000000,0x100000);m.mem_write(0x1c000000,ap[0x4d440:0xcd940])
+            m.mem_map(0x1c000000,0x100000);m.mem_write(0x1c000000,ap[0x542ac:0xdbcec] if v4 else ap[0x4d440:0xcd940])
         m.mem_map(0x20000000,0x20000)
         obj,attrs,stop=0x20001000,0x20002000,0x20003000
         m.mem_write(obj+8,struct.pack('<I',attrs))
-        attr_x = attrs + (16 if n67 else 32)
-        attr_y = attrs + (18 if n67 else 36)
+        attr_x = attrs + (16 if n67 else 36 if v4 else 32)
+        attr_y = attrs + (18 if n67 else 40 if v4 else 36)
         coordinate = '<h' if n67 else '<i'
         m.mem_write(attr_x,struct.pack(coordinate,-current))
         vertical = 31 - current
         m.mem_write(attr_y,struct.pack(coordinate,-vertical))
         lower={};calls=[]
-        cancel=0xc258710 if n67 else 0x1c059dd0
-        by=0xc2425d8 if n67 else 0x1c02d708
+        cancel=0xc258710 if n67 else 0x1c05e258 if v4 else 0x1c059dd0
+        by=0xc2425d8 if n67 else 0x1c02de40 if v4 else 0x1c02d708
         lower[cancel]=lambda a,b,c,d:0
-        if not n67:
+        if v4:
+            lower.update({0x1c02cdb4:lambda *a:0,0x1c081a80:lambda *a:0,
+                          0x1c02d17c:lambda *a:500,0x1c02d46c:lambda *a:500})
+        elif not n67:
             lower.update({0x1c02c760:lambda *a:0,0x1c07aad8:lambda *a:0,
                           0x1c02c93c:lambda *a:500,0x1c02cd24:lambda *a:500})
         lower[by]=lambda a,b,c,d:0

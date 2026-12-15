@@ -1,0 +1,47 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "lv_obj_get_scroll_x"
+address = 0x1C02D431
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Object +8 to attrs, negate signed X at +24, or zero."
+
+[[symbol]]
+name = "lv_obj_get_scroll_y"
+address = 0x1C02D445
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Object +8 to attrs, negate signed Y at +28, or zero."
+
+[[symbol]]
+name = "lv_obj_get_scroll_bottom"
+address = 0x1C02D46D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *object)"
+status = "static_recovered"
+evidence = "Native scroll_to_y calls this at 1C02ED8C for child bounds."
+
+[[symbol]]
+name = "lv_obj_scroll_to_x"
+address = 0x1C02EAF1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t x, uint32_t animation)"
+status = "static_recovered"
+evidence = "Cancels X at 1C02EB00, reads +24, clamps delta and uses 1C02DE40. See run_keyboard_scroll_abi_checks.py."
+
+[[symbol]]
+name = "lv_obj_scroll_to_y"
+address = 0x1C02ECA5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t y, uint32_t animation)"
+status = "static_recovered"
+evidence = "Cancels Y at 1C02ECB4, clamps vertical bounds and uses 1C02DE40. See run_keyboard_scroll_abi_checks.py."
