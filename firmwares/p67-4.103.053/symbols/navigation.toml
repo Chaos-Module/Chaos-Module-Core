@@ -1,0 +1,38 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "lv_indev_active"
+address = 0x1C053349
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "0x0C597770 forwards here. Returns the active input from 0x20101308 +0x58. Separate from the object and group accessors."
+
+[[symbol]]
+name = "lv_indev_get_gesture_dir"
+address = 0x1C053869
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const void *indev)"
+status = "static_recovered"
+evidence = "0x0C5969C8 forwards here. Extracts the upper nibble of input +0x9C. Caller must check the active input first."
+
+[[symbol]]
+name = "lv_indev_wait_release"
+address = 0x1C053915
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *indev)"
+status = "static_recovered"
+evidence = "0x0C5974E0 forwards here. ORs byte +14 with 8, preserving the other flags. Null input is ignored."
+
+[[symbol]]
+name = "lv_indev_get_point"
+address = 0x1C053829
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *indev, int32_t point[2])"
+status = "static_recovered"
+evidence = "0x1C05382E..50 accepts types 1 and 3, copies two words from +0x38 and +0x3C. Other non-null input types return (-1,-1)."
