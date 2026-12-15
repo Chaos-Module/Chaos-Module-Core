@@ -386,10 +386,11 @@ unsafe fn walk(obj: u32, depth: u8, budget: &mut u32) {
     }
 }
 unsafe extern "C" fn paint(_timer: *mut c_void) {
-    if super::super::power() != 2
-        || !home::stable()
-        || word(S.launcher_snapshot_slot as u32, 0) != 0
-    {
+    if super::super::power() != 2 || !home::stable() {
+        return;
+    }
+    #[cfg(not(chaos_p67_v4))]
+    if word(S.launcher_snapshot_slot as u32, 0) != 0 {
         return;
     }
     let root = super::super::launcher_root() as u32;

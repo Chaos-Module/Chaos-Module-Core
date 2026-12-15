@@ -4,11 +4,12 @@
 
 //! Native object lifetime, transitions and input dispatch. Geometry and gesture
 //! decisions come from the registered Cube. No native object pointers enter it.
+mod geometry;
 mod native;
 use crate::{cube_runtime, platform};
 use core::ptr;
 use native as fw;
-pub(super) use native::matches_grid;
+pub(super) use native::{matches_grid, mode, style_button};
 const MAX_ICONS: usize = 128;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -84,10 +85,7 @@ unsafe fn reset_view() {
 /// shorten the extra space reserved by list mode or custom RW6 curves.
 pub(super) unsafe fn content_end() -> Option<i32> {
     let grid = fw::launcher();
-    if grid == 0
-        || (ptr::read_volatile((grid + 0x89c) as *const u32) != 3
-            && (&*ptr::addr_of!(CURVES)).is_none())
-    {
+    if grid == 0 || (fw::mode(grid) != 3 && (&*ptr::addr_of!(CURVES)).is_none()) {
         return None;
     }
     let (_, base, _, _) = super::home::rect(grid);
@@ -122,12 +120,8 @@ unsafe fn curve_base(grid: u32) -> Option<(u32, *mut u32)> {
     if grid == 0 || !matches_grid(grid) {
         return None;
     }
-    let mode = ptr::read_volatile((grid + 0x89c) as *const u32);
-    let offset = match mode {
-        1 => 0x80,
-        0x10001 => 0x278,
-        _ => return None,
-    };
+    let mode = fw::mode(grid);
+    let offset = geometry::table(mode)?;
     Some((mode, (grid + offset) as *mut u32))
 }
 // Never restore into a recreated object or over another provider's curves.
@@ -135,7 +129,10 @@ unsafe fn restore_curves() {
     let grid = fw::launcher();
     if grid != 0 && grid == APPLIED_GRID {
         if let Some(previous) = (&*ptr::addr_of!(CURVES)).as_ref() {
-            let base = (grid + if APPLIED_MODE == 1 { 0x80 } else { 0x278 }) as *mut u32;
+            let Some(offset) = geometry::table(APPLIED_MODE) else {
+                return;
+            };
+            let base = (grid + offset) as *mut u32;
             if (0..126).all(|i| ptr::read_volatile(base.add(i)) == previous[i]) {
                 for i in 0..126 {
                     ptr::write_volatile(base.add(i), ORIGINAL[i]);
@@ -157,25 +154,8 @@ unsafe fn update_curves(grid: u32) {
             let first = APPLIED_GRID == 0;
             if first {
                 // Only claim a native grid, never pre-existing custom geometry.
-                for j in 0..21 {
-                    for (k, expected) in [
-                        (0, 0f32),
-                        (1, [54., 168., 282.][j % 3]),
-                        (42, 112. / 73.),
-                        (43, -46.),
-                        (84, 0.),
-                        (85, 256.),
-                    ] {
-                        let v = ptr::read_volatile(base.add(j * 2 + k));
-                        // ARM soft-float host: compare IEEE words, allowing for native
-                        // rounding in the solver without pulling arithmetic helpers into the KO.
-                        if v & 0x7fff_ffff >= 0x7f80_0000
-                            || (v.abs_diff(expected.to_bits()) > 128
-                                && !(expected.to_bits() == 0 && v.wrapping_shl(1) == 0))
-                        {
-                            return;
-                        }
-                    }
+                if !geometry::stock(mode, base) {
+                    return;
                 }
                 for i in 0..126 {
                     ORIGINAL[i] = ptr::read_volatile(base.add(i));
@@ -541,6 +521,7 @@ unsafe extern "C" fn entry_event(event: u32) {
 
 /// Called before the native/C-background position callback can capture a
 /// stock screenshot. The post observer alone runs too late for that image.
+#[cfg(not(chaos_p67_v4))]
 unsafe fn before_scroll(event: u32) -> u32 {
     let code = platform::lv_event_get_code(event as _);
     if !active() || DRAWING || IN_LAYOUT || !matches!(code, 9 | 11 | 12) {

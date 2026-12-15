@@ -3,7 +3,7 @@
 // b2dcd6b9315552d5becce52a2181cc322f8f9a51 supervisor/src/fw_api/honeycomb.rs (per-instance LVGL layout adapter)
 //! Exact P67 native grid. All callback addresses installed into LVGL belong
 //! to Core. A stopped Cube never leaves its model registered with LVGL.
-use super::{Frame, Point, MAX_ICONS};
+use super::{geometry, Frame, Point, MAX_ICONS};
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{
     mem::transmute,
@@ -47,7 +47,7 @@ unsafe fn obj_invalidate(p: u32) {
     invalidate(p);
 }
 pub(crate) unsafe fn matches_grid(grid: u32) -> bool {
-    if !super::super::data_range(grid as usize, 0x8bc) {
+    if !super::super::data_range(grid as usize, geometry::SIZE) {
         return false;
     }
     let class = word(grid, 0);
@@ -88,9 +88,17 @@ pub(super) unsafe fn launcher() -> u32 {
     grid
 }
 
+pub(crate) unsafe fn mode(grid: u32) -> u32 {
+    word(grid, geometry::MODE)
+}
+
+pub(crate) unsafe fn style_button(grid: u32) -> u32 {
+    word(grid, geometry::BUTTON)
+}
+
 pub(super) unsafe fn supported(grid: u32) -> bool {
     // 0x10000 is the native edit state. Never take ownership while sorting.
-    matches!(word(grid, 0x89c), 1 | 2)
+    matches!(mode(grid), 1 | 2)
         && word(SYMBOLS.launcher_grid_class as u32, 4) == SYMBOLS.launcher_grid_ctor as u32
         && word(SYMBOLS.launcher_grid_class as u32, 8) == SYMBOLS.launcher_grid_dtor as u32
         && word(SYMBOLS.launcher_grid_class as u32, 12) == SYMBOLS.launcher_grid_event as u32
@@ -110,7 +118,7 @@ pub(super) unsafe fn revision(grid: u32) -> u32 {
     if n < 0 || n as usize > MAX_ICONS + 8 {
         return 0;
     }
-    let mut h = word(grid, 0x8ac).wrapping_add(word(parent(grid), 0x20));
+    let mut h = word(grid, geometry::SCROLL).wrapping_add(word(parent(grid), 0x20));
     if BUTTON != 0 && obj_is_child_of(parent(grid), BUTTON) {
         h = h.wrapping_mul(16777619) ^ word(BUTTON, 0x2c);
     }
@@ -160,9 +168,7 @@ pub(super) unsafe fn motion_parent(grid: u32) -> u32 {
         if !safe_ptr(object) {
             break;
         }
-        if descriptor(object, SYMBOLS.launcher_position_event as u32) != 0
-            || descriptor(object, entry_dispatch as *const () as u32) != 0
-        {
+        if position_callback(object) {
             return object;
         }
         if observer == 0 && descriptor(object, super::entry_event as *const () as u32) != 0 {
@@ -202,9 +208,12 @@ pub(super) unsafe fn watch_entry(grid: u32) -> bool {
     if next == 0 {
         return true; // Native construction may register its callback later.
     }
-    let original = descriptor(next, SYMBOLS.launcher_position_event as u32);
-    if original != 0 {
-        write(original, 0, entry_dispatch as *const () as u32);
+    #[cfg(not(chaos_p67_v4))]
+    {
+        let original = descriptor(next, SYMBOLS.launcher_position_event as u32);
+        if original != 0 {
+            write(original, 0, entry_dispatch as *const () as u32);
+        }
     }
     let cb = super::entry_event as *const () as u32;
     descriptor(next, cb) != 0 || obj_add_event(next, cb, 0, 0) != 0
@@ -213,6 +222,7 @@ pub(super) unsafe fn watch_entry(grid: u32) -> bool {
 pub(super) unsafe fn stop_watch() {
     let grid = WATCH_GRID;
     if grid != 0 && launcher() == grid {
+        #[cfg(not(chaos_p67_v4))]
         unhook_position(grid);
         if MOTION_PARENT != 0 && ancestor_of_grid(grid, MOTION_PARENT) {
             let remove: unsafe extern "C" fn(u32, u32) -> u32 =
@@ -224,6 +234,16 @@ pub(super) unsafe fn stop_watch() {
     WATCH_GRID = 0;
 }
 
+// The v4 native callback owns scroll-end and panel bookkeeping. There is no
+// legacy screenshot handoff, so observe it without replacing its descriptor.
+unsafe fn position_callback(obj: u32) -> bool {
+    #[cfg(not(chaos_p67_v4))]
+    if descriptor(obj, entry_dispatch as *const () as u32) != 0 {
+        return true;
+    }
+    descriptor(obj, SYMBOLS.launcher_position_event as u32) != 0
+}
+
 /// Rebind the native layout and recompute current icon geometry after RW table
 /// changes, even if no scroll arrives. Never refresh the honeycomb subclass.
 pub(super) unsafe fn refresh_native(grid: u32) -> bool {
@@ -231,10 +251,11 @@ pub(super) unsafe fn refresh_native(grid: u32) -> bool {
     {
         return false;
     }
-    if core::ptr::read_volatile(SYMBOLS.launcher_transition_slot as u32 as *const u8) != 0
-        || word(grid, 0x8b4) != 0
-        || !clear_snapshot(grid)
-    {
+    if word(grid, geometry::PENDING) != 0 || !super::super::home::launcher_still() {
+        return false;
+    }
+    #[cfg(not(chaos_p67_v4))]
+    if !clear_snapshot(grid) {
         return false;
     }
     let get: unsafe extern "C" fn(u32, u32, u32) -> u32 = transmute(SYMBOLS.obj_get_style_value);
@@ -294,10 +315,8 @@ pub(super) unsafe fn attach(grid: u32, icons: &[u32]) -> bool {
     write(class_address(), 12, super::class_event as *const () as u32);
     OWNER = grid;
     FLAGS = word(grid, 0x2c);
-    BUTTON = word(grid, 0x5c);
-    // Native create (0x457B10) makes the style button a SIBLING of grid under
-    // the launcher root, then stores it at grid+0x5C. Check that live child
-    // table before dereferencing; a grid itself can have more than 24 icons.
+    BUTTON = style_button(grid);
+    // The style button is a sibling. Validate it against the live parent.
     if !safe_ptr(BUTTON) || !obj_is_child_of(parent(grid), BUTTON) {
         BUTTON = 0;
     }
@@ -327,6 +346,7 @@ pub(super) unsafe fn attach(grid: u32, icons: &[u32]) -> bool {
         detach(grid, icons);
         return false;
     }
+    #[cfg(not(chaos_p67_v4))]
     if !clear_snapshot(grid) {
         detach(grid, icons);
         return false;
@@ -336,6 +356,7 @@ pub(super) unsafe fn attach(grid: u32, icons: &[u32]) -> bool {
 
 /// In the native position slot, prepare begin BEFORE capture. Keep native
 /// SCROLL_END bookkeeping and its user data/filter unchanged.
+#[cfg(not(chaos_p67_v4))]
 pub(super) unsafe extern "C" fn entry_dispatch(event: u32) {
     if super::before_scroll(event) == 0 {
         let original: unsafe extern "C" fn(u32) = transmute(SYMBOLS.launcher_position_event);
@@ -343,6 +364,7 @@ pub(super) unsafe extern "C" fn entry_dispatch(event: u32) {
     }
 }
 
+#[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn clear_snapshot(grid: u32) -> bool {
     let image = word(SYMBOLS.launcher_snapshot_slot as u32, 0);
     if image == 0 {
@@ -358,6 +380,7 @@ pub(super) unsafe fn clear_snapshot(grid: u32) -> bool {
     word(SYMBOLS.launcher_snapshot_slot as u32, 0) == 0
 }
 
+#[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn begin_transition(grid: u32, event: u32) -> bool {
     let page = word(event, 12); // same user data as root_pos_change_cb
     if !safe_ptr(page) || page != parent(parent(grid)) {
@@ -421,6 +444,7 @@ pub(super) unsafe fn detach_for_edit(grid: u32, icons: &[u32]) {
     release(grid, icons, false);
 }
 
+#[cfg(not(chaos_p67_v4))]
 unsafe fn unhook_position(grid: u32) {
     if MOTION_PARENT != 0 && ancestor_of_grid(grid, MOTION_PARENT) {
         let d = descriptor(MOTION_PARENT, entry_dispatch as *const () as u32);
@@ -467,7 +491,7 @@ unsafe fn release(grid: u32, icons: &[u32], refresh: bool) {
     let mask = LV_OBJ_FLAG_SCROLLABLE
         | LV_OBJ_FLAG_GESTURE_BUBBLE
         | LV_OBJ_FLAG_CLICKABLE
-        | if word(grid, 0x89c) < 0x10000 {
+        | if mode(grid) < 0x10000 {
             LV_OBJ_FLAG_SCROLL_CHAIN
         } else {
             0
@@ -544,9 +568,7 @@ pub(super) unsafe fn entry_source(grid: u32, event: u32) -> bool {
         return false;
     }
 
-    target == MOTION_PARENT
-        || descriptor(target, SYMBOLS.launcher_position_event as u32) != 0
-        || descriptor(target, entry_dispatch as *const () as u32) != 0
+    target == MOTION_PARENT || position_callback(target)
 }
 
 pub(super) unsafe fn pressed_icon(event: u32, grid: u32) -> bool {
@@ -650,7 +672,7 @@ pub(super) unsafe fn stop_return_animations(grid: u32, icons: &[u32]) {
             core::ptr::write_volatile((ud + 0x13) as *mut u8, 0);
         }
     }
-    write(grid, 0x8b4, 0);
+    write(grid, geometry::PENDING, 0);
 }
 
 pub(super) unsafe fn begin_frame(grid: u32, icons: &[u32]) {
@@ -667,7 +689,7 @@ pub(super) unsafe fn begin_frame(grid: u32, icons: &[u32]) {
     }
     // Native per-icon entry/position animations gate the geometry commit. They
     // are cancelled above before clearing their pending counter.
-    write(grid, 0x8b4, 0);
+    write(grid, geometry::PENDING, 0);
 }
 
 /// Safe inside the layout phase: only native rectangle writes, no dirty setter.

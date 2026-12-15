@@ -134,10 +134,10 @@ pub(crate) unsafe fn style_button(root: u32) -> u32 {
         return 0;
     }
     let grid = word(S.launcher_grid_slot as u32, 0);
-    if word(grid, 0) != S.launcher_grid_class as u32 || !matches!(word(grid, 0x89c), 1..=3) {
+    if word(grid, 0) != S.launcher_grid_class as u32 || !matches!(super::grid::mode(grid), 1..=3) {
         return 0;
     }
-    let btn = word(grid, 0x5c);
+    let btn = super::grid::style_button(grid);
     if contains(root, btn) && button(btn) {
         btn
     } else {
@@ -176,9 +176,20 @@ pub(crate) unsafe fn drop_image(p: u32) {
     let invalidate: unsafe extern "C" fn(u32) = transmute(S.image_cache_drop);
     invalidate(p);
 }
-pub(crate) unsafe fn stable() -> bool {
+#[cfg(not(chaos_p67_v4))]
+pub(super) unsafe fn launcher_still() -> bool {
     ptr::read_volatile(S.launcher_transition_slot as *const u8) == 0
-        && platform::p67_transitions::frame_idle()
+}
+#[cfg(chaos_p67_v4)]
+pub(super) unsafe fn launcher_still() -> bool {
+    let root = word(S.launcher_root_slot as u32, 0);
+    if root == 0 {
+        return true;
+    }
+    valid(root) && word(root, 0x1c) == 0 && matches!(word(root, 0x20) as i32, -480 | 0 | 480)
+}
+pub(crate) unsafe fn stable() -> bool {
+    launcher_still() && platform::p67_transitions::frame_idle()
 }
 pub(crate) unsafe fn refresh(i: usize, root: u32) {
     if root == 0 || !(1..=3).contains(&i) {
