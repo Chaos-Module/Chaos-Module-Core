@@ -324,7 +324,7 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_hom
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool = False) -> str:
+def watchface_identity(device_id: str, firmware_version: str, *, theme: bool = False) -> tuple[str, str] | None:
     """Only targets with a complete, read-only build property use this gate."""
     target = f"{device_id}-{firmware_version}"
     profile = tomllib.loads((FIRMWARES_DIR / target / "profile.toml").read_text())
@@ -341,16 +341,26 @@ def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool 
     elif key != "ro.build.id":
         if profile.get("native_layout") == "p67_v4":
             raise ValueError("P67 v4 requires the exact build property")
-        return "false"
+        return None
     build_id = profile["firmware_build"]
     if ((not legacy_theme and (cells.get("match_build") is not True or cells.get("terminator") != "lf"))
             or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,255}", build_id)):
         raise ValueError("invalid watchface build identity")
+    return build_id, key
+
+
+def watchface_reader() -> str:
     check = (ROOT / "loader/watchface/identity.lua").read_text(encoding="utf-8")
+    return f"(function()\n{check}\n  end)()"
+
+
+def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool = False) -> str:
+    identity = watchface_identity(device_id, firmware_version, theme=theme)
+    if identity is None:
+        return "false"
+    build_id, key = identity
     return f"""(function()
-  local read = (function()
-{check}
-  end)()
+  local read = {watchface_reader()}
   return function() return read(TARGET_FIRMWARE, {json.dumps(build_id)}, {json.dumps(key)}) end
 end)()"""
 
