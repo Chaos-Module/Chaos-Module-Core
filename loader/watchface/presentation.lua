@@ -1,6 +1,7 @@
 -- Shared 10 Pro installer presentation. Device size is supplied by the build.
 local SCREEN_W, SCREEN_H = 336, 480 -- @CHAOS_DISPLAY@
 local lvgl = require("lvgl")
+local bind_click = false -- @CHAOS_CLICK@
 local LogView = false -- @CHAOS_LOG_VIEW@
 local StageProgress = false -- @CHAOS_STAGE_PROGRESS@
 local ControlMotion = false -- @CHAOS_CONTROL_MOTION@

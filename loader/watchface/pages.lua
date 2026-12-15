@@ -39,7 +39,7 @@ local function make_label(parent, spec, text)
     opts.y = spec.y
   end
   if spec.w then opts.w = spec.w end
-  return parent:Label(opts)
+  return lvgl.Label(parent, opts)
 end
 
 -- 满屏层默认带 SCROLLABLE，会吞掉手势 —— 表现是长按表盘进不了表盘选择页。
@@ -126,7 +126,11 @@ local function make_hit(parent, x, y, w, h, onClicked)
   o:clear_flag(lvgl.FLAG.SCROLLABLE)
   o:add_flag(lvgl.FLAG.CLICKABLE)
   o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-  o:onClicked(onClicked)
+  if not bind_click(lvgl, o, onClicked) then
+    o:clear_flag(lvgl.FLAG.CLICKABLE)
+    state.input_unavailable = true
+    return o
+  end
   if type(o.onevent) == "function" and lvgl.EVENT and lvgl.EVENT.PRESSED
       and lvgl.EVENT.PRESS_LOST and lvgl.EVENT.RELEASED then
     local track = ControlMotion.track(ControlMotion.press(lvgl, o, w, h), 0, 0.14)
@@ -347,6 +351,8 @@ local function build_ui()
     append_log("[INFO] 已在顶层页面")
     refresh_log_label()
   end)
+
+  if state.input_unavailable then set_status("当前表盘点击受限", V_ERR) end
 
   -- ---- 时钟：15 秒一次，够用且不折腾事件循环 ----
   lvgl.Timer {

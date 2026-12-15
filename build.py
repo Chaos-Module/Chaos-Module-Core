@@ -355,6 +355,11 @@ def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool 
 end)()"""
 
 
+def watchface_component(name: str) -> str:
+    path = ROOT / 'modules/Chaos-UI-Components/lua' / f'{name}.lua'
+    return '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
+
+
 def render_presentation(source: str, core_version: str, device_id: str, firmware_version: str) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
@@ -387,9 +392,9 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         'CHAOS_LOG_VIEW': 'log_view',
         'CHAOS_STAGE_PROGRESS': 'stage_progress',
         'CHAOS_CONTROL_MOTION': 'control_motion',
+        'CHAOS_CLICK': 'click',
     }.items():
-        path = ROOT / 'modules/Chaos-UI-Components/lua' / f'{component}.lua'
-        replacements[f'false -- @{marker_name}@'] = '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
+        replacements[f'false -- @{marker_name}@'] = watchface_component(component)
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
         source=source.replace(token,value)

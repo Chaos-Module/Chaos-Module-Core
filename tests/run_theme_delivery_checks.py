@@ -56,11 +56,15 @@ if fault=="readonly" then os.rename=nil end
 SCRIPT_PATH="/asset/"
 local widget={clear_flag=function()end,add_flag=function()end,
   onClicked=function(self,cb) click=cb end,set=function(self,t) message=t.text end}
+if modern then
+    widget.onClicked=nil
+    widget.onevent=function(self,code,cb) assert(code==7 and not click) click=cb end
+end
 local function view() return widget end
 local timer={resume=function() running=true end,pause=function() running=false end,ready=function()end}
 local function make(t) timer.cb=t.cb return timer end
 package.preload.lvgl=function() return {Object=view,Label=view,Font=view,Timer=make,
- OPA=view,FLAG={},ALIGN={},HOR_RES=function()return 336 end,VER_RES=function()return 480 end} end
+ OPA=view,FLAG={},ALIGN={},EVENT=modern and {CLICKED=7} or nil,HOR_RES=function()return 336 end,VER_RES=function()return 480 end} end
 function run()
  click()
  for i=1,30000 do if not running then return message end timer.cb(timer) end
@@ -73,6 +77,7 @@ def run_lua(root, script, properties, broken=False, fault=None):
     lua = LuaRuntime()
     lua.globals().sandbox = root.as_posix()
     lua.globals().properties = properties
+    lua.globals().modern = "4.103.053" in script
     lua.globals().fault = fault
 
     def mkdir(p):

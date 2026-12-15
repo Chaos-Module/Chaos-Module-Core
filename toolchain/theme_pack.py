@@ -9,7 +9,7 @@ import tomllib
 import zlib
 from pathlib import Path
 
-from build import render_firmware_check
+from build import render_firmware_check, watchface_component
 from installer.package import build_installer_package
 
 from . import theme_icons as icons
@@ -105,6 +105,9 @@ def delivery(kind, name, source, *, target=TARGET):
     script = (ROOT / "loader/watchface/theme.lua").read_text(encoding="utf8")
     if script.count("@FIRMWARE_CHECK@") != 1 or script.count("@TARGET_FIRMWARE@") != 1:
         raise ValueError("missing or duplicate theme identity check")
+    if script.count("@CLICK@") != 1:
+        raise ValueError("missing or duplicate theme click binding")
+    script = script.replace("@CLICK@", watchface_component("click"))
     script = script.replace("@TARGET_FIRMWARE@", profile["firmware_version"]).replace("@FIRMWARE_CHECK@", check)
     rows = [
         f'{{"{key}",{len(data)},{zlib.adler32(data) & 65535},{zlib.adler32(data) >> 16}}}'

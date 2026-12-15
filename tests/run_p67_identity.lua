@@ -5,8 +5,19 @@ local installer = arg[2] == "installer"
 local file = assert(io.open(root .. "/build.prop", "rb"))
 local props = assert(file:read("*a"))
 assert(file:close())
-local function run(content, expected, version)
+local function run(content, expected, version, modern)
   local mock, attempts, closed = dofile("tests/mock_lvgl.lua"), {}, 0
+  if modern then
+    mock.EVENT.CLICKED = 7
+    local object = mock.Object
+    mock.Object = function(...)
+      local node = object(...)
+      node.onClicked, node.Label = false, false
+      if modern == "both" then node.onClicked = function() error("duplicate binding") end end
+      if modern == "none" then node.onevent = false end
+      return node
+    end
+  end
   local env = {
     SCRIPT_PATH = "/preview/", require = function(name) assert(name == "lvgl"); return mock end,
     os = {date=os.date}, math=math, table=table, string=string, ipairs=ipairs, pairs=pairs,
@@ -45,13 +56,25 @@ local function run(content, expected, version)
   end
   for _, n in ipairs(pages.main.children) do
     local a = n.props.align
-    if a and a.y_ofs == 324 and n.on_clicked then n:click() end
+    if a and a.y_ofs == 324 then
+      if modern == "none" then
+        assert(state.input_unavailable and not n.flags[mock.FLAG.CLICKABLE])
+      elseif modern then
+        assert(not n.on_clicked and n.events[mock.EVENT.CLICKED])
+        n:send_event(mock.EVENT.CLICKED)
+      else
+        n:click()
+      end
+    end
   end
-  assert(pages.log.props.align.y_ofs == 0)
+  assert((pages.log.props.align.y_ofs == 0) == (modern ~= "none"))
   assert(table.concat(attempts, ",") == (content ~= nil and "/etc/build.prop:rb" or ""))
   assert(closed == (content and 1 or 0))
 end
 run(props, true, "4.103.053")
+run(props, true, "4.103.053", true)
+run(props, true, "4.103.053", "both")
+run(props, true, "4.103.053", "none")
 run(props:gsub("LTALM078_T4", "LTALM078_T9"), false, "4.103.053")
 run(props:gsub("4%.103%.053", "3.101.043"), false, "3.101.043")
 run(props .. props, false, "未知")

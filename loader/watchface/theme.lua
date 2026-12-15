@@ -2,6 +2,7 @@
 -- P67. Only the packer-supplied flat names are used for output paths.
 local lvgl = require("lvgl")
 local TARGET_FIRMWARE = "@TARGET_FIRMWARE@"
+local bind_click = @CLICK@
 local read_target = @FIRMWARE_CHECK@
 local kind, label = "@KIND@", "@SHORT_NAME@"
 local entries = {@ENTRIES@}
@@ -177,10 +178,14 @@ local function step(t)
   if ok then show("已安装，请到系统美化选择")
   else show(tostring(msg):match("([^:]+)$") or "安装失败") end
 end
-button:onClicked(function()
+local bound=bind_click(lvgl,button,function()
   if job then return end
   timer=timer or lvgl.Timer{period=20,repeat_count=-1,paused=true,cb=step}
   if not timer then show("无法启动安装") return end
   job={thread=coroutine.create(install),files={},handles={}}
   timer:resume()
 end)
+if not bound then
+  button:clear_flag(lvgl.FLAG.CLICKABLE)
+  show("当前表盘不支持点击")
+end
