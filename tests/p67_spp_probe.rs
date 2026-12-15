@@ -39,6 +39,13 @@ static mut SERVER: Server = Server::new();
 
 #[no_mangle]
 pub extern "C" fn spp_probe(command: u32) -> u32 {
+    #[cfg(not(chaos_spp_mirage))]
+    match command {
+        7 | 8 => return u32::from(connect::p67::set_enabled(command == 7)),
+        9 => return connect::p67::status() as u32,
+        10 => return connect::p67::pending().unwrap_or(0),
+        _ => (),
+    }
     // The harness serializes all commands on one task.
     let server = unsafe { &mut *core::ptr::addr_of_mut!(SERVER) };
     if command == 6 {

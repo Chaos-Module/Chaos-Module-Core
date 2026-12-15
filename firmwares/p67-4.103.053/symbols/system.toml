@@ -107,7 +107,7 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "int(void *attr28)"
 status = "static_recovered"
-evidence = "CA46778..84 zeroes seven words. CA46786..9E initializes 32-bit priority, policy and signal mask. The stock caller at C20AAA4 allocates 28 bytes."
+evidence = "CA46778..84 zeroes seven words. CA46786 reads priority into a temporary, leaving attr+4 zero. CA46798..9E sets policy and initializes the signal mask. The stock caller at C20AAA4 allocates 28 bytes."
 
 [[symbol]]
 name = "nuttx_spawnattr_setstacksize"

@@ -137,6 +137,8 @@ class Radio(StockLoader):
 
     def load_probe(self, image):
         elf = ELFFile(BytesIO(image))
+        # Keep the production worker's static buffers clear of both test stacks.
+        self.cpu.mem_map(0x22000000, 0x20000)
         for segment in elf.iter_segments():
             if segment["p_type"] == "PT_LOAD" and segment["p_filesz"]:
                 self.cpu.mem_write(segment["p_vaddr"], segment.data())
@@ -175,7 +177,7 @@ def build_probe(device, profile, symbols, mirage_module):
             raise RuntimeError("ld.lld is required")
         script = work / "probe.ld"
         script.write_text(
-            "SECTIONS { .text 0x21002000 : { *(.text .text.*) } "
+            "SECTIONS { .text 0x22000000 : { *(.text .text.*) } "
             ".rodata : { *(.rodata .rodata.*) } .data : { *(.data .data.*) } "
             ".bss : { *(.bss .bss.*) } /DISCARD/ : { *(.ARM.exidx*) } }"
         )
