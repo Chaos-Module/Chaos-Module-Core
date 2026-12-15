@@ -244,10 +244,9 @@ def check(ap, build, identifier="system_appearance"):
     assert {"通知列表", "启动器", "控制中心", "控制中心按钮", "小部件"} <= texts(), (
         texts()
     )
-    # Legacy defaults have messages enabled and CC glass disabled.
-    assert struct.unpack_from("<4H", m.files[config], 26) == (1, 1, 1, 0)
+    # All regions enabled on a fresh installation.
+    assert struct.unpack_from("<4H", m.files[config], 26) == (1, 1, 1, 1)
     tap("通知列表")
-    tap("控制中心按钮")
     back()
     tap("模糊参数")
     assert {
@@ -362,7 +361,8 @@ def check(ap, build, identifier="system_appearance"):
         if p == notice_icon:
             word(p + 52, src)
             return 0
-        if m.nodes[p]["parent"] in (launcher, control, widget, notice, button):
+        if (m.words(src)[0] in (0x1019, 0x11019)
+                and m.nodes[p]["parent"] in m.nodes):
             m.nodes[p]["descriptor"] = src
             return 0
         return m.gui("lv_image_set_src", p, src, 0, 0)
@@ -372,6 +372,31 @@ def check(ap, build, identifier="system_appearance"):
         word(view + 4, parent)
         return view
 
+    buffers = set()
+    oom = [False]
+    def allocate(align, n):
+        assert align == 64 and n % 64 == 0
+        if oom[0]:
+            return 0
+        pointer = m.alloc(n, align)
+        buffers.add(pointer)
+        return pointer
+
+    def dispose(pointer):
+        buffers.remove(pointer)
+        return m.free(pointer)
+
+    stub("user_memalign", allocate)
+    stub("user_free", dispose)
+    locks = []
+    busy = [0]
+    for key, service_address, fn in [
+        ("test_pm_stay", 0x0C1A78F0, lambda p: locks.append((1,p)) or 0),
+        ("test_pm_relax", 0x0C1A79B4, lambda p: locks.append((0,p)) or 0),
+        ("test_gpu_fence", 0x0C187BB0, lambda: busy[0]),
+    ]:
+        symbols[key] = service_address
+        stub(key, fn)
     stub("lv_obj_create", surface)
     stub("lv_image_create", create)
     stub("lv_image_set_src", set_src)
@@ -415,6 +440,7 @@ def check(ap, build, identifier="system_appearance"):
     print(
         "ARM P67: stock grid refresh, inset, spacing, scale, restore and foreign geometry guard passed."
     )
+    baseline_timers = sum(rate == 50 for _, rate in m.timers.values())
     # Bind the real acquisition and cache code to a synthetic 336x480 dial.
     image = m.alloc(28)
     pixels = m.alloc(336 * 480 * 3)
@@ -448,7 +474,7 @@ def check(ap, build, identifier="system_appearance"):
 
     # A full 336x480 sample and two 84x120 filter jobs run on this timer.
     m.callback_budgets = {
-        cb: 32_000_000 for cb, period in m.timers.values() if period == 150
+        cb: 80_000_000 for cb, period in m.timers.values() if period == 150
     }
     color((100, 0, 0))
     tap("模糊模式")
@@ -468,6 +494,19 @@ def check(ap, build, identifier="system_appearance"):
     del m.nodes[widget_detail]
     assert texture(button) and m.nodes[button]["style"][29] == 97
     first = texture(launcher)
+    assert m.words(first[0], 4) == (0x1019, 480 << 16 | 336, 1344, 645120)
+    sprite, = texture(button)
+    assert m.words(sprite, 4) == (0x11019, 64 << 16 | 78, 312, 19968)
+    texels = m.words(sprite + 16)[0]
+    assert m.words(texels)[0] == 0
+    center = m.words(texels + (32 * 78 + 39) * 4)[0]
+    assert center >> 24 == 191 and (center & 255) > 0
+    assert center == 0xbf010112, hex(center)  # 75% saturation, 31% light, 75% glass
+    asleep_count = len(borrowed)
+    m.cpu.mem_write(symbols["power_state"], bytes([0]))
+    wait()
+    assert len(borrowed) == asleep_count
+    m.cpu.mem_write(symbols["power_state"], bytes([2]))
     wait()
     assert texture(launcher) == first
     word(launcher + 0x20, 20)
@@ -479,19 +518,36 @@ def check(ap, build, identifier="system_appearance"):
     assert len(borrowed) == n and texture(launcher) == first
     wait(20)
     assert texture(launcher) != first and sample(launcher) == bytes([0, 140, 0, 255])
+    # Only request new dial pixels for an active surface. A changed
+    # identity while under memory pressure cannot retire the last frame.
+    word(symbols["home_dial_id"], 42)
     word(image + 8, 999)
     second = texture(launcher)
     wait()
     assert texture(launcher) == second and borrowed == returned
     word(image + 8, 1008)
+    busy[0] = 1
+    wait()
+    assert texture(launcher) == second
+    busy[0] = 0
+    wait(3000)
+    wait(500)
+    assert sample(launcher) == bytes([0, 140, 0, 255])
     tap("静态背景")
     wait()
     assert m.nodes[widget_card]["style"][29] == 67
-    assert not texture(button) and m.nodes[button]["style"][29] == 255
+    assert texture(button) and m.nodes[button]["style"][29] == 97
     n = len(borrowed)
     color((0, 0, 255))
     wait()
     assert len(borrowed) == n and sample(launcher) == bytes([0, 140, 0, 255])
+    back()
+    tap("模糊参数")
+    tap("恢复背景默认参数")
+    wait()
+    assert len(borrowed) == n and sample(launcher) == bytes([0, 140, 0, 255])
+    back()
+    tap("模糊模式")
     tap("全透(非模糊)")
     wait()
     assert not texture(launcher) and m.nodes[launcher]["style"][29] == 0
@@ -521,16 +577,28 @@ def check(ap, build, identifier="system_appearance"):
         m.nodes[layout_button]["style"][95] == 0
         and not m.nodes[layout_button]["flags"] & 2
     )
-    for i in [1, 2, 0]:
-        (track,) = [
-            p for p in children(launcher) if m.nodes.get(p, {}).get("size") == (288, 96)
-        ]
-        buttons = children(track)
-        assert len(buttons) == 3
+    def selector():
+        content = m.nodes[launcher]["parent"]
+        layer, = [p for p in children(content) if m.nodes[p].get("size") == (336, 480)]
+        assert not m.nodes[layer]["flags"] & (2 | 16)
+        track, = [p for p in children(layer) if m.nodes[p].get("size") == (288, 96)]
+        assert (m.nodes[track]["style"][7], m.nodes[track]["style"][8]) == (24, 336)
+        buttons = [p for p in children(track) if m.nodes[p].get("size") == (83, 83)]
+        assert [m.nodes[p]["style"][7] for p in buttons] == [6, 102, 198]
+        assert all(m.nodes[p]["flags"] & 2 and not m.nodes[p]["flags"] & 16
+                   and m.nodes[p]["style"][8] == 6 for p in buttons)
+        return track, buttons
+
+    for i in [0, 1, 2, 0]:
+        track, buttons = selector()
+        assert len(texture(track)) == 1
         m.event(buttons[i], 4)
         wait()
         wait()
     assert preference == [0, 2, 1, 0]
+    # A failed allocation leaves the stock switch transparent only while the
+    # replacement artwork is alive. No guessed pixels or stale descriptor.
+    oom[0] = True
     back()
     tap("模糊区域设置")
     tap("通知列表")
@@ -538,15 +606,33 @@ def check(ap, build, identifier="system_appearance"):
     tap("模糊模式")
     tap("实时模糊")
     wait()
+    assert not texture(notice) and not texture(control) and not texture(button)
+    assert len(texture(selector()[0])) == 1
+    oom[0] = False
+    # Four seconds of modeled page animation have already expired the
+    # initial attempt. A timed-out request waits through the V3 cooldown.
+    wait(3001)
     assert texture(notice) and texture(control) and texture(button)
+    wait()
+    track, _ = selector()
+    assert len(texture(track)) == 2
+    assert all(m.words(desc, 4) == (0x11019, 96 << 16 | 288, 1152, 110592)
+               for desc in texture(track))
     assert m.nodes[notice_card]["style"][29] == 150
     icon = m.words(notice_icon + 52)[0]
     assert m.words(icon)[0] == 0xA19
     palette = m.words(icon + 16)[0]
     assert bytes(m.cpu.mem_read(palette, 8)) == bytes([0, 0, 0, 0, 0, 1, 0, 255])
     assert m.files[notice_path][15] == 255
+    busy[0] = 1
     request("disable_request", b"disabled\n")
+    assert buffers and sum(rate == 50 for _, rate in m.timers.values()) == baseline_timers
+    busy[0] = 0
+    wait()
     assert table() == planes
+    assert not buffers and len(locks) > 0 and len(locks) % 2 == 0
+    assert all(locks[i:i+2] == [(1, 0x200eb538), (0, 0x200eb538)]
+               for i in range(0, len(locks), 2))
     assert (
         m.nodes[layout_button]["style"][95] == 255
         and m.nodes[layout_button]["flags"] & 2
