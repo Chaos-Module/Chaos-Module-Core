@@ -171,8 +171,75 @@ pub(super) fn make_sleep(
         || day.now.min(day.midnight.saturating_add(7 * 3600)),
         |(_, s)| s.end,
     );
-    let seconds = hours * 3600;
-    let start = end.checked_sub(seconds).ok_or(-22)?;
+    let start = end.checked_sub(hours * 3600).ok_or(-22)?;
+    write_session(
+        day,
+        Interval {
+            start,
+            end,
+            deep: percent,
+            rem: 0,
+        },
+        view,
+        stages,
+        output,
+        detail,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Interval {
+    pub start: u32,
+    pub end: u32,
+    pub deep: u32,
+    pub rem: u32,
+}
+impl Interval {
+    pub fn clock(day: Day, from: u32, to: u32, deep: u32, rem: u32) -> Result<Self, i32> {
+        if from >= 1440 || to >= 1440 || from == to || deep > 100 || rem > 100 - deep {
+            return Err(-22);
+        }
+        let end = day.midnight.checked_add(to * 60).ok_or(-22)?;
+        if !day.contains(day.now) || end > day.now {
+            return Err(-34);
+        }
+        let start = end
+            .checked_sub(((to + 1440 - from) % 1440) * 60)
+            .ok_or(-22)?;
+        Ok(Self {
+            start,
+            end,
+            deep,
+            rem,
+        })
+    }
+}
+
+pub(super) fn write_session(
+    day: Day,
+    plan: Interval,
+    view: &[u8],
+    stages: &[u8],
+    output: &mut [u8],
+    detail: &mut [u8],
+) -> Result<(usize, usize), i32> {
+    let Interval {
+        start,
+        end,
+        deep,
+        rem,
+    } = plan;
+    let seconds = end.checked_sub(start).ok_or(-22)?;
+    if !(60..86400).contains(&seconds)
+        || seconds % 60 != 0
+        || !day.contains(end)
+        || end > day.now
+        || deep > 100
+        || rem > 100 - deep
+    {
+        return Err(-22);
+    }
+    let old = primary(day, view)?;
     let n = view.len().saturating_sub(HEADER) / RECORD;
     let index = old.map_or(n, |(i, _)| i);
     let count = n + usize::from(index == n);
@@ -230,8 +297,7 @@ pub(super) fn make_sleep(
     put(b, 12, end);
     b[19] = day.zone as u8;
     b[20] |= 128;
-    // No fabricated pulse, oxygen or HRV readings. Keep recorded auxiliary
-    // data for the selected session, and use zeroes for a new one.
+    // Auxiliary readings are separate, explicit edits. Leave them alone here.
     if old.is_none() {
         put(b, 24, 100);
     }
@@ -241,10 +307,19 @@ pub(super) fn make_sleep(
     let offset = 1 + k.unwrap_or(ns) * STAGE;
     let b = &mut detail[offset..offset + STAGE];
     b.fill(0);
-    let minutes = hours * 60;
-    let split = end - ((minutes * percent + 50) / 100) * 60;
+    let minutes = seconds / 60;
+    // Round stage lengths in minutes. Clamp the final fraction so that
+    // two half-minute ties can never consume an extra minute.
+    let deep_minutes = (minutes * deep + 50) / 100;
+    let rem_minutes = ((minutes * rem + 50) / 100).min(minutes - deep_minutes);
+    let rem_start = end - rem_minutes * 60;
+    let deep_start = rem_start - deep_minutes * 60;
     let mut count = 0;
-    for (kind, from, to) in [(1, start, split), (2, split, end)] {
+    for (kind, from, to) in [
+        (1, start, deep_start),
+        (2, deep_start, rem_start),
+        (3, rem_start, end),
+    ] {
         if from == to {
             continue;
         }

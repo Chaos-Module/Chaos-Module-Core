@@ -146,3 +146,48 @@ fn reject_corruption_overlap_duplicates_limits_and_future_sessions() {
     v[HEADER..].fill(0);
     assert_eq!(session(DAY, 7, 25, &v, &[]), Err(-28));
 }
+
+#[test]
+fn clock_intervals_are_completed_local_minutes_even_across_midnight() {
+    let p = Interval::clock(DAY, 23 * 60 + 47, 48, 25, 20).unwrap();
+    assert_eq!(
+        (p.start, p.end),
+        (DAY.midnight - 13 * 60, DAY.midnight + 48 * 60)
+    );
+    for (a, b, deep, rem, e) in [
+        (0, 61, 25, 0, -34),
+        (54, 54, 25, 0, -22),
+        (1440, 0, 25, 0, -22),
+        (20, 45, 81, 20, -22),
+        (0, 54, 0, u32::MAX, -22),
+    ] {
+        assert_eq!(Interval::clock(DAY, a, b, deep, rem), Err(e));
+    }
+    let mut view = vec![0; MAX_VIEW];
+    let mut detail = vec![0; MAX_STAGE];
+    let (n, m) = write_session(DAY, p, &[], &[], &mut view, &mut detail).unwrap();
+    let (_, main) = primary(DAY, &view[..n]).unwrap().unwrap();
+    assert_eq!(main.seconds, 61 * 60);
+    assert_eq!(m, 1 + STAGE);
+    assert_eq!(detail[1], 1);
+    assert_eq!(detail[13], 2);
+    assert_eq!(detail[25], 3);
+    assert_eq!(u32_at(&detail, 21) - u32_at(&detail, 17), 15 * 60);
+    assert_eq!(u32_at(&detail, 33) - u32_at(&detail, 29), 12 * 60);
+    assert_eq!(u32_at(&detail, 33), p.end);
+    for minutes in [1, 2, 3, 59, 60, 61, 719, 1439] {
+        for deep in 0..=100 {
+            let rem = 100 - deep;
+            let p = Interval::clock(DAY, 1440 - minutes, 0, deep, rem).unwrap();
+            write_session(DAY, p, &[], &[], &mut view, &mut detail).unwrap();
+            let mut end = p.start;
+            for i in 0..u32_at(&detail, 1441) as usize {
+                assert_eq!(u32_at(&detail, 5 + i * 12), end);
+                let next = u32_at(&detail, 9 + i * 12);
+                assert!(next > end);
+                end = next;
+            }
+            assert_eq!(end, p.end);
+        }
+    }
+}
