@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from build import generate_bindings, generate_identity
 
 
-def load_probe(m, source, entries, *, shared_ui=False, platform_extra="", platform_modules=()):
+def load_probe(m, source, entries, *, shared_ui=False, shared_sdk=False, platform_extra="", platform_modules=()):
     """Generate bindings from the same exact AP and resolve the requested probes."""
     with tempfile.TemporaryDirectory(prefix="p67-v4-probe-") as tmp:
         out = Path(tmp)
@@ -62,6 +62,11 @@ SECTIONS {
         rust = ["rustc", "--edition=2021", "--target", "thumbv8m.main-none-eabi",
                 "-C", "panic=abort", "-C", "opt-level=s", "-C", "relocation-model=static"]
         libraries = []
+        if shared_sdk:
+            sdk = out / "libchaos_sdk.rlib"
+            subprocess.run([*rust, "--crate-name=chaos_sdk", "--crate-type=rlib",
+                            ROOT / "sdk/src/lib.rs", "-o", sdk], cwd=ROOT, check=True)
+            libraries.extend(["--extern", f"chaos_sdk={sdk}"])
         if shared_ui:
             ui = out / "libchaos_ui.rlib"
             subprocess.run([*rust, "--crate-name=chaos_ui", "--crate-type=rlib",
