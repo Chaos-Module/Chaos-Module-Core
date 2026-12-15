@@ -162,6 +162,8 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
         return;
     }
     let rc = unsafe { settings_entry::install() };
+    #[cfg(chaos_p67_v4)]
+    if rc == -304 { return; }
     settings_entry::trace_step(64, b"07 install-returned\n");
     // Report the outcome where the loader's log page can read it. Without this
     // a refused injection looks exactly like one the user never asked for.

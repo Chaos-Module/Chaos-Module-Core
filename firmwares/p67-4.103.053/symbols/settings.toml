@@ -77,3 +77,30 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *row, uint8_t enabled)"
 status = "static_recovered"
 evidence = "C7543B8..BC sets byte +0x63 to 1 before configuring the row. C5F7AC8 stores R1."
+
+[[symbol]]
+name = "settings_row_layout"
+address = 0x1C02CDB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row)"
+status = "static_recovered"
+evidence = "C7543EA..EC calls C5974F0 after clearing scrolling. Reentrant layout guard at 1C02CDBC."
+
+[[symbol]]
+name = "settings_row_height"
+address = 0x1C02B231
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void *row)"
+status = "static_recovered"
+evidence = "C7543F0..F6 calls C596FA0. 1C02B232..3A returns inclusive y2 minus y1 plus one."
+
+[[symbol]]
+name = "settings_row_set_height"
+address = 0x1C02ADAD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row, int32_t height)"
+status = "static_recovered"
+evidence = "C7543F6..FA sends the measured height to C596670. 1C02ADB4..CC compares local property 2 before updating."

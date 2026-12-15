@@ -1,20 +1,14 @@
 //! Append a "Chaos" row to the stock settings page.
 //!
-//! How the settings page works on this firmware: it is a container whose four
-//! row callbacks live in a global vtable — kind / create / bind / count. There
-//! is no "add a row" API. To appear in the list you wrap all four and report one
-//! extra row, which is what the old supervisor did and what this module does.
-//!
-//! Preconditions for the host-side hook (device validation is still pending):
-//!
-//! * before touching anything, the vtable must still hold exactly the function
-//!   pointers we recorded. A different firmware build leaves it untouched
-//!   instead of writing garbage into its row callbacks.
-//! * the live list head is checked against the same expectation, and the
-//!   shadow pointer must equal it, otherwise the page is mid-rebuild and we wait.
+//! Older firmware has a global row adapter mirrored into the live list.
+//! P67 v4 constructs a fresh adapter for every settings page. Its list setter
+//! copies the table, so no callback or object address is retained by Core.
+//! Both paths require the complete expected table before adding the row.
 
 use core::ffi::c_void;
-use core::ptr::{read_volatile, write_volatile};
+use core::ptr::read_volatile;
+#[cfg(not(chaos_p67_v4))]
+use core::ptr::write_volatile;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::app;
@@ -30,6 +24,9 @@ const SLOT_COUNT: usize = 5;
 const ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/settings_chaos_icon.bin\0").as_bytes();
 const LABEL: &[u8] = b"Chaos\0";
 
+#[cfg(chaos_p67_v4)]
+static CONFIGURED: AtomicBool = AtomicBool::new(false);
+#[cfg(not(chaos_p67_v4))]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static TRACE_STEPS: AtomicU32 = AtomicU32::new(0);
 
@@ -45,6 +42,7 @@ unsafe fn read_slot(table: usize, index: usize) -> u32 {
     read_volatile((table + index * 4) as *const u32)
 }
 
+#[cfg(not(chaos_p67_v4))]
 unsafe fn write_slot(table: usize, index: usize, value: u32) {
     write_volatile((table + index * 4) as *mut u32, value)
 }
@@ -112,8 +110,24 @@ unsafe extern "C" fn row_create(list: u32, index: u32, ctx: u32) -> *mut c_void 
     }
     let configure: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8, u8) =
         core::mem::transmute(SYMBOLS.settings_row_config);
-    configure(row, ICON.as_ptr(), LABEL.as_ptr(), core::ptr::null(), 0, 0, 10);
+    #[cfg(chaos_p67_v4)]
+    for entry in [SYMBOLS.settings_row_title_mode, SYMBOLS.settings_row_secondary_mode] {
+        let set: unsafe extern "C" fn(*mut c_void, u8) = core::mem::transmute(entry);
+        set(row, 1);
+    }
+    let variant = if cfg!(chaos_p67_v4) { 9 } else { 10 };
+    configure(row, ICON.as_ptr(), LABEL.as_ptr(), core::ptr::null(), 0, 0, variant);
     platform::lv_obj_add_event_cb(row, row_click as *const () as *const c_void, 7, core::ptr::null_mut());
+    #[cfg(chaos_p67_v4)]
+    {
+        let layout: unsafe extern "C" fn(*mut c_void) = core::mem::transmute(SYMBOLS.settings_row_layout);
+        let height: unsafe extern "C" fn(*mut c_void) -> i32 = core::mem::transmute(SYMBOLS.settings_row_height);
+        let set: unsafe extern "C" fn(*mut c_void, i32) = core::mem::transmute(SYMBOLS.settings_row_set_height);
+        platform::lv_obj_clear_flag(row, platform::LV_OBJ_FLAG_SCROLLABLE);
+        layout(row);
+        let h = height(row);
+        if h > 0 { set(row, h); }
+    }
     row
 }
 
@@ -127,6 +141,10 @@ unsafe extern "C" fn row_bind(list: u32, row: u32, index: u32, ctx: u32) {
             core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_BIND] as usize);
         f(list, row, index, ctx);
     } else if plausible(n) && index == n {
+        #[cfg(chaos_p67_v4)]
+        let update: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8) =
+            core::mem::transmute(SYMBOLS.settings_row_update);
+        #[cfg(not(chaos_p67_v4))]
         let update: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8) -> i32 =
             core::mem::transmute(SYMBOLS.settings_row_update);
         update(row as *mut c_void, ICON.as_ptr(), LABEL.as_ptr(), core::ptr::null(), 0, 1);
@@ -152,6 +170,7 @@ fn replacement_table() -> [u32; 10] {
 
 // Decide every write before changing either table. An unknown live table can
 // be a page in transition; an unknown global table belongs to another owner.
+#[cfg(not(chaos_p67_v4))]
 fn preflight(global: &[u32; 10], live: Option<&[u32; 10]>, installed: bool) -> Result<bool, i32> {
     let replacement = replacement_table();
     let expected = if installed { &replacement } else { &SETTINGS_ORIGINAL_VTABLE };
@@ -166,10 +185,10 @@ fn preflight(global: &[u32; 10], live: Option<&[u32; 10]>, installed: bool) -> R
     }
 }
 
-/// Only a list in transition is retryable. Success and a foreign owner stop
-/// the timer. There is deliberately no attempt limit for a transition.
+/// A v4 list can be recreated without notifying the app. A foreign owner
+/// always stops observation. Never remember a list pointer across UI ticks.
 pub fn retry_after(result: i32) -> bool {
-    result == -303
+    result == -303 || (cfg!(chaos_p67_v4) && matches!(result, 0 | -304))
 }
 
 const CFG_PATH: &[u8] = b"/data/chaos/settings.cfg\0";
@@ -179,15 +198,23 @@ const CFG_PATH: &[u8] = b"/data/chaos/settings.cfg\0";
 /// # Safety
 /// Reads through the host file shim; UI thread.
 pub unsafe fn enabled() -> bool {
+    // Like the global adapter this option is selected once per Core start.
+    // While observing new v4 lists there is no recurring file access.
+    #[cfg(chaos_p67_v4)]
+    if CONFIGURED.load(Ordering::Acquire) { return true; }
     let mut byte = [0u8; 1];
     let n = crate::metrics::chaos_fs_read(CFG_PATH.as_ptr(), byte.as_mut_ptr(), 1);
-    n == 1 && byte[0] == 1
+    let enabled = n == 1 && byte[0] == 1;
+    #[cfg(chaos_p67_v4)]
+    CONFIGURED.store(enabled, Ordering::Release);
+    enabled
 }
 
 /// Install the extra row. Returns 0 on success, negative on a refused precondition.
 ///
 /// # Safety
 /// Must run on the UI thread; it rewrites callbacks the settings page is using.
+#[cfg(not(chaos_p67_v4))]
 pub unsafe fn install() -> i32 {
     if !app::registered() {
         return -102;
@@ -237,7 +264,46 @@ pub unsafe fn install() -> i32 {
     0
 }
 
-#[cfg(test)]
+/// The pointers come from the UI-owned settings context. Allocation can be
+/// in internal SRAM or either P67 PSRAM data alias. Exclude code aliases.
+#[cfg(chaos_p67_v4)]
+fn live_range(p: u32, size: u32) -> bool {
+    p & 3 == 0 && p.checked_add(size).is_some_and(|end| {
+        (p >= SETTINGS_RAM_START && end <= SETTINGS_RAM_END)
+            || (p >= 0x38000000 && end <= 0x3a000000)
+            || (p >= 0x3c000000 && end <= 0x3e000000)
+    })
+}
+
+/// Attach once per live v4 settings list, after the firmware has published
+/// both references. -304 means that no page is open; leave the last report.
+#[cfg(chaos_p67_v4)]
+pub unsafe fn install() -> i32 {
+    if !app::registered() { return -102; }
+    let ctx = read_volatile(SYMBOLS.settings_context as *const u32);
+    if ctx == 0 { return -304; }
+    if !live_range(ctx, 12) { return -301; }
+    let list = read_slot(ctx as usize, 0);
+    if list == 0 || list != read_slot(ctx as usize, 1) { return -303; }
+    if !live_range(list, 0x554) || read_slot(list as usize, 0) != SYMBOLS.settings_list_class as u32 {
+        return -301;
+    }
+    let address = (list + SETTINGS_LIVE_VTABLE_OFFSET) as usize;
+    let live = read_table(address);
+    let replacement = replacement_table();
+    if live == replacement { return 0; }
+    if live != SETTINGS_ORIGINAL_VTABLE { return -301; }
+    if !plausible(original_count(list, live[0])) { return -303; }
+    let set: unsafe extern "C" fn(u32, *const u32) =
+        core::mem::transmute(SYMBOLS.settings_list_set_adapter);
+    let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(SYMBOLS.settings_list_refresh);
+    set(list, replacement.as_ptr());
+    if read_table(address) != replacement { return -301; }
+    refresh(list);
+    0
+}
+
+#[cfg(all(test, not(chaos_p67_v4)))]
 mod tests {
     use super::*;
 
