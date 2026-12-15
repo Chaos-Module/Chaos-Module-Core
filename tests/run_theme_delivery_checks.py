@@ -39,7 +39,29 @@ io.open=function(p,mode)
             if first then first=false return properties:sub(1,n) end
         end, close=function() return true end}
     end
-    return open(path(p),mode)
+    local file,msg,code=open(path(p),mode)
+    if not file or mode~="rb" then return file,msg,code end
+    local catalog=p:match("/index%.txt$")
+    local staged=p:match("/index%.txt%.install$")
+    local payload=p:match("%.chaos%-part$")
+    local source=p:match("^/asset/")
+    if not ((catalog and fault and fault:match("^catalog_"))
+        or (staged and fault=="index_eof") or (payload and fault=="resource_eof")
+        or (source and fault=="source_eof")) then return file end
+    return {
+        read=function(_,n)
+            if catalog and fault=="catalog_throw" then error("read failed") end
+            if catalog and fault=="catalog_short" then return file:read(64) end
+            if catalog and fault=="catalog_error" then return file:read(n),"read error",5 end
+            if n==1 and fault:match("_eof$") then return nil,"read error",5 end
+            return file:read(n)
+        end,
+        close=function()
+            local ok=file:close()
+            if catalog and fault=="catalog_close" then return nil,"close error",5 end
+            return ok
+        end,
+    }
 end
 os.remove=function(p) return remove(path(p)) end
 os.rename=function(a,b)
@@ -164,7 +186,13 @@ def exercise_target(kind, label, source, target):
         asset.write_bytes(data)
         assert "清单保存失败" in run(root, script, True) and not index.exists()
         assert not list(directory.iterdir())
-        index.write_bytes(b"02 Kept        \n" + b" " * 112)
+        previous = b"02 Kept        \n" + b" " * 112
+        index.write_bytes(previous)
+        for fault in ("catalog_short", "catalog_error", "catalog_throw", "catalog_close",
+                      "catalog_eof", "resource_eof", "source_eof", "index_eof"):
+            msg = run_lua(root, script, properties, fault=fault)
+            assert "已安装" not in msg, (fault, msg)
+            assert index.read_bytes() == previous and list(directory.iterdir()) == [index], fault
         msg = run_lua(root, script, properties, fault="no_ready" if target.endswith(".053") else "bad_ready")
         assert "已安装" in msg, msg
         expected = (

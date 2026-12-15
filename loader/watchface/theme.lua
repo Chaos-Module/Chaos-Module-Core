@@ -39,15 +39,36 @@ local function mkdir(path)
   local rc=os.execute("mkdir "..path)
   return rc==true or rc==0
 end
+local job,timer
+local function open(path,mode)
+  local f=assert(io.open(path,mode),"文件打开失败")
+  job.handles[f]=true
+  return f
+end
+local function close(f)
+  local ok=f:close()
+  job.handles[f]=nil
+  assert(ok,"关闭失败")
+end
+local function read_exact(f,n,message)
+  local data,problem=f:read(n)
+  assert(not problem and type(data)=="string" and #data==n,message)
+  return data
+end
+local function at_end(f)
+  local extra,problem=f:read(1)
+  return extra==nil and not problem
+end
 local function catalog()
   local f,_,code=io.open(index,"rb")
   if not f then
     assert(code==2,"无法读取清单")
     return string.rep(" ",128)
   end
-  local s=f:read(129)
-  f:close()
-  assert(s and #s==128,"清单异常")
+  job.handles[f]=true
+  local s=read_exact(f,128,"清单异常")
+  assert(at_end(f),"清单异常")
+  close(f)
   return s
 end
 local function allocate(raw)
@@ -69,7 +90,7 @@ local function allocate(raw)
       local dir=base.."/0"..i
       local dest=font and (base.."/st"..i..".ttf") or dir
       local f,_,err=io.open(dest,"rb")
-      if f then f:close()
+      if f then close(f)
       elseif err==2 and (font or mkdir(dir)) then
         local line="0"..i.." "..label..string.rep(" ",12-#label).."\n"
         return dest,raw:sub(1,row-1)..line..raw:sub(row+16)
@@ -78,23 +99,12 @@ local function allocate(raw)
   end
   error("没有可用空槽")
 end
-local job,timer
-local function open(path,mode)
-  local f=assert(io.open(path,mode),"文件打开失败")
-  job.handles[f]=true
-  return f
-end
-local function close(f)
-  assert(f:close(),"关闭失败")
-  job.handles[f]=nil
-end
 local function verify(path,entry)
   local f=open(path,"rb")
   local a,b,left=1,0,entry[2]
   while left>0 do
     local n=math.min(left,4096)
-    local s=f:read(n)
-    assert(s and #s==n,"资源缺失")
+    local s=read_exact(f,n,"资源缺失")
     for i=1,n do
       a=(a+s:byte(i))%65521
       b=(b+a)%65521
@@ -102,7 +112,7 @@ local function verify(path,entry)
     left=left-n
     coroutine.yield()
   end
-  assert(not f:read(1) and a==entry[3] and b==entry[4],"资源校验失败")
+  assert(at_end(f) and a==entry[3] and b==entry[4],"资源校验失败")
   close(f)
 end
 local function check_target()
@@ -121,14 +131,14 @@ local function install()
   local dest,updated=allocate(raw)
   if not font then job.dir=dest end
   local src=open(source,"rb")
-  if not font then assert(src:read(8)=="CIPK"..string.pack("<I4",#entries),"图标包异常") end
+  if not font then assert(read_exact(src,8,"图标包异常")=="CIPK"..string.pack("<I4",#entries),"图标包异常") end
   local total,done=0,0
   for _,entry in ipairs(entries) do total=total+entry[2] end
   for _,entry in ipairs(entries) do
     local name,left=entry[1],entry[2]
     if not font then
       local header=string.pack("<I4I1",left,#name)..name
-      assert(src:read(#header)==header,"图标包目录异常")
+      assert(read_exact(src,#header,"图标包目录异常")==header,"图标包目录异常")
     end
     local final=font and dest or dest.."/"..name
     local tmp=final..".chaos-part"
@@ -136,8 +146,8 @@ local function install()
     job.files[tmp]=true
     while left>0 do
       local n=math.min(left,16384)
-      local chunk=src:read(n)
-      assert(chunk and #chunk==n and f:write(chunk),"资源写入失败")
+      local chunk=read_exact(src,n,"资源读取失败")
+      assert(f:write(chunk),"资源写入失败")
       left,done=left-n,done+n
       show("安装中 "..math.floor(done*100/total).."%")
       coroutine.yield()
@@ -150,7 +160,7 @@ local function install()
     assert(os.rename(tmp,final),"保存失败")
     job.files[tmp],job.files[final]=nil,true
   end
-  assert(not src:read(1),"资源长度异常")
+  assert(at_end(src),"资源长度异常")
   close(src)
   local tmp=index..".install"
   local f=open(tmp,"wb")
@@ -158,7 +168,7 @@ local function install()
   assert(f:write(updated),"清单写入失败")
   close(f)
   f=open(tmp,"rb")
-  assert(f:read(129)==updated,"清单校验失败")
+  assert(read_exact(f,128,"清单校验失败")==updated and at_end(f),"清单校验失败")
   close(f)
   assert(catalog()==raw,"清单已变化")
   check_target()
