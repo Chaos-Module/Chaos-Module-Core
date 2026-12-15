@@ -17,6 +17,17 @@ mod cube_runtime {
 mod display {
     use crate::generated_symbols::SYMBOLS;
     pub mod grid;
+    #[path = "@CORE@/platform/p67_display/theme"]
+    mod theme {
+        use crate::generated_symbols::SYMBOLS as S;
+        fn valid(p: u32, bytes: usize) -> bool { super::data_range(p as usize, bytes) }
+        unsafe fn word(p: u32, off: u32) -> u32 { ((p + off) as *const u32).read_volatile() }
+        mod registry;
+        #[no_mangle]
+        pub unsafe extern "C" fn source(id: u32) -> u32 { registry::original(id).unwrap_or(0) }
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn app_id(icon: u32) -> u32 { grid::app_id(icon) }
     pub fn power() -> u8 { unsafe { (SYMBOLS.power_state as *const u8).read_volatile() } }
     pub fn data_range(p: usize, n: usize) -> bool {
         p & 3 == 0 && p >= 0x20000000 && p.checked_add(n).is_some_and(|v| v <= 0x20200000)
@@ -47,10 +58,35 @@ pub unsafe extern "C" fn poll() { display::grid::poll(); }
 """
 
 
+def icons(m, test):
+    icon, attrs, events, desc, node, other = [0x20008000 + 256*i for i in range(6)]
+    m.put(icon + 8, attrs)
+    m.put(attrs + 12, events, 2, 4, 4)
+    m.put(events, desc, desc + 16)
+    m.put(desc, 0x20000101, 2, 4, 0, m.symbols["launcher_icon_click"], 0x12340045, 4)
+    for code, expected in ((4, 69), (0x7FFF, 69), (39, 0)):
+        m.put(desc + 24, code)
+        assert m.call(test["app_id"], icon) == expected
+    m.put(attrs + 16, 33)
+    assert m.call(test["app_id"], icon) == m.call(test["app_id"], GHOST) == 0
+    sentinel = m.word(m.symbols["theme_registry"])
+    m.put(sentinel, node, other)
+    m.put(other, sentinel, node, 0, 0xDEADBEEF, 69, 23)
+    m.put(node, other, sentinel, 0, 0xDEADBEEF, 0x20009C00, 0xABCD0045)
+    assert m.call("app_lookup", 69) == node
+    assert m.call(test["source"], 69) == m.word(node + 16)
+    assert m.call(test["source"], 86) == 0
+    m.put(other + 4, other)
+    assert m.call(test["source"], 69, limit=100000) == 0
+    m.put(other + 4, 0xFFFFFFFC)
+    assert m.call(test["source"], 69) == 0
+
+
 def verify(ap):
     m = Firmware(ap)
     construct(m)
-    test = load_probe(m, PROBE, ["button", "mode", "register", "poll"])
+    test = load_probe(m, PROBE, ["button", "mode", "register", "poll", "source", "app_id"])
+    icons(m, test)
     m.put(m.symbols["launcher_root_slot"], ROOT)
     m.put(m.symbols["launcher_grid_slot"], GRID)
     m.put(m.symbols["power_state"], 2)

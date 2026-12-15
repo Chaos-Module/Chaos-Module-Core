@@ -9,7 +9,7 @@ mod native;
 use crate::{cube_runtime, platform};
 use core::ptr;
 use native as fw;
-pub(super) use native::{matches_grid, mode, style_button};
+pub(super) use native::{app_id, matches_grid, mode, style_button};
 const MAX_ICONS: usize = 128;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

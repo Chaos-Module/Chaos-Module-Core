@@ -157,6 +157,26 @@ unsafe fn descriptor(icon: u32, callback: u32) -> u32 {
     0
 }
 
+#[cfg(chaos_p67_v4)]
+pub(crate) unsafe fn app_id(icon: u32) -> u32 {
+    // The editor ghost and layout button are not applications. Only accept
+    // SHORT_CLICKED or the temporarily parked filter while the grid owns it.
+    if !safe_ptr(icon) {
+        return 0;
+    }
+    let event = descriptor(icon, SYMBOLS.launcher_icon_click as u32);
+    if event == 0 || !matches!(word(event, 8), 4 | 0x7fff) {
+        return 0;
+    }
+    word(event, 4) & 0xffff
+}
+
+#[cfg(not(chaos_p67_v4))]
+pub(crate) unsafe fn app_id(icon: u32) -> u32 {
+    let lookup: unsafe extern "C" fn(u32) -> u32 = transmute(SYMBOLS.theme_app_id);
+    lookup(icon)
+}
+
 pub(super) unsafe fn motion_parent(grid: u32) -> u32 {
     // In the home launcher the stock observer is on root.parent.parent, with
     // root.parent as user data (create_main: 0x45826C..0x458284). Other native

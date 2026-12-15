@@ -7,6 +7,7 @@ mod icons;
 mod indexed;
 mod mapping;
 mod play;
+mod registry;
 mod sfnt;
 mod storage;
 use crate::{cube_intake, cube_pages, cube_runtime, generated_symbols::SYMBOLS as S, platform};

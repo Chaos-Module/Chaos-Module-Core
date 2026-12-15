@@ -4,9 +4,10 @@
 use super::super::home;
 use super::{
     mapping::{RULES, STEMS},
-    platform, play, read, storage, valid, word, S,
+    registry::original,
+    platform, play, read, storage, word, S,
 };
-use core::{ffi::c_void, mem::transmute, ptr};
+use core::{ffi::c_void, ptr};
 use platform::directory;
 const ASSETS: [&[u8]; 4] = [
     b"",
@@ -190,23 +191,6 @@ pub(super) unsafe fn select(pack: u8) -> Result<(), i32> {
     ANIM = mask;
     Ok(())
 }
-unsafe fn original(id: u32) -> Option<u32> {
-    let head = word(S.theme_registry as u32, 0);
-    if !valid(head, 8) {
-        return None;
-    }
-    let mut p = word(head, 4);
-    for _ in 0..256 {
-        if !valid(p, 20) || p == head {
-            break;
-        }
-        if word(p, 16) & 65535 == id {
-            return Some(word(p, 12));
-        }
-        p = word(p, 4)
-    }
-    None
-}
 unsafe fn copy_name(src: u32, out: &mut [u8; SOURCE_BYTES]) -> Option<usize> {
     if !super::super::resource_range(src, out.len()) {
         return None;
@@ -290,8 +274,10 @@ unsafe fn attach(obj: u32, launcher: bool) {
     let len = copy_name(src, &mut b.original);
     let name = &b.original[..len.unwrap_or(0)];
     let index = if launcher {
-        let lookup: unsafe extern "C" fn(u32) -> u32 = transmute(S.theme_app_id);
-        let id = lookup(obj);
+        let id = super::super::grid::app_id(obj);
+        if cfg!(chaos_p67_v4) && id == 0 {
+            return;
+        }
         if id != 0 && id == crate::app::app_id() as u32 {
             if APP == 0 || name != &crate::app::LAUNCHER_ICON[..crate::app::LAUNCHER_ICON.len() - 1]
             {
