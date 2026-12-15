@@ -1,0 +1,119 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "fitness_allday_slot"
+address = 0x2010419C
+isa = "data"
+calling_convention = "none"
+prototype = "all-day database object slot"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C5C6B58. C5C6900..18 links the serializer to AlgoDailyFitness +0x30 and stores its pointer here."
+
+[[symbol]]
+name = "fitness_daily_slot"
+address = 0x201041A0
+isa = "data"
+calling_convention = "none"
+prototype = "daily database object slot"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C5BCFDC. C5BCEB4..C4 passes AlgoDaily +8 and stores the serializer here."
+
+[[symbol]]
+name = "fitness_daily_db_type"
+address = 0x2CDBC40C
+isa = "data"
+calling_convention = "none"
+prototype = "daily serializer vtable"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C55ED44. C55ED30 sets the vtable, filename and payload. Slot +4 is C558809."
+
+[[symbol]]
+name = "fitness_allday_db_type"
+address = 0x2CDBC41C
+isa = "data"
+calling_convention = "none"
+prototype = "all-day serializer vtable"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C55ED64. C55ED48 initializes the serializer and dirty byte. Slot +4 is C5584B1."
+
+[[symbol]]
+name = "fitness_daily_type"
+address = 0x2CDBED8C
+isa = "data"
+calling_convention = "none"
+prototype = "AlgoDaily vtable"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C5BB5D0. C5BB542..4E sets the vtable and clears 172 bytes at +8. Slot +12 is C5BCE11."
+
+[[symbol]]
+name = "fitness_allday_type"
+address = 0x2CDBEF54
+isa = "data"
+calling_convention = "none"
+prototype = "AlgoDailyFitness vtable"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C1D82AC. C1D7FCA..8006 allocates 200 bytes, sets the type and clears the payload at +0x30. Slot +8 is C5C6895."
+
+[[symbol]]
+name = "fitness_views"
+address = 0x201043A4
+isa = "data"
+calling_convention = "none"
+prototype = "buffered file registry"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C56D84C. C56D7F8..802 passes the registry to C55662C which stores it at file +20."
+
+[[symbol]]
+name = "fitness_vigor_type"
+address = 0x2CDBC870
+isa = "data"
+calling_convention = "none"
+prototype = "ActVigoView vtable"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C56D844. C56D7E8..802 initializes ActVigoView, including its 544-byte buffered file at +32."
+
+[[symbol]]
+name = "fitness_buffer_type"
+address = 0x2CDBC3D4
+isa = "data"
+calling_convention = "none"
+prototype = "buffered file vtable"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C56D850. C56D806..0C installs the final vtable on the embedded file."
+
+[[symbol]]
+name = "fitness_activity"
+address = 0x200D7C28
+isa = "data"
+calling_convention = "none"
+prototype = "activity UI snapshot"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C5FAA1C. C5FA94A calls the V3 reader. C5FA994..A0 stores the resulting total at +0x6C."
+
+[[symbol]]
+name = "fitness_timezone"
+address = 0x20104338
+isa = "data"
+calling_convention = "none"
+prototype = "signed time zone in quarter hours"
+status = "static_recovered"
+evidence = "AP 808c3c53, literal C561978. C561948..6E reads a signed byte and multiplies it by 900. C56197C reads the word."
+
+[[symbol]]
+name = "fitness_unlock_last"
+address = 0x0CA670D5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(struct tcb_s *current)"
+status = "static_recovered"
+evidence = "AP 808c3c53. CA66BF6 branches to CA66C3C only when the current task lock count is 1. CA670D4..112 clears the halfword at +0x50 and handles pending scheduling."
+
+[[symbol]]
+name = "nuttx_fsync"
+address = 0x0CA2AC71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "AP 808c3c53. C55654A checks the signed flush status after writing the buffered view. C55860C and C558F82 also flush the all-day and daily databases."
