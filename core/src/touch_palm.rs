@@ -93,12 +93,13 @@ fn apply(disable: bool) {
     }
 }
 
-/// The stored byte is authoritative for the switch position; a missing or
-/// malformed file means the firmware default (palm rejection on).
+/// Only a complete, single-byte preference may override the firmware state.
 fn read() -> Option<u8> {
-    let mut byte = 0u8;
-    let count = unsafe { crate::io::chaos_fs_read(CONFIG.as_ptr(), &mut byte, 1) };
-    (count == 1 && byte <= 1).then_some(byte)
+    let mut bytes = [0u8; 2];
+    let count = unsafe {
+        crate::io::chaos_fs_read(CONFIG.as_ptr(), bytes.as_mut_ptr(), bytes.len() as u32)
+    };
+    (count == 1 && bytes[0] <= 1).then_some(bytes[0])
 }
 
 /// Single-byte preference through a staged rename so a power loss cannot leave
