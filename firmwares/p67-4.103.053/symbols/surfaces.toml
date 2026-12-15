@@ -167,3 +167,20 @@ isa = "data"
 prototype = "watchface active u8"
 status = "static_recovered"
 evidence = "Watchface main page pause C82D034..54 clears the byte. Resume C82D0C8..F6 sets it to one. The method at 2CDED954 reads it."
+
+[[symbol]]
+name = "vibration_runtime_disabled"
+address = 0x20118FB0
+isa = "data"
+prototype = "volatile uint8_t"
+status = "static_recovered"
+evidence = "C8FB0EE..F6 checks this byte before playing any miwear vibration, returning -5 at C8FB4F4. C8FAFAE..C4 and C8FB71A..3A refresh it from the server, without persisting it."
+
+[[symbol]]
+name = "vibration_query_disabled"
+address = 0x0C54E6C9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint8_t *disabled)"
+status = "static_recovered"
+evidence = "C8FB722 passes the runtime byte to vibrator_is_disabled. C54E6DA sends command 15. C54E74C..56 writes only on success. Command 14 is a distinct persistent setter and is not used."
