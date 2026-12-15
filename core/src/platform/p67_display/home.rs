@@ -73,6 +73,12 @@ pub(crate) unsafe fn rect(p: u32) -> (i32, i32, i32, i32) {
         (word(p, 0x28) as i32).wrapping_sub(y).wrapping_add(1),
     )
 }
+#[cfg(chaos_p67_v4)]
+mod panels;
+#[cfg(chaos_p67_v4)]
+pub(crate) use panels::{launcher_still, roots};
+
+#[cfg(not(chaos_p67_v4))]
 unsafe fn page(desc: u32, key: u32) -> u32 {
     let p = word(desc, 0x30);
     if word(desc, 0x14) == key && word(desc, 0x28) & 255 != 4 && valid(p) {
@@ -81,6 +87,7 @@ unsafe fn page(desc: u32, key: u32) -> u32 {
         0
     }
 }
+#[cfg(not(chaos_p67_v4))]
 pub(crate) unsafe fn roots() -> [u32; 5] {
     let mut out = [0; 5];
     out[4] = page(S.home_notifications as u32, 0x140001);
@@ -180,21 +187,12 @@ pub(crate) unsafe fn drop_image(p: u32) {
 pub(super) unsafe fn launcher_still() -> bool {
     ptr::read_volatile(S.launcher_transition_slot as *const u8) == 0
 }
-#[cfg(chaos_p67_v4)]
-pub(super) unsafe fn launcher_still() -> bool {
-    let scrolling: unsafe extern "C" fn() -> u32 = transmute(S.home_scrolling);
-    if scrolling() != 0 {
-        return false;
-    }
-    let root = word(S.launcher_root_slot as u32, 0);
-    if root == 0 {
-        return true;
-    }
-    valid(root) && word(root, 0x1c) == 0 && matches!(word(root, 0x20) as i32, -480 | 0 | 480)
-}
 pub(crate) unsafe fn stable() -> bool {
     launcher_still() && platform::p67_transitions::frame_idle()
 }
+#[cfg(chaos_p67_v4)]
+pub(crate) use panels::refresh;
+#[cfg(not(chaos_p67_v4))]
 pub(crate) unsafe fn refresh(i: usize, root: u32) {
     if root == 0 || !(1..=3).contains(&i) {
         return;

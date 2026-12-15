@@ -201,3 +201,12 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *tile, uint32_t index)"
 status = "static_recovered"
 evidence = "C6AF46C..82 registers widget add when no widgets exist. C6B0278 creates a button and C6B02E4 sets the add_page icon."
+
+[[symbol]]
+name = "home_view_scrolling"
+address = 0x1C02EF71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *object)"
+status = "static_recovered"
+evidence = "C6B53CA calls 1C02EF70 for cross-view panels. It checks the input scroll object and the two native scroll animations. The horizontal tile view is independently scrollable."

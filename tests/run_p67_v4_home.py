@@ -35,7 +35,7 @@ def requests(m):
         assert calls == ["find", animation, [0, 0] if animation else [0x0C871E21, 0x0C871E51]]
 
 
-def panels(m):
+def panels(m, *, scroll=None):
     s = m.symbols
     next_obj = 0x20013000
     scene = 0x20012000
@@ -77,6 +77,9 @@ def panels(m):
             assert content == m.call(0x0C6B54E4 + 20*i)
         parent = objects[panel][1]
     assert m.call(0x0C6B54BC) == parent == m.word(s["home_dial_host"])
+    if scroll is not None:
+        m.model(0x1C02EF70, lambda panel, *_: int(panel in scroll))
+        return objects
     for i in range(4):
         busy = m.word(table + 20*i)
         seen = []

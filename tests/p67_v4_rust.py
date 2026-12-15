@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from build import generate_bindings, generate_identity
 
 
-def load_probe(m, source, entries, *, shared_ui=False):
+def load_probe(m, source, entries, *, shared_ui=False, platform_extra=""):
     """Generate bindings from the same exact AP and resolve the requested probes."""
     with tempfile.TemporaryDirectory(prefix="p67-v4-probe-") as tmp:
         out = Path(tmp)
@@ -28,6 +28,9 @@ def load_probe(m, source, entries, *, shared_ui=False):
         (out / "platform").mkdir()
         for path in ("platform.rs", "platform/identity.rs", "platform/events.rs"):
             shutil.copyfile(ROOT / "core/src" / path, out / path)
+        if platform_extra:
+            with (out / "platform.rs").open("a") as platform:
+                platform.write("\n" + platform_extra)
         (out / "probe.rs").write_text('''#![no_std]
 #![no_main]
 #![allow(dead_code)]
