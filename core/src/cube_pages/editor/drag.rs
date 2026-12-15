@@ -136,13 +136,24 @@ unsafe fn update(mut c: Capture, at: (i32, i32), scroll_tick: bool) {
         let bottom = scroll
             .saturating_add(platform::list_scroll_bottom(CONTENT))
             .max(0);
-        let next = (scroll + step).clamp(0, bottom);
+        // At either end keep a legal destination under the finger. This also
+        // lets someone hold a card at the bottom until "hide" reaches it,
+        // without having to time the release before the Home section appears.
+        let next = match (source.section, step > 0) {
+            (Section::More, true) => {
+                let drop_center = HIDDEN_TOP + 50 + chaos_ui::DropTarget::HEIGHT / 2;
+                (scroll + step).min((drop_center - at.1).max(scroll))
+            }
+            (Section::Home, false) => (scroll + step).max((HOME_TOP - THEME.header_h).min(scroll)),
+            _ => scroll + step,
+        }
+        .clamp(0, bottom);
         if next != scroll {
             platform::list_scroll_to_y(CONTENT, next);
             scroll = platform::list_scroll_y(CONTENT);
         }
     }
-    let finger_y = scroll + c.finger.position.1;
+    let finger_y = scroll + c.finger.position.1.max(THEME.header_h);
     let hide = source.section == Section::More && (HIDDEN_TOP..HOME_TOP).contains(&finger_y);
     if c.hide != hide {
         if let Some(target) = TARGET {
