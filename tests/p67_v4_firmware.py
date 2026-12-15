@@ -16,19 +16,33 @@ ARGUMENTS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 RETURN, STACK = 0x20001000, 0x201FF000
 
 
+def inputs(ap):
+    """Read pinned data for offline tests. Never confer a native build approval."""
+    profile = tomllib.loads((FW / "profile.toml").read_text())
+    if len(ap) != profile["ap_size_bytes"] or hashlib.sha256(ap).hexdigest() != profile["ap_sha256"]:
+        raise ValueError("Expected the exact p67-4.103.053 AP")
+    device = tomllib.loads((ROOT / "devices/p67/device.toml").read_text())
+    assert profile["target_id"] == FW.name and profile["device_id"] == device["device_id"] == "p67"
+    assert profile["native_layout"] == "p67_v4" and profile["ui_abi"] == "lvgl9"
+    symbols = {}
+    for file in sorted((FW / "symbols").glob("*.toml")):
+        table = tomllib.loads(file.read_text())
+        assert table["target_id"] == FW.name and table["schema"] == 1
+        for item in table["symbol"]:
+            name = item["name"]
+            assert name not in symbols and item["evidence"] and item["prototype"], name
+            assert item["status"] in ("static_recovered", "device_proven")
+            assert item["isa"] in ("thumb", "data") and 0 < item["address"] < 2**32
+            if item["isa"] == "thumb":
+                assert item["address"] & 1 and item["calling_convention"] == "arm-aapcs", name
+            symbols[name] = item
+    return device, profile, list(symbols.values())
+
+
 class Firmware:
     def __init__(self, ap):
-        profile = tomllib.loads((FW / "profile.toml").read_text())
-        if len(ap) != profile["ap_size_bytes"] or hashlib.sha256(ap).hexdigest() != profile["ap_sha256"]:
-            raise ValueError("Expected the exact p67-4.103.053 AP")
-        self.symbols = {}
-        for file in sorted((FW / "symbols").glob("*.toml")):
-            table = tomllib.loads(file.read_text())
-            assert table["target_id"] == FW.name and table["schema"] == 1
-            for item in table["symbol"]:
-                name = item["name"]
-                assert name not in self.symbols, name
-                self.symbols[name] = item["address"]
+        self.device, self.profile, self.bindings = inputs(ap)
+        self.symbols = {item["name"]: item["address"] for item in self.bindings}
         cpu = self.cpu = Uc(UC_ARCH_ARM, UC_MODE_MCLASS | UC_MODE_THUMB)
         for base in (0x0C0C0000, 0x2C0C0000):
             cpu.mem_map(base, (len(ap) + 4095) & ~4095)

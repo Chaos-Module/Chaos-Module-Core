@@ -5,6 +5,7 @@ target_id = "p67-4.103.053"
 name = "settings_context"
 address = 0x2010D384
 isa = "data"
+prototype = "struct settings_context *"
 status = "static_recovered"
 evidence = "C7548DC..E8 allocates 12 bytes. C754848 stores the list at +0, C7548B2 publishes +4 after initialization. C7540AE..B8 frees and clears the context."
 
@@ -12,6 +13,7 @@ evidence = "C7548DC..E8 allocates 12 bytes. C754848 stores the list at +0, C7548
 name = "settings_list_class"
 address = 0x2CDFA648
 isa = "data"
+prototype = "const lv_obj_class_t"
 status = "static_recovered"
 evidence = "C75483A creates the list. C889960..74 supplies this class to the LVGL object constructor."
 

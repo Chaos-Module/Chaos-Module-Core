@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 from elftools.elf.elffile import ELFFile
 from p67_v4_firmware import FW, ROOT
@@ -18,13 +17,8 @@ def load_probe(m, source, entries, *, shared_ui=False, shared_sdk=False, platfor
     """Generate bindings from the same exact AP and resolve the requested probes."""
     with tempfile.TemporaryDirectory(prefix="p67-v4-probe-") as tmp:
         out = Path(tmp)
-        symbols = [s for path in sorted((FW / "symbols").glob("*.toml"))
-                   for s in tomllib.loads(path.read_text())["symbol"]]
-        assert len(symbols) == len(m.symbols)
-        assert {s["name"]: s["address"] for s in symbols} == m.symbols
-        generate_bindings(symbols, FW.name, out / "generated_symbols.rs")
-        generate_identity(tomllib.loads((ROOT / "devices/p67/device.toml").read_text()),
-                          tomllib.loads((FW / "profile.toml").read_text()), out / "generated_identity.rs")
+        generate_bindings(m.bindings, FW.name, out / "generated_symbols.rs")
+        generate_identity(m.device, m.profile, out / "generated_identity.rs")
         (out / "platform").mkdir()
         for path in ("platform.rs", "platform/identity.rs", "platform/events.rs"):
             shutil.copyfile(ROOT / "core/src" / path, out / path)

@@ -212,6 +212,7 @@ evidence = "C596998. Reads lower 15 bits of event halfword +8."
 name = "style_misans_medium_20"
 address = 0x20119F2C
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 20, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
@@ -219,6 +220,7 @@ evidence = "C90976C..874 family 1, size 20, weight argument zero. Verified initi
 name = "style_misans_medium_24"
 address = 0x20119F44
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 24, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
@@ -226,6 +228,7 @@ evidence = "C90976C..874 family 1, size 24, weight argument zero. Verified initi
 name = "style_misans_medium_26"
 address = 0x20119F50
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 26, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
@@ -233,6 +236,7 @@ evidence = "C90976C..874 family 1, size 26, weight argument zero. Verified initi
 name = "style_misans_medium_28"
 address = 0x20119F5C
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 28, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
@@ -240,6 +244,7 @@ evidence = "C90976C..874 family 1, size 28, weight argument zero. Verified initi
 name = "style_misans_medium_32"
 address = 0x20119F74
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 32, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
@@ -247,6 +252,7 @@ evidence = "C90976C..874 family 1, size 32, weight argument zero. Verified initi
 name = "style_misans_medium_36"
 address = 0x20119F8C
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 36, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
@@ -254,5 +260,6 @@ evidence = "C90976C..874 family 1, size 36, weight argument zero. Verified initi
 name = "style_misans_medium_40"
 address = 0x20119FA4
 isa = "data"
+prototype = "lv_style_t"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 40, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."

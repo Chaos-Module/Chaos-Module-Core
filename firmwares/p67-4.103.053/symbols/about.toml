@@ -5,6 +5,7 @@ target_id = "p67-4.103.053"
 name = "native_about_descriptor"
 address = 0x200DF9E8
 isa = "data"
+prototype = "struct activity_page"
 status = "static_recovered"
 evidence = "Initialized settings page record. Key at +20, signal at +60, create at +84 and destroy at +112 are checked in run_p67_v4_about.py."
 
@@ -12,6 +13,7 @@ evidence = "Initialized settings page record. Key at +20, signal at +60, create 
 name = "native_about_page_id"
 address = 0x25
 isa = "data"
+prototype = "uint16_t page ID (scalar)"
 status = "static_recovered"
 evidence = "Settings page key 0x00160025 at 200DF9FC. Only this page constructs the about.settings fields below."
 
@@ -37,6 +39,7 @@ evidence = "C73A54C checks R1 against 0x12 and branches to the same population r
 name = "native_about_name_slot"
 address = 0x2010CB08
 isa = "data"
+prototype = "lv_obj_t *"
 status = "static_recovered"
 evidence = "C73A6D4 stores label at 2010CAFC +0x0C. C73A14A..15C translates the selected device name and sets this label."
 
@@ -44,6 +47,7 @@ evidence = "C73A6D4 stores label at 2010CAFC +0x0C. C73A14A..15C translates the 
 name = "native_about_model_slot"
 address = 0x2010CB10
 isa = "data"
+prototype = "lv_obj_t *"
 status = "static_recovered"
 evidence = "C73A71E stores label at +0x14. C73A1B0..B6 reads the model string from the native data block +0xE0."
 
@@ -51,6 +55,7 @@ evidence = "C73A71E stores label at +0x14. C73A1B0..B6 reads the model string fr
 name = "native_about_system_slot"
 address = 0x2010CB20
 isa = "data"
+prototype = "lv_obj_t *"
 status = "static_recovered"
 evidence = "C73A7B2 stores label at +0x24. C73A206..23C uses data +0x80 and registers the native click handler."
 
@@ -58,6 +63,7 @@ evidence = "C73A7B2 stores label at +0x24. C73A206..23C uses data +0x80 and regi
 name = "native_about_version_slot"
 address = 0x2010CB28
 isa = "data"
+prototype = "lv_obj_t *"
 status = "static_recovered"
 evidence = "C73A7FC stores label at +0x2C. C73A270..76 uses the version string at data +0x60."
 
