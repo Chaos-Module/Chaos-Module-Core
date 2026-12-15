@@ -1,5 +1,6 @@
 """P67 packer and Lua integration with real files in a disposable directory."""
 
+import argparse
 import sys
 import tempfile
 from pathlib import Path
@@ -10,7 +11,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from toolchain.theme_icons import decode_cipk, encode_cipk, validate_animation
-from toolchain.theme_pack import delivery, font, icon_files
+from toolchain.theme_pack import build, delivery, font, icon_files
+from verify_artifacts import failures, parse_container
 
 MOCK = r"""
 local function path(p)
@@ -70,6 +72,19 @@ def exercise(kind, label, source):
     script, data = delivery(kind, label, source)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        # Verify the two records actually shipped, including when the input
+        # watchface also contains its own script and legacy native code.
+        output = root / "delivery.bin"
+        build(kind, label, source, output)
+        records = parse_container(output.read_bytes())
+        assert not failures, failures
+        payload = "font.ttf" if kind == "font" else "pack.bin"
+        assert [(r["name"], r["payload"]) for r in records] == [
+            ("_lua/_Lua/loader.lua", script.encode()),
+            ("_lua/_Lua/" + payload, data),
+        ]
+        script = records[0]["payload"].decode()
+        data = records[1]["payload"]
         (root / "data").mkdir()
         (root / "asset").mkdir()
         asset = root / "asset" / ("font.ttf" if kind == "font" else "pack.bin")
@@ -109,6 +124,12 @@ def rejects(f, *args):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("font", type=Path, nargs="?", help="SFNT or legacy Chaos font watchface")
+    parser.add_argument("icons", type=Path, nargs="?", help="CIPK or legacy Chaos icon watchface")
+    parser.add_argument("--font-name", default="文楷")
+    parser.add_argument("--icon-name", default="Legacy")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         d = root / "src"
@@ -137,8 +158,10 @@ def main():
         exercise("icons", "Classic", f)
         rejects(font, f)
         rejects(delivery, "font", "超过十二个字节", f)
-    if len(sys.argv) > 1:
-        exercise("font", "文楷", Path(sys.argv[1]))
+    if args.font:
+        exercise("font", args.font_name, args.font)
+    if args.icons:
+        exercise("icons", args.icon_name, args.icons)
     print(
         "Passed Lua install, readback, rollback, collision, full catalog, standalone and mixed CIPK tests."
     )
