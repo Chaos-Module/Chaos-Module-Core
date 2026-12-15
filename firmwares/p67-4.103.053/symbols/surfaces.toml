@@ -125,3 +125,29 @@ calling_convention = "arm-aapcs"
 prototype = "int32_t(void)"
 status = "static_recovered"
 evidence = "C8A60D0 reads PowerManager +88. C700814 compares the signed result with 19 for the OTA battery check. C8FEC58 exports the level to settings."
+
+[[symbol]]
+name = "launcher_model_slot"
+address = 0x20108EB4
+isa = "data"
+prototype = "launcher model *"
+status = "static_recovered"
+evidence = "C6C878E and C6C86DA load the same model. A null model makes the getter indistinguishable from layout 0, and the setter reports failure."
+
+[[symbol]]
+name = "launcher_layout_get"
+address = 0x0C6C8789
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "Paired with the setter at C6C8924..28. C6C8792 reads model +70 as a byte."
+
+[[symbol]]
+name = "launcher_layout_set"
+address = 0x0C6C86D5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(uint32_t choice)"
+status = "static_recovered"
+evidence = "C6C86DE passes the choice and model +70 to C6C6994. Changed values update layout_v1 and post 10000 only on a one-byte KVDB write."

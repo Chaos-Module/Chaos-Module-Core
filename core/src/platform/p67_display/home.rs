@@ -160,14 +160,7 @@ pub(crate) unsafe fn selector_anchor(button: u32, parent: u32) -> Option<(i32, i
     }
     Some((x, y.checked_sub(py)?))
 }
-pub(crate) unsafe fn preference() -> u32 {
-    let get: unsafe extern "C" fn() -> u32 = transmute(S.launcher_layout_get);
-    get()
-}
-pub(crate) unsafe fn select(choice: u32) -> bool {
-    let f: unsafe extern "C" fn(u32, u32) -> u32 = transmute(S.launcher_layout_set);
-    choice <= 2 && (preference() == choice || f(choice, 1) == 1 && preference() == choice)
-}
+pub(crate) use super::layout::{preference, select};
 pub(crate) unsafe fn clean<T>(p: *const T) {
     let f: unsafe extern "C" fn(u32, *const u8, u32) -> i32 = transmute(S.home_cache_clean);
     f(1, p.cast(), core::mem::size_of::<T>() as u32);

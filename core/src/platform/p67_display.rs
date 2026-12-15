@@ -1,4 +1,5 @@
-//! 3.101.043 only. UI owner except the read-only screen-state byte and VFS.
+//! P67 display. UI owner except the read-only screen-state byte and VFS.
+mod layout;
 pub(crate) mod grid;
 pub(crate) mod theme;
 pub(crate) mod home;
@@ -17,17 +18,14 @@ pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
         {
             return -13;
         }
-        let get: unsafe extern "C" fn() -> u32 = mem::transmute(SYMBOLS.launcher_layout_get);
-        let current = get();
+        let current = layout::preference();
         if current > 2 {
             return -95;
         }
         if preference < 0 || preference == current as i32 {
             return current as i32;
         }
-        let set: unsafe extern "C" fn(u32, u32) -> u32 =
-            mem::transmute(SYMBOLS.launcher_layout_set);
-        if set(preference as u32, 1) == 1 && get() == preference as u32 {
+        if layout::select(preference as u32) {
             preference
         } else {
             -5
