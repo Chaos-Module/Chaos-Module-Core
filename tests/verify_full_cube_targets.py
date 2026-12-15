@@ -21,15 +21,22 @@ def verify(target):
     packages = report['cube_intake']['packages']
     for collection in (compiled['modules'], packages):
         assert sorted(p['id'] for p in collection) == sorted(allowed)
-    assets = intake / 'watchface/_Lua'
-    assert {p.name for p in assets.glob('*.cube')} == {f'cube-{name}.cube' for name in allowed}
+    # An older build can leave separately installable, retired Cubes next
+    # to a correct embedded watchface. Check each published copy and its hash.
+    for directory, prefix in ((intake, ''), (intake / 'assets', 'cube-'),
+                              (intake / 'watchface/_Lua', 'cube-'),
+                              (intake / 'watchface/resources/_lua/_Lua', 'cube-')):
+        expected = {prefix + p['id'] + '.cube': p['package_sha256'] for p in packages}
+        actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in directory.glob('*.cube')}
+        wrong = {name for name in expected.keys() | actual.keys()
+                 if expected.get(name) != actual.get(name)}
+        assert not wrong, (directory, 'missing, stale or changed packages', sorted(wrong))
     for item in compiled['modules']:
         module = allowed[item['id']]
         assert item['source_commit'] == module['revision']
         assert target in item['supported_targets'] == module['supported_targets']
     for package in packages:
-        asset = assets / ('cube-' + package['id'] + '.cube')
-        assert hashlib.sha256(asset.read_bytes()).hexdigest() == package['package_sha256']
         assert package['ap_sha256'] == report['firmware_ap_sha256']
         folder = '/data/cube/' + package['id'] + '/'
         for key in ('stage', 'published', 'module_stage', 'module_path', 'status', 'status_stage',
