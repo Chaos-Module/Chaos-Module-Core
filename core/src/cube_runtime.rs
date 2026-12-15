@@ -398,7 +398,7 @@ pub(crate) fn apply_screen_flip(owner:u32,enabled:u32)->i32 {
         if ROTATION_OWNER.is_some_and(|(other,_)|other!=owner) {return -16;}
         let original=platform::rotation::get();if original<0 {return original;}
         let status=platform::rotation::set(enabled);
-        if status==0 && ROTATION_OWNER.is_none() {ROTATION_OWNER=Some((owner,original as u32));}
+        if status==0 && matches!(ROTATION_OWNER, None) {ROTATION_OWNER=Some((owner,original as u32));}
         status
     }
 }

@@ -1,6 +1,8 @@
 //! Target-specific 180-degree display rotation, including native input mapping.
 use crate::generated_symbols::SYMBOLS;
-use core::{ffi::c_void,ptr};
+use core::ffi::c_void;
+#[cfg(chaos_lvgl8)]
+use core::ptr;
 #[cfg(not(chaos_lvgl8))]
 unsafe fn display()->*mut c_void {
     let get:unsafe extern "C" fn()->*mut c_void=core::mem::transmute(SYMBOLS.display_get_default);get()
