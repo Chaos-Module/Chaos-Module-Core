@@ -80,6 +80,44 @@ unsafe fn finish_return() {
 unsafe fn reset_view() {
     control(0);
 }
+/// Absolute last painted edge, including visible title children. Only
+/// shorten the extra space reserved by list mode or custom RW6 curves.
+pub(super) unsafe fn content_end() -> Option<i32> {
+    let grid = fw::launcher();
+    if grid == 0
+        || (ptr::read_volatile((grid + 0x89c) as *const u32) != 3
+            && (&*ptr::addr_of!(CURVES)).is_none())
+    {
+        return None;
+    }
+    let (_, base, _, _) = super::home::rect(grid);
+    let mut apps = [0; MAX_ICONS];
+    let n = fw::icons(grid, &mut apps);
+    apps[..n]
+        .iter()
+        .filter_map(|&app| {
+            let f = fw::current_frame(app)?;
+            if !f.valid() || f.visible == 0 {
+                return None;
+            }
+            let edge = base.checked_add(f.y)?.checked_add((f.diameter + 1) / 2)?;
+            let mut bottom = edge;
+            let count = super::home::count(app);
+            if count <= 8 {
+                for i in 0..count {
+                    let item = super::home::child(app, i);
+                    if item != 0 && super::home::flags(item) & 1 == 0 {
+                        let (_, y, _, h) = super::home::rect(item);
+                        if let Some(end) = y.checked_add(h).filter(|end| end.abs_diff(edge) < 480) {
+                            bottom = bottom.max(end);
+                        }
+                    }
+                }
+            }
+            Some(bottom)
+        })
+        .max()
+}
 unsafe fn curve_base(grid: u32) -> Option<(u32, *mut u32)> {
     if grid == 0 || !matches_grid(grid) {
         return None;

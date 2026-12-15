@@ -144,6 +144,22 @@ pub(crate) unsafe fn style_button(root: u32) -> u32 {
         0
     }
 }
+/// The overlay belongs to the panel content. All stock coordinates are
+/// absolute, including when the home box is part-way through a scroll.
+pub(crate) unsafe fn selector_anchor(button: u32, parent: u32) -> Option<(i32, i32)> {
+    let (left, top, w, h) = rect(button);
+    let (px, py, _, _) = rect(parent);
+    if !(1..=336).contains(&w) || !(1..=480).contains(&h) {
+        return None;
+    }
+    let x = left.checked_add((w - 288) / 2)?.checked_sub(px)?;
+    let mut y = top.checked_add((h - 96) / 2 - 16)?;
+    if let Some(end) = super::grid::content_end() {
+        let compact = end.saturating_add(16).min(y);
+        y = compact.saturating_add(y.saturating_sub(compact) / 2);
+    }
+    Some((x, y.checked_sub(py)?))
+}
 pub(crate) unsafe fn preference() -> u32 {
     let get: unsafe extern "C" fn() -> u32 = transmute(S.launcher_layout_get);
     get()
