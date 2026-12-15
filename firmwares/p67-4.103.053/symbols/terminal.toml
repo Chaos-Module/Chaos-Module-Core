@@ -1,0 +1,65 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "terminal_console_new"
+address = 0x0C202A11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t interactive)"
+status = "static_recovered"
+evidence = "C202D3C calls the constructor. C202A16 allocates 0x6C4 bytes, C202A26 stores interactive at +0x5B4 and C202A58..62 sets the descriptors."
+
+[[symbol]]
+name = "terminal_session"
+address = 0x0C207BB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *console, uint32_t banner, int argc, char **argv)"
+status = "static_recovered"
+evidence = "C202D44..4A sets R0=console, R1=banner, R2=argc and R3=argv, then calls this session entry."
+
+[[symbol]]
+name = "terminal_exit_offset"
+address = 0x0000002C
+isa = "data"
+calling_convention = "none"
+prototype = "uint32_t byte_offset"
+status = "static_recovered"
+evidence = "C202A5C stores the exit callback. C202D4E..54 invokes it with the console and the session result."
+
+[[symbol]]
+name = "terminal_attr_init"
+address = 0x0CA46769
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr28)"
+status = "static_recovered"
+evidence = "C20AAA4 initializes a 28-byte attribute block at frame+0x1C. CA46778..84 clears seven words."
+
+[[symbol]]
+name = "terminal_task_spawn"
+address = 0x0CA6B251
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *name, int (*worker)(int, char **), void *actions, void *attr28, char **argv, char **envp)"
+status = "static_recovered"
+evidence = "C20AAE6..FA passes argv/envp on stack and four registers. CA6B266..82 reads the optional action head and copies 28 attribute bytes."
+
+[[symbol]]
+name = "terminal_stack_offset"
+address = 0x00000014
+isa = "data"
+calling_convention = "none"
+prototype = "uint32_t byte_offset"
+status = "static_recovered"
+evidence = "CA4680A writes stack size at +20. CA6A594 reads this offset, and CA6A59A reads the 32-bit priority at +4."
+
+[[symbol]]
+name = "terminal_waitpid"
+address = 0x0CA676D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int pid, int *status, int options)"
+status = "static_recovered"
+evidence = "After successful spawn, C20AB06..0C supplies child PID, status pointer and options 0. C20AB10 checks the signed return."

@@ -14,7 +14,7 @@ static ORIGINAL_EXIT: AtomicUsize = AtomicUsize::new(0);
 
 type Entry = extern "C" fn(i32, *mut *mut u8) -> i32;
 #[repr(C, align(4))]
-struct Attr([u8; 20]);
+struct Attr([u8; 28]);
 #[repr(C)]
 struct FileAction {
     next: *const FileAction,
@@ -112,12 +112,18 @@ unsafe fn spawn(slave: i32, master: i32) -> i32 {
         *const c_void,
         *const c_void,
     ) -> i32 = core::mem::transmute(SYMBOLS.terminal_task_spawn);
-    let mut attr = Attr([0; 20]);
+    let mut attr = Attr([0; 28]);
     if init(&mut attr) != 0 {
         return -5;
     }
     attr.0[0] = 4;
-    attr.0[1] = 100;
+    // P67 v4 widened sched_priority to a word at +4. The older tasks
+    // use a byte at +1 and consume only the prefix of this buffer.
+    if cfg!(chaos_p67_v4) {
+        attr.0[4..8].copy_from_slice(&100u32.to_le_bytes());
+    } else {
+        attr.0[1] = 100;
+    }
     let offset = SYMBOLS.terminal_stack_offset;
     attr.0[offset..offset + 4].copy_from_slice(&32768u32.to_le_bytes());
     let mut actions: [FileAction; 5] = core::array::from_fn(|_| FileAction {

@@ -409,7 +409,10 @@ def verify(ap,build):
     stub('nuttx_pthread_create' if n67 else 'nuttx_task_spawn',capture_worker)
     def task_spawn(name,entry,actions,attr):
         assert string(name)=='chaos.nsh'
-        assert m.cpu.mem_read(attr,2)==b'\x04\x64'
+        if report['target_id']=='p67-4.103.053':
+            assert m.words(attr,2)==(4,100)
+        else:
+            assert m.cpu.mem_read(attr,2)==b'\x04\x64'
         assert m.words(attr+symbols['terminal_stack_offset'])[0]==32768
         chain=[];node=m.words(actions)[0]
         while node:
@@ -420,7 +423,7 @@ def verify(ap,build):
     # P67 shares the symbol for worker and task_spawn: dispatch by name.
     if n67:stub('terminal_task_spawn',task_spawn)
     else:stub('terminal_task_spawn',lambda a,b,c,d:capture_worker(a,b,c,d) if string(a)=='chaos.terminal' else task_spawn(a,b,c,d))
-    stub('terminal_attr_init',lambda p,*_:m.cpu.mem_write(p,bytes(20)))
+    stub('terminal_attr_init',lambda p,*_:m.cpu.mem_write(p,bytes(28 if report['target_id']=='p67-4.103.053' else 20)))
     opened=open_extra
     def terminal_open(path,flags,mode=0,*_):
         name=string(path)

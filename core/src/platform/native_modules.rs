@@ -8,8 +8,10 @@ use crate::generated_identity::{RESIDENT_TEXT_ADDRESS_OFFSET, RESIDENT_TEXT_SIZE
 use chaos_sdk::{Header, ModuleDescriptor};
 use core::{ffi::c_void, mem, ptr};
 
-#[repr(C, align(4))]
-struct TaskOptions([u8; 20]);
+// The native initializer, not Rust, owns this opaque buffer. The original
+// P67 uses five words. The newer scheduler writes and copies seven words.
+#[repr(C)]
+struct TaskOptions([u32; 7]);
 
 pub(crate) type Entry = extern "C" fn(i32, *mut *mut u8) -> i32;
 
@@ -52,7 +54,7 @@ pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
     let init: Init = mem::transmute(SYMBOLS.nuttx_spawnattr_init);
     let set_stack: SetStack = mem::transmute(SYMBOLS.nuttx_spawnattr_setstacksize);
     let spawn: Spawn = mem::transmute(SYMBOLS.nuttx_task_spawn);
-    let mut options = TaskOptions([0; 20]);
+    let mut options = TaskOptions([0; 7]);
     let status = init(&mut options);
     if status != 0 {
         return -status.saturating_abs();
