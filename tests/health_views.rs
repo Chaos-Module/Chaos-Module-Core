@@ -4,6 +4,8 @@ mod codec;
 use codec::*;
 #[path = "../core/src/platform/p67_health/details.rs"]
 mod details;
+#[path = "../core/src/platform/p67_health/vitality.rs"]
+mod vitality;
 
 const DAY: Day = Day {
     date: 20261212,
@@ -258,5 +260,67 @@ fn sleep_form_reads_original_values_and_preserves_unedited_series() {
             prepare_sleep(DAY, invalid, &hist, &stages, &mut h, &mut d),
             Err(-22)
         );
+    }
+}
+
+#[test]
+fn activity_edits_preserve_half_hour_flags_and_unfinished_minute() {
+    use details::*;
+    use vitality::*;
+    let mut v = [0; VIGOR];
+    v[2..4].copy_from_slice(&[1, 11]);
+    v[8..12].copy_from_slice(&DAY.now.to_le_bytes());
+    v[14..16].copy_from_slice(&364u16.to_le_bytes());
+    let p = &mut v[HEADER..];
+    p[4..8].copy_from_slice(&402u32.to_le_bytes());
+    p[8..12].copy_from_slice(&[37, 0, 8, 48]);
+    p[0x146] = 21;
+    p[0x14a] = 1;
+    let s = read_file(DAY, &v).unwrap();
+    let mut a = s.snapshot(DAY);
+    assert_eq!((a.calories, a.intensity, a.standing), (423, 37, 9));
+    a.changed = CALORIES | INTENSITY | STAND;
+    a.calories = 550;
+    a.intensity = 275;
+    a.standing = 15;
+    let replacement = s.next(DAY, a).unwrap();
+    assert_eq!(
+        replacement.stored(48 << 24),
+        [529, (48 << 24) | (14 << 16) | 275]
+    );
+    assert_eq!(replacement.owner(), [550f32.to_bits(), (15 << 16) | 275]);
+    assert_eq!(replacement.next(DAY, a), Err(STALE));
+    assert_eq!(s.next(DAY, Edit { standing: 0, ..a }), Err(-16));
+    assert_eq!(s.next(DAY, Edit { calories: 20, ..a }), Err(-16));
+    assert_eq!(
+        s.next(
+            DAY,
+            Edit {
+                intensity: 1441,
+                ..a
+            }
+        ),
+        Err(-22)
+    );
+    assert_eq!(s.next(DAY, Edit { standing: 25, ..a }), Err(-22));
+    assert_eq!(
+        s.next(
+            DAY,
+            Edit {
+                calories: 100000,
+                ..a
+            }
+        ),
+        Err(-22)
+    );
+    v[HEADER + 0x12c + 23] = 1;
+    assert_eq!(read_file(DAY, &v).unwrap().hours, 8);
+    v[HEADER + 11] = 49;
+    assert_eq!(read_file(DAY, &v), Err(INVALID));
+    v[HEADER + 11] = 0;
+    let s = read_file(DAY, &v).unwrap();
+    assert_eq!((s.kcal, s.hours), (402, 8));
+    for k in 0..=99999 {
+        assert_eq!(Totals { kcal: k, ..s }.owner()[0], (k as f32).to_bits());
     }
 }
