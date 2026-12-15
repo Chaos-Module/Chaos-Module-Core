@@ -24,6 +24,7 @@ static mut ROWS: [Option<Row>; LIMIT] = [None; LIMIT];
 static mut LEN: usize = 0;
 static mut HIDDEN_TOP: i32 = 0;
 static mut HOME_TOP: i32 = 0;
+static mut TOOLS_TOP: i32 = 0;
 static mut TARGET: Option<DropTarget> = None;
 
 pub(super) unsafe fn active() -> bool {
@@ -132,8 +133,16 @@ unsafe fn section(b: &chaos_ui::Backend, section: Section, mut y: i32) -> i32 {
     let (title, empty) = match section {
         Section::More => ("更多\0", "暂无可见卡片\0"),
         Section::Hidden => ("已隐藏\0", ""),
-        Section::Home => ("主页\0", "点左上角加号添加\0"),
+        Section::Readouts => ("主页 · 状态监测\0", ""),
+        Section::Home => ("主页 · 工具\0", "点左上角加号添加\0"),
     };
+    if section == Section::Readouts {
+        let mut present = false;
+        cards::each(section, |_| present = true);
+        if !present {
+            return y;
+        }
+    }
     chaos_ui::section_heading(b, CONTENT, y, title.as_bytes());
     y += 50;
     if section == Section::Hidden {
@@ -150,7 +159,7 @@ unsafe fn section(b: &chaos_ui::Backend, section: Section, mut y: i32) -> i32 {
                 pinned: item.pinned,
             },
             Section::Hidden => EditKind::Hidden,
-            Section::Home => EditKind::Home {
+            Section::Home | Section::Readouts => EditKind::Home {
                 removable: matches!(item.source, Source::Tool(_)),
             },
         };
@@ -185,7 +194,8 @@ pub(super) unsafe fn render(b: &chaos_ui::Backend, content: *mut c_void, top: i3
     if ACTIVE {
         HIDDEN_TOP = section(b, Section::More, y);
         HOME_TOP = section(b, Section::Hidden, HIDDEN_TOP);
-        y = section(b, Section::Home, HOME_TOP);
+        TOOLS_TOP = section(b, Section::Readouts, HOME_TOP);
+        y = section(b, Section::Home, TOOLS_TOP);
     } else {
         chaos_ui::section_heading(b, content, y, "工具\0".as_bytes());
         y += 50;

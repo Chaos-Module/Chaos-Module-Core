@@ -23,12 +23,15 @@ unsafe fn rebuild() {
     CONTENT=crate::core_pages::scrolling_body(BODY_ROOT);
     if CONTENT.is_null() {return;}
     #[cfg(chaos_target_generated)]
-    let y=shortcuts::mount(CONTENT,ui::HEADER_H);
+    let y=shortcuts::mount_readouts(CONTENT,ui::HEADER_H);
     #[cfg(not(chaos_target_generated))]
     let y=cube_readouts::mount(CONTENT, ui::HEADER_H);
     chaos_ui::section_heading(&b,CONTENT,y,"工具\0".as_bytes());
-    chaos_ui::action_card(&b,CONTENT,y+50,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
-    chaos_ui::list_spacer(&b,CONTENT,y+156,20);
+    let y=y+50;
+    #[cfg(chaos_target_generated)]
+    let y=shortcuts::mount_tools(CONTENT,y);
+    chaos_ui::action_card(&b,CONTENT,y,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
+    chaos_ui::list_spacer(&b,CONTENT,y+106,20);
     DIRTY=false;
 }
 pub(crate) unsafe fn repaint() {

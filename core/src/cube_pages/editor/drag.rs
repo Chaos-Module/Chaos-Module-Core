@@ -2,7 +2,7 @@
 //! follows the pointer. Reorder the saved layout once on a successful drop.
 use super::{
     apply, components, editing, platform, row, Edit, Section, CONTENT, HIDDEN_TOP, HOME_TOP, LEN,
-    TARGET,
+    TARGET, TOOLS_TOP,
 };
 use chaos_ui::{CardDrag, EditCard, EDIT_GAP, THEME};
 use core::{ffi::c_void, ptr};
@@ -144,7 +144,11 @@ unsafe fn update(mut c: Capture, at: (i32, i32), scroll_tick: bool) {
                 let drop_center = HIDDEN_TOP + 50 + chaos_ui::DropTarget::HEIGHT / 2;
                 (scroll + step).min((drop_center - at.1).max(scroll))
             }
-            (Section::Home, false) => (scroll + step).max((HOME_TOP - THEME.header_h).min(scroll)),
+            (Section::Readouts, false) => {
+                (scroll + step).max((HOME_TOP - THEME.header_h).min(scroll))
+            }
+            (Section::Readouts, true) => (scroll + step).min((TOOLS_TOP - 1 - at.1).max(scroll)),
+            (Section::Home, false) => (scroll + step).max((TOOLS_TOP - THEME.header_h).min(scroll)),
             _ => scroll + step,
         }
         .clamp(0, bottom);
@@ -164,7 +168,8 @@ unsafe fn update(mut c: Capture, at: (i32, i32), scroll_tick: bool) {
     let mut to = c.from;
     let in_section = match source.section {
         Section::More => finger_y < HIDDEN_TOP,
-        Section::Home => finger_y >= HOME_TOP,
+        Section::Readouts => (HOME_TOP..TOOLS_TOP).contains(&finger_y),
+        Section::Home => finger_y >= TOOLS_TOP,
         Section::Hidden => false,
     };
     if in_section {
@@ -258,7 +263,7 @@ pub(super) unsafe fn stop(drop: bool) {
                 source.item,
                 Edit::Move {
                     to: dest.item.slot as usize,
-                    home: source.section == Section::Home,
+                    home: matches!(source.section, Section::Home | Section::Readouts),
                 },
             );
         }

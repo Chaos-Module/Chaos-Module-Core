@@ -1,5 +1,5 @@
-//! Both provider readouts and pinned module entries live above the fixed
-//! Tools section. A shortcut uses a native route and comes back to Home.
+//! Provider readouts stay above Tools. Pinned actions stay between the
+//! Tools heading and the permanent More entry, and return to Home on exit.
 use super::*;
 use crate::cards::{self, Section, Source};
 use crate::cube_intake::COUNT;
@@ -10,24 +10,14 @@ pub(super) unsafe fn clear() {
     (&mut *ptr::addr_of_mut!(LINKS)).fill(ptr::null_mut());
 }
 
-pub(super) unsafe fn mount(parent: *mut c_void, top: i32) -> i32 {
+pub(super) unsafe fn mount_readouts(parent: *mut c_void, top: i32) -> i32 {
     cards::sync();
-    let b = components::backend();
     let mut y = top + 12;
-    cards::each(Section::Home, |item| match item.source {
-        Source::Readout(index) => {
+    cards::each(Section::Readouts, |item| {
+        if let Source::Readout(index) = item.source {
             if let Some(h) = cube_readouts::mount_one(index as usize, parent, y) {
                 y += h + 12;
             }
-        }
-        Source::Tool(index) => {
-            item.source.with_title(|title| {
-                let (object, h) = chaos_ui::wrapping_action_card(&b, parent, y, title, Some(open));
-                if !object.is_null() {
-                    LINKS[index as usize] = object;
-                    y += h + 12;
-                }
-            });
         }
     });
     if y == top + 12 {
@@ -35,6 +25,22 @@ pub(super) unsafe fn mount(parent: *mut c_void, top: i32) -> i32 {
     } else {
         y + 3
     }
+}
+
+pub(super) unsafe fn mount_tools(parent: *mut c_void, mut y: i32) -> i32 {
+    let b = components::backend();
+    cards::each(Section::Home, |item| {
+        if let Source::Tool(index) = item.source {
+            item.source.with_title(|title| {
+                let (object, h) = chaos_ui::wrapping_action_card(&b, parent, y, title, Some(open));
+                if !object.is_null() {
+                    LINKS[index as usize] = object;
+                    y += h + chaos_ui::EDIT_GAP;
+                }
+            });
+        }
+    });
+    y
 }
 
 unsafe extern "C" fn open(event: *mut c_void) {

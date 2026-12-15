@@ -27,6 +27,7 @@ pub(crate) struct Item {
 pub(crate) enum Section {
     More,
     Hidden,
+    Readouts,
     Home,
 }
 
@@ -99,8 +100,11 @@ pub(crate) unsafe fn each(section: Section, mut show: impl FnMut(Item)) {
     let mut n = 0;
     {
         let current = &*ptr::addr_of!(CURRENT);
-        if section == Section::Home {
-            for (i, _) in current.home() {
+        if matches!(section, Section::Home | Section::Readouts) {
+            for (i, entry) in current.home() {
+                if entry.key.readout.is_some() != (section == Section::Readouts) {
+                    continue;
+                }
                 slots[n] = i as u8;
                 n += 1;
             }
@@ -137,6 +141,7 @@ pub(crate) unsafe fn offers(index: usize, section: Section) -> bool {
     };
     let entry = current.entries()[i];
     let present = match section {
+        Section::Readouts => false,
         Section::Home => entry.pinned(),
         Section::More => !entry.hidden,
         Section::Hidden => entry.hidden,
