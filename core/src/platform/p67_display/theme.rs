@@ -3,6 +3,7 @@
 mod font;
 mod frames;
 mod icons;
+mod indexed;
 mod mapping;
 mod play;
 mod storage;

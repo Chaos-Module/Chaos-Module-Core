@@ -91,16 +91,20 @@ unsafe fn static_image(name: &[u8], poster: bool) -> Result<(), i32> {
         _ => return Err(-22),
     };
     let len = file.len()?;
+    let rle = h[1..4] == [10, 8, 0];
     if h[0] != 25
-        || h[2..4] != [0, 0]
+        || (!rle && h[2..4] != [0, 0])
         || !(1..=512).contains(&w)
         || !(1..=512).contains(&height)
         || poster && (w != 96 || height != 96)
         || !(w * bpp..=w * bpp + 64).contains(&pitch)
         || len > 512 * 1024
-        || len != 12 + palette + height * pitch
+        || (!rle && len != 12 + palette + height * pitch)
     {
         return Err(-22);
+    }
+    if rle {
+        super::indexed::validate(len, palette + height * pitch, |at, buf| file.read(at, buf))?;
     }
     Ok(())
 }
