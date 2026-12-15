@@ -108,6 +108,7 @@ def main():
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("theme_indexed","tests/theme_indexed.rs",[]),
             ("scene_pixels","tests/scene_pixels.rs",[]),
+            ("scene_memory","tests/scene_memory.rs",[]),
             ("calendar","tests/calendar.rs",[]),
             ("terminal","tests/terminal.rs",[]),
             ("bluetooth_name","tests/bluetooth_name.rs",[]),

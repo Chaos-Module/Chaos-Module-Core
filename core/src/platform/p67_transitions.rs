@@ -417,6 +417,10 @@ pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
 pub(crate) unsafe fn frame_idle() -> bool {
     Native::idle()
 }
+/// Wait for outstanding image reads under the same balanced PM lock as transitions.
+pub(crate) unsafe fn frame_fence() -> bool {
+    Native.fence()
+}
 struct Native;
 impl Native {
     unsafe fn display() -> u32 {
