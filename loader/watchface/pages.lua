@@ -17,6 +17,20 @@ local L = {
 
 local CLOCK_LABELS = {}
 
+-- A read-only firmware check must also run with a reduced Lua standard library.
+local function clock_text()
+  if type(os) == "table" and type(os.date) == "function" then
+    local ok, value = pcall(os.date, "%H:%M")
+    if ok and type(value) == "string" and value:match("^%d%d:%d%d$") then return value end
+  end
+  return "--:--"
+end
+
+local function optional_timer(options)
+  local ok, timer = pcall(function() return lvgl.Timer(options) end)
+  if ok then return timer end
+end
+
 local function font(size)
   local ok, f = pcall(lvgl.Font, F_REGULAR, size)
   if ok then return f end
@@ -92,13 +106,15 @@ local function animate_control(track, value)
   track.retarget(value)
   controls[track] = true
   if control_timer then return end
-  control_timer = lvgl.Timer { period = 16, repeat_count = -1, paused = true, cb = tick_controls }
+  control_timer = optional_timer { period = 16, repeat_count = -1, paused = true, cb = tick_controls }
   if control_timer then
-    control_timer:resume()
-  else
-    track.finish()
-    controls[track] = nil
+    local ok, result = pcall(function() return control_timer:resume() end)
+    if ok and result ~= false then return end
+    pcall(function() control_timer:delete() end)
+    control_timer = nil
   end
+  track.finish()
+  controls[track] = nil
 end
 
 local function finish_controls()
@@ -180,6 +196,7 @@ local function show_page(name)
 end
 
 local function build_ui()
+  local clock = clock_text()
   local root = lvgl.Object(nil, {
     w = SCREEN_W, h = SCREEN_H,
     outline_width = 0, border_width = 0, pad_all = 0,
@@ -194,7 +211,7 @@ local function build_ui()
   local main = make_page(root, (state.preview_action or state.compatible) and "loader_main.bin"
                                           or "loader_incompatible.bin")
   views.main = main
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, os.date("%H:%M"))
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, clock)
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
   make_label(main, L.card2_sub, (state.preview_action and "目标 " or "") .. state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
@@ -242,7 +259,7 @@ local function build_ui()
       settings_img:add_flag(lvgl.FLAG.CLICKABLE)
     end
     views.settings = settings
-    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, os.date("%H:%M"))
+    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, clock)
 
     -- 开关：设计稿是 78x50 的胶囊 + 42px 圆钮。
     -- 点击范围是整个卡片行，不是那个小胶囊 —— 336 宽的屏上点 78x50 实在太小。
@@ -298,7 +315,7 @@ local function build_ui()
   -- ---- 注入日志 ----
   local log_page = make_page(root, "loader_log.bin")
   views.log = log_page
-  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, os.date("%H:%M"))
+  CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(log_page, L.clock, clock)
   ui.log_body = LogView(lvgl, log_page, {
     x = L.log_body.x, y = L.log_body.y, w = L.log_body.w, h = 273,
     font = font(L.log_body.size), color = L.log_body.color,
@@ -313,7 +330,7 @@ local function build_ui()
   if AUTOSTART_SUPPORTED then
     auto_page = make_page(root, "loader_autostart.bin")
     views.auto = auto_page
-    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, os.date("%H:%M"))
+    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(auto_page, L.clock, clock)
     ui.auto_status = make_label(auto_page, L.auto_status,
       autostart_text())
     local auto_progress = StageProgress(lvgl, auto_page, {
@@ -329,7 +346,7 @@ local function build_ui()
     -- ---- 清除重置：设计页118:875，左上返回，右上红色按钮确认 ----
     local reset_page = make_page(root, "loader_reset.bin")
     views.reset = reset_page
-    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, os.date("%H:%M"))
+    CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, clock)
     if state.preview_action then
       make_label(reset_page, {mid = true, y = 400, size = 24, color = V_TXT2}, "仅预览，不清除数据")
     end
@@ -355,15 +372,15 @@ local function build_ui()
   if state.input_unavailable then set_status("当前表盘点击受限", V_ERR) end
 
   -- ---- 时钟：15 秒一次，够用且不折腾事件循环 ----
-  lvgl.Timer {
+  if clock ~= "--:--" then optional_timer {
     period = 15000, repeat_count = -1, paused = false,
     cb = function()
-      local t = os.date("%H:%M")
+      local t = clock_text()
       for _, lbl in ipairs(CLOCK_LABELS) do
         lbl:set { text = t }
       end
     end,
-  }
+  } end
 
   show_page("main")
 end

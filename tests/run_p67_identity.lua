@@ -23,6 +23,14 @@ local function run(content, expected, version, modern)
     os = {date=os.date}, math=math, table=table, string=string, ipairs=ipairs, pairs=pairs,
     next=next, type=type, pcall=pcall, tostring=tostring, print=print, assert=assert,
   }
+  if modern == "limited" then
+    env.os, mock.Timer = nil, nil
+  elseif modern == "denied" then
+    env.os.date = function() error("unavailable") end
+    mock.Timer = function() error("no timers") end
+  elseif modern == "no_timer" then
+    mock.Timer = function() error("no timers") end
+  end
   if content ~= nil then
     env.io = {open=function(path, mode)
       attempts[#attempts+1] = path .. ":" .. mode
@@ -44,11 +52,17 @@ local function run(content, expected, version, modern)
   assert(not state.loaded and not state.compatible)
   local tree = mock.__tree
   assert(#tree.roots == 1 and tree.roots[1].props.w == 336 and tree.roots[1].props.h == 480)
-  local pages = {}
+  local pages, unknown_clocks = {}, 0
   for _, n in ipairs(tree.nodes) do
+    if n.kind == "label" and n.props.text == "--:--" then unknown_clocks = unknown_clocks + 1 end
     if n.kind == "image" then pages[n.props.src:match("loader_(%a+).bin$")] = n.parent end
   end
   assert(pages.main and pages.log and not pages.autostart)
+  if modern == "limited" or modern == "denied" then
+    assert(unknown_clocks == (installer and 2 or 4))
+  else
+    assert(unknown_clocks == 0)
+  end
   if installer then
     assert(state.read_only and not pages.settings and not pages.reset)
   else
@@ -61,6 +75,8 @@ local function run(content, expected, version, modern)
         assert(state.input_unavailable and not n.flags[mock.FLAG.CLICKABLE])
       elseif modern then
         assert(not n.on_clicked and n.events[mock.EVENT.CLICKED])
+        n:send_event(mock.EVENT.PRESSED)
+        n:send_event(mock.EVENT.RELEASED)
         n:send_event(mock.EVENT.CLICKED)
       else
         n:click()
@@ -75,10 +91,13 @@ run(props, true, "4.103.053")
 run(props, true, "4.103.053", true)
 run(props, true, "4.103.053", "both")
 run(props, true, "4.103.053", "none")
+run(props, true, "4.103.053", "limited")
+run(props, true, "4.103.053", "denied")
+run(props, true, "4.103.053", "no_timer")
 run(props:gsub("LTALM078_T4", "LTALM078_T9"), false, "4.103.053")
 run(props:gsub("4%.103%.053", "3.101.043"), false, "3.101.043")
 run(props .. props, false, "未知")
 run(nil, false, "未知")
 run(false, false, "未知")
 print((installer and "P67 restricted installer" or "P67 read-only watchface") ..
-      ": exact OTA, other Build, old version, duplicate, missing and denied IO passed")
+      ": exact OTA, other Build, old version, duplicate, restricted I/O, clocks, timers and both click APIs passed")
