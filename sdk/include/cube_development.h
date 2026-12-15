@@ -136,6 +136,11 @@ typedef struct {
 #if defined(__arm__)
 _Static_assert(sizeof(cube_fan_host)==228 && sizeof(cube_fan_request)==28,"fan ABI");
 #endif
+/* With this split-scene flag, the button filter first receives an 84x120
+ * BGRA thumbnail for spatial filtering, then a 168x240 interpolated copy
+ * for color and opacity. Return zero for both stages to publish. Never keep
+ * either pointer. Without the flag the original single call is preserved. */
+#define CUBE_SCENE_BUTTON_ATLAS (1u << 8)
 /* Optional P67 tail. Independent dial sampling periods in ms, 100..5000
  * or zero for a frozen image. The old scene callback keeps one period. */
 typedef struct {
