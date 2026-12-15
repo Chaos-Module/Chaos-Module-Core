@@ -1,0 +1,100 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "system_layer"
+address = 0x1C030721
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *display)"
+status = "static_recovered"
+evidence = "1C0537CC requests the cursor layer. 1C03072A loads display +0x2CC and the null branch falls back to the registered display."
+
+[[symbol]]
+name = "child_count"
+address = 0x1C02FD15
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *parent)"
+status = "static_recovered"
+evidence = "C6CEC66 passes the grid to veneer C596478. The count is a halfword at attrs +0x34, zero for absent attrs."
+
+[[symbol]]
+name = "child_at"
+address = 0x1C02FC7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent, int32_t index)"
+status = "static_recovered"
+evidence = "C6CBBB8 uses veneer C597210. 1C02FC84..A0 bounds-checks positive and negative indices before reading the array at attrs +0."
+
+[[symbol]]
+name = "child_move"
+address = 0x1C02FABD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *child, int32_t index)"
+status = "static_recovered"
+evidence = "1C02FAC6..B4C obtains parent, finds child in the same array and moves it in place. Parent receives event 40 then invalidation."
+
+[[symbol]]
+name = "image_pivot"
+address = 0x1C073585
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *image, int32_t x, int32_t y)"
+status = "static_recovered"
+evidence = "1C07358A checks mode at +0x61. Stores coordinates at +0x58/+0x5C, then updates the object extent."
+
+[[symbol]]
+name = "image_scale"
+address = 0x1C073245
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *image, int32_t x, int32_t y)"
+status = "static_recovered"
+evidence = "1C0740B4 passes identical scale axes. 1C07324E..50 receives R1/R2 and 1C0733A4 writes both to +0x50/+0x54."
+
+[[symbol]]
+name = "surface_invalidate"
+address = 0x1C02B969
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object)"
+status = "static_recovered"
+evidence = "1C02FB4C invalidates the reordered parent. Same verified LVGL function as grid_invalidate."
+
+[[symbol]]
+name = "home_img_class"
+address = 0x2CD871C4
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "1C0733BE loads the image class and calls 1C029684 with its parent in R1. See run_p67_v4_ui.py."
+
+[[symbol]]
+name = "home_style_set"
+address = 0x002C4899
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t key, uint32_t value, uint32_t selector)"
+status = "static_recovered"
+evidence = "LVGL setters share this local property writer. 2C4898 reads the style count from object +0x32. Call order tested in run_p67_v4_ui.py."
+
+[[symbol]]
+name = "home_cache_clean"
+address = 0x002A3231
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t bank, void *start, uint32_t size)"
+status = "static_recovered"
+evidence = "2A3230..5A selects bank 0/1 and writes aligned 32-byte lines or cleans the entire bank when size exceeds 0x1FE0."
+
+[[symbol]]
+name = "capture_lseek"
+address = 0x0CA27EB9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int64_t(int32_t fd, int64_t offset, int32_t origin)"
+status = "static_recovered"
+evidence = "CA27EB8 takes the aligned 64-bit offset in R2:R3 and origin on stack. CA27F3E..5C updates and returns a two-word position. CA27F66 identifies fs_lseek.c."

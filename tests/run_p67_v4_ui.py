@@ -11,7 +11,7 @@ def check_objects(m):
     classes = {
         "lvx_page_content_create": 0x2CDFAEC0,
         "lvx_label_create": 0x2CD87834,
-        "lv_image_create": 0x2CD871C4,
+        "lv_image_create": m.symbols["home_img_class"],
         "lv_bar_create": 0x2CD86EF0,
         "lv_obj_create": 0x2CD80EB0,
     }
@@ -65,7 +65,7 @@ def check_styles(m):
     obj = 0x20003000
     writes, fonts, styles = [], [], []
     m.model(0x002C3A60, lambda *_: 0)  # no local value yet
-    m.model(0x002C4898, lambda *args: writes.append(args))
+    m.model(m.symbols["home_style_set"], lambda *args: writes.append(args))
     m.call("lvx_object_set_size", obj, 129, 53)
     m.call("lvx_object_align", obj, 3, -19, 45)
     m.call("lv_obj_set_style_text_opa", obj, 141, 3)
