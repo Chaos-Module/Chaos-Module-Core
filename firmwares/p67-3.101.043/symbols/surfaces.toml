@@ -247,3 +247,38 @@ calling_convention = "arm-aapcs"
 prototype = "void(void*,int32_t,int32_t)"
 status = "static_recovered"
 evidence = "AP b9db0 RAM text. Image horizontal and vertical scale, 256 is unity."
+
+[[symbol]]
+name = "pointer_period"
+address = 0x0C16D545
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,uint32_t)"
+status = "static_recovered"
+evidence = "AP ad544 stores r1 in the timer period at +0. Own input timer pointer is written at AP 9dabc to indev +28."
+
+[[symbol]]
+name = "cursor_arc_create"
+address = 0x1C0641D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void*)"
+status = "static_recovered"
+evidence = "AP b1610 boot-copy constructor passes parent in r1 and class 2cce5f0c in r0. Draw reads float rotation +34 and main/indicator angles +38..44."
+
+[[symbol]]
+name = "cursor_arc_class"
+address = 0x2CCE5F0C
+isa = "data"
+prototype = "const object_class"
+status = "static_recovered"
+evidence = "AP b1628 literal, loaded by arc constructor at AP b1616."
+
+[[symbol]]
+name = "surface_invalidate"
+address = 0x1C02B305
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "AP 78744 object bounds/invalidation on RAM code. Called after native arc updates at 1c06430c."

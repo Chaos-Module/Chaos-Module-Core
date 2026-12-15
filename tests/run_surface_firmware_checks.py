@@ -48,6 +48,27 @@ def check(ap):
         assert machine.reg_read(UC_ARM_REG_PC) == stop
         return machine.reg_read(UC_ARM_REG_R0)
 
+    # The display image copies Thumb code to a separate RAM alias. The
+    # input constructor stores its timer and display, then the scanner
+    # zeroes a 20-byte packet and reads the packed state at +18.
+    for offset, signature in {
+        0x9DABC: "a062", 0x9DAD6: "6062", 0x9E938: "14220021",
+        0x9E964: "07f10c019847", 0x9E99A: "ba7fc8f85850012a2273",
+        0xB1610: "98b5014600af0448c4f7d2fe04460021",
+        0xB1ACC: "d4ed0d7a94ed107a", 0xB1AE0: "94ed117a",
+        0xB1B7E: "d4ed0d7a94ed0e7a", 0xB1B92: "94ed0f7a",
+        0x78744: "2de9f04784b000af0446fef7f7fdd4e9",
+    }.items():
+        assert ap.startswith(bytes.fromhex(signature), offset), hex(offset)
+    assert bindings["cursor_arc_class"] == int.from_bytes(ap[0xB1628:0xB162C], "little")
+    assert bindings["cursor_arc_create"] == 0x1C0641D1
+    assert bindings["surface_invalidate"] == 0x1C02B305
+    assert int.from_bytes(ap[0xC32F00:0xC32F04], "little") == 24
+    for period in [20, 1000, 20]:
+        machine.mem_write(0x20001000, bytes([0xa5]) * 8)
+        call("pointer_period", 0x20001000, period)
+        assert machine.mem_read(0x20001000, 8) == period.to_bytes(4, "little") + bytes([0xa5]) * 4
+    print("P67 AP passed: pointer input, timer period, sensor stride and arc geometry")
     for value in (2, 1, 0):
         calls.clear()
         assert call("launcher_layout_set", value, 1) == 1
