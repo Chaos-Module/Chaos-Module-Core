@@ -4,10 +4,9 @@ mod foreground;
 mod frame;
 pub(crate) use frame::{frame_fence, frame_idle};
 mod memory;
+#[cfg_attr(chaos_p67_v4, path = "p67_transitions/navigation_v4.rs")]
+mod navigation;
 mod recipe;
-pub(crate) use foreground::{cursor_page, foreground_resource_root};
-use foreground::{page_view, top_id, top_page};
-use memory::{half, put, ram, readable, word};
 use crate::generated_symbols::SYMBOLS as S;
 use crate::transition_runtime::{Backend, Runtime, Surface};
 use core::{
@@ -16,64 +15,41 @@ use core::{
     ptr,
     sync::atomic::{AtomicU32, Ordering},
 };
+pub(crate) use foreground::{cursor_page, foreground_resource_root};
+use foreground::{page_view, top_id, top_page};
+use memory::{half, put, ram, readable, word};
+use navigation::{record, CREATE, DESTROY, FOREGROUND, HIDE, OFFSETS, PAGE_BYTES};
 pub type Handler = unsafe extern "C" fn(u32, u32, u32) -> u32;
-const REGISTRY: u32 = 0x200eb640;
-const TABLE_SLOT: u32 = 0x200eb688;
-const TABLE_STOCK: u32 = 0x2cde7d18;
-const SHOW: u32 = 0x0ca6cc99;
-const CREATE: u32 = 0x0c547699;
-const FOREGROUND: u32 = 0x0c547765;
-const HIDE: u32 = 0x0c5475f9;
-const DESTROY: u32 = 0x0c54751d;
 static mut OWNER: u32 = 0;
 static mut HANDLER: Option<Handler> = None;
-static mut ORIGINAL: u32 = 0;
-static mut TABLE: [u32; 15] = [0; 15];
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut RUNTIME: Runtime = Runtime::new();
 static mut BUSY: bool = false;
-static mut CONTEXT: [u32; 14] = [0; 14];
+static mut CONTEXT: Option<(u32, recipe::Scalars)> = None;
 static mut SHOW_CONTEXT: recipe::Context = [0; recipe::WORDS];
 static mut INPUT: recipe::Arguments = [0; recipe::ARGS];
 static mut OUTPUT: recipe::Arguments = [0; recipe::ARGS];
 // Events write only atomics, including when a native API dispatches synchronously.
 static OBJECTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 static EVENTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
-unsafe fn record(id: u32) -> u32 {
-    let table = word(REGISTRY, 0x18);
-    if table & 3 != 0 || !readable(table, 0x50) {
-        return 0;
-    }
-    let address = word(table, 0x4c);
-    if address & 1 == 0 || !readable(address, 2) {
-        return 0;
-    }
-    let lookup: unsafe extern "C" fn(u32) -> u32 = transmute(address as usize);
-    let app = lookup(id);
-    if app & 3 == 0 && ram(app, 0x68) && half(app, 0x16) == id {
-        app
-    } else {
-        0
-    }
-}
 unsafe fn root(id: u32) -> u32 {
     let app = record(id);
     if app == 0 {
         return 0;
     }
     let proxy = word(app, 4);
-    if !ram(proxy, 0x3a) {
+    if proxy & 3 != 0 || !ram(proxy, 0x3a) {
         return 0;
     }
     let root = word(proxy, 0x2c);
-    if ram(root, 0x34) {
+    if root & 3 == 0 && ram(root, 0x34) {
         root
     } else {
         0
     }
 }
 unsafe fn child(parent: u32, object: u32) -> bool {
-    if !ram(parent, 0x34) || object == 0 {
+    if parent & 3 != 0 || !ram(parent, 0x34) || object == 0 {
         return false;
     }
     let count: unsafe extern "C" fn(u32) -> i32 = transmute(S.child_count);
@@ -117,7 +93,7 @@ unsafe extern "C" fn event(e: *mut c_void) {
     }
 }
 unsafe extern "C" fn completed(animation: u32) {
-    if ram(animation, 4) {
+    if animation & 3 == 0 && ram(animation, 4) {
         if let Some(i) = signal(word(animation, 0)) {
             EVENTS[i].fetch_or(2, Ordering::Release);
         }
@@ -140,13 +116,22 @@ unsafe fn with_runtime(f: impl FnOnce(&mut Runtime, &mut Native)) {
     f(&mut *ptr::addr_of_mut!(RUNTIME), &mut Native);
     BUSY = false;
 }
-unsafe fn patch(app: u32, restore: bool) {
+unsafe fn patch(app: u32, restore: bool) -> bool {
     let entries = [
-        (0x4c, CREATE, on_create as *const () as u32),
-        (0x50, FOREGROUND, on_foreground as *const () as u32),
-        (0x5c, HIDE, on_hide as *const () as u32),
-        (0x64, DESTROY, on_destroy as *const () as u32),
+        (OFFSETS[0], CREATE, on_create as *const () as u32),
+        (OFFSETS[1], FOREGROUND, on_foreground as *const () as u32),
+        (OFFSETS[2], HIDE, on_hide as *const () as u32),
+        (OFFSETS[3], DESTROY, on_destroy as *const () as u32),
     ];
+    // Do not partially attach to a page managed by another provider.
+    if !restore
+        && entries.iter().any(|&(offset, stock, wrapper)| {
+            let current = word(app, offset);
+            current != stock && current != wrapper
+        })
+    {
+        return false;
+    }
     for (offset, stock, wrapper) in entries {
         // Never save wrapper pointers as originals. Only the exact verified
         // stock callback may be replaced, even after native app destruction.
@@ -159,37 +144,44 @@ unsafe fn patch(app: u32, restore: bool) {
             put(app, offset, to);
         }
     }
+    true
+}
+unsafe fn queue_front(id: u32) {
+    if let Some((owner, values)) = CONTEXT {
+        if !BUSY && id == owner && duration(id, 1) != 0 {
+            with_runtime(|runtime, _| runtime.queue(id, values));
+        }
+    }
 }
 unsafe extern "C" fn on_create(app: u32, parent: u32, data: u32) -> u32 {
     let id = half(app, 0x16);
     let stock: unsafe extern "C" fn(u32, u32, u32) -> u32 = transmute(CREATE as usize);
     let result = stock(app, parent, data);
-    if !BUSY && duration(id, 1) != 0 {
-        with_runtime(|runtime, _| runtime.queue(id, CONTEXT));
-    }
+    queue_front(id);
     result
 }
 unsafe extern "C" fn on_foreground(app: u32) {
     let id = half(app, 0x16);
     let stock: unsafe extern "C" fn(u32) = transmute(FOREGROUND as usize);
     stock(app);
-    if !BUSY && duration(id, 1) != 0 {
-        with_runtime(|runtime, _| runtime.queue(id, CONTEXT));
-    }
+    queue_front(id);
 }
 unsafe fn before_close(app: u32) {
-    if BUSY || !ram(app, 0x68) {
+    if BUSY || app & 3 != 0 || !ram(app, PAGE_BYTES) {
         return;
     }
     let id = half(app, 0x16);
     let proxy = word(app, 4);
-    if !ram(proxy, 0x3a)
-        || ((proxy + 0x39) as *const u8).read_volatile() == 0
-        || duration(id, 2) == 0
-    {
+    if proxy & 3 != 0 || !ram(proxy, 0x3a) || ((proxy + 0x39) as *const u8).read_volatile() == 0 {
         return;
     }
-    let close = recipe::exit(CONTEXT);
+    let Some((owner, values)) = CONTEXT else {
+        return;
+    };
+    if id != owner || record(id) != app || duration(id, 2) == 0 {
+        return;
+    }
+    let close = recipe::exit(values);
     with_runtime(|runtime, b| runtime.before_close(b, id, close));
 }
 unsafe extern "C" fn on_hide(app: u32) {
@@ -206,41 +198,72 @@ unsafe extern "C" fn on_destroy(app: u32) {
     // mapping here. Each wrapper always calls its verified native original.
     with_runtime(|runtime, b| runtime.after_close(b));
 }
-unsafe extern "C" fn on_show(id: u32, arg: u32, input: u32, output: u32) -> u32 {
-    if id > 255 {
-        let app = record(id);
-        if app != 0
-            && (word(app, 0x4c) == CREATE || word(app, 0x4c) == on_create as *const () as u32)
-        {
-            patch(app, false);
-            if !BUSY {
-                if let Some(values) = recipe::request(arg, input, output) {
-                    CONTEXT = values;
-                    if duration(id, 1) != 0 {
-                        let mut accepted = false;
-                        with_runtime(|runtime, b| accepted = runtime.open(b, id, values));
-                        if accepted {
-                            return 0;
-                        }
-                    }
-                }
-                with_runtime(|runtime, b| {
-                    runtime.cancel_open(b, true);
-                    runtime.cancel_close(b);
-                });
+unsafe fn try_open(id: u32, arg: u32, input: u32, output: u32) -> bool {
+    if BUSY || OWNER == 0 || !(256..0xffff).contains(&id) {
+        return false;
+    }
+    let app = record(id);
+    if app == 0 {
+        return false;
+    }
+    let request = if navigation::desktop() {
+        recipe::request(arg, input, output)
+    } else {
+        None
+    };
+    // On v4, deep links and non-desktop launch modes keep their own
+    // lifecycle. A prior accepted desktop request still needs delivery.
+    if (request.is_some() || !cfg!(chaos_p67_v4)) && !patch(app, false) {
+        return false;
+    }
+    CONTEXT = request.map(|values| (id, values));
+    if let Some(values) = request {
+        if duration(id, 1) != 0 {
+            let mut accepted = false;
+            with_runtime(|runtime, b| accepted = runtime.open(b, id, values));
+            if accepted {
+                return true;
             }
         }
     }
-    let stock: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 = transmute(SHOW as usize);
-    stock(id, arg, input, output)
+    with_runtime(|runtime, b| {
+        runtime.cancel_open(b, true);
+        runtime.cancel_close(b);
+    });
+    false
+}
+
+#[cfg(not(chaos_p67_v4))]
+unsafe extern "C" fn on_show(id: u32, arg: u32, input: u32, output: u32) -> u32 {
+    if try_open(id, arg, input, output) {
+        0
+    } else {
+        navigation::show(id, arg, input, output)
+    }
+}
+#[cfg(chaos_p67_v4)]
+unsafe extern "C" fn on_show(id: u16, arg: u32, input: u32, output: u32) {
+    if !try_open(id as u32, arg, input, output) {
+        navigation::show(id, arg, input, output);
+    }
 }
 unsafe extern "C" fn tick(_timer: *mut c_void) {
     with_runtime(|runtime, b| runtime.tick(b));
 }
 
+unsafe fn timer() -> bool {
+    if TIMER.is_null() {
+        TIMER = crate::platform::lv_timer_create(tick, 20, ptr::null_mut());
+    }
+    !TIMER.is_null()
+}
+
 #[inline(never)]
 pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
-    if OWNER != 0 && OWNER != owner {
+    if owner == 0 {
+        return -22;
+    }
+    if BUSY || OWNER != 0 && OWNER != owner {
         return -16;
     }
     if handler.is_none() {
@@ -250,71 +273,15 @@ pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
         with_runtime(|runtime, b| runtime.stop(b));
         HANDLER = None;
         OWNER = 0;
-        // Enumerate live descriptors, never dereference a cached freed pointer.
-        let head = word(REGISTRY, 0);
-        if ram(head, 8) {
-            let mut node = word(head, 4);
-            for _ in 0..256 {
-                if node == head || !ram(node, 0x12) {
-                    break;
-                }
-                let id = half(node, 0x10);
-                if id > 255 {
-                    let app = record(id);
-                    if app != 0 {
-                        patch(app, true);
-                    }
-                }
-                node = word(node, 4);
-            }
-        }
-        if word(TABLE_SLOT, 0) == ptr::addr_of!(TABLE) as u32 {
-            let unchanged = (0..15).all(|i| {
-                let expected = if i == 6 {
-                    on_show as *const () as u32
-                } else {
-                    word(TABLE_STOCK, i as u32 * 4)
-                };
-                TABLE[i] == expected
-            });
-            if unchanged {
-                put(TABLE_SLOT, 0, ORIGINAL);
-            } else if TABLE[6] == on_show as *const () as u32 {
-                // A third party edited our copied table in place. Keep those
-                // entries and restore only the show slot we own.
-                TABLE[6] = SHOW;
-            }
-        }
-        ORIGINAL = 0;
+        CONTEXT = None;
+        navigation::disable();
         // Keep the single maintenance timer alive to retire in-flight native
         // animations. It holds Core callbacks only, never the stopped Cube.
         return 0;
     }
-    if ORIGINAL == 0 {
-        let current = word(TABLE_SLOT, 0);
-        if current & 3 != 0 || !readable(current, 60) {
-            return -95;
-        }
-        for i in 0..15 {
-            if word(current, i * 4) != word(TABLE_STOCK, i * 4) {
-                return -95;
-            }
-        }
-        if TIMER.is_null() {
-            TIMER = crate::platform::lv_timer_create(tick, 20, ptr::null_mut());
-            if TIMER.is_null() {
-                return -12;
-            }
-        }
-        for i in 0..15 {
-            TABLE[i] = word(current, i as u32 * 4);
-        }
-        TABLE[6] = on_show as *const () as u32;
-        ORIGINAL = current;
-        core::arch::asm!("dmb", options(nostack, preserves_flags));
-        put(TABLE_SLOT, 0, ptr::addr_of!(TABLE) as u32);
-    } else if word(TABLE_SLOT, 0) != ptr::addr_of!(TABLE) as u32 {
-        return -16;
+    let status = navigation::enable();
+    if status != 0 {
+        return status;
     }
     HANDLER = handler;
     OWNER = owner;
@@ -354,7 +321,7 @@ impl Backend for Native {
         unsafe {
             let free = (0..8).find(|&i| OBJECTS[i].load(Ordering::Acquire) == 0)?;
             let parent = frame::top();
-            if !ram(parent, 0x34) {
+            if parent & 3 != 0 || !ram(parent, 0x34) {
                 return None;
             }
             let source = if closing {
@@ -381,11 +348,7 @@ impl Backend for Native {
                 }
                 snapshot
             } else {
-                let node = crate::platform::app_lookup(id) as u32;
-                if !ram(node, 16) {
-                    return None;
-                }
-                let icon = word(node, 12);
+                let icon = navigation::icon(id);
                 if !readable(icon, 1) {
                     return None;
                 }
@@ -505,10 +468,8 @@ impl Backend for Native {
             SHOW_CONTEXT = recipe::expand(context);
             INPUT = recipe::arguments(false, ptr::addr_of!(SHOW_CONTEXT) as u32);
             OUTPUT = recipe::arguments(true, 0);
-            let f: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 = transmute(SHOW as usize);
-            f(
+            navigation::replay(
                 id,
-                0,
                 ptr::addr_of!(INPUT) as u32,
                 ptr::addr_of!(OUTPUT) as u32,
             );
