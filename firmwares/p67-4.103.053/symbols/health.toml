@@ -117,3 +117,21 @@ calling_convention = "arm-aapcs"
 prototype = "int(int fd)"
 status = "static_recovered"
 evidence = "AP 808c3c53. C55654A checks the signed flush status after writing the buffered view. C55860C and C558F82 also flush the all-day and daily databases."
+
+[[symbol]]
+name = "fitness_guard_enter"
+address = 0x002A2DFD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "C9CCDB2..DD0 and C9CB798..7B0 pair the native board critical-section entries via CBBB2F8 and CBBAE18. 2A2DFC returns the previous priority mask. Only for short UI-owner memory operations."
+
+[[symbol]]
+name = "fitness_guard_leave"
+address = 0x002A2E0B
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t saved)"
+status = "static_recovered"
+evidence = "2A2E0A restores the exact token returned by the paired entrance. C9CAA26..4E preserves the outer token across a nested call to C9CA960."

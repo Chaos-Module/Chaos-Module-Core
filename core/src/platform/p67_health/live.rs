@@ -2,20 +2,9 @@
 //! reference, dispatch through another task's fd or synthetic sensor event.
 use super::codec::{Day, STALE, VIGOR};
 use crate::generated_symbols::SYMBOLS as S;
-use core::{mem::transmute, ptr};
+use core::ptr;
+use super::guard::critical;
 const UNAVAILABLE: i32 = -19;
-fn critical<T>(f: impl FnOnce() -> Result<T, i32>) -> Result<T, i32> {
-    unsafe {
-        let lock: unsafe extern "C" fn() -> i32 = transmute(S.nuttx_sched_lock);
-        let unlock: unsafe extern "C" fn() -> i32 = transmute(S.nuttx_sched_unlock);
-        if lock() != 0 {
-            return Err(-16);
-        }
-        let result = f();
-        unlock();
-        result
-    }
-}
 fn ram(a: usize, n: usize) -> bool {
     a & 3 == 0
         && a.checked_add(n).is_some_and(|end| {
@@ -88,7 +77,7 @@ pub(super) struct Snapshot {
     owner: usize,
 }
 impl Snapshot {
-    /// Requires the scheduler guard. Verify the complete owner chain before
+    /// Requires the memory guard. Verify the complete owner chain before
     /// deriving an address and recheck it before writing after any file I/O.
     unsafe fn capture(day: Day) -> Result<Self, i32> {
         let a = object(S.fitness_allday_slot, 12, S.fitness_allday_db_type)?;
@@ -175,7 +164,7 @@ use super::{
     vitality::{read_file, Totals},
 };
 
-/// One capture per side of the VFS transaction. The scheduler guard covers
+/// One capture per side of the VFS transaction. The memory guard covers
 /// the object chain and small aligned words, never heap allocation or I/O.
 #[cfg(not(chaos_p67_v4))]
 #[derive(PartialEq, Eq)]

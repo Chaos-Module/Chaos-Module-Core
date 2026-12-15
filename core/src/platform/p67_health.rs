@@ -7,6 +7,7 @@ mod details;
 mod vitality;
 #[cfg(not(chaos_p67_v4))]
 pub(crate) use details::Edit;
+mod guard;
 mod live;
 mod sleep;
 mod steps;
