@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Read the current page on each UI callback. Never retain the native view.
+use super::memory::{half, ram, word};
+#[cfg(chaos_p67_v4)]
+use crate::generated_symbols::SYMBOLS as S;
+use core::mem::transmute;
+
+#[cfg(not(chaos_p67_v4))]
+pub(super) unsafe fn top_page() -> u32 {
+    let manager = 0x2013ede4;
+    let count = half(manager, 0);
+    let index = half(manager, 2);
+    if count == 0 || index == 0 || index > count {
+        return 0;
+    }
+    let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(0x0ca6a7cdusize);
+    let page = get(manager, index - 1);
+    if ram(page, 0x34) {
+        page
+    } else {
+        0
+    }
+}
+#[cfg(chaos_p67_v4)]
+pub(super) unsafe fn top_page() -> u32 {
+    let current: unsafe extern "C" fn() -> u32 = transmute(S.page_current);
+    let page = current();
+    if page & 3 == 0 && ram(page, 168) && ((page + 47) as *const u8).read_volatile() != 4 {
+        page
+    } else {
+        0
+    }
+}
+
+pub(super) unsafe fn page_view(page: u32) -> u32 {
+    let view = word(page, if cfg!(chaos_p67_v4) { 0x38 } else { 0x30 });
+    if view & 3 == 0 && ram(view, 64) {
+        view
+    } else {
+        0
+    }
+}
+
+/// Re-resolve the current descriptor each time. Only compare these values,
+/// never dereference a descriptor or view saved by a previous input callback.
+pub(crate) unsafe fn cursor_page() -> [u32; 4] {
+    let descriptor = top_page();
+    if descriptor == 0 {
+        return [0; 4];
+    }
+    let ids = word(descriptor, 0x14);
+    let dial = ids >> 16 == 16 && crate::platform::p67_display::showing_dial();
+    [descriptor, ids, page_view(descriptor), dial as u32]
+}
+/// Resolve only the currently mounted native activity. Home panels have
+/// independent lifetimes and are enumerated by the home adapter instead.
+pub(crate) unsafe fn foreground_resource_root() -> u32 {
+    let page = top_page();
+    if page == 0 {
+        return 0;
+    }
+    let id = half(page, 0x16);
+    if matches!(id, 0 | 16 | 0xffff) || id == crate::app::app_id() as u32 {
+        return 0;
+    }
+    let view = page_view(page);
+    if view != 0 && word(view, 0x2c) & 1 == 0 {
+        view
+    } else {
+        0
+    }
+}
+pub(super) unsafe fn top_id() -> u32 {
+    let page = top_page();
+    if page == 0 {
+        0xffff
+    } else {
+        half(page, 0x16)
+    }
+}

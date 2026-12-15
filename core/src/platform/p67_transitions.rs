@@ -1,5 +1,11 @@
-//! P67 3.101.043 application descriptors, native transitions and image lifetime.
+//! P67 application descriptors, native transitions and image lifetime.
 //! Firmware facts and validation scope are recorded in abi/transitions.md.
+mod foreground;
+mod memory;
+pub(crate) use foreground::{cursor_page, foreground_resource_root};
+use foreground::{page_view, top_id, top_page};
+use memory::{half, put, ram, readable, word};
+use crate::generated_symbols::SYMBOLS as S;
 use crate::transition_runtime::{Backend, Runtime, Surface};
 use core::{
     ffi::c_void,
@@ -32,32 +38,6 @@ static mut OUTPUT: [u32; 2] = [0; 2];
 // Events write only atomics, including when a native API dispatches synchronously.
 static OBJECTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 static EVENTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
-fn within(p: u32, n: u32, start: u32, end: u32) -> bool {
-    p >= start && p.checked_add(n).is_some_and(|last| last <= end)
-}
-fn ram(p: u32, n: u32) -> bool {
-    // P67 has 32 MiB PSRAM. Heap objects and native lv_anim_t instances use
-    // the data alias, while 0x1c.. is the separate executable alias.
-    within(p, n, 0x20000000, 0x20160000)
-        || within(p, n, 0x3c000000, 0x3e000000)
-        || within(p, n, 0x38000000, 0x3a000000)
-}
-fn readable(p: u32, n: u32) -> bool {
-    ram(p, n)
-        || within(p, n, 0x00200000, 0x00360000)
-        || within(p, n, 0x1c000000, 0x1e000000)
-        || within(p, n, 0x0c000000, 0x0d000000)
-        || within(p, n, 0x2c000000, 0x2d000000)
-}
-unsafe fn word(p: u32, o: u32) -> u32 {
-    ((p + o) as *const u32).read_volatile()
-}
-unsafe fn half(p: u32, o: u32) -> u32 {
-    ((p + o) as *const u16).read_volatile() as u32
-}
-unsafe fn put(p: u32, o: u32, v: u32) {
-    ((p + o) as *mut u32).write_volatile(v)
-}
 unsafe fn record(id: u32) -> u32 {
     let table = word(REGISTRY, 0x18);
     if table & 3 != 0 || !readable(table, 0x50) {
@@ -91,61 +71,12 @@ unsafe fn root(id: u32) -> u32 {
         0
     }
 }
-unsafe fn top_page() -> u32 {
-    let manager = 0x2013ede4;
-    let count = half(manager, 0);
-    let index = half(manager, 2);
-    if count == 0 || index == 0 || index > count {
-        return 0;
-    }
-    let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(0x0ca6a7cdusize);
-    let page = get(manager, index - 1);
-    if ram(page, 0x34) {
-        page
-    } else {
-        0
-    }
-}
-/// Re-resolve the current descriptor each time. Only compare these values,
-/// never dereference a descriptor or view saved by a previous input callback.
-pub(crate) unsafe fn cursor_page() -> [u32; 4] {
-    let descriptor = top_page();
-    if descriptor == 0 {
-        return [0; 4];
-    }
-    let ids = word(descriptor, 0x14);
-    let dial = ids >> 16 == 16 && super::p67_display::showing_dial();
-    [descriptor, ids, word(descriptor, 0x30), dial as u32]
-}
-/// Resolve only the currently mounted native activity. Home panels have
-/// independent lifetimes and are enumerated by the home adapter instead.
-#[cfg(feature = "cube-intake")]
-pub(crate) unsafe fn foreground_resource_root() -> u32 {
-    let page = top_page();
-    if page == 0 {
-        return 0;
-    }
-    let id = half(page, 0x16);
-    if matches!(id, 0 | 16 | 0xffff) || id == crate::app::app_id() as u32 {
-        return 0;
-    }
-    let view = word(page, 0x30);
-    if ram(view, 64) && word(view, 0x2c) & 1 == 0 { view } else { 0 }
-}
-unsafe fn top_id() -> u32 {
-    let page = top_page();
-    if page == 0 {
-        0xffff
-    } else {
-        half(page, 0x16)
-    }
-}
 unsafe fn child(parent: u32, object: u32) -> bool {
     if !ram(parent, 0x34) || object == 0 {
         return false;
     }
-    let count: unsafe extern "C" fn(u32) -> i32 = transmute(0x0c5881d9usize);
-    let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(0x0c5886e1usize);
+    let count: unsafe extern "C" fn(u32) -> i32 = transmute(S.child_count);
+    let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(S.child_at);
     let n = count(parent);
     if !(0..=128).contains(&n) {
         return false;
@@ -161,7 +92,7 @@ unsafe fn front(id: u32) -> bool {
     if page == 0 || app_root == 0 {
         return false;
     }
-    let page_root = word(page, 0x30);
+    let page_root = page_view(page);
     page_root == app_root || child(page_root, app_root)
 }
 fn signal(object: u32) -> Option<usize> {
@@ -462,7 +393,7 @@ impl Backend for Native {
         unsafe { crate::platform::motion_milliseconds().unwrap_or(0) }
     }
     fn screen_on(&mut self) -> bool {
-        unsafe { (0x2013fbd2 as *const u8).read_volatile() == 2 }
+        crate::platform::p67_display::power() == 2
     }
     fn home(&mut self) -> bool {
         unsafe { top_id() == 16 }
@@ -476,7 +407,7 @@ impl Backend for Native {
             if root == 0 || word(root, 0x2c) & 1 != 0 {
                 return false;
             }
-            let count: unsafe extern "C" fn(u32) -> i32 = transmute(0x0c5881d9usize);
+            let count: unsafe extern "C" fn(u32) -> i32 = transmute(S.child_count);
             let ready = count(root) > 0;
             if ready {
                 let invalidate: unsafe extern "C" fn(u32) = transmute(0x0c10cbb5usize);
