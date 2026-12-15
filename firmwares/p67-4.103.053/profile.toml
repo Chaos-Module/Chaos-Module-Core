@@ -7,6 +7,7 @@ firmware_build = "CONBINE_LTALM078_T4.103.053"
 ap_sha256 = "808c3c53f773611509011157305f69b183ef93986babdd007a36623008ca13b1"
 ap_size_bytes = 14737900
 ota_sha256 = "4df172ed28cd7b9b9a558eec3d5de868691b23fe5e0e08f6cac8fc9aa3e29071"
+ota_model = "miwear.watch.p67cn"
 native_ready = false
 native_layout = "p67_v4"
 cube_target = "band10pro-4.103.053"

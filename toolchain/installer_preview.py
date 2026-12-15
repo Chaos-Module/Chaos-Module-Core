@@ -16,12 +16,24 @@ def verify_firmware(ota, profile):
             raise ValueError("Wrong full OTA for selected target")
         with zipfile.ZipFile(stream) as archive:
             ap = archive.read("vela_ap.bin")
-    if (len(ap) != profile["ap_size_bytes"]
-            or hashlib.sha256(ap).hexdigest() != profile["ap_sha256"]
-            or b"miwear.watch." + profile["device_id"].encode() + b"\0" not in ap):
-        raise ValueError("Wrong installer AP identity")
     cells = profile["boot_identity"]
-    for key, prefix in (("version", b"ro.build.version="), ("build", b"REV_INFO=")):
+    model = "miwear.watch." + profile["device_id"]
+    marker = model.encode() + b"\0"
+    build_prefix = b"REV_INFO="
+    if profile.get("native_layout") == "p67_v4":
+        # This AP has a multi-region model table, not a NUL-terminated
+        # model string. Only the two pinned hashes identify the image.
+        if (profile.get("ota_model") != model + "cn"
+                or cells.get("build_property") != "ro.build.id"
+                or cells.get("match_build") is not True or cells.get("terminator") != "lf"
+                or cells["readable_end"] - cells["readable_start"] != len(ap)):
+            raise ValueError("Inconsistent P67 v4 OTA identity policy")
+        marker = b'"miwear_model": "' + profile["ota_model"].encode() + b'"'
+        build_prefix = b"ro.build.id="
+    if (len(ap) != profile["ap_size_bytes"]
+            or hashlib.sha256(ap).hexdigest() != profile["ap_sha256"] or marker not in ap):
+        raise ValueError("Wrong installer AP identity")
+    for key, prefix in (("version", b"ro.build.version="), ("build", build_prefix)):
         offset = cells[key + "_address"] - cells["readable_start"]
         record = prefix + profile["firmware_" + key].encode() + b"\n"
         if offset < len(prefix) or not ap.startswith(record, offset - len(prefix)):
