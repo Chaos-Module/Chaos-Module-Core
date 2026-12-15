@@ -1,0 +1,79 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "settings_context"
+address = 0x2010D384
+isa = "data"
+status = "static_recovered"
+evidence = "C7548DC..E8 allocates 12 bytes. C754848 stores the list at +0, C7548B2 publishes +4 after initialization. C7540AE..B8 frees and clears the context."
+
+[[symbol]]
+name = "settings_list_class"
+address = 0x2CDFA648
+isa = "data"
+status = "static_recovered"
+evidence = "C75483A creates the list. C889960..74 supplies this class to the LVGL object constructor."
+
+[[symbol]]
+name = "settings_list_set_adapter"
+address = 0x0C88997D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *list, const uint32_t adapter[10])"
+status = "static_recovered"
+evidence = "C88997C checks create/bind/kind/count, then copies exactly ten words to list +0x7C. No retained pointer."
+
+[[symbol]]
+name = "settings_list_refresh"
+address = 0x0C88A7C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *list)"
+status = "static_recovered"
+evidence = "C754078..8C refreshes the live list on resume. C88A7CC..E6 calls count with list and adapter data, then updates list +0xBC."
+
+[[symbol]]
+name = "settings_row_create"
+address = 0x0C5F6ED5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *list)"
+status = "static_recovered"
+evidence = "C7543AA..B0 creates a settings row, class 2CDC4534 with parent in R0. Returns the initialized row."
+
+[[symbol]]
+name = "settings_row_config"
+address = 0x0C5F6F21
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row, const char *icon, const char *primary, const char *secondary, int32_t badge, uint8_t flag_a, uint8_t flag_b)"
+status = "static_recovered"
+evidence = "C7543C0..D2 supplies four registers and stack arguments 0, 0, 9. C5F6F28..36 checks row variant and reads flags."
+
+[[symbol]]
+name = "settings_row_update"
+address = 0x0C5F7535
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row, const char *icon, const char *primary, const char *secondary, int32_t badge, uint8_t selected)"
+status = "static_recovered"
+evidence = "C754446..5C binds icon and labels, stack arguments badge and selection. C5F7542..46 reads both. No defined return."
+
+[[symbol]]
+name = "settings_row_title_mode"
+address = 0x0C5F7AB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row, uint8_t enabled)"
+status = "static_recovered"
+evidence = "C7543B2..B4 sets byte +0x62 to 1 before configuring the row. Label update checks this byte at C5F759E."
+
+[[symbol]]
+name = "settings_row_secondary_mode"
+address = 0x0C5F7AC5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *row, uint8_t enabled)"
+status = "static_recovered"
+evidence = "C7543B8..BC sets byte +0x63 to 1 before configuring the row. C5F7AC8 stores R1."
