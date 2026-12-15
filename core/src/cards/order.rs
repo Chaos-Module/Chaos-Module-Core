@@ -53,7 +53,7 @@ impl Entry {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Edit {
+pub(crate) enum Edit {
     Hide(bool),
     Pin(bool),
     Move { to: usize, home: bool },

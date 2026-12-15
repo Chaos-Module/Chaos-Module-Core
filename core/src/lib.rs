@@ -42,6 +42,8 @@ mod connect;
 mod connect_ui;
 #[cfg(feature = "cube-intake")]
 mod cube_intake;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+mod cards;
 #[cfg(feature = "cube-intake")]
 #[cfg(feature = "cube-intake")]
 mod cube_management;

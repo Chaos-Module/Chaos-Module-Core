@@ -327,6 +327,7 @@ pub(crate) unsafe fn refresh_owner(owner: u32) {
 }
 
 pub(crate) unsafe fn mark_changed(index: usize) {
+    crate::homepage::changed();
     if SELECTED == Some(index) && cube_runtime::active(index).is_none() {
         SELECTED = None;
     }
@@ -645,6 +646,16 @@ unsafe fn clicked(event: *mut c_void) -> bool {
 
 unsafe extern "C" fn click<const INDEX: usize>(event: *mut c_void) {
     dispatch_click(INDEX, event);
+}
+
+#[cfg(chaos_target_generated)]
+pub(crate) fn has_tool(index: usize) -> bool { active_pages(index).is_some() }
+
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe fn with_tool_title(index: usize, render: impl FnOnce(&[u8])) {
+    if let Some((module, _)) = active_pages(index) {
+        render(text((module.title)(0), 128).unwrap_or("功能\0".as_bytes()));
+    }
 }
 
 fn active_pages(index: usize) -> Option<(crate::cube_abi::Pages, u32)> {

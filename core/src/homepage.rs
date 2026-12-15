@@ -2,6 +2,8 @@
 //! widgets, titles, values or reserved image slots are built into this page.
 use core::{ffi::c_void,ptr};
 use crate::{components,cube_readouts,platform,ui};
+#[cfg(chaos_target_generated)]
+mod shortcuts;
 static mut ROOT:*mut c_void=ptr::null_mut();
 static mut BODY_ROOT:*mut c_void=ptr::null_mut();
 static mut CONTENT:*mut c_void=ptr::null_mut();
@@ -13,11 +15,16 @@ static mut DIRTY:bool=true;
 pub(crate) unsafe fn changed() {DIRTY=true;}
 unsafe fn rebuild() {
     if !VISIBLE || BODY_ROOT.is_null() {return;}
+    #[cfg(chaos_target_generated)]
+    shortcuts::clear();
     cube_readouts::unmount();
     if !CONTENT.is_null() {platform::lvx_object_delete(CONTENT);}
     let b=components::backend();
     CONTENT=crate::core_pages::scrolling_body(BODY_ROOT);
     if CONTENT.is_null() {return;}
+    #[cfg(chaos_target_generated)]
+    let y=shortcuts::mount(CONTENT,ui::HEADER_H);
+    #[cfg(not(chaos_target_generated))]
     let y=cube_readouts::mount(CONTENT, ui::HEADER_H);
     chaos_ui::section_heading(&b,CONTENT,y,"工具\0".as_bytes());
     chaos_ui::action_card(&b,CONTENT,y+50,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
@@ -64,6 +71,8 @@ pub unsafe fn pause() {
 pub unsafe fn unmount() {
     #[cfg(chaos_target_generated)]
     crate::motion::forget_tree(ROOT);
+    #[cfg(chaos_target_generated)]
+    shortcuts::clear();
     pause();cube_readouts::unmount();
     ROOT=ptr::null_mut();BODY_ROOT=ptr::null_mut();CONTENT=ptr::null_mut();CLOCK=ptr::null_mut();DIRTY=true;
 }
