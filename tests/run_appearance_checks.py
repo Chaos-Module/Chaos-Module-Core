@@ -87,19 +87,13 @@ def check(ap, build, identifier="system_appearance"):
         assert m.advance() == 1_000_000
         assert m.files[pkg["load_result"].encode()] == status
 
+    if theme:
+        from theme_model import Theme
+        assert not {"font_management", "icon_management"} & {p["id"] for p in packages}
+        fixture = Theme(m, symbols, stub, word)
     m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
     assert m.advance() == 1_000_000
     request("load_request", b"active\n")
-    if theme:
-        from theme_model import Theme
-        fixture = Theme(m, symbols, stub, word)
-        appearance = pkg
-        for key in ("font_management", "icon_management"):
-            pkg = next(p for p in packages if p["id"] == key)
-            m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
-            assert m.advance() == 1_000_000
-            request("load_request", b"active\n")
-        pkg = appearance
     root = m.mount(3)
 
     def under(h):
@@ -208,9 +202,7 @@ def check(ap, build, identifier="system_appearance"):
         return dot(m, stub, symbols, word, tap, request)
     if theme:
         fixture.exercise(tap, back, texts, click, under)
-        for key in ("icon_management", "font_management"):
-            pkg = next(p for p in packages if p["id"] == key)
-            request("disable_request", b"disabled\n")
+        request("disable_request", b"disabled\n")
         fixture.stopped()
         return
     tap("系统美化")

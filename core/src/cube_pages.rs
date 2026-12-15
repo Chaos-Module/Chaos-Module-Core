@@ -40,24 +40,14 @@ static mut PAGE_LAYER: Option<transition::Body> = None;
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
-// One scoped link from the settings provider into another module. The
-// parent keeps its own route and scroll position while the child is visible.
-static mut RELATED:Option<usize>=None;
-static mut RETURN_MODULE:Option<usize>=None;
 static mut ENTRY_PAGE:Option<(usize,u32)>=None;
 unsafe fn entry_page()->u32{
-    RETURN_MODULE=None;
     ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
 }
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-pub(crate) unsafe fn open_related(owner:u32,index:usize)->i32{
-    if !event_owner(owner)||DEPTH!=0||Some(index)==SELECTED||active_pages(index).is_none(){return -13}
-    RELATED=Some(index);0
-}
-#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-pub(crate) unsafe fn open_app_icon(index:usize) {
-    if active_pages(index).is_some_and(|(pages,_)|pages.count>2) {
-        ENTRY_PAGE=Some((index,2));
+pub(crate) unsafe fn open_app_icon(index:usize,page:u32) {
+    if active_pages(index).is_some_and(|(pages,_)|pages.count>page) {
+        ENTRY_PAGE=Some((index,page));
         open_module(index);
     }
 }
@@ -643,11 +633,6 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         SELECTED = None;
     } else {
         DEPTH -= 1;
-        if DEPTH==0 {
-            if let Some(parent)=ptr::replace(ptr::addr_of_mut!(RETURN_MODULE),None) {
-                SELECTED=Some(parent).filter(|&i|active_pages(i).is_some());
-            }
-        }
     }
     DIRTY = true;
     schedule_repaint();
@@ -747,7 +732,6 @@ unsafe fn dispatch_action(module: crate::cube_abi::Pages, owner: u32, action: u1
     permit: Option<Confirmation>, editing: bool) -> bool
 {
     EVENT = Some((owner, module.count));
-    RELATED = None;
     DELETE_PERMIT = permit;
     NEXT_PAGE = None;
     REDRAW = false;
@@ -756,12 +740,7 @@ unsafe fn dispatch_action(module: crate::cube_abi::Pages, owner: u32, action: u1
     KEYBOARD_EDIT_PENDING = editing && result == 0 && REDRAW && matches!(NEXT_PAGE, None);
     DELETE_PERMIT=None;
     if result == 0 {
-        if let Some(index)=RELATED {
-            RETURN_MODULE=SELECTED;
-            SELECTED=Some(index);
-            DEPTH=1; STACK[1]=0; READING[1]=None;
-            DIRTY=true;
-        } else if let Some(page) = NEXT_PAGE {
+        if let Some(page) = NEXT_PAGE {
             DEPTH += 1;
             READING[DEPTH] = None;
             STACK[DEPTH] = page;

@@ -41,8 +41,8 @@ pub unsafe extern "C" fn open_tools(event:*mut c_void) {
 #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
 unsafe extern "C" fn app_icon(event:*mut c_void) {
     if clicked(event) {
-        if let Some(i)=crate::platform::p67_display::theme::provider(2) {
-            crate::cube_pages::open_app_icon(i);
+        if let Some((i,page))=crate::platform::p67_display::theme::app_page() {
+            crate::cube_pages::open_app_icon(i,page);
         }
     }
 }
@@ -137,7 +137,7 @@ unsafe fn mount(state:&State,id:u16) {
     if id==SETTINGS_ID {
         const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
         #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
-        let icon=crate::platform::p67_display::theme::provider(2).is_some();
+        let icon=crate::platform::p67_display::theme::app_page().is_some();
         #[cfg(not(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated)))]
         let icon=false;
         #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]

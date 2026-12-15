@@ -49,9 +49,57 @@ unsafe fn save(new: Pref) -> Result<(), i32> {
     PREF = new;
     Ok(())
 }
-pub(crate) unsafe fn provider(kind: u8) -> Option<usize> {
-    (0..cube_intake::COUNT)
-        .find(|&i| cube_intake::theme_role(i) == kind && cube_runtime::active(i).is_some())
+// A page is registered by the approved provider during activation. Resolve
+// the owner again on tap, since a module can stop while Settings is visible.
+static mut APP_PAGE: u32 = 0;
+pub(crate) unsafe fn app_page() -> Option<(usize, u32)> {
+    let owner = STATE[1].owner;
+    let index = cube_runtime::owner_index(owner)?;
+    let (image, live) = cube_runtime::active(index)?;
+    (owner != 0 && live == owner && APP_PAGE < image.pages?.count).then_some((index, APP_PAGE))
+}
+
+unsafe fn attach(owner: u32, page: u32) -> Result<i32, i32> {
+    if !cube_runtime::starting(owner)
+        || page == 0
+        || page >= 256
+        || STATE[0].owner != 0
+        || STATE[1].owner != 0
+    {
+        return Err(-13);
+    }
+    APP_PAGE = page;
+    for k in 0..2 {
+        let slot = PREF.slots[k];
+        STATE[k] = State {
+            owner,
+            job: (PREF.flags & (1 << k) != 0 && slot != 0).then_some(slot),
+            ..EMPTY
+        };
+    }
+    if let Err(e) = icons::set_app(PREF.app) {
+        STATE[1].error = e;
+    }
+    Ok(0)
+}
+
+unsafe fn detach(owner: u32) -> Result<i32, i32> {
+    if !cube_runtime::stopping(owner) || STATE[0].owner != owner || STATE[1].owner != owner {
+        return Err(-13);
+    }
+    // Keep both owners and all pending work until every native reference is
+    // safely detached. A busy face must never be closed from a failed stop.
+    let old_app = icons::app();
+    let old_pack = icons::slot();
+    icons::set_app(0)?;
+    if let Err(e) = icons::select(0).and_then(|_| font::release()) {
+        let _ = icons::select(old_pack);
+        let _ = icons::set_app(old_app);
+        return Err(e);
+    }
+    APP_PAGE = 0;
+    STATE = [EMPTY; 2];
+    Ok(0)
 }
 unsafe fn clear(k: usize) -> Result<(), i32> {
     if k == 0 {
@@ -83,16 +131,10 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
         return Err(-13);
     }
     let k = (kind - 1) as usize;
-    if op == 2 && k < 2 && STATE[k].owner == owner && cube_runtime::stopping(owner) {
-        clear(k)?;
-        if k == 1 {
-            icons::set_app(0)?
-        }
-        STATE[k] = EMPTY;
-        return Ok(0);
+    if (op, kind) == (14, 3) {
+        return detach(owner);
     }
-    let role = cube_runtime::owner_index(owner).map_or(0, cube_intake::theme_role);
-    if role == 0 {
+    if cube_runtime::owner_index(owner).map(cube_intake::theme_role) != Some(3) {
         return Err(-13);
     }
     if !LOADED {
@@ -100,13 +142,9 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
         LOADED = true
     }
     let event = cube_pages::event_owner(owner);
-    if role == 3 {
+    if kind == 3 {
         return match (op, kind) {
-            (9, 1 | 2) => Ok(provider(kind as u8).is_some() as i32),
-            (10, 1 | 2) if event => Ok(cube_pages::open_related(
-                owner,
-                provider(kind as u8).ok_or(-2)?,
-            )),
+            (13, 3) => attach(owner, v),
             (11, 3) => Ok(PREF.flags as i32),
             (12, 3) if v <= 7 && event => {
                 save(Pref {
@@ -117,23 +155,6 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
             }
             _ => Err(-13),
         };
-    }
-    if role as u32 != kind || k > 1 {
-        return Err(-13);
-    }
-    if op == 1 && cube_runtime::starting(owner) && STATE[k].owner == 0 {
-        let slot = PREF.slots[k];
-        STATE[k] = State {
-            owner,
-            job: (PREF.flags & (1 << k) != 0 && slot != 0).then_some(slot),
-            ..EMPTY
-        };
-        if k == 1 {
-            if let Err(e) = icons::set_app(PREF.app) {
-                STATE[k].error = e;
-            }
-        }
-        return Ok(0);
     }
     let s = STATE[k];
     if s.owner != owner {
@@ -190,8 +211,11 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
             STATE[k].starting = false;
             Ok(0)
         }
-        5 if s.selected == slot => Ok(cube_pages::theme_prompt(owner, role, slot, &name)),
-        6 if event && s.selected == slot && cube_pages::theme_permit(owner, role, slot, &name) => {
+        5 if s.selected == slot => Ok(cube_pages::theme_prompt(owner, kind as u8, slot, &name)),
+        6 if event
+            && s.selected == slot
+            && cube_pages::theme_permit(owner, kind as u8, slot, &name) =>
+        {
             clear(k)?;
             let mut pref = PREF;
             pref.slots[k] = 0;

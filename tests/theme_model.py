@@ -1,4 +1,4 @@
-"""Run the three production ARM Cubes. Only OS and font/image factories are modeled."""
+"""Run the combined ARM appearance Cube. Only OS and font/image factories are modeled."""
 
 import struct
 
@@ -18,6 +18,8 @@ class Theme:
         self.m = m
         self.stub, self.symbols, self.word = stub, symbols, word
         m.directories.update((FONT[:-1], ICON[:-1], ICON + b"01"))
+        # Explicit opt-in through the legacy setting. New installs use the official icon.
+        m.files[b"/data/chaos/app-icon.cfg"] = b"AIC2\x01"
         m.files[FONT + b"index.txt"] = catalog(b"TestSans")
         m.files[FONT + b"st1.ttf"] = b"\0\1\0\0\0\1" + bytes(50)
         m.files[ICON + b"index.txt"] = catalog(b"TestIcons")
@@ -323,10 +325,10 @@ class Theme:
         assert any(delay == 20 for cb, delay in m.timers.values())
         self.launcher()
         print(
-            "ARM P67: provider links, restart bits, family ownership, cancel, stale catalog, removal passed."
+            "ARM P67: combined theme routes, restart bits, family ownership, cancel, stale catalog, removal passed."
         )
 
     def stopped(self):
         assert self.restored
         assert not any(delay == 20 for cb, delay in self.m.timers.values())
-        print("Theme providers stopped and playback timer released.")
+        print("Theme provider stopped and playback timer released.")

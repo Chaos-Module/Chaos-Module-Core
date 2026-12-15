@@ -1,4 +1,2 @@
-# Only exact-target official bundled archives get a theme service.
-font_management = 1
-icon_management = 2
+# Role 3 owns both resource catalogs and the settings page.
 system_appearance = 3

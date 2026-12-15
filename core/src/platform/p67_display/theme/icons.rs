@@ -10,9 +10,9 @@ use core::{ffi::c_void, mem::transmute, ptr};
 use platform::directory;
 const ASSETS: [&[u8]; 4] = [
     b"",
-    b"/data/cube/icon_management/resources/assets/chaos.dgf\0",
-    b"/data/cube/icon_management/resources/assets/dark-potato.bin\0",
-    b"/data/cube/icon_management/resources/assets/dark-icon.bin\0",
+    b"/data/cube/system_appearance/resources/assets/chaos.dgf\0",
+    b"/data/cube/system_appearance/resources/assets/dark-potato.bin\0",
+    b"/data/cube/system_appearance/resources/assets/dark-icon.bin\0",
 ];
 const OWN: usize = STEMS.len() + RULES.len();
 // The exact-target asset directory includes a 64-character digest. The
