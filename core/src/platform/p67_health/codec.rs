@@ -82,8 +82,11 @@ pub(super) fn step_fields(day: Day, files: [&[u8]; 3]) -> Result<[u32; 3], i32> 
         return Err(INVALID);
     }
     let micros = u64::from(u32_at(all, 1)) | (u64::from(u32_at(all, 5)) << 32);
-    let secs = u32::try_from(micros / 1_000_000).map_err(|_| INVALID)?;
-    if !day.contains(u32_at(daily, 1)) || !day.contains(secs) || !day.contains(u32_at(vigor, 8)) {
+    let start = u64::from(day.midnight) * 1_000_000;
+    if !day.contains(u32_at(daily, 1))
+        || !(start..start + 86_400_000_000).contains(&micros)
+        || !day.contains(u32_at(vigor, 8))
+    {
         return Err(STALE);
     }
     Ok(core::array::from_fn(|i| u32_at(files[i], STEP_FIELDS[i])))
