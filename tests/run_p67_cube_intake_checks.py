@@ -660,6 +660,18 @@ def verify_phone_control(ap, package, core, contents):
 
 def verify_resource_monitor(ap, package, core, contents):
     probe = CubeUiProbe(ap, package)
+    # Home scrolls under the fixed header. Coordinates are relative to the
+    # full P67 surface, including the 80 px reserved for that header.
+    header = 80
+
+    def check_tools(offset):
+        heading = probe.label("工具")
+        assert probe.nodes[heading["parent"]]["size"] == (336, 480)
+        assert heading["style"][8] == header + offset
+        more = probe.nodes[probe.label("更多")["parent"]]
+        assert more["parent"] == heading["parent"]
+        assert more["style"][8] == header + offset + 50
+
     probe.files.update({
         b"/proc/cpuload": b"67.5%\n",
         b"/proc/meminfo": b"16384 2048 14336 0 0 1 1 Umem\n",
@@ -670,8 +682,7 @@ def verify_resource_monitor(ap, package, core, contents):
     assert not probe.visible("--") and not probe.visible("67.5%")
     assert not probe.visible("CPU占用") and not probe.visible("内存占用")
     assert not any(node.get("source","").endswith("home_content.bin") for node in probe.nodes.values())
-    assert probe.nodes[probe.label("工具")["parent"]]["size"]==(336,400)
-    assert probe.label("工具")["style"][8]==6
+    check_tools(6)
     probe.transfer(contents)
     probe.request_lifecycle(b"active\n")
     probe.tick(1000)
@@ -681,8 +692,8 @@ def verify_resource_monitor(ap, package, core, contents):
     assert probe.visible("CPU占用","内存占用","存储占用")
     for title,y,h in (("CPU占用",12,112),("内存占用",136,125),("存储占用",273,125)):
         card=probe.nodes[probe.label(title)["parent"]]
-        assert card["size"]==(324,h) and (card["style"][7],card["style"][8])==(7,y)
-    assert probe.label("工具")["style"][8]==413
+        assert card["size"]==(324,h) and (card["style"][7],card["style"][8])==(7,header + y)
+    check_tools(413)
     # Offscreen home must not keep sampling. Resume reuses registrations.
     Gallery.pause(probe,0)
     probe.files[b"/proc/cpuload"]=b"21.0%\n"
@@ -708,8 +719,7 @@ def verify_resource_monitor(ap, package, core, contents):
     assert not probe.visible("--") and not probe.visible("67.5%")
     assert not probe.visible("CPU占用") and not probe.visible("内存占用")
     assert not any(node.get("source","").endswith("home_content.bin") for node in probe.nodes.values())
-    assert probe.nodes[probe.label("工具")["parent"]]["size"]==(336,400)
-    assert probe.label("工具")["style"][8]==6
+    check_tools(6)
     assert probe.paths["published"] not in probe.files
     assert probe.paths["module_path"] not in probe.files
     assert probe.files[saved] == b"keep"
@@ -717,6 +727,7 @@ def verify_resource_monitor(ap, package, core, contents):
     probe.request_lifecycle(b"active\n")
     probe.tick(1000)
     assert probe.visible("67.5%") and len(probe.registrations) == 1
+    check_tools(413)
     probe.mount(3)
     assert probe.visible("暂无已启用功能")
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
