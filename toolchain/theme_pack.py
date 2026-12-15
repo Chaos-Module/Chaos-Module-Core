@@ -139,5 +139,5 @@ if __name__ == "__main__":
         "source", type=Path, help="TTF/OTF, CIPK, an old Chaos delivery .bin or a flat icon directory"
     )
     parser.add_argument("output", type=Path)
-    parser.add_argument("--cipk", type=Path)
+    parser.add_argument("--cipk", dest="raw", type=Path)
     build(**vars(parser.parse_args()))
