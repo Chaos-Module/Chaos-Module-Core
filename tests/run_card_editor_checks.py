@@ -15,7 +15,7 @@ from p67_tools_probe import ToolsProbe
 
 LAYOUT = b"/data/chaos/cards.v1"
 NEW = LAYOUT + b".new"
-MODULES = ("brightness", "date_settings", "file_management", "resource_monitor")
+MODULES = ("brightness", "date_settings", "file_management", "resource_monitor", "screen_timeout")
 
 
 class Probe(ToolsProbe):
@@ -108,7 +108,7 @@ class Probe(ToolsProbe):
     def check_saved(self):
         raw = self.files[LAYOUT]
         magic, count, crc = struct.unpack_from("<4sII", raw)
-        assert magic == b"CCL1" and len(raw) == 12 + 40 * count
+        assert magic == b"CCL2" and len(raw) == 12 + 40 * count
         assert crc == zlib.crc32(raw[12:])
         assert not any(path in (LAYOUT, NEW) for path, _ in self.handles.values())
         assert NEW not in self.files
@@ -125,7 +125,7 @@ def check(ap, build):
     edit = m.card("编辑")
     assert m.nodes[edit]["size"] == (136, 60) and m.nodes[edit]["style"][7] == 100
     m.tap(edit)
-    assert all(m.cards(t) for t in ("更多", "已隐藏", "主页", "完成", "拖到这里隐藏"))
+    assert all(m.cards(t) for t in ("更多", "已隐藏", "主页 · 状态监测", "主页 · 工具", "完成", "拖到这里隐藏"))
     r = m.card("亮度")
     m.begin(r, False)
     m.pointer = (153, 156)
@@ -147,13 +147,24 @@ def check(ap, build):
         assert m.check_saved() == saved
     m.fault = None
     m.corner(m.card("亮度"), True)
-    assert len(m.cards("亮度")) == 2 and m.cards("已在主页")
+    assert len(m.cards("亮度")) == 2 and m.cards("恢复") and not m.cards("已在主页")
+    assert m.y(m.card("拖到这里隐藏")) < m.y(m.card("亮度")) < m.y(m.card("CPU占用"))
+    pinned = m.check_saved()
     m.drag(m.card("亮度", 1), m.card("CPU占用"))
-    assert m.y(m.card("亮度", 1)) < m.y(m.card("CPU占用"))
+    assert m.check_saved() == pinned
+    m.drag(m.card("CPU占用"), m.card("内存占用"))
+    assert m.y(m.card("内存占用")) < m.y(m.card("CPU占用"))
     m.corner(m.card("日期设置"), False)
-    assert m.cards("恢复")
+    assert len(m.cards("恢复")) == 2
     m.corner(m.card("日期设置"), True)
-    assert not m.cards("恢复")
+    assert len(m.cards("恢复")) == 1
+    m.corner(m.card("日期设置"), True)
+    assert len(m.cards("恢复")) == 2
+    m.drag(m.card("日期设置", 1), m.card("亮度", 1))
+    assert m.y(m.card("CPU占用")) < m.y(m.card("日期设置", 1)) < m.y(m.card("亮度", 1))
+    # Restore manually to allow a duplicate on purpose. Pin state is retained.
+    m.corner(m.card("日期设置"), True)
+    assert len(m.cards("日期设置")) == 2 and m.cards("已在主页")
     r = m.card("文件管理")
     parent = m.nodes[r]["parent"]
     drop_center = m.y(m.card("拖到这里隐藏")) + 37
@@ -168,7 +179,7 @@ def check(ap, build):
     m.end(r)
     assert m.cards("恢复")
     m.tap(m.card("完成"))
-    assert not m.cards("文件管理") and m.cards("编辑")
+    assert not m.cards("文件管理") and m.cards("编辑") and not m.cards("亮度") and m.cards("日期设置")
     saved = m.check_saved()
     m.request("brightness", "disable_request")
     m.settle()
@@ -178,16 +189,24 @@ def check(ap, build):
     assert m.advance() == 1_000_000
     m.request("brightness")
     m.settle()
-    assert m.y(m.card("日期设置")) < m.y(m.card("亮度"))
+    assert not m.cards("亮度") and m.cards("日期设置")
     print("ARM editor: scroll, cancel, reorder, hide, restore, pin, I/O rollback and reactivation passed.")
     m = Probe(ap, packages)
     m.start(build, packages, saved)
-    assert not m.cards("文件管理")
-    assert m.y(m.card("日期设置")) < m.y(m.card("亮度"))
+    assert not m.cards("文件管理") and not m.cards("亮度") and m.cards("日期设置")
+    tools_root = m.root
+    m.root = m.mount(0)
+    pos = lambda title: m.y(m.card(title))
+    assert pos("内存占用") < pos("CPU占用") < pos("存储占用")
+    heading, = [n for h, n in m.nodes.items() if m.under(h) and n["text"] == "工具"]
+    assert pos("存储占用") < heading["style"][8] < pos("日期设置") < pos("亮度") < pos("更多")
+    m.root = tools_root
     m.tap(m.card("编辑"))
-    assert m.y(m.card("亮度", 1)) < m.y(m.card("CPU占用"))
+    assert m.y(m.card("日期设置", 1)) < m.y(m.card("亮度", 1))
     m.corner(m.card("亮度", 1), False)
-    assert len(m.cards("亮度")) == 1 and not m.cards("已在主页")
+    assert len(m.cards("亮度")) == 1 and m.y(m.card("亮度")) < m.y(m.card("拖到这里隐藏"))
+    m.corner(m.card("日期设置", 1), False)
+    assert len(m.cards("日期设置")) == 1 and not m.cards("已在主页")
     assert saved != m.check_saved()
     r = m.card("亮度")
     m.begin(r)
