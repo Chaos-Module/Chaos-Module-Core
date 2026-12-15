@@ -10,6 +10,7 @@ ota_sha256 = "4df172ed28cd7b9b9a558eec3d5de868691b23fe5e0e08f6cac8fc9aa3e29071"
 ota_model = "miwear.watch.p67cn"
 native_ready = false
 native_layout = "p67_v4"
+preview = "installer"
 cube_target = "band10pro-4.103.053"
 os_family = "nuttx-derived"
 module_abi = 1
@@ -22,6 +23,12 @@ container_flags = 0x00000800
 watchface_id = "979820260926"
 watchface_style = "样式1"
 watchface_title = "Chaos 安装器 10p 4.103.053"
+
+# Diagnostics must never replace the installed Chaos watchface.
+[installer.preview]
+watchface_id = "990000000067"
+watchface_title = "Chaos 10p 固件检查"
+container_version = 0x00010000
 
 [loader]
 type = "nuttx-modlib-elf32-rel"

@@ -49,11 +49,17 @@ def build_preview(root: Path, target: str, ota: Path, render, prepare_assets) ->
         raise ValueError("Invalid preview profile")
     device = tomllib.loads((root / "devices" / device_id / "device.toml").read_text())
     display = device["display"]
-    if device["device_id"] != device_id or (display["width"], display["height"]) != (432, 514):
+    size = (display["width"], display["height"])
+    if device["device_id"] != device_id or size not in ((336, 480), (432, 514)):
         raise ValueError("Invalid installer preview display")
     verify_firmware(ota, profile)
+    installer = profile["installer"]
+    if "preview" in installer:
+        if installer["preview"]["watchface_id"] == installer["watchface_id"]:
+            raise ValueError("Preview would replace the production installer")
+        profile["installer"] = {**installer, **installer["preview"]}
     work = root / "build" / target / "ui-preview"
-    assets = prepare_assets(target, "lvgl9", device_id, dist=work)
+    assets = prepare_assets(target, "lvgl9", device_id, dist=work, preview=True)
     version = tomllib.loads((root / "core/Cargo.toml").read_text())["package"]["version"]
     source = (root / "loader/watchface/preview.lua").read_text()
     loader = assets / "loader.lua"
@@ -64,8 +70,8 @@ def build_preview(root: Path, target: str, ota: Path, render, prepare_assets) ->
     report = build_installer_package(target, profile, loader, resources, output,
                                      encode_preview(assets / "loader_main.bin"))
     package = output.read_bytes()
-    if decode_preview(package, struct.unpack_from("<I", package, 32)[0])[:2] != (432, 514):
-        raise ValueError("Wrong RW6 preview geometry")
+    if decode_preview(package, struct.unpack_from("<I", package, 32)[0])[:2] != size:
+        raise ValueError("Wrong installer preview geometry")
     report.update(target=target, display=display, core_version=version, native=False,
                   sha256=hashlib.sha256(package).hexdigest(), ap_sha256=profile["ap_sha256"],
                   ota_sha256=profile["ota_sha256"], mode="installer-preview")

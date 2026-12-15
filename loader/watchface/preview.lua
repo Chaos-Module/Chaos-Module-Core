@@ -1,7 +1,8 @@
--- RAM-only preview. No device services, deployment, or filesystem access.
+-- RAM-only controls. Targets with a complete build ID can check it read-only.
 -- @CHAOS_PRESENTATION@
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local AUTOSTART_SUPPORTED = false
+local read_target = false -- @CHAOS_READ_TARGET@
 state.compatible = false
 state.preview_action = "界面预览 · 查看日志"
 
@@ -18,6 +19,12 @@ local function reset_data(apply_settings, apply_launcher)
 end
 
 -- @CHAOS_PAGES@
+if read_target then
+  state.observed_fw, state.identity_ok, state.identity_message = read_target()
+  append_log("设备版本 " .. state.observed_fw)
+  append_log(state.identity_message)
+  state.preview_action = "固件检查 · 查看日志"
+end
 append_log("仅界面预览，未加载 Core")
 build_ui()
 return { status = function() return state end }

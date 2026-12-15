@@ -319,6 +319,31 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_hom
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
+def render_firmware_check(device_id: str, firmware_version: str) -> str:
+    """Only targets with a complete, read-only build property use this gate."""
+    target = f"{device_id}-{firmware_version}"
+    profile = tomllib.loads((FIRMWARES_DIR / target / "profile.toml").read_text())
+    if (profile["target_id"] != target or profile["device_id"] != device_id
+            or profile["firmware_version"] != firmware_version):
+        raise ValueError("watchface profile identity mismatch")
+    cells = profile["boot_identity"]
+    if cells.get("build_property") != "ro.build.id":
+        if profile.get("native_layout") == "p67_v4":
+            raise ValueError("P67 v4 requires the exact build property")
+        return "false"
+    build_id = profile["firmware_build"]
+    if (cells.get("match_build") is not True or cells.get("terminator") != "lf"
+            or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,255}", build_id)):
+        raise ValueError("invalid watchface build identity")
+    check = (ROOT / "loader/watchface/identity.lua").read_text(encoding="utf-8")
+    return f"""(function()
+  local read = (function()
+{check}
+  end)()
+  return function() return read(TARGET_FIRMWARE, {json.dumps(build_id)}) end
+end)()"""
+
+
 def render_presentation(source: str, core_version: str, device_id: str, firmware_version: str) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
@@ -345,6 +370,8 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@': json.dumps(firmware_version),
         marker: json.dumps(core_version),
     }
+    if "-- @CHAOS_READ_TARGET@" in source:
+        replacements["false -- @CHAOS_READ_TARGET@"] = render_firmware_check(device_id, firmware_version)
     for marker_name, component in {
         'CHAOS_LOG_VIEW': 'log_view',
         'CHAOS_STAGE_PROGRESS': 'stage_progress',
@@ -675,6 +702,7 @@ def loader_resources(device_id: str) -> list[str]:
 
 def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
                           *, dist: Path | None = None, legacy_home: bool = False,
+                          preview: bool = False,
                           bundled: tuple[tuple[str, bytes], ...] = ()) -> Path:
     if ui_abi not in ("lvgl8", "lvgl9"):
         raise ValueError("unsupported UI ABI")
@@ -687,7 +715,8 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     if wide and (legacy_home or ui_abi != "lvgl9"):
         raise ValueError("Wide display requires the LVGL9 component home")
     resources = loader_resources(device_id)
-    if device_id != "p67":
+    if device_id != "p67" or preview:
+        resources = [name for name in resources if name != "loader_autostart.bin"]
         (output / "loader_autostart.bin").unlink(missing_ok=True)
     if not legacy_home:
         (output / "home_content.bin").unlink(missing_ok=True)
@@ -697,7 +726,7 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
         keyboard = keyboard_exports(Path(source))
     for name in resources + core_resources(legacy_home):
         raw = keyboard[name] if name in keyboard else (ASSET_SRC / name).read_bytes()
-        trim_settings = device_id != "p67" and name == "loader_settings.bin"
+        trim_settings = (device_id != "p67" or preview) and name == "loader_settings.bin"
         composite_header = not legacy_home and name == "home_header.bin"
         if ui_abi == "lvgl8" or trim_settings or composite_header:
             rgba, width, height = decode_for_verify(raw)
