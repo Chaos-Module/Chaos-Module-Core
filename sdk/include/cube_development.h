@@ -141,6 +141,10 @@ _Static_assert(sizeof(cube_fan_host)==228 && sizeof(cube_fan_request)==28,"fan A
  * for color and opacity. Return zero for both stages to publish. Never keep
  * either pointer. Without the flag the original single call is preserved. */
 #define CUBE_SCENE_BUTTON_ATLAS (1u << 8)
+/* Retain this owner's unmodified sample while a frozen scene temporarily
+ * has no visible regions. Incompatible with live periods and transparency.
+ * This does not keep a displayed texture or capture another dial image. */
+#define CUBE_SCENE_KEEP_SNAPSHOT (1u << 9)
 /* Optional P67 tail. Independent dial sampling periods in ms, 100..5000
  * or zero for a frozen image. The old scene callback keeps one period. */
 typedef struct {

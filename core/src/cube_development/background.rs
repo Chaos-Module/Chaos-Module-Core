@@ -22,6 +22,7 @@ mod pixels;
 use display::texture::{Batch, Buffer, Texture};
 use pixels::{AREA, ATLAS, SCREEN};
 const SPLIT_MATERIAL: u32 = 1 << 8;
+const KEEP_SNAPSHOT: u32 = 1 << 9;
 const DELETE: u32 = 36;
 #[derive(Clone, Copy)]
 struct Config {
@@ -35,7 +36,7 @@ struct Config {
 }
 impl Config {
     fn frozen(self) -> bool {
-        (self.back.is_some() || self.glass.is_some())
+        (self.back.is_some() || self.glass.is_some() || self.flags & KEEP_SNAPSHOT != 0)
             && (self.back.is_none() || self.period == 0)
             && (self.glass.is_none() || self.glass_period == 0)
     }
@@ -209,7 +210,9 @@ pub(crate) extern "C" fn configure_split(
         if SETTINGS.is_some_and(|cfg| cfg.owner != owner) {
             return -16;
         }
-        if flags > 511
+        if flags > 1023
+            || (flags & KEEP_SNAPSHOT != 0
+                && (flags & !128 != KEEP_SNAPSHOT || period != 0 || glass_period != 0))
             || (flags & SPLIT_MATERIAL != 0 && glass.is_none())
             || alpha > 100
             || (glass_period != 0 && !(100..=5000).contains(&glass_period))
