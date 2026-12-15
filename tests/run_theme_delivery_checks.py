@@ -36,6 +36,7 @@ io.open=function(p,mode)
         assert(mode=="rb")
         checks=checks+1
         if fault=="denied" or (fault=="changed" and checks>1) then return nil end
+        if checks>1 and alternate then properties=alternate end
         local first=true
         return {read=function(_,n)
             if first then first=false return properties:sub(1,n) end
@@ -110,11 +111,12 @@ end
 """
 
 
-def run_lua(root, script, properties, broken=False, fault=None):
+def run_lua(root, script, properties, broken=False, fault=None, alternate=None):
     lua = LuaRuntime()
     lua.globals().sandbox = root.as_posix()
     lua.globals().properties = properties
-    lua.globals().modern = "4.103.053" in script
+    lua.globals().modern = "ro.build.version=4.103.053" in properties
+    lua.globals().alternate = alternate
     lua.globals().fault = fault
 
     def mkdir(p):
@@ -135,7 +137,44 @@ def run_lua(root, script, properties, broken=False, fault=None):
 
 def exercise(kind, label, source):
     ids = [exercise_target(kind, label, source, target) for target in TARGETS]
-    assert len(set(ids)) == len(TARGETS)
+    ids.append(exercise_universal(kind, label, source))
+    assert len(set(ids)) == len(TARGETS) + 1
+
+
+def exercise_universal(kind, label, source):
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "both.bin"
+        build(kind, label, source, out, target=TARGETS)
+        binary = out.read_bytes()
+        records = parse_container(binary)
+        assert not failures and len(records) == 2
+        script = records[0]["payload"].decode()
+        payload = "font.ttf" if kind == "font" else "pack.bin"
+        assert [r["name"] for r in records] == ["_lua/_Lua/loader.lua", "_lua/_Lua/" + payload]
+        assert ".ko" not in script and "insmod" not in script
+        for target, properties in PROPERTIES.items():
+            root = Path(tmp) / target
+            (root / "data").mkdir(parents=True)
+            (root / "asset").mkdir()
+            (root / "asset" / payload).write_bytes(records[1]["payload"])
+            directory = root / "data/chaos" / kind
+            other_target = next(key for key in PROPERTIES if key != target)
+            other = PROPERTIES[other_target]
+            mixed = other.replace("ro.build.version=" + other_target[4:], "ro.build.version=" + target[4:])
+            for bad in (properties.replace(target[4:], "4.103.054"), properties + properties,
+                        properties.replace("CONBINE_", "UNKNOWN_"), mixed):
+                assert "固件" in run_lua(root, script, bad)
+                assert not (root / "data/chaos").exists()
+            assert "固件已变化" in run_lua(root, script, properties, alternate=other)
+            assert not list(directory.iterdir())
+            assert "已安装" in run_lua(root, script, properties)
+            assert (directory / "index.txt").read_bytes() == b"01 " + label.encode().ljust(12) + b"\n" + b" " * 112
+            if kind == "font":
+                assert (directory / "st1.ttf").read_bytes() == records[1]["payload"]
+            else:
+                for name, data in decode_cipk(records[1]["payload"]):
+                    assert (directory / "01" / name).read_bytes() == data
+        return binary[40:52]
 
 
 def exercise_target(kind, label, source, target):

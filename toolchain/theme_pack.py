@@ -3,13 +3,14 @@
 import argparse
 import hashlib
 import io
+import json
 import struct
 import tempfile
 import tomllib
 import zlib
 from pathlib import Path
 
-from build import render_firmware_check, watchface_component
+from build import render_firmware_check, watchface_component, watchface_identity, watchface_reader
 from installer.package import build_installer_package
 
 from . import theme_icons as icons
@@ -29,6 +30,34 @@ def theme_profile(target):
             or profile.get("device_id") != "p67" or "p67-" + profile["firmware_version"] != target):
         raise ValueError("incorrect P67 theme identity")
     return profile
+
+
+def theme_gate(target):
+    if target != TARGETS:
+        profile = theme_profile(target)
+        version = profile["firmware_version"]
+        check = render_firmware_check(profile["device_id"], version, theme=True)
+        if check == "false":
+            raise ValueError("missing P67 theme build identity")
+        return profile, json.dumps(version), check
+    # Only ordinary font/icon payloads share a container. A common display
+    # format never implies that native modules are interchangeable.
+    profiles = [theme_profile(t) for t in TARGETS]
+    headers = {(p["ui_abi"], p["installer"]["container_flags"], p["installer"]["watchface_style"],
+                p["installer"].get("theme_word", 1)) for p in profiles}
+    if len(headers) != 1:
+        raise ValueError("incompatible P67 watchface formats")
+    rows = []
+    for profile in profiles:
+        version = profile["firmware_version"]
+        fields = watchface_identity(profile["device_id"], version, theme=True)
+        if not fields:
+            raise ValueError("missing P67 theme build identity")
+        build_id, key = fields
+        rows.append(f'[{json.dumps(version)}]={{build={json.dumps(build_id)},property={json.dumps(key)}}}')
+    header = max(profiles, key=lambda p: p["installer"]["container_version"])
+    check = f"(function()\n  local read = {watchface_reader()}\n  return function() return read(TARGET_FIRMWARE) end\nend)()"
+    return header, "{\n" + ",\n".join(rows) + "\n}", check
 
 
 def font(path):
@@ -83,11 +112,8 @@ def icon_files(source):
     return entries
 
 
-def delivery(kind, name, source, *, target=TARGET):
-    profile = theme_profile(target)
-    check = render_firmware_check(profile["device_id"], profile["firmware_version"], theme=True)
-    if check == "false":
-        raise ValueError("missing P67 theme build identity")
+def _prepare(kind, name, source, target):
+    profile, versions, check = theme_gate(target)
     if kind not in ("font", "icons") or not (1 <= len(name.encode()) <= 12):
         raise ValueError("select font/icons and a 1–12 byte name")
     if (
@@ -108,7 +134,7 @@ def delivery(kind, name, source, *, target=TARGET):
     if script.count("@CLICK@") != 1:
         raise ValueError("missing or duplicate theme click binding")
     script = script.replace("@CLICK@", watchface_component("click"))
-    script = script.replace("@TARGET_FIRMWARE@", profile["firmware_version"]).replace("@FIRMWARE_CHECK@", check)
+    script = script.replace("@TARGET_FIRMWARE@", versions).replace("@FIRMWARE_CHECK@", check)
     rows = [
         f'{{"{key}",{len(data)},{zlib.adler32(data) & 65535},{zlib.adler32(data) >> 16}}}'
         for key, data in entries
@@ -118,12 +144,16 @@ def delivery(kind, name, source, *, target=TARGET):
         .replace("@SHORT_NAME@", "".join(f"\\{b:03d}" for b in name.encode()))
         .replace("@ENTRIES@", ",\n".join(rows))
     )
+    return profile, script, body
+
+
+def delivery(kind, name, source, *, target=TARGET):
+    _, script, body = _prepare(kind, name, source, target)
     return script, body
 
 
 def build(kind, name, source, output, raw=None, *, target=TARGET):
-    script, payload = delivery(kind, name, source, target=target)
-    profile = theme_profile(target)
+    profile, script, payload = _prepare(kind, name, source, target)
     # A separate numeric ID keeps each delivery independent of the Core installer.
     digest = hashlib.sha256(script.encode() + payload).digest()
     profile["installer"].update(
@@ -139,7 +169,7 @@ def build(kind, name, source, output, raw=None, *, target=TARGET):
         write_preview(ROOT / "loader/watchface/assets/loader_main.bin", preview)
         output.parent.mkdir(parents=True, exist_ok=True)
         build_installer_package(
-            target,
+            profile["target_id"],
             profile,
             lua,
             [("font.ttf" if kind == "font" else "pack.bin", payload)],
@@ -153,7 +183,10 @@ def build(kind, name, source, output, raw=None, *, target=TARGET):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=TARGETS, default=TARGET)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--target", choices=TARGETS, default=TARGET)
+    selection.add_argument("--universal", action="store_const", const=TARGETS, dest="target",
+                           help="one resource-only watchface for both exact P67 releases")
     parser.add_argument("kind", choices=["font", "icons"])
     parser.add_argument("name")
     parser.add_argument(

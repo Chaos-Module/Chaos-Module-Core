@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- P67. Only the packer-supplied flat names are used for output paths.
 local lvgl = require("lvgl")
-local TARGET_FIRMWARE = "@TARGET_FIRMWARE@"
+local TARGET_FIRMWARE = @TARGET_FIRMWARE@
 local bind_click = @CLICK@
 local read_target = @FIRMWARE_CHECK@
 local kind, label = "@KIND@", "@SHORT_NAME@"
@@ -117,8 +117,10 @@ local function verify(path,entry)
 end
 local function check_target()
   assert(lvgl.HOR_RES()==336 and lvgl.VER_RES()==480,"设备不匹配")
-  local _, matched, message = read_target()
+  local version, matched, message = read_target()
   assert(matched, message)
+  assert(not job.version or job.version==version,"固件已变化")
+  job.version=version
   assert(type(io)=="table" and type(io.open)=="function" and type(os)=="table"
     and type(os.execute)=="function" and type(os.rename)=="function" and type(os.remove)=="function",
     "当前表盘环境不支持安装")
