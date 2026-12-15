@@ -21,12 +21,19 @@ def check(ap):
     machine.mem_map(0x0C0C0000, (len(ap) + 4095) & ~4095)
     machine.mem_write(0x0C0C0000, ap)
     machine.mem_map(0x20000000, 0x200000)
+    # The display thunks jump to a relocated copy of this exact AP.
+    machine.mem_map(0x1C000000, 0x80000)
+    machine.mem_write(0x1C000000, ap[0x4D440:0xCD440])
     stop = 0x20002000
     calls = []
     persist = True
 
     def service(cpu, address, size, user):
-        if address == 0x0CABE7AC:
+        if address == 0x1C0605E4:
+            dest, fill, count = (cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+            assert count == 112 and fill == 0
+            cpu.mem_write(dest, bytes(count))
+        elif address == 0x0CABE7AC:
             assert cpu.reg_read(UC_ARM_REG_R3) == 1
             calls.append(cpu.mem_read(cpu.reg_read(UC_ARM_REG_R2), 1)[0])
             cpu.reg_write(UC_ARM_REG_R0, int(persist))
@@ -42,12 +49,32 @@ def check(ap):
     def call(name, *args):
         machine.reg_write(UC_ARM_REG_SP, 0x201FF000)
         machine.reg_write(UC_ARM_REG_LR, stop | 1)
-        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1), args):
+        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), args):
             machine.reg_write(reg, value)
         machine.emu_start(bindings[name], stop, count=150)
         assert machine.reg_read(UC_ARM_REG_PC) == stop
         return machine.reg_read(UC_ARM_REG_R0)
 
+    # Real descriptor initializer with guard bytes. The draw thunk, source
+    # read, copied layer clip and caller-side close path must agree as well.
+    desc = 0x20003000
+    machine.mem_write(desc, bytes([0xa5]) * 116)
+    call("surface_image_init", desc)
+    raw = machine.mem_read(desc, 116)
+    assert raw[20] == 112 and raw[28:32] == bytes(4)
+    assert raw[48:56] == (256).to_bytes(4, "little") * 2
+    assert raw[76] == 255 and raw[112:] == bytes([0xa5]) * 4
+    assert bindings["surface_draw_image"] == 0x0C5882A1
+    assert ap[0x4C82A4:0x4C82A8] == (0x1C032B21).to_bytes(4, "little")
+    assert ap.startswith(bytes.fromhex("2de9f04fc5b0cb6904af002b"), 0x7FF60)
+    assert ap.startswith(bytes.fromhex("08f1180999e80f0085e80f00"), 0x7DE0E)
+    grid = 0x20004000
+    machine.mem_write(grid + 0x8b8, bytes([0x21]))
+    machine.mem_write(0x200D0CC8, bytes([1]))
+    call("launcher_close_input", grid, 0, 0)
+    assert machine.mem_read(grid + 0x8b8, 1) == bytes([0x25])
+    assert machine.mem_read(0x200D0CC8, 1) == bytes([0])
+    print("P67 AP passed: draw descriptor, image clip and launcher close input")
     # The display image copies Thumb code to a separate RAM alias. The
     # input constructor stores its timer and display, then the scanner
     # zeroes a 20-byte packet and reads the packed state at +18.

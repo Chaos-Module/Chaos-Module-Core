@@ -282,3 +282,30 @@ calling_convention = "arm-aapcs"
 prototype = "void(void*)"
 status = "static_recovered"
 evidence = "AP 78744 object bounds/invalidation on RAM code. Called after native arc updates at 1c06430c."
+
+[[symbol]]
+name = "surface_image_init"
+address = 0x0C5882B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "AP 4c82b8 -> 1c0327d5 initializes 112 bytes, unit zoom at +30/+34, opacity at +4c."
+
+[[symbol]]
+name = "surface_draw_image"
+address = 0x0C5882A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,void*,const int32_t*)"
+status = "static_recovered"
+evidence = "AP 4c82a0 -> 1c032b21 copies +1c source and 112-byte descriptor. Task at 1c0309ce takes the inclusive clip from layer+18."
+
+[[symbol]]
+name = "launcher_close_input"
+address = 0x0C5166F1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,uint32_t,uint32_t)"
+status = "static_recovered"
+evidence = "AP 457df4..457e00 calls with live grid,0,0 before preview. Sets grid+8b8 bit 2 and clears 200d0cc8 without reflow."
