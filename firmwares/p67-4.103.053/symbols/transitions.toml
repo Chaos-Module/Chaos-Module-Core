@@ -1,0 +1,73 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "transition_top_layer"
+address = 0x1C0306E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *display)"
+status = "static_recovered"
+evidence = "1C0306E0 reads +2C8 or falls back to the default display. The diagnostic at 1C0306FA identifies lv_layer_top. The system layer is separate at +2CC."
+
+[[symbol]]
+name = "transition_snapshot_lock"
+address = 0x200EB070
+isa = "data"
+prototype = "struct pm_wakelock_s"
+status = "static_recovered"
+evidence = "The initialized name is miwear-snapshot. C88EB72 and C88EB9E both hold this exact object across native captures."
+
+[[symbol]]
+name = "transition_pm_stay"
+address = 0x0C9F3455
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *lock)"
+status = "static_recovered"
+evidence = "C88EBA6 acquires the snapshot lock before the 3-argument capture. C9F346C..76 increments its reference count at +68."
+
+[[symbol]]
+name = "transition_pm_relax"
+address = 0x0C9F2CE5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *lock)"
+status = "static_recovered"
+evidence = "C88EBB8 balances C88EBA6 after both success and failure. C9F2CFE..D08 decrements +68."
+
+[[symbol]]
+name = "transition_frame_finish"
+address = 0x002BAC71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void)"
+status = "static_recovered"
+evidence = "LVGL vg_lite_finish call at 1C051852 and 1C051890 through 1C081BB0. Nonzero selects the error path at 1C05189A."
+
+[[symbol]]
+name = "transition_buffer_create"
+address = 0x1C032519
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t w, uint32_t h, uint32_t format, uint32_t stride)"
+status = "static_recovered"
+evidence = "1C032518 allocates a 28-byte draw buffer, computes zero stride through the configured handlers and stores width, height, format and ownership flags. C6C7E02 calls its veneer."
+
+[[symbol]]
+name = "transition_snapshot"
+address = 0x0C88EB95
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void *root, uint32_t format, void *buffer)"
+status = "static_recovered"
+evidence = "C88EB94 preserves R0..R2, calls lv_snapshot_take_to_draw_buf at 1C065C58 under miwear-snapshot, then releases the lock. 1C065EAC tests success against 1."
+
+[[symbol]]
+name = "transition_buffer_destroy"
+address = 0x1C0328AD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *buffer)"
+status = "static_recovered"
+evidence = "1C065EBC releases a failed draw buffer using 1C0328AC. The destructor checks ownership and magic before freeing original storage and descriptor."

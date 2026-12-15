@@ -1,6 +1,8 @@
 //! P67 application descriptors, native transitions and image lifetime.
 //! Firmware facts and validation scope are recorded in abi/transitions.md.
 mod foreground;
+mod frame;
+pub(crate) use frame::{frame_fence, frame_idle};
 mod memory;
 pub(crate) use foreground::{cursor_page, foreground_resource_root};
 use foreground::{page_view, top_id, top_page};
@@ -356,38 +358,7 @@ pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
     0
 }
 
-pub(crate) unsafe fn frame_idle() -> bool {
-    Native::idle()
-}
-/// Wait for outstanding image reads under the same balanced PM lock as transitions.
-pub(crate) unsafe fn frame_fence() -> bool {
-    Native.fence()
-}
 struct Native;
-impl Native {
-    unsafe fn display() -> u32 {
-        let f: unsafe extern "C" fn() -> u32 =
-            transmute(crate::generated_symbols::SYMBOLS.display_get_default);
-        f()
-    }
-    unsafe fn idle() -> bool {
-        let display = Self::display();
-        if !ram(display, 684) || ((display + 58) as *const u8).read_volatile() & 2 != 0 {
-            return false;
-        }
-        let mut layer = word(display, 680);
-        for _ in 0..16 {
-            if layer == 0 {
-                return true;
-            }
-            if !ram(layer, 120) || word(layer, 100) != 0 {
-                return false;
-            }
-            layer = word(layer, 108);
-        }
-        false
-    }
-}
 impl Backend for Native {
     fn now(&mut self) -> u32 {
         unsafe { crate::platform::motion_milliseconds().unwrap_or(0) }
@@ -410,7 +381,7 @@ impl Backend for Native {
             let count: unsafe extern "C" fn(u32) -> i32 = transmute(S.child_count);
             let ready = count(root) > 0;
             if ready {
-                let invalidate: unsafe extern "C" fn(u32) = transmute(0x0c10cbb5usize);
+                let invalidate: unsafe extern "C" fn(u32) = transmute(S.surface_invalidate);
                 invalidate(root);
             }
             ready
@@ -419,12 +390,7 @@ impl Backend for Native {
     fn create(&mut self, id: u32, closing: bool) -> Option<Surface> {
         unsafe {
             let free = (0..8).find(|&i| OBJECTS[i].load(Ordering::Acquire) == 0)?;
-            let display = Self::display();
-            if !ram(display, 4) {
-                return None;
-            }
-            let top: unsafe extern "C" fn(u32) -> u32 = transmute(0x0cac0219usize);
-            let parent = top(display);
+            let parent = frame::top();
             if !ram(parent, 0x34) {
                 return None;
             }
@@ -432,19 +398,15 @@ impl Backend for Native {
                 if !self.fence() {
                     return None;
                 }
-                let alloc: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
-                    transmute(0x0c587f39usize);
                 let app_root = root(id);
                 if app_root == 0 || word(app_root, 0x2c) & 1 != 0 {
                     return None;
                 }
-                let snapshot = alloc(336, 480, 15, 0);
+                let snapshot = frame::allocate();
                 if snapshot == 0 {
                     return None;
                 }
-                let capture: unsafe extern "C" fn(u32, u32, u32) -> i32 =
-                    transmute(0x0cac0879usize);
-                if capture(app_root, 15, snapshot) != 1 || !self.fence() {
+                if !frame::capture(app_root, snapshot) || !self.fence() {
                     // Retain failed captures until a fence can retire them too.
                     EVENTS[free].store(4, Ordering::Release);
                     OBJECTS[free].store(snapshot, Ordering::Release);
@@ -567,10 +529,7 @@ impl Backend for Native {
     fn free(&mut self, s: Surface) {
         unsafe {
             if s.snapshot != 0 {
-                let drop_cache: unsafe extern "C" fn(u32) = transmute(0x0c5890d1usize);
-                drop_cache(s.snapshot);
-                let destroy: unsafe extern "C" fn(u32) = transmute(0x0cac0db9usize);
-                destroy(s.snapshot);
+                frame::release(s.snapshot);
             }
             if let Some(i) = signal(s.object) {
                 OBJECTS[i].store(0, Ordering::Release);
@@ -579,19 +538,7 @@ impl Backend for Native {
         }
     }
     fn fence(&mut self) -> bool {
-        unsafe {
-            if !Self::idle() {
-                return false;
-            }
-            let stay: unsafe extern "C" fn(u32) -> i32 = transmute(0x0c1a78f1usize);
-            let relax: unsafe extern "C" fn(u32) -> i32 = transmute(0x0c1a79b5usize);
-            let fence: unsafe extern "C" fn() -> i32 = transmute(0x0c187bb1usize);
-            stay(0x200eb538);
-            let result = fence();
-            core::arch::asm!("dsb", "isb", options(nostack, preserves_flags));
-            relax(0x200eb538);
-            result == 0 && Self::idle()
-        }
+        unsafe { frame_fence() }
     }
     fn show(&mut self, id: u32, context: &[u32; 14]) {
         unsafe {
