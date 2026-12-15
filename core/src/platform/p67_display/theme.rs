@@ -145,7 +145,20 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
     if (op, kind) == (14, 3) {
         return detach(owner);
     }
-    if cube_runtime::owner_index(owner).map(cube_intake::service_role) != Some(3) {
+    let role = cube_runtime::owner_index(owner).map(cube_intake::service_role);
+    if role == Some(5) {
+        // A separate, event-only request. Never grant catalog access, switch
+        // a live image, or write a preference if the provider is unavailable.
+        if (op, kind, v) != (15, 2, 1) || !out.is_null() || !cube_pages::event_owner(owner) {
+            return Err(-13);
+        }
+        app_page().ok_or(-19)?;
+        icons::check_animation()?;
+        let current = Pref::load_checked()?;
+        save(Pref { app: 1, ..current })?;
+        return Ok(0);
+    }
+    if role != Some(3) {
         return Err(-13);
     }
     if !LOADED {

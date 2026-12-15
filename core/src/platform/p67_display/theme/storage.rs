@@ -187,6 +187,13 @@ impl Pref {
         app: 0, // 默认原版图标，不动态
     };
     pub unsafe fn load() -> Self {
+        Self::load_checked().unwrap_or(Self {
+            flags: 0,
+            ..Self::DEFAULT
+        })
+    }
+    /// A partial update must never replace unreadable settings with defaults.
+    pub unsafe fn load_checked() -> Result<Self, i32> {
         let mut raw = [0; 16];
         match read(PREF, &mut raw, true) {
             Ok(())
@@ -197,20 +204,15 @@ impl Pref {
                     && raw[7] <= 3
                     && raw[12..] == hash(&raw[..12]).to_le_bytes() =>
             {
-                return Self {
+                return Ok(Self {
                     flags: raw[4],
                     slots: [raw[5], raw[6]],
                     app: raw[7],
-                }
+                })
             }
             Err(-2) => (),
-            _ => {
-                return Self {
-                    flags: 0,
-                    app: 0,
-                    ..Self::DEFAULT
-                }
-            }
+            Ok(()) => return Err(-22),
+            Err(error) => return Err(error),
         }
         let mut out = Self::DEFAULT;
         let mut gen = None;
@@ -241,7 +243,7 @@ impl Pref {
         {
             out.app = raw[4]
         }
-        out
+        Ok(out)
     }
     pub unsafe fn save(self) -> Result<(), i32> {
         let mut data = [0; 16];

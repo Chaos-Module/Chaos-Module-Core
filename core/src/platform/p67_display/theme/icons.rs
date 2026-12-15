@@ -127,10 +127,13 @@ unsafe fn timer(active: bool) -> Result<(), i32> {
     }
     Ok(())
 }
+pub(super) unsafe fn check_animation() -> Result<(), i32> {
+    play::check(ASSETS[1])
+}
 pub(super) unsafe fn set_app(choice: u8) -> Result<(), i32> {
     match choice {
         0 => (),
-        1 => play::check(ASSETS[1])?,
+        1 => check_animation()?,
         2 | 3 => static_image(ASSETS[choice as usize], true)?,
         _ => return Err(-22),
     }

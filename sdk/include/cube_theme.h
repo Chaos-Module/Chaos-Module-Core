@@ -22,7 +22,10 @@ enum {
   /* The bundled settings provider owns both catalogs. Register its own
    * application-icon page at activation, release both roles on shutdown. */
   THEME_ATTACH,
-  THEME_DETACH
+  THEME_DETACH,
+  /* Optional. Only the approved About page may request the bundled animation
+   * during a user event. Pass ICONS, 1, NULL. No other preference is changed. */
+  THEME_ANIMATE_ON_RESTART
 };
 typedef struct {
   char names[8][13];
