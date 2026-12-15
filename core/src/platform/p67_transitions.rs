@@ -106,6 +106,17 @@ unsafe fn top_page() -> u32 {
         0
     }
 }
+/// Re-resolve the current descriptor each time. Only compare these values,
+/// never dereference a descriptor or view saved by a previous input callback.
+pub(crate) unsafe fn cursor_page() -> [u32; 4] {
+    let descriptor = top_page();
+    if descriptor == 0 {
+        return [0; 4];
+    }
+    let ids = word(descriptor, 0x14);
+    let dial = ids >> 16 == 16 && super::p67_display::showing_dial();
+    [descriptor, ids, word(descriptor, 0x30), dial as u32]
+}
 /// Resolve only the currently mounted native activity. Home panels have
 /// independent lifetimes and are enumerated by the home adapter instead.
 #[cfg(feature = "cube-intake")]

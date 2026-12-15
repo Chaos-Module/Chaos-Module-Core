@@ -18,6 +18,8 @@ mod gyro;
 mod pointer;
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
 pub use pointer::motion;
+#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) use pointer::maintain as maintain_pointer;
 #[cfg(any(chaos_lvgl8,not(chaos_target_generated)))]
 pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]

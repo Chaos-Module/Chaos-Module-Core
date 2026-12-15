@@ -1,347 +1,335 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The UI maintenance pass owns activation and retirement. The native input
+//! device owns the only high-rate callback, including sensor sampling.
 use super::{gyro, MotionHandler, MotionSample, PointerResult};
 use crate::{
-    cube_runtime,
-    generated_symbols::SYMBOLS,
-    platform::{self, p67_display as display},
+    components, cube_runtime,
+    platform::{
+        self,
+        p67_display::{self as display, cursor as hw, home},
+    },
 };
-use core::{ffi::c_void, mem, ptr};
+use chaos_ui::cursor::WristCursor;
+use core::{ffi::c_void, ptr};
 
-struct Device {
+type Obj = *mut c_void;
+type Page = ([u32; 4], u32, [u32; 4], i32);
+const WAITING: u32 = 1 << 31;
+const RETRY: u32 = 2000;
+const FRESH: u32 = 160;
+#[derive(Clone, Copy)]
+struct Subscription {
     owner: u32,
     handler: MotionHandler,
-    fd: i32,
-    input: u32,
-    ring: chaos_ui::floating::Ring,
-    timer: *mut c_void,
-    stamp: u64,
-    last: u32,
-    context: u32,
-    gesture: u32,
-    started: u32,
-    x: i32,
-    y: i32,
-    progress: u32,
-    direct: Option<(i32, i32, bool)>,
 }
+struct Device {
+    input: u32,
+    cursor: WristCursor,
+    fd: i32,
+    retry: Option<u32>,
+    last: u32,
+    raw: Option<[u32; 5]>,
+    page: Option<Page>,
+    serial: u32,
+    pressed: bool,
+    legacy: Option<(u32, i32, i32, u32)>,
+}
+static mut ACTIVE: Option<Subscription> = None;
 static mut DEVICE: Option<Device> = None;
-unsafe fn physical(input: u32) -> bool {
-    let next: unsafe extern "C" fn(u32) -> u32 = mem::transmute(SYMBOLS.pointer_next);
-    let mut item = 0;
-    for _ in 0..16 {
-        item = next(item);
-        if item == 0 {
-            return false;
+static mut RETRY_START: Option<u32> = None;
+// LV_EVENT_DELETE can be raised synchronously while disposing of the tree.
+// The deletion listener may only invalidate this independent identity.
+static mut ROOT: Obj = ptr::null_mut();
+unsafe extern "C" fn deleted(e: Obj) {
+    if !e.is_null() && platform::motion_event_object(e) == ROOT {
+        ROOT = ptr::null_mut();
+    }
+}
+fn clock() -> Option<u32> {
+    platform::p67_proxy::monotonic_ms().map(|v| v as u32)
+}
+impl Device {
+    unsafe fn start() -> Option<Self> {
+        let cursor = WristCursor::create(&components::backend(), &hw::BACKEND, display::layer())?;
+        let Some(input) = hw::create(read) else {
+            hw::discard(cursor.root);
+            return None;
+        };
+        if !home::listen(cursor.root as u32, deleted, 36) {
+            hw::destroy(input);
+            hw::discard(cursor.root);
+            return None;
         }
-        if item != input && ptr::read_volatile((item as *const u8).add(12)) == 1 {
-            return true;
+        ROOT = cursor.root;
+        Some(Self {
+            input,
+            cursor,
+            fd: -1,
+            retry: None,
+            last: 0,
+            raw: None,
+            page: None,
+            serial: 0,
+            pressed: false,
+            legacy: None,
+        })
+    }
+    unsafe fn cancel(&mut self) {
+        if self.pressed {
+            hw::release(self.input);
+        }
+        self.pressed = false;
+        self.legacy = None;
+    }
+    unsafe fn close(&mut self) {
+        self.cancel();
+        if self.fd >= 0 {
+            platform::fs_close(self.fd);
+            self.fd = -1;
+        }
+        self.raw = None;
+        self.page = None;
+        self.retry = None;
+    }
+    unsafe fn park(&mut self) {
+        self.close();
+        if ROOT == self.cursor.root {
+            self.cursor.hide(&components::backend());
         }
     }
-    true
+    unsafe fn dispose(mut self) {
+        self.close();
+        hw::destroy(self.input);
+        if ROOT == self.cursor.root {
+            ROOT = ptr::null_mut();
+            hw::discard(self.cursor.root);
+        }
+    }
+    unsafe fn wait(&mut self, handler: MotionHandler, now: u32, disconnect: bool) {
+        let was_active = self.page.take().is_some();
+        if disconnect {
+            self.close();
+            self.retry = Some(now);
+        }
+        self.cancel();
+        if was_active {
+            handler(
+                &MotionSample {
+                    ms: now,
+                    ..Default::default()
+                },
+                &mut PointerResult::default(),
+            );
+        }
+        if ROOT == self.cursor.root {
+            self.cursor
+                .show(&components::backend(), &hw::BACKEND, 168, 240, 0, false);
+        }
+    }
+    unsafe fn sample(&mut self, now: u32, rotation: i32) -> Result<MotionSample, bool> {
+        if self.fd < 0 {
+            if self
+                .retry
+                .is_some_and(|mark| now.wrapping_sub(mark) < RETRY)
+            {
+                return Err(false);
+            }
+            self.fd = hw::open();
+            if self.fd < 0 {
+                return Err(true);
+            }
+            self.last = now;
+            self.retry = None;
+        }
+        let mut delta = (0, 0);
+        let mut backlog = self.raw.is_some() && now.wrapping_sub(self.last) > FRESH;
+        match hw::poll(self.fd) {
+            hw::Sample::New(packet) => {
+                let stamp = hw::timestamp(&packet);
+                let prev = self.raw.as_ref().map(hw::timestamp);
+                if prev.is_none_or(|old| stamp > old) {
+                    if let Some(old) = prev {
+                        let us = stamp - old;
+                        if us <= 160_000 {
+                            let ms = (us as u32 + 500) / 1000;
+                            let sign = if rotation == 0 { 1 } else { -1 };
+                            delta = (
+                                -sign * gyro::axis(packet[3], ms).unwrap_or(0),
+                                sign * gyro::axis(packet[2], ms).unwrap_or(0),
+                            );
+                        }
+                    }
+                    self.raw = Some(packet);
+                    self.last = now;
+                }
+            }
+            hw::Sample::Empty => {}
+            hw::Sample::Backlog => {
+                self.raw = None;
+                backlog = true;
+            }
+            hw::Sample::Fault => return Err(true),
+        }
+        let age = now.wrapping_sub(self.last);
+        if age >= RETRY {
+            return Err(true);
+        }
+        if backlog || age > FRESH || rotation < 0 {
+            return Err(false);
+        }
+        let raw = self.raw.ok_or(false)?;
+        if raw[2..].iter().any(|&v| v & 0x7fff_ffff > 40f32.to_bits()) {
+            return Err(false);
+        }
+        let key = (
+            platform::p67_transitions::cursor_page(),
+            crate::navigation::pointer_page(),
+            crate::cube_pages::pointer_page(),
+            rotation,
+        );
+        if self.page != Some(key) {
+            self.cancel();
+            self.serial = self.serial.wrapping_add(1);
+            self.page = Some(key);
+        }
+        Ok(MotionSample {
+            ms: now,
+            page: self.serial,
+            dx: delta.0,
+            dy: delta.1,
+            contact: hw::touching(self.input) as u32,
+            valid: 1,
+            raw,
+            flipped: rotation as u32,
+        })
+    }
+    unsafe fn frame(&mut self, sub: Subscription) -> hw::Packet {
+        let mut packet = hw::Packet::default();
+        let Some(now) = clock().filter(|_| display::power() == 2) else {
+            if self.page.is_some() {
+                (sub.handler)(&MotionSample::default(), &mut PointerResult::default());
+            }
+            self.park();
+            hw::cadence(self.input, 1000);
+            return packet;
+        };
+        if !hw::cadence(self.input, 20) {
+            self.wait(sub.handler, now, true);
+            return packet;
+        }
+        let sample = match self.sample(now, platform::rotation::get()) {
+            Ok(sample) => sample,
+            Err(disconnect) => {
+                self.wait(sub.handler, now, disconnect);
+                return packet;
+            }
+        };
+        let mut r = PointerResult::default();
+        (sub.handler)(&sample, &mut r);
+        if ROOT != self.cursor.root || sample.contact != 0 || r.reset != 0 {
+            self.cancel();
+        }
+        if ROOT != self.cursor.root {
+            return packet;
+        }
+        let ready = r.direct != 1 || r.gesture != WAITING;
+        let x = r.x.clamp(24, 311);
+        let y = r.y.clamp(24, 455);
+        self.cursor.show(
+            &components::backend(),
+            &hw::BACKEND,
+            x,
+            y,
+            r.progress,
+            ready,
+        );
+        if !ready || sample.contact != 0 || r.reset != 0 {
+            self.cancel();
+            return packet;
+        }
+        let (px, py, down) = if r.direct == 1 {
+            self.legacy = None;
+            (r.raw_x.clamp(0, 335), r.raw_y.clamp(0, 479), r.down == 1)
+        } else {
+            if self.legacy.is_none() && (1..=5).contains(&r.gesture) {
+                self.legacy = Some((r.gesture, x, y, now));
+            }
+            let (kind, a, b, start) = self.legacy.unwrap_or((0, x, y, now));
+            let p = gyro::point(kind, a, b, now.wrapping_sub(start));
+            if !p.2 {
+                self.legacy = None;
+            }
+            p
+        };
+        (packet.x, packet.y) = (px, py);
+        self.pressed = down;
+        packet.state = down as u8;
+        packet
+    }
 }
-unsafe extern "C" fn read(input: u32, data: *mut u8) {
+
+unsafe extern "C" fn read(input: u32, data: Obj) {
     if data.is_null() {
         return;
     }
-    ptr::write_bytes(data, 0, 20);
+    let output = data.cast::<hw::Packet>();
+    output.write_unaligned(hw::Packet::default());
     let Some(dev) = (&mut *ptr::addr_of_mut!(DEVICE)).as_mut() else {
         return;
     };
-    if dev.input != input || dev.owner == 0 {
+    if dev.input != input {
         return;
     }
-    let now = platform::motion_milliseconds().unwrap_or(0);
-    let (x, y, down) = dev
-        .direct
-        .unwrap_or_else(|| gyro::point(dev.gesture, dev.x, dev.y, now.wrapping_sub(dev.started)));
-    if !down {
-        dev.gesture = 0;
-    }
-    data.cast::<i32>().write_unaligned(x);
-    data.add(4).cast::<i32>().write_unaligned(y);
-    // The LVGL read-data state is a byte after enc_diff, not the encoder's count.
-    *data.add(18) = u8::from(down && display::power() == 2 && now.wrapping_sub(dev.last) < 160);
+    let Some(sub) = ACTIVE.filter(|s| ROOT == dev.cursor.root && cube_runtime::live_owner(s.owner))
+    else {
+        dev.park();
+        return;
+    };
+    output.write_unaligned(dev.frame(sub));
 }
-unsafe fn close_device() {
-    let Some(dev) = ptr::replace(ptr::addr_of_mut!(DEVICE), None) else {
+pub(crate) unsafe fn maintain() {
+    if ACTIVE.is_some_and(|s| !cube_runtime::live_owner(s.owner)) {
+        ACTIVE = None;
+    }
+    if (&*ptr::addr_of!(DEVICE))
+        .as_ref()
+        .is_some_and(|d| matches!(ACTIVE, None) || ROOT != d.cursor.root)
+    {
+        if let Some(dev) = ptr::replace(ptr::addr_of_mut!(DEVICE), None) {
+            dev.dispose();
+        }
+    }
+    if matches!(ACTIVE, None) || (&*ptr::addr_of!(DEVICE)).is_some() || display::power() != 2 {
+        return;
+    }
+    let Some(now) = clock() else {
         return;
     };
-    if !dev.timer.is_null() {
-        platform::lv_timer_del(dev.timer);
+    if RETRY_START.is_some_and(|at| now.wrapping_sub(at) < RETRY) {
+        return;
     }
-    let reset: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_reset);
-    let delete: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.pointer_delete);
-    reset(dev.input, 0);
-    delete(dev.input);
-    crate::motion::forget_tree(dev.ring.root);
-    platform::lvx_object_delete(dev.ring.root);
-    if dev.fd >= 0 {
-        platform::fs_close(dev.fd);
-    }
+    DEVICE = Device::start();
+    RETRY_START = (&*ptr::addr_of!(DEVICE)).is_none().then_some(now);
 }
-unsafe fn open_sensor() -> i32 {
-    let fd = platform::fs_open(
-        b"/dev/uorb/sensor_gyro0\0".as_ptr(),
-        platform::O_RDONLY | 0x40,
-        0,
-    );
-    if fd < 0 {
-        return -1;
-    }
-    if display::ioctl(fd, 0xa81, 20000) < 0 {
-        platform::fs_close(fd);
-        return -1;
-    }
-    fd
-}
-unsafe fn suspend(dev: &mut Device, now: u32) {
-    let direct_down = dev.direct.take().is_some_and(|t| t.2);
-    if dev.gesture != 0 || direct_down {
-        dev.gesture = 0;
-        let reset: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_reset);
-        reset(dev.input, 0);
-    }
-    dev.stamp = 0;
-    dev.context = 0;
-    platform::lvx_object_add_flag(dev.ring.root, 1);
-    let mut result = PointerResult {
-        x: 0,
-        y: 0,
-        gesture: 0,
-        progress: 0,
-        ..Default::default()
-    };
-    (dev.handler)(
-        &MotionSample {
-            ms: now,
-            page: 0,
-            dx: 0,
-            dy: 0,
-            valid: 0,
-            contact: 1,
-            ..Default::default()
-        },
-        &mut result,
-    );
-}
-unsafe extern "C" fn tick(timer: *mut c_void) {
-    let Some(dev) = (&mut *ptr::addr_of_mut!(DEVICE)).as_mut() else {
-        return;
-    };
-    if timer != dev.timer {
-        return;
-    }
-    if dev.owner == 0 {
-        close_device();
-        return;
-    }
-    let Some(now) = platform::motion_milliseconds() else {
-        return;
-    };
-    if display::power() != 2 {
-        if dev.fd >= 0 {
-            platform::fs_close(dev.fd);
-            dev.fd = -1;
-            suspend(dev, now);
-        }
-        return;
-    }
-    if dev.fd < 0 {
-        if now.wrapping_sub(dev.last) < 1000 {
-            return;
-        }
-        dev.last = now;
-        dev.fd = open_sensor();
-        if dev.fd < 0 {
-            return;
-        }
-    }
-    let rotation = platform::rotation::get();
-    let page = display::page()
-        ^ crate::navigation::pointer_page()
-        ^ crate::cube_pages::pointer_page()
-        ^ (rotation as u32);
-    let hand = physical(dev.input);
-    let mut dx = 0;
-    let mut dy = 0;
-    let mut samples = 0;
-    let mut latest = [0u32; 5];
-    let mut invalid =
-        rotation < 0 || hand || dev.context != page || now.wrapping_sub(dev.last) > 160;
-    for _ in 0..8 {
-        let mut event = [0u32; 6];
-        let n = platform::fs_read(dev.fd, event.as_mut_ptr().cast(), 24);
-        if n <= 0 {
-            break;
-        }
-        if n != 24 {
-            invalid = true;
-            break;
-        }
-        samples += 1;
-        latest.copy_from_slice(&event[..5]);
-        let stamp = ((event[1] as u64) << 32) | event[0] as u64;
-        let delta = stamp.wrapping_sub(dev.stamp);
-        if dev.stamp != 0 {
-            if delta == 0 || delta > 160000 {
-                invalid = true;
-            } else {
-                let ms = (delta as u32 + 500) / 1000;
-                match (gyro::axis(event[3], ms), gyro::axis(event[2], ms)) {
-                    (Some(x), Some(y)) => {
-                        dx -= x;
-                        dy += y;
-                    }
-                    _ => invalid = true,
-                }
-            }
-        }
-        dev.stamp = stamp;
-    }
-    if samples == 0 && now.wrapping_sub(dev.last) > 2000 {
-        platform::fs_close(dev.fd);
-        dev.fd = -1;
-        dev.last = now;
-        invalid = true;
-    }
-    if samples != 0 {
-        dev.last = now;
-    }
-    if invalid || samples == 8 {
-        suspend(dev, now);
-        dev.context = page;
-        return;
-    }
-    if samples == 0 || dev.gesture != 0 {
-        return;
-    }
-    if rotation == 1 {
-        dx = -dx;
-        dy = -dy;
-    }
-    let mut result = PointerResult {
-        x: 168,
-        y: 240,
-        progress: 0,
-        gesture: 0,
-        ..Default::default()
-    };
-    (dev.handler)(
-        &MotionSample {
-            ms: now,
-            page,
-            dx,
-            dy,
-            contact: 0,
-            valid: 1,
-            raw: latest,
-            flipped: rotation as u32,
-        },
-        &mut result,
-    );
-    dev.x = result.x.clamp(24, 312);
-    dev.y = result.y.clamp(24, 456);
-    if result.reset != 0 {
-        let reset: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_reset);
-        reset(dev.input, 0);
-    }
-    dev.direct = (result.direct == 1).then_some((
-        result.raw_x.clamp(0, 335),
-        result.raw_y.clamp(0, 479),
-        result.down == 1,
-    ));
-    dev.gesture = if result.gesture <= 5 {
-        result.gesture
-    } else {
-        0
-    };
-    dev.started = now;
-    platform::lv_obj_clear_flag(dev.ring.root, 1);
-    platform::lvx_object_align(dev.ring.root, 1, dev.x - 24, dev.y - 24);
-    let progress = result.progress.min(100);
-    if progress / 6 != dev.progress / 6 {
-        dev.ring.draw(&crate::components::backend(), 48, progress);
-        dev.progress = progress;
-    }
-}
-pub extern "C" fn motion(owner: u32, h: Option<MotionHandler>) -> i32 {
+pub extern "C" fn motion(owner: u32, handler: Option<MotionHandler>) -> i32 {
     unsafe {
-        if !cube_runtime::service_owner(owner) {
+        if !cube_runtime::service_owner(owner)
+            || handler.is_some_and(|f| !cube_runtime::valid_handler(owner, f as usize))
+        {
             return -13;
         }
-        if let Some(dev) = (&mut *ptr::addr_of_mut!(DEVICE)).as_mut() {
-            if dev.owner != 0 && dev.owner != owner {
-                return -16;
+        if ACTIVE.is_some_and(|s| s.owner != owner) {
+            return -16;
+        }
+        // A virtual click may be turning itself off. Quiesce the Cube now,
+        // retire the LVGL indev only after its read/dispatch stack has left.
+        ACTIVE = handler.map(|handler| Subscription { owner, handler });
+        RETRY_START = None;
+        if let Some(d) = (&mut *ptr::addr_of_mut!(DEVICE)).as_mut() {
+            d.park();
+            if handler.is_some() {
+                hw::cadence(d.input, 20);
             }
-            if let Some(f) = h {
-                if !cube_runtime::valid_handler(owner, f as usize) {
-                    return -13;
-                }
-                dev.owner = owner;
-                dev.handler = f;
-                dev.context = 0;
-            } else {
-                // Defer deletion if a pointer dispatch itself toggled the switch.
-                dev.owner = 0;
-                dev.gesture = 0;
-                dev.direct = None;
-                platform::lvx_object_add_flag(dev.ring.root, 1);
-            }
-            return 0;
-        }
-        let Some(handler) = h else {
-            return 0;
-        };
-        if !cube_runtime::valid_handler(owner, handler as usize) {
-            return -13;
-        }
-        let fd = open_sensor();
-        if fd < 0 {
-            return -19;
-        }
-        let Some(ring) = chaos_ui::floating::Ring::create(
-            &crate::components::backend(),
-            display::layer(),
-            48,
-            false,
-        ) else {
-            platform::fs_close(fd);
-            return -12;
-        };
-        platform::lvx_object_add_flag(ring.root, 1);
-        let create: unsafe extern "C" fn() -> u32 = mem::transmute(SYMBOLS.pointer_create);
-        let input = create();
-        if input == 0 {
-            crate::motion::forget_tree(ring.root);
-            platform::lvx_object_delete(ring.root);
-            platform::fs_close(fd);
-            return -12;
-        }
-        let kind: unsafe extern "C" fn(u32, u32) = mem::transmute(SYMBOLS.pointer_type);
-        let reader: unsafe extern "C" fn(u32, unsafe extern "C" fn(u32, *mut u8)) =
-            mem::transmute(SYMBOLS.pointer_reader);
-        kind(input, 1);
-        reader(input, read);
-        let timer = platform::lv_timer_create(tick, 20, ptr::null_mut());
-        DEVICE = Some(Device {
-            owner,
-            handler,
-            fd,
-            ring,
-            input,
-            timer,
-            stamp: 0,
-            last: 0,
-            context: 0,
-            gesture: 0,
-            started: 0,
-            x: 168,
-            y: 240,
-            progress: 0,
-            direct: None,
-        });
-        if timer.is_null() {
-            close_device();
-            return -12;
         }
         0
     }

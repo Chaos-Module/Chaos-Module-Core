@@ -60,9 +60,12 @@ static mut FROM_MANAGER: bool = false;
 static mut OPENING: Option<usize> = None;
 static mut STACK: [u32; PAGE_DEPTH] = [0; PAGE_DEPTH];
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-pub(crate) unsafe fn pointer_page()->u32 {
-    if !VISIBLE {return 0;}
-    ((SELECTED.map_or(0,|i| i+1) as u32)<<16) | ((DEPTH as u32)<<8) | STACK[DEPTH]
+pub(crate) unsafe fn pointer_page() -> [u32; 4] {
+    if !VISIBLE { return [0; 4]; }
+    let mode = 1 | ((editor::active() as u32) << 1)
+        | (matches!(INPUT_RETURN, Some(_)) as u32) << 2
+        | ((DIALOG_OPTIONS as u32) << 3);
+    [SELECTED.map_or(0, |i| i + 1) as u32, DEPTH as u32, STACK[DEPTH], mode]
 }
 static mut DEPTH: usize = 0;
 static mut EVENT: Option<(u32, u32)> = None;

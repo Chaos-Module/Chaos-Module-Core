@@ -10,16 +10,19 @@ typedef struct {
     uint32_t ms, page;
     int32_t dx, dy; /* calibrated displacement at 100%, in hundredths of px */
     uint32_t contact, valid;
-    /* cube_model_host only. Latest uORB timestamp and IEEE 754 axis bits. */
+    /* cube_model_host only. Latest uORB timestamp and IEEE 754 axis bits.
+     * Timestamps can repeat between samples. valid=0 cancels pending input. */
     uint32_t lo, hi, gx, gy, gz, flipped;
 } cube_motion_sample;
 typedef struct {
     int32_t x, y;
     uint32_t progress, gesture; /* percent; 0 none, 1 tap, 2..5 left/right/up/down */
-    /* Host initializes to zero. direct=1 uses the returned raw touch instead. */
+    /* Host initializes to zero. direct=1 uses the returned raw touch instead.
+     * In direct mode gesture=0 is ready, CUBE_POINTER_WAITING is unarmed. */
     int32_t raw_x, raw_y;
     uint32_t direct, down, reset;
 } cube_pointer_result;
+#define CUBE_POINTER_WAITING (1u << 31)
 typedef void (*cube_motion_handler)(const cube_motion_sample *,cube_pointer_result *);
 typedef struct {
     cube_maintenance_host_v1 base;
