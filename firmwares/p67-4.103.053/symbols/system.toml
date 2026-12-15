@@ -1,0 +1,218 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "user_memalign"
+address = 0x0CA57FFD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t alignment, uint32_t size)"
+status = "static_recovered"
+evidence = "CA58000..0A passes size in R2 and alignment in R1 to CA5739C with heap *20133F48. Null sets errno 12. Used by native modlib."
+
+[[symbol]]
+name = "user_free"
+address = 0x0CA57F89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "CA57F88..98 moves R0 to R1 and tail-calls CA56D98 with the same user heap *20133F48. Used at CA3FBA0 and C34B36A."
+
+[[symbol]]
+name = "property_get"
+address = 0x0C54C589
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *key, char value[256], const char *default_value)"
+status = "static_recovered"
+evidence = "C54C5A0 rejects environment strings longer than 254 bytes. C54C5BC passes capacity 255 to IPC and C54C5E8 writes the terminator at value[n]. Use a 256-byte buffer and empty default."
+
+[[symbol]]
+name = "nuttx_clock_gettime"
+address = 0x0CA61A5D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t clock_id, struct { int64_t tv_sec; int32_t tv_nsec; } *)"
+status = "static_recovered"
+evidence = "CA61A70 selects CLOCK_REALTIME=1. CA61AF2..B04 combines the clock with 201348E8. CA61AE4..E8 writes 64-bit seconds and 32-bit nanoseconds at +8."
+
+[[symbol]]
+name = "nuttx_open"
+address = 0x0CA284B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, int flags, ...)"
+status = "static_recovered"
+evidence = "CA3EEE8 opens the module path with flags 1. CA284B8 saves varargs and CA284F4 passes them to CA28044. See abi/io.toml."
+
+[[symbol]]
+name = "nuttx_read"
+address = 0x0CA28E81
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(int fd, void *buf, uint32_t len)"
+status = "static_recovered"
+evidence = "CA3F42A..34 passes fd, buffer and remaining length. CA28EBC checks bit 0. Scalar read uses ops+8 when readv is absent."
+
+[[symbol]]
+name = "nuttx_close"
+address = 0x0CA2661D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "CA3E3F6 closes DIR.fd and CA3F9EA closes the module file. CA26638..44 stores task errno and returns -1 on failure."
+
+[[symbol]]
+name = "nuttx_write"
+address = 0x0CA2A76D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(int fd, const void *buf, uint32_t len)"
+status = "static_recovered"
+evidence = "CA2A79E checks bit 1 and CA2A7AC forwards the one-element iovec. CA2A5D6..608 dispatches fd context, buffer, length to scalar ops+12 if writev is absent."
+
+[[symbol]]
+name = "nuttx_insmod"
+address = 0x0CA64E81
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *path, const char *name)"
+status = "static_recovered"
+evidence = "CA64E8A branches to CA3FAA0. CA3FABE rejects duplicates before opening. CA3FBAE and CA3FBC2 store resident text and size at +0x74 and +0x80. CA3FBDA returns the record."
+
+[[symbol]]
+name = "nuttx_register_driver"
+address = 0x0C9FFBFD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, const struct file_operations *ops, unsigned mode, void *private_data)"
+status = "static_recovered"
+evidence = "C9FFC16 passes path and mode to CA10404. C9FFC32..40 installs operations at inode+0x14, file type 1 and private data at +0x20."
+
+[[symbol]]
+name = "nuttx_running_task"
+address = 0x200B8060
+isa = "data"
+calling_convention = "none"
+prototype = "volatile struct tcb_s *current_task (pointer slot)"
+status = "static_recovered"
+evidence = "Scheduler CA66EDE..EE and CA67046..4E load this slot for pid 0. The current TCB PID and priority are at +0x34 and +0x38. Core compares pointers only."
+
+[[symbol]]
+name = "nuttx_spawnattr_init"
+address = 0x0CA46769
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr28)"
+status = "static_recovered"
+evidence = "CA46778..84 zeroes seven words. CA46786..9E initializes 32-bit priority, policy and signal mask. The stock caller at C20AAA4 allocates 28 bytes."
+
+[[symbol]]
+name = "nuttx_spawnattr_setstacksize"
+address = 0x0CA46809
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *attr28, uint32_t size)"
+status = "static_recovered"
+evidence = "C20AACA supplies 8192. CA4680A stores R1 at +0x14. CA6A594 loads that field when creating the child."
+
+[[symbol]]
+name = "nuttx_task_spawn"
+address = 0x0CA6B251
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *name, int (*worker)(int, char **), void *actions, void *attr28, char **argv, char **envp)"
+status = "static_recovered"
+evidence = "C20AAE6..FA passes argv and envp on stack. CA6B266 consumes the optional action head. CA6B270..82 copies seven words then initializes and activates the task at CA6B2C0 and CA6B2DC."
+
+[[symbol]]
+name = "nuttx_mkdir"
+address = 0x0CA27F7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, unsigned mode)"
+status = "static_recovered"
+evidence = "CA27F9C applies umask to mode. CA27FC8..CE calls mount operation +0x5C with the relative path and mode."
+
+[[symbol]]
+name = "nuttx_rmdir"
+address = 0x0CA292D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path)"
+status = "static_recovered"
+evidence = "CA46C84..8A selects this routine only after EISDIR. CA29308 resolves the directory and CA29394 enters the mount rmdir path."
+
+[[symbol]]
+name = "nuttx_opendir"
+address = 0x0CA3E3B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "DIR *(const char *path)"
+status = "static_recovered"
+evidence = "CA3E3B6 allocates 104 bytes. CA3E3C0..CE opens flags 0xC01 and stores fd at +0. CA3E420..28 reads 98-byte records into DIR+4."
+
+[[symbol]]
+name = "nuttx_closedir"
+address = 0x0CA3E3ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(DIR *dir)"
+status = "static_recovered"
+evidence = "CA3E3F4..406 closes fd at +0, releases the DIR and returns the close result."
+
+[[symbol]]
+name = "nuttx_usleep"
+address = 0x0CA545CD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t microseconds)"
+status = "static_recovered"
+evidence = "CA545CC returns immediately for zero. CA545DC..FC splits microseconds into 64-bit seconds and nanoseconds and calls CA69A2C."
+
+[[symbol]]
+name = "nuttx_unlink"
+address = 0x0CA2A489
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path)"
+status = "static_recovered"
+evidence = "CA46C76 attempts unlink before checking EISDIR. CA2A4E6..F0 invokes mount operation +0x58. Errors store errno and return -1."
+
+[[symbol]]
+name = "nuttx_rename"
+address = 0x0CA28F61
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *source, const char *destination)"
+status = "static_recovered"
+evidence = "Stock Lua C1BC9A2..B6 passes the two paths and tests for a zero result. CA28F68..84 rejects null or empty operands."
+
+[[symbol]]
+name = "nuttx_errno_location"
+address = 0x0CA40255
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int *(void)"
+status = "static_recovered"
+evidence = "CA40256..60 resolves *200B8060 then TCB+0x74 and adds 0x3C. Null TLS falls back to 2012FF9C."
+
+[[symbol]]
+name = "screen_touch_palm"
+address = 0x201178E2
+isa = "data"
+calling_convention = "none"
+prototype = "volatile uint8 touch_palm (screen service +0xD2)"
+status = "static_recovered"
+evidence = "C8D93BC loads screen service 20117810 and stores its +0xD2 byte. Literal 2CCCD420 identifies persist.screen.touch_palm. Getter C8D9410 reads that same field."
+
+[[symbol]]
+name = "screen_touch_palm_refresh"
+address = 0x0C8D72A9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t recompute)"
+status = "static_recovered"
+evidence = "After updating the configured palm byte, C8D93F2..FC explicitly supplies 1 in R0. C8D72B2..C2 gates recomputation of four touch flags on that argument."

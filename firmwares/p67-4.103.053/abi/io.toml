@@ -1,0 +1,8 @@
+schema = 1
+target_id = "p67-4.103.053"
+evidence = "AP 808c3c53…08ca13b1. CA28EBC tests read bit 0, CA2A79E tests write bit 1. CA28056..66 consumes mode on bit 2 and CA2806E extracts bit 12 into the VFS lookup request at +24. CA46D42 maps fopen w to 0x126 with text bit 0x100."
+o_rdonly = 1
+o_wronly = 2
+o_creat = 4
+o_trunc = 0x20
+o_nofollow = 0x1000
