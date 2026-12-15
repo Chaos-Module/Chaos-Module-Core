@@ -9,6 +9,7 @@ def verify(ap):
     m = Firmware(ap)
     page, key, data, param, callbacks = 0x20003000, 0x00CD0003, 0x20004000, 42, 0x20005000
     sent = []
+    assert m.call("page_current") == m.call("page_root") == 0
     m.put(0x200EAEC8 + 76, page)
     m.put(page + 20, key)
     m.put(page + 96, 0x20006001)
@@ -35,6 +36,9 @@ def verify(ap):
     m.put(app_node, app, 1, 0, 4, page_node, page_node)
     m.put(page_node, page)
     m.put(app + 20, key >> 16)
+    assert m.call("page_current") == page and m.call("page_root") == 0
+    m.put(page + 0x30, 0xDEADBEEF, 0, 0x20009000)
+    assert m.call("page_root") == 0x20009000
     m.put(0x200EB200 + 28, observer)
     m.put(observer + 36, 0x20008001)
     m.model(0x20008000, lambda app_id, *_: sent.append(("app", app_id)))
@@ -52,6 +56,7 @@ def verify(ap):
     m.model(0x0C86A944, lambda pg, *_: sent.append(("teardown", pg)))
     sent.clear()
     m.call("activity_page_finish", page)
+    assert m.call("page_current") == m.call("page_root") == 0
     assert sent == [("app", key >> 16), ("begin",), ("teardown", page), ("end",)]
     sent.clear()
     m.model(0x0C8AAD34, lambda ptr, *_: sent.append(m.read(ptr, 32)))

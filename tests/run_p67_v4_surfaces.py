@@ -109,11 +109,14 @@ def cache(m):
 
 def verify(ap):
     m = Firmware(ap)
+    for percent in (0, 19, 20, 77, 100, 101, 0xFFFFFFFF):
+        m.put(0x20116D00 + 0x84, 0xDEADBEEF, percent, 0xBADCAFE)
+        assert m.call("battery_level") == percent
     tree(m)
     images(m)
     seek(m)
     cache(m)
-    print("P67 v4 AP passed system layer, child order, image geometry, 64-bit seek and cache ranges")
+    print("P67 v4 AP passed battery, system layer, child order, image geometry, 64-bit seek and cache ranges")
 
 
 if __name__ == "__main__":

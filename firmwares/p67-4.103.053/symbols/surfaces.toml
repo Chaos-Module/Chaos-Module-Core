@@ -98,3 +98,30 @@ calling_convention = "arm-aapcs"
 prototype = "int64_t(int32_t fd, int64_t offset, int32_t origin)"
 status = "static_recovered"
 evidence = "CA27EB8 takes the aligned 64-bit offset in R2:R3 and origin on stack. CA27F3E..5C updates and returns a two-word position. CA27F66 identifies fs_lseek.c."
+
+[[symbol]]
+name = "page_root"
+address = 0x0C86CBE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "C86CBE8 reads the foreground stack count at 20116898 and resolves the current descriptor via C869B94. Returns +38 or null."
+
+[[symbol]]
+name = "page_current"
+address = 0x0C869C0D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "C869C0C checks the app count before tail-calling C869B94. C869BFC returns the foreground page descriptor, not its object."
+
+[[symbol]]
+name = "battery_level"
+address = 0x0C8A60D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void)"
+status = "static_recovered"
+evidence = "C8A60D0 reads PowerManager +88. C700814 compares the signed result with 19 for the OTA battery check. C8FEC58 exports the level to settings."
