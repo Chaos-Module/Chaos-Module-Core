@@ -103,11 +103,7 @@ pub(super) fn read_sleep(day: Day, view: &[u8], stages: &[u8]) -> Result<Edit, i
         edit.to = (s.end - day.midnight) / 60;
         edit.from = ((s.start.wrapping_sub(day.midnight) as i32).rem_euclid(86400) / 60) as u32;
         (edit.deep, edit.rem) = stage_ratio(stages, s)?;
-        edit.pulse = measurement(b[16]);
-        edit.oxygen = measurement(b[17]);
-        edit.breathing = measurement(b[18]);
-        let hrv = u16_at(b, 28);
-        edit.hrv = if hrv == 65535 { 0 } else { hrv };
+        read_measurements(&mut edit, b, 28);
     } else {
         edit.to = ((day.now - day.midnight) / 60).min(420);
         edit.from = (edit.to + 1440 - 420) % 1440;
@@ -116,16 +112,8 @@ pub(super) fn read_sleep(day: Day, view: &[u8], stages: &[u8]) -> Result<Edit, i
     Ok(edit)
 }
 
-pub(super) fn prepare_sleep(
-    day: Day,
-    wanted: Edit,
-    view: &[u8],
-    stages: &[u8],
-    output: &mut [u8],
-    detail: &mut [u8],
-) -> Result<(usize, usize, bool), i32> {
-    let current = read_sleep(day, view, stages)?;
-    if wanted.revision != current.revision || wanted.date != day.date {
+pub(super) fn validate_sleep(day: Day, wanted: Edit, revision: u32) -> Result<(), i32> {
+    if wanted.revision != revision || wanted.date != day.date {
         return Err(STALE);
     }
     let mask = wanted.changed;
@@ -138,6 +126,20 @@ pub(super) fn prepare_sleep(
     {
         return Err(-22);
     }
+    Ok(())
+}
+
+pub(super) fn prepare_sleep(
+    day: Day,
+    wanted: Edit,
+    view: &[u8],
+    stages: &[u8],
+    output: &mut [u8],
+    detail: &mut [u8],
+) -> Result<(usize, usize, bool), i32> {
+    let current = read_sleep(day, view, stages)?;
+    validate_sleep(day, wanted, current.revision)?;
+    let mask = wanted.changed;
     let regenerate = current.seconds == 0 || mask & (RANGE | STAGES) != 0;
     let (n, m) = if regenerate {
         let plan = Interval::clock(day, wanted.from, wanted.to, wanted.deep, wanted.rem)?;
@@ -158,6 +160,12 @@ pub(super) fn prepare_sleep(
         return Err(-17);
     }
     let b = &mut output[HEADER + i * RECORD..][..RECORD];
+    set_measurements(b, wanted, 28);
+    Ok((n, m, regenerate))
+}
+
+pub(super) fn set_measurements(b: &mut [u8], wanted: Edit, hrv: usize) {
+    let mask = wanted.changed;
     for (bit, offset, v) in [
         (PULSE, 16, wanted.pulse),
         (OXYGEN, 17, wanted.oxygen),
@@ -168,7 +176,14 @@ pub(super) fn prepare_sleep(
         }
     }
     if mask & HRV != 0 {
-        b[28..30].copy_from_slice(&(wanted.hrv as u16).to_le_bytes());
+        b[hrv..hrv + 2].copy_from_slice(&(wanted.hrv as u16).to_le_bytes());
     }
-    Ok((n, m, regenerate))
+}
+
+pub(super) fn read_measurements(edit: &mut Edit, b: &[u8], hrv: usize) {
+    edit.pulse = measurement(b[16]);
+    edit.oxygen = measurement(b[17]);
+    edit.breathing = measurement(b[18]);
+    let hrv = u16_at(b, hrv);
+    edit.hrv = if hrv == 65535 { 0 } else { hrv };
 }

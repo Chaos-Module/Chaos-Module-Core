@@ -73,10 +73,10 @@ impl Day {
 pub(super) fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
 }
-fn put(b: &mut [u8], i: usize, value: u32) {
+pub(super) fn put(b: &mut [u8], i: usize, value: u32) {
     b[i..i + 4].copy_from_slice(&value.to_le_bytes());
 }
-fn half(b: &[u8], i: usize) -> u16 {
+pub(super) fn half(b: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([b[i], b[i + 1]])
 }
 
@@ -127,7 +127,7 @@ impl Session {
             && u32_at(stage, 1460) == 0
     }
 }
-fn interval(b: &[u8]) -> Session {
+pub(super) fn interval(b: &[u8]) -> Session {
     Session {
         start: u32_at(b, 8),
         end: u32_at(b, 12),
@@ -234,6 +234,27 @@ impl Interval {
             rem,
         })
     }
+    /// The caller has validated the interval and percentages.
+    pub fn stages(self) -> [(u8, u32, u32); 3] {
+        let Self {
+            start,
+            end,
+            deep,
+            rem,
+        } = self;
+        let minutes = (end - start) / 60;
+        // Round stage lengths in minutes. Clamp the final fraction so that
+        // two half-minute ties can never consume an extra minute.
+        let deep_minutes = (minutes * deep + 50) / 100;
+        let rem_minutes = ((minutes * rem + 50) / 100).min(minutes - deep_minutes);
+        let rem_start = end - rem_minutes * 60;
+        let deep_start = rem_start - deep_minutes * 60;
+        [
+            (1, start, deep_start),
+            (2, deep_start, rem_start),
+            (3, rem_start, end),
+        ]
+    }
 }
 
 pub(super) fn write_session(
@@ -329,18 +350,8 @@ pub(super) fn write_session(
     let b = &mut detail[offset..offset + STAGE];
     b.fill(0);
     let minutes = seconds / 60;
-    // Round stage lengths in minutes. Clamp the final fraction so that
-    // two half-minute ties can never consume an extra minute.
-    let deep_minutes = (minutes * deep + 50) / 100;
-    let rem_minutes = ((minutes * rem + 50) / 100).min(minutes - deep_minutes);
-    let rem_start = end - rem_minutes * 60;
-    let deep_start = rem_start - deep_minutes * 60;
     let mut count = 0;
-    for (kind, from, to) in [
-        (1, start, deep_start),
-        (2, deep_start, rem_start),
-        (3, rem_start, end),
-    ] {
+    for (kind, from, to) in plan.stages() {
         if from == to {
             continue;
         }
