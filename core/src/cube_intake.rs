@@ -78,7 +78,7 @@ include!(env!("CHAOS_CUBE_APPROVALS"));
 pub(crate) const COUNT: usize = APPROVED_PACKAGES.len();
 
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-pub(crate) fn theme_role(index:usize)->u8 {
+pub(crate) fn service_role(index:usize)->u8 {
     APPROVED_PACKAGES.get(index).map_or(0, |p| p.role)
 }
 

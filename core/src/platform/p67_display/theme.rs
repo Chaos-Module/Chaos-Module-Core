@@ -134,7 +134,7 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
     if (op, kind) == (14, 3) {
         return detach(owner);
     }
-    if cube_runtime::owner_index(owner).map(cube_intake::theme_role) != Some(3) {
+    if cube_runtime::owner_index(owner).map(cube_intake::service_role) != Some(3) {
         return Err(-13);
     }
     if !LOADED {

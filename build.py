@@ -539,10 +539,10 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     entries, packages, bundle_assets = [], [], []
     migration_file = FIRMWARES_DIR / firmware["target_id"] / "legacy-settings.toml"
     migration = tomllib.loads(migration_file.read_text(encoding="utf-8")) if bundled and migration_file.is_file() else {}
-    roles_file = migration_file.with_name("theme-roles.toml")
+    roles_file = migration_file.with_name("service-roles.toml")
     roles = tomllib.loads(roles_file.read_text(encoding="utf-8")) if bundled and roles_file.is_file() else {}
-    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 3 for v in roles.values()):
-        raise ValueError("Invalid target resource roles")
+    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 4 for v in roles.values()):
+        raise ValueError("Invalid target service roles")
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
