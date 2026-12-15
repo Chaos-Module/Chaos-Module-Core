@@ -2,13 +2,13 @@
 #ifndef CHAOS_CUBE_THEME_PAGE
 #define CHAOS_CUBE_THEME_PAGE
 #include "cube_theme.h"
-/* Each Cube has its own state. A fresh render discovers newly delivered
+/* Keep a separate snapshot for each resource kind. A render discovers newly delivered
  * resources. Do not refresh the snapshot behind a confirmation. */
 typedef struct {
   const cube_host_v1 *host;
   const cube_theme_host *api;
   cube_theme_list list;
-  uint32_t kind, confirm;
+  uint32_t kind, confirm, confirm_page;
   int32_t error;
 } cube_theme_page;
 static inline int theme_call(cube_theme_page *p, uint32_t op, uint32_t value) {
@@ -24,6 +24,7 @@ static inline int theme_start(cube_theme_page *p, const cube_host_v1 *h,
   p->host = h;
   p->api = t;
   p->kind = kind;
+  p->confirm_page = 1;
   p->confirm = 0;
   p->error = 0;
   int rc = theme_call(p, THEME_START, 0);
@@ -94,7 +95,7 @@ static inline int theme_event(cube_theme_page *p, uint32_t page,
       p->error = -16;
     else if (slot && slot == p->list.selected) {
       p->confirm = slot;
-      return p->host->open_page(p->host->owner, 1);
+      return p->host->open_page(p->host->owner, p->confirm_page);
     } else
       p->error = theme_call(p, THEME_SELECT, slot);
   } else if (page == 1 && action == 30 && p->confirm) {

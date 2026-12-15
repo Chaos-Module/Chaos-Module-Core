@@ -18,7 +18,11 @@ enum {
   THEME_AVAILABLE,
   THEME_OPEN,
   THEME_RESTORE,
-  THEME_SAVE_RESTORE
+  THEME_SAVE_RESTORE,
+  /* The bundled settings provider owns both catalogs. Register its own
+   * application-icon page at activation, release both roles on shutdown. */
+  THEME_ATTACH,
+  THEME_DETACH
 };
 typedef struct {
   char names[8][13];
