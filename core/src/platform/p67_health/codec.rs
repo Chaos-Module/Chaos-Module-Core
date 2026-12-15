@@ -2,7 +2,11 @@
 pub(super) const HEADER: usize = 24;
 pub(super) const RECORD: usize = 1192;
 pub(super) const STAGE: usize = 1488;
+#[cfg(not(chaos_p67_v4))]
 pub(super) const MAX_VIEW: usize = HEADER + RECORD * 150;
+// SleepAnalyze rejects sizes outside 25..=0xf5b8 before allocation.
+#[cfg(chaos_p67_v4)]
+pub(super) const MAX_VIEW: usize = 0xf5b8;
 pub(super) const MAX_STAGE: usize = 1 + STAGE * 6;
 // These values are attested by each firmware's serializers and view reader.
 #[cfg(chaos_p67_v4)]
