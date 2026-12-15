@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import struct
 import tempfile
 import tomllib
@@ -11,6 +12,7 @@ from pathlib import Path
 from installer.package import build_installer_package
 
 from . import theme_icons as icons
+from .legacy_theme import resource
 from .preview import write_preview
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,12 +22,12 @@ TARGET = "p67-3.101.043"
 def font(path):
     from fontTools.ttLib import TTFont
 
-    if not 12 <= path.stat().st_size <= 32 * 1024 * 1024:
+    data = resource(path, "font")
+    if len(data) < 12:
         raise ValueError("invalid font size")
-    data = path.read_bytes()
     if data[:4] not in (b"OTTO", b"true", b"\x00\x01\x00\x00"):
         raise ValueError("one non-collection SFNT font required")
-    with TTFont(path, lazy=False) as tt:
+    with TTFont(io.BytesIO(data), lazy=False) as tt:
         if not tt.getBestCmap() or not {"head", "maxp", "hhea", "hmtx"} <= set(
             tt.keys()
         ):
@@ -42,7 +44,7 @@ def icon_files(source):
     if source.is_dir():
         entries, _ = icons.collect(source)
     else:
-        entries = icons.decode_cipk(source.read_bytes())
+        entries = icons.decode_cipk(resource(source, "icons"))
     files = dict(entries)
     desktop, rules = icons.mapping()
     allowed = set(desktop) | rules
@@ -134,7 +136,7 @@ if __name__ == "__main__":
     parser.add_argument("kind", choices=["font", "icons"])
     parser.add_argument("name")
     parser.add_argument(
-        "source", type=Path, help="TTF/OTF, CIPK or a flat icon directory"
+        "source", type=Path, help="TTF/OTF, CIPK, an old Chaos delivery .bin or a flat icon directory"
     )
     parser.add_argument("output", type=Path)
     parser.add_argument("--cipk", type=Path)
