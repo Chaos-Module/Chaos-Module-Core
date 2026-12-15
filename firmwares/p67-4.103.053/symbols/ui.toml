@@ -223,6 +223,13 @@ status = "static_recovered"
 evidence = "C90976C..874 family 1, size 24, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
 [[symbol]]
+name = "style_misans_medium_26"
+address = 0x20119F50
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 26, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
+
+[[symbol]]
 name = "style_misans_medium_28"
 address = 0x20119F5C
 isa = "data"
@@ -235,6 +242,13 @@ address = 0x20119F74
 isa = "data"
 status = "static_recovered"
 evidence = "C90976C..874 family 1, size 32, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
+
+[[symbol]]
+name = "style_misans_medium_36"
+address = 0x20119F8C
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 36, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
 
 [[symbol]]
 name = "style_misans_medium_40"

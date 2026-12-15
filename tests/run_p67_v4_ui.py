@@ -90,7 +90,7 @@ def check_styles(m):
     m.call(0x0C90976C, end=0x0C909874)
     assert fonts == list(range(40, 19, -2))
     assert writes == [(ptr, 0x20011000 + size * 4) for ptr, size in zip(styles, fonts, strict=True)]
-    for size in (20, 24, 28, 32, 40):
+    for size in (20, 24, 26, 28, 32, 36, 40):
         assert m.symbols[f"style_misans_medium_{size}"] == styles[fonts.index(size)]
     styles.clear()
     m.cpu.mem_write(0x20119C01, b"\x01")  # base style already initialized

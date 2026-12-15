@@ -64,13 +64,21 @@ unsafe extern "C" fn font(object:*mut c_void,size:i32) {
     platform::lvx_style_apply(object, size as usize, 255, 0);
     #[cfg(not(chaos_lvgl8))]
     {
-        let style=match size {
-            20=>SYMBOLS.style_misans_medium_20,24|26=>SYMBOLS.style_misans_medium_24,28=>SYMBOLS.style_misans_medium_28,
-            // The target exposes the nearest verified MiSans style at 40px.
-            // The shared component keeps the requested 36px geometry while
-            // using that style until a 36px target symbol is verified.
-            32=>SYMBOLS.style_misans_medium_32,36|40=>SYMBOLS.style_misans_medium_40,
-            _=>return,
+        let style = match size {
+            20 => SYMBOLS.style_misans_medium_20,
+            24 => SYMBOLS.style_misans_medium_24,
+            #[cfg(chaos_p67_v4)]
+            26 => SYMBOLS.style_misans_medium_26,
+            #[cfg(not(chaos_p67_v4))]
+            26 => SYMBOLS.style_misans_medium_24,
+            28 => SYMBOLS.style_misans_medium_28,
+            32 => SYMBOLS.style_misans_medium_32,
+            #[cfg(chaos_p67_v4)]
+            36 => SYMBOLS.style_misans_medium_36,
+            #[cfg(not(chaos_p67_v4))]
+            36 => SYMBOLS.style_misans_medium_40,
+            40 => SYMBOLS.style_misans_medium_40,
+            _ => return,
         };
         platform::lvx_style_apply(object,style,255,0);
     }
