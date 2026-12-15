@@ -24,7 +24,10 @@ def verify(ap, build):
     probe.mount(7)
 
     def select(text):
-        probe.click(probe.label(text)["parent"])
+        # A transition can retain a hidden copy of the previous page.
+        card, = (n["parent"] for h, n in probe.nodes.items() if shown(h)
+                 and n["text"].replace("\n", "") == text and probe.nodes[n["parent"]]["events"])
+        probe.click(card)
         probe.tick(250)
         probe.frame(4_000)
 
@@ -67,6 +70,7 @@ def verify(ap, build):
     assert probe.nodes[trash]["style"][32] == 0xFFF52427
     probe.click(back)
     probe.tick(250)
+    probe.frame(4_000)
     assert visible("模块管理", title)
     assert probe.files == before
     select(title)
@@ -75,6 +79,7 @@ def verify(ap, build):
     # A second event before the timer redraw must not submit another request.
     probe.click(trash)
     probe.tick(250)
+    probe.frame(4_000)
     assert visible("模块管理") and not visible("确认删除吗")
     probe.advance_ui()
     probe.tick(250)
