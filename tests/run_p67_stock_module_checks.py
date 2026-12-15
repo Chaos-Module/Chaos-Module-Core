@@ -30,8 +30,22 @@ HEAP = 0x30000000
 REGISTERS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
 
 
+P67_V4 = "p67-4.103.053"
+
+
+def identify_p67(ap):
+    digest = hashlib.sha256(ap).hexdigest()
+    for target in (TARGET, P67_V4):
+        profile = tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text())
+        if digest == profile["ap_sha256"]:
+            return target
+    raise ValueError("AP does not match a supported P67 firmware")
+
+
 class StockLoader:
     def __init__(self, ap: bytes):
+        self.target = identify_p67(ap)
+        self.insmod = 0x0CA64E80 if self.target == P67_V4 else 0x0C203A50
         self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         self.cpu.mem_map(RAM, 0x200000)
         self.cpu.mem_map(SCRATCH, 0x10000)
@@ -44,30 +58,57 @@ class StockLoader:
         self.image = b""
         self.position = None
         self.published = {}
-        self.services = {
-            0x0C1E4180: self.abort,
-            0x0C1E45BC: lambda: SCRATCH + 0x200,
-            0x0C1E6A80: lambda: 0,
-            0x0C1E6BA0: lambda: 0,
-            0x0C1D0A98: self.open,
-            0x0C1CFF2C: self.stat,
-            0x0C1D0524: self.seek,
-            0x0C1D129C: self.read,
-            0x0C1B9E48: self.close,
-            0x0C588980: self.fill,
-            0x0C588538: self.search,
-            0x0C1F0AB8: self.copy_name,
-            0x0C1F06B4: self.duplicate_name,
-            0x0C1F0C48: self.compare_names,
-            0x0C1F903C: lambda size: self.alloc(size),
-            0x0C1F9064: lambda align, size: self.alloc(size, align),
-            0x0C1F9090: self.resize,
-            0x0C1F90BC: lambda size: self.alloc(size),
-            0x0C1F8FF8: self.free,
+        if self.target == P67_V4:
+            # modlib uses the same open/read/close as the application in v4.
+            # Its read path uses fstat.st_size at +0x20 and a 64-bit seek.
+            self.services = {
+                0x0CA3DFE4: self.abort,
+                0x0CA40254: lambda: SCRATCH + 0x200,
+                0x0CA42594: lambda: 0,
+                0x0CA42720: lambda: 0,
+                0x0CA284B8: self.open,
+                0x0CA27958: self.stat,
+                0x0CA27EB8: self.seek,
+                0x0CA28E80: self.read,
+                0x0CA2661C: self.close,
+                0x0CBBB510: self.fill,
+                0x0CBBB0F0: self.search,
+                0x0CA4ECFC: self.copy_name,
+                0x0CA4E878: self.duplicate_name,
+                0x0CA4EEA8: self.compare_names,
+                0x0CA57FD4: lambda size: self.alloc(size),
+                0x0CA57FFC: lambda align, size: self.alloc(size, align),
+                0x0CA58028: self.resize,
+                0x0CA58054: lambda size: self.alloc(size),
+                0x0CA57F88: self.free,
+            }
+        else:
+            self.services = {
+                0x0C1E4180: self.abort,
+                0x0C1E45BC: lambda: SCRATCH + 0x200,
+                0x0C1E6A80: lambda: 0,
+                0x0C1E6BA0: lambda: 0,
+                0x0C1D0A98: self.open,
+                0x0C1CFF2C: self.stat,
+                0x0C1D0524: self.seek,
+                0x0C1D129C: self.read,
+                0x0C1B9E48: self.close,
+                0x0C588980: self.fill,
+                0x0C588538: self.search,
+                0x0C1F0AB8: self.copy_name,
+                0x0C1F06B4: self.duplicate_name,
+                0x0C1F0C48: self.compare_names,
+                0x0C1F903C: lambda size: self.alloc(size),
+                0x0C1F9064: lambda align, size: self.alloc(size, align),
+                0x0C1F9090: self.resize,
+                0x0C1F90BC: lambda size: self.alloc(size),
+                0x0C1F8FF8: self.free,
+            }
+        self.services.update({
             PUBLISH: self.publish,
             READ_IDENTITY: self.read_identity,
             READ_DIRECTORY: self.read_directory,
-        }
+        })
         for address in self.services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
         self.cpu.mem_write(API, struct.pack("<5I", 20, DESCRIPTOR_ABI,
@@ -90,7 +131,7 @@ class StockLoader:
         # 118 KiB left the loader at the same 6.0–6.1M instructions for
         # the 9,121-relocation P67 Core. Bound the loader separately from
         # UI callbacks, independent of embedded artwork or package padding.
-        if function == 0x0C203A50:
+        if function == getattr(self, "insmod", None):
             limit = 7_500_000
         else:
             limit = getattr(self, "callback_budgets", {}).get(function, 3_000_000)
@@ -182,7 +223,7 @@ class StockLoader:
 
     def read_identity(self, owner, field, output, capacity):
         assert owner != 0
-        value = {1: b"Xiaomi Smart Band 10 Pro", 2: b"3.101.043"}.get(field)
+        value = {1: b"Xiaomi Smart Band 10 Pro", 2: self.target.removeprefix("p67-").encode("ascii")}.get(field)
         if not value or len(value) > capacity:
             return -19
         self.cpu.mem_write(output, value)
@@ -199,7 +240,7 @@ class StockLoader:
         self.image = image
         self.cpu.mem_write(SCRATCH + 0x1000, b"/p2/module.ko\0")
         self.cpu.mem_write(SCRATCH + 0x1100, identifier + b"\0")
-        handle = self.call(0x0C203A50, SCRATCH + 0x1000, SCRATCH + 0x1100)
+        handle = self.call(self.insmod, SCRATCH + 0x1000, SCRATCH + 0x1100)
         assert self.position is None
         return handle
 
@@ -210,9 +251,7 @@ def main():
     parser.add_argument("modules", type=Path)
     parser.add_argument("--extra", type=Path, action="append", default=[], help="also load a third-party module ELF")
     args = parser.parse_args()
-    profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text(encoding="utf-8"))
     ap = args.ap.read_bytes()
-    assert hashlib.sha256(ap).hexdigest() == profile["ap_sha256"], "AP does not match p67-3.101.043"
     loader = StockLoader(ap)
     prior = {}
     paths = [args.modules / name / f"{name}.elf" for name in ("file_management",)]
