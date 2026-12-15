@@ -571,6 +571,21 @@ def check(ap, build, identifier="system_appearance"):
     stub("launcher_layout_get", lambda: preference[-1])
     stub("launcher_layout_set", lambda kind, save: preference.append(kind) or save)
     tap("控制按钮样式")
+    # The layout button has its own V3 material even with the background
+    # disabled. It must remain the same clickable firmware control.
+    m.nodes[layout_button]["style"][12] = 40
+    tap("模糊")
+    wait()
+    sprite, = texture(layout_button)
+    assert m.words(sprite, 4) == (0x11019, 40 << 16 | 90, 360, 14400)
+    assert not texture(launcher) and m.nodes[layout_button]["flags"] & 2
+    assert m.nodes[layout_button]["style"][29] == 97
+    pixels = m.words(sprite + 16)[0]
+    assert m.words(pixels)[0] == 0 and m.words(pixels + 4 * (20 * 90 + 45))[0] >> 24 == 191
+    tap("官方")
+    wait()
+    assert not texture(layout_button) and m.nodes[layout_button]["style"][29] == 255
+    assert not m.nodes[layout_button]["events"] and pixels not in buffers
     tap("s541同款按钮")
     wait()
     assert (
@@ -624,6 +639,22 @@ def check(ap, build, identifier="system_appearance"):
     palette = m.words(icon + 16)[0]
     assert bytes(m.cpu.mem_read(palette, 8)) == bytes([0, 0, 0, 0, 0, 1, 0, 255])
     assert m.files[notice_path][15] == 255
+    # Disappearing layout buttons release their optional backing image on
+    # the next safe GPU boundary without needing to disable the module.
+    backing, = [m.words(d + 16)[0] for d in texture(track)
+                if m.words(d + 16)[0] in buffers]
+    word(grid + 0x5C, 0)
+    busy[0] = 1
+    wait()
+    wait()
+    assert backing in buffers
+    busy[0] = 0
+    wait()
+    assert backing not in buffers and m.nodes[layout_button]["style"][95] == 255
+    word(grid + 0x5C, layout_button)
+    wait()
+    wait()
+    assert len(texture(selector()[0])) == 2
     busy[0] = 1
     request("disable_request", b"disabled\n")
     assert buffers and sum(rate == 50 for _, rate in m.timers.values()) == baseline_timers
