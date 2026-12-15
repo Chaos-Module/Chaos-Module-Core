@@ -81,9 +81,7 @@ fn stage_ratio(stages: &[u8], session: Session) -> Result<(u32, u32), i32> {
             last = end;
         }
         let asleep = seconds[1] + seconds[2] + seconds[3];
-        let ratio = |time: u32| {
-            ((time as u64 * 100 + u64::from(asleep / 2)) / u64::from(asleep.max(1))) as u32
-        };
+        let ratio = |time: u32| (time * 100 + asleep / 2) / asleep.max(1);
         let deep = ratio(seconds[2]);
         found = Some((deep, ratio(seconds[3]).min(100 - deep)));
     }
@@ -103,7 +101,7 @@ pub(super) fn read_sleep(day: Day, view: &[u8], stages: &[u8]) -> Result<Edit, i
         }
         edit.seconds = s.seconds;
         edit.to = (s.end - day.midnight) / 60;
-        edit.from = ((i64::from(s.start) - i64::from(day.midnight)).rem_euclid(86400) / 60) as u32;
+        edit.from = ((s.start.wrapping_sub(day.midnight) as i32).rem_euclid(86400) / 60) as u32;
         (edit.deep, edit.rem) = stage_ratio(stages, s)?;
         edit.pulse = measurement(b[16]);
         edit.oxygen = measurement(b[17]);

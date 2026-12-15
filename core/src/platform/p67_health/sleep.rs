@@ -63,3 +63,38 @@ fn notify(day: Day) -> bool {
         sent == 12 && closed == 0
     }
 }
+
+#[cfg(not(chaos_p67_v4))]
+pub(super) fn edit(
+    day: Day,
+    wanted: Option<super::details::Edit>,
+) -> Result<(super::details::Edit, bool), i32> {
+    use super::details::{prepare_sleep, read_sleep};
+    let mut name = [0; 64];
+    let path = day.path(&mut name, true);
+    let view = load(HISTORY, MAX_VIEW, true)?;
+    let stages = load(path, MAX_STAGE, true)?;
+    let Some(wanted) = wanted else {
+        return Ok((read_sleep(day, &view, &stages)?, true));
+    };
+    let mut next = Bytes::zeroed((view.len().max(HEADER) + RECORD).min(MAX_VIEW))?;
+    let mut detail = Bytes::zeroed((stages.len().max(1) + STAGE).min(MAX_STAGE))?;
+    let (n, m, _) = prepare_sleep(day, wanted, &view, &stages, &mut next, &mut detail)?;
+    let saved = read_sleep(day, &next[..n], &detail[..m])?;
+    pair(
+        View {
+            path,
+            temp: DETAIL_TEMP,
+            original: &stages,
+            next: &detail[..m],
+        },
+        View {
+            path: HISTORY,
+            temp: HISTORY_TEMP,
+            original: &view,
+            next: &next[..n],
+        },
+        || super::same_day(day),
+    )?;
+    Ok((saved, notify(day)))
+}

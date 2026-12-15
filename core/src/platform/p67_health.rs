@@ -1,6 +1,12 @@
 //! P67 .043 adapter for signed-off foreground local fitness edits.
 //! All buffers are scoped to one synchronous call on the UI thread.
 mod codec;
+#[cfg(not(chaos_p67_v4))]
+mod details;
+#[cfg(not(chaos_p67_v4))]
+mod vitality;
+#[cfg(not(chaos_p67_v4))]
+pub(crate) use details::Edit;
 mod live;
 mod sleep;
 mod steps;
@@ -68,4 +74,48 @@ pub(crate) unsafe extern "C" fn command(
     dispatch(owner, op, date, before, value, deep)
         .and_then(|v| i32::try_from(v).map_err(|_| -75))
         .unwrap_or_else(|e| e)
+}
+
+#[cfg(not(chaos_p67_v4))]
+unsafe fn run_record(owner: u32, op: u32, edit: *mut Edit, size: u32) -> Result<(), i32> {
+    if !cube_runtime::is_ui_owner()
+        || !cube_pages::callback_owner(owner)
+        || (matches!(op, 2 | 4) && !cube_pages::event_owner(owner))
+    {
+        return Err(-13);
+    }
+    let index = cube_runtime::owner_index(owner).ok_or(-13)?;
+    let (image, active) = cube_runtime::active(index).ok_or(-13)?;
+    if active != owner || cube_intake::service_role(index) != 4 {
+        return Err(-13);
+    }
+    if size as usize != core::mem::size_of::<Edit>()
+        || !edit.is_aligned()
+        || !image.contains_data(edit as usize, size as usize)
+    {
+        return Err(-22);
+    }
+    let request = edit.read();
+    if request.version != 1 {
+        return Err(-71);
+    }
+    let day = today()?;
+    if day.date != request.date {
+        return Err(STALE);
+    }
+    let (result, refreshed) = match op {
+        1 | 2 => sleep::edit(day, (op == 2).then_some(request))?,
+        3 | 4 => (live::activity(day, (op == 4).then_some(request))?, true),
+        _ => return Err(-22),
+    };
+    edit.write(result);
+    if refreshed {
+        Ok(())
+    } else {
+        Err(-115)
+    }
+}
+#[cfg(not(chaos_p67_v4))]
+pub(crate) unsafe extern "C" fn record(owner: u32, op: u32, edit: *mut Edit, size: u32) -> i32 {
+    run_record(owner, op, edit, size).map_or_else(|e| e, |_| 0)
 }

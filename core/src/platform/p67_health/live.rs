@@ -166,3 +166,136 @@ impl Snapshot {
         })
     }
 }
+
+#[cfg(not(chaos_p67_v4))]
+use super::{
+    codec::*,
+    details::Edit,
+    storage,
+    vitality::{read_file, Totals},
+};
+
+/// One capture per side of the VFS transaction. The scheduler guard covers
+/// the object chain and small aligned words, never heap allocation or I/O.
+#[cfg(not(chaos_p67_v4))]
+#[derive(PartialEq, Eq)]
+struct Activity {
+    fields: [usize; 7],
+    words: [u32; 7],
+    totals: Totals,
+    minute: u32,
+    pending: u32,
+    hour_flag: u32,
+}
+#[cfg(not(chaos_p67_v4))]
+impl Activity {
+    unsafe fn capture(day: Day) -> Result<Self, i32> {
+        let s = Snapshot::capture(day)?;
+        let p = s.fields[3];
+        let a = S.fitness_activity;
+        let fields = [
+            p + 4,
+            p + 8,
+            s.owner + 0x58,
+            s.owner + 0x5c,
+            a + 4,
+            a + 0x13c,
+            a + 0xd4,
+        ];
+        let words = fields.map(|at| word(at) as u32);
+        let slot = words[1] >> 24;
+        if slot > 48 {
+            return Err(INVALID);
+        }
+        let hour_flag =
+            ptr::read_volatile((p + 0x12c + slot.saturating_sub(1) as usize / 2) as *const u8)
+                as u32;
+        let pending = word(p + 0x144) as u32;
+        let stand = word(p + 0x148) as u32 >> 16 & 255;
+        let totals = Totals::read([words[0], words[1]], pending >> 16, stand, hour_flag)?;
+        Ok(Self {
+            fields,
+            words,
+            totals,
+            minute: s.minute,
+            pending,
+            hour_flag,
+        })
+    }
+    unsafe fn publish(&self, day: Day, next: Totals) -> Result<(), i32> {
+        if Self::capture(day)? != *self {
+            return Err(STALE);
+        }
+        let [kcal, counts] = next.stored(self.words[1]);
+        let [float, pair] = next.owner();
+        let values = [
+            kcal,
+            counts,
+            float,
+            pair,
+            next.kcal,
+            next.minutes,
+            next.hours,
+        ];
+        for (at, v) in self.fields.into_iter().zip(values) {
+            ptr::write_volatile(at as *mut u32, v);
+        }
+        if self.fields.map(|at| word(at) as u32) != values {
+            for (at, v) in self.fields.into_iter().zip(self.words) {
+                ptr::write_volatile(at as *mut u32, v);
+            }
+            return Err(-5);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(chaos_p67_v4))]
+pub(super) fn activity(day: Day, wanted: Option<Edit>) -> Result<Edit, i32> {
+    let current = critical(|| unsafe { Activity::capture(day) })?;
+    let Some(wanted) = wanted else {
+        return Ok(current.totals.snapshot(day));
+    };
+    let next = current.totals.next(day, wanted)?;
+    let mut name = [0; 64];
+    let path = day.path(&mut name, false);
+    let mut data = storage::load(path, VIGOR, false)?;
+    let old = read_file(day, &data)?;
+    // Native file flushes can trail the live minute. Apply only the requested
+    // totals against each snapshot's own delta, never transplant its slot.
+    let disk = old.next(
+        day,
+        Edit {
+            revision: old.snapshot(day).revision,
+            ..wanted
+        },
+    )?;
+    let offsets = [HEADER + 4, HEADER + 8];
+    let before = offsets.map(|i| u32_at(&data, i));
+    let after = disk.stored(before[1]);
+    let apply = (|| {
+        for (i, &offset) in offsets.iter().enumerate() {
+            if before[i] != after[i] {
+                storage::patch(path, &mut data, offset, after[i])?;
+            }
+        }
+        storage::matches(path, &data)?;
+        if read_file(day, &data)? != disk || !super::same_day(day) {
+            return Err(STALE);
+        }
+        critical(|| unsafe { current.publish(day, next) })?;
+        Ok(next.snapshot(day))
+    })();
+    if apply.is_err() {
+        let mut restored = true;
+        for (i, &offset) in offsets.iter().enumerate().rev() {
+            if u32_at(&data, offset) != before[i] {
+                restored &= storage::patch(path, &mut data, offset, before[i]).is_ok();
+            }
+        }
+        if !restored {
+            return Err(-117);
+        }
+    }
+    apply
+}

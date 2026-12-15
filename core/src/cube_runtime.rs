@@ -101,6 +101,8 @@ struct HostV1 {
     theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::p67_display::theme::List)->i32,
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
     health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_p67_v4)))]
+    health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -114,7 +116,11 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::offset_of!(HostV1,health)==236 && mem::size_of::<HostV1>()==240);
+    assert!(mem::offset_of!(HostV1, health) == 236);
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_p67_v4)))]
+    assert!(mem::offset_of!(HostV1, health_record) == 240 && mem::size_of::<HostV1>() == 244);
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated,chaos_p67_v4))]
+    assert!(mem::size_of::<HostV1>() == 240);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -188,6 +194,8 @@ impl HostV1 {
             theme:platform::p67_display::theme::command,
             #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
             health:platform::p67_health::command,
+            #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_p67_v4)))]
+            health_record:platform::p67_health::record,
         }
     }
 }
