@@ -1,0 +1,116 @@
+# AP 519307…5756ec. See abi/health.md and tests/run_health_firmware_checks.py.
+
+[[symbol]]
+name = "fitness_allday_slot"
+address = 0x2010A130
+isa = "data"
+prototype = "all-day database object slot"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C4847F8. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_daily_slot"
+address = 0x2010A134
+isa = "data"
+prototype = "daily database object slot"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C47D7B4. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_daily_db_type"
+address = 0x2CD114B0
+isa = "data"
+prototype = "daily serializer vtable"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C42DB60. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_allday_db_type"
+address = 0x2CD114C0
+isa = "data"
+prototype = "all-day serializer vtable"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C42DB78. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_daily_type"
+address = 0x2CD13868
+isa = "data"
+prototype = "daily algorithm vtable"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C47C168. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_counters"
+address = 0x2010B318
+isa = "data"
+prototype = "all-day report and delta reference"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C4847E8. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_views"
+address = 0x2010A784
+isa = "data"
+prototype = "buffered view registry"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C437C30. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_vigor_type"
+address = 0x2CD11768
+isa = "data"
+prototype = "vigor owner vtable"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C437C2C. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_buffer_type"
+address = 0x2CD11478
+isa = "data"
+prototype = "buffered file vtable"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C437C34. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_activity"
+address = 0x200CEDA4
+isa = "data"
+prototype = "activities UI snapshot"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C4CF750. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "fitness_timezone"
+address = 0x2010A700
+isa = "data"
+prototype = "current signed quarter-hour offset"
+status = "static_recovered"
+evidence = "P67 .043 literal at 0x0C42F570. Verified against the live object chain in an isolated P67 emulator."
+
+[[symbol]]
+name = "nuttx_sched_lock"
+address = 0x0C205EB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void)"
+status = "static_recovered"
+evidence = "Current TCB +0x44 count increment and sched_lock.c diagnostic at C205ED6."
+
+[[symbol]]
+name = "nuttx_sched_unlock"
+address = 0x0C205EE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void)"
+status = "static_recovered"
+evidence = "Same count decrement and pending scheduling at C205F1A, sched_unlock.c at C205F48."
+
+[[symbol]]
+name = "nuttx_fsync"
+address = 0x0C1D2A7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "Native buffered fitness writer C426CA8 flushes its open descriptor and checks the signed status."
