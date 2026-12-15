@@ -8,7 +8,9 @@
  * SET requires the corresponding GET result as 'before' and a foreground
  * event. The UI must show the pending change and request confirmation.
  * SET_SLEEP takes whole hours [1,12] and deep sleep percent [0,100].
- * A successful SET returns the read-back value in the same units as GET. */
+ * A successful SET returns the read-back value in the same units as GET.
+ * SET_SLEEP returning -115 means both files were verified but the system
+ * refresh notification failed. Do not retry a committed edit automatically. */
 enum {
     CUBE_HEALTH_GET_STEPS = 1, CUBE_HEALTH_GET_SLEEP,
     CUBE_HEALTH_SET_STEPS, CUBE_HEALTH_SET_SLEEP

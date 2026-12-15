@@ -40,5 +40,26 @@ pub(super) fn set(day: Day, before: u32, hours: u32, deep: u32) -> Result<u32, i
         },
         || super::same_day(day),
     )?;
+    // The native sleep app populates a process-lifetime snapshot at boot
+    // and on DATA_TYPE_SLEEP_HISTORY. Closing and reopening it is insufficient.
+    if !notify(day) {
+        return Err(-115);
+    }
     Ok(value)
+}
+
+fn notify(day: Day) -> bool {
+    use crate::platform;
+    let packet = [0x15u32, day.now, day.date];
+    unsafe {
+        // Open the existing instance with our own nonblocking publisher fd.
+        // Never register a new topic or reuse a fitness-task descriptor.
+        let fd = platform::fs_open(b"/dev/uorb/app_data_update0\0".as_ptr(), 0x40000402, 0);
+        if fd < 0 {
+            return false;
+        }
+        let sent = platform::fs_write(fd, packet.as_ptr().cast(), 12);
+        let closed = platform::fs_close(fd);
+        sent == 12 && closed == 0
+    }
 }
