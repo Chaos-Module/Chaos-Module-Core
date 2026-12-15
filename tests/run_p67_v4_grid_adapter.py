@@ -37,13 +37,10 @@ mod display {
         if !grid::matches_grid(g) { return core::ptr::null_mut(); }
         (SYMBOLS.launcher_root_slot as *const u32).read_volatile() as _
     }
-    pub mod home {
-        pub fn launcher_still() -> bool { true }
-        pub fn count(_: u32) -> u32 { unreachable!() }
-        pub fn child(_: u32, _: u32) -> u32 { unreachable!() }
-        pub fn rect(_: u32) -> (i32, i32, i32, i32) { unreachable!() }
-        pub fn flags(_: u32) -> u32 { unreachable!() }
-    }
+    #[allow(unused_imports)]
+    pub mod home;
+    pub mod layout;
+    pub fn resource_range(_: u32, _: usize) -> bool { unreachable!() }
     #[no_mangle]
     pub unsafe extern "C" fn button(g: u32) -> u32 { grid::style_button(g) }
     #[no_mangle]
@@ -56,6 +53,9 @@ pub unsafe extern "C" fn register(id: u32, table: *const f32) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn poll() { display::grid::poll(); }
 """
+
+
+FRAME = "pub mod p67_transitions { pub fn frame_idle() -> bool { unreachable!() } }"
 
 
 def icons(m, test):
@@ -85,7 +85,8 @@ def icons(m, test):
 def verify(ap):
     m = Firmware(ap)
     construct(m)
-    test = load_probe(m, PROBE, ["button", "mode", "register", "poll", "source", "app_id"])
+    test = load_probe(m, PROBE, ["button", "mode", "register", "poll", "source", "app_id"],
+                      platform_extra=FRAME)
     icons(m, test)
     m.put(m.symbols["launcher_root_slot"], ROOT)
     m.put(m.symbols["launcher_grid_slot"], GRID)

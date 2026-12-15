@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 3.101.043 only. The moving home box is a window onto a screen-sized
+//! The moving launcher panel is a window onto a screen-sized
 //! immutable texture. Drawing must never request a snapshot or run Cube code.
 use super::super::{data_range, home};
 use super::{fw, platform};
-use crate::{cube_runtime, generated_symbols::SYMBOLS};
+use crate::generated_symbols::SYMBOLS;
+#[cfg(not(chaos_p67_v4))]
+use crate::cube_runtime;
 use core::{ffi::c_void, mem::transmute, ptr};
 
 const DRAW_MAIN_END: u32 = 25;
@@ -16,6 +18,7 @@ struct Binding {
 }
 static mut BINDING: Option<Binding> = None;
 
+#[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn uses(grid: u32) -> bool {
     BINDING.is_some_and(|b| grid != 0 && fw::parent(grid) == b.root)
 }
@@ -40,6 +43,9 @@ pub(crate) unsafe fn bind(root: u32, owner: u32, texture: u32) -> bool {
         owner,
         texture,
     });
+    // Only v3 hands scrolling off to a private screenshot. The v4 panel
+    // stays mounted, so the draw listener must leave navigation untouched.
+    #[cfg(not(chaos_p67_v4))]
     if !fw::watch_entry(grid) || !fw::position_bound(grid) {
         detach(root, false);
         return false;
@@ -53,6 +59,13 @@ pub(crate) unsafe fn bind(root: u32, owner: u32, texture: u32) -> bool {
 /// Crossing a screen edge is handled by the draw callback even when the
 /// display is busy. The caller separately checks the display queue.
 pub(crate) unsafe fn sampling(root: u32) -> bool {
+    #[cfg(chaos_p67_v4)]
+    {
+        let grid = fw::launcher();
+        if grid == 0 || fw::parent(grid) != root || !matches!(fw::mode(grid), 1..=3) {
+            return false;
+        }
+    }
     BINDING.is_some_and(|b| b.root == root)
         && !home::launcher_still()
         && home::flags(root) & 1 == 0
@@ -81,6 +94,7 @@ pub(crate) unsafe fn detach(root: u32, deleting: bool) {
     if !deleting {
         home::unlisten(root, draw);
         invalidate(root);
+        #[cfg(not(chaos_p67_v4))]
         if !super::active() {
             fw::stop_watch();
         }
@@ -89,6 +103,7 @@ pub(crate) unsafe fn detach(root: u32, deleting: bool) {
 
 /// Only the watched scroll owner may take this path. In particular a
 /// bubbled icon scroll does not own a transition, nor does a stale Cube.
+#[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn begin(grid: u32, event: u32) -> bool {
     let Some(b) = BINDING else { return false };
     uses(grid)

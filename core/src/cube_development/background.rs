@@ -85,7 +85,6 @@ unsafe extern "C" fn gone(e: Obj) {
             layer.texture = 0;
         }
         if layer.parent == obj {
-            #[cfg(not(chaos_p67_v4))]
             display::grid::live::detach(obj, true);
             *layer = Layer::default();
         }
@@ -96,7 +95,6 @@ unsafe fn dispose(i: usize) {
     if last.parent == 0 {
         return;
     }
-    #[cfg(not(chaos_p67_v4))]
     if i == 0 {
         display::grid::live::detach(last.parent, false);
     }
@@ -132,7 +130,6 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
             dirty = true;
         }
     } else if texture != 0 {
-        #[cfg(not(chaos_p67_v4))]
         if i == 0 {
             if let Some(cfg) = SETTINGS.filter(|c| c.period != 0) {
                 if display::grid::live::bind(p, cfg.owner, texture) {
@@ -416,7 +413,6 @@ pub(crate) unsafe fn tick() {
         (cfg.flags & (128 | 32) != 0 && visible(roots[0]))
             || (cfg.flags & 16 != 0 && visible(roots[1])),
     );
-    #[cfg(not(chaos_p67_v4))]
     if cfg.period != 0 && cfg.flags & 1 != 0 && display::grid::live::sampling(roots[0]) {
         // No view creation, layout changes or other panel snapshots during
         // the gesture. The UI owner publishes only a fully painted frame.

@@ -5,7 +5,6 @@
 //! Native object lifetime, transitions and input dispatch. Geometry and gesture
 //! decisions come from the registered Cube. No native object pointers enter it.
 mod geometry;
-#[cfg(not(chaos_p67_v4))]
 pub(crate) mod live;
 mod native;
 use crate::{cube_runtime, platform};
