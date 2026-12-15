@@ -1,4 +1,4 @@
-//! Firmware binding layer for p67-3.101.043.
+//! Firmware binding layer for the selected LVGL 9 target.
 //!
 //! Every address in here comes from `firmwares/<target>/symbols/*.toml`, which
 //! is generated from the target's recovered symbol evidence. No address is
@@ -37,9 +37,25 @@ pub fn runtime_model(value:&mut[u8;256])->bool {
     identity::read_model(runtime_property,value)
 }
 
+// 4.103.053 calls the class constructors directly. The earlier firmware
+// exposes wrappers with an extra initialization-options argument.
+#[inline(always)]
+unsafe fn create_widget(entry: usize, parent: *mut c_void) -> *mut c_void {
+    #[cfg(chaos_p67_v4)]
+    {
+        let create: LvxCreateFn = core::mem::transmute(entry);
+        create(parent)
+    }
+    #[cfg(not(chaos_p67_v4))]
+    {
+        let create: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
+            core::mem::transmute(entry);
+        create(parent, core::ptr::null())
+    }
+}
+
 pub unsafe fn object_create(parent: *mut c_void) -> *mut c_void {
-    let f: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void = core::mem::transmute(SYMBOLS.lv_obj_create);
-    f(parent, core::ptr::null())
+    create_widget(SYMBOLS.lv_obj_create, parent)
 }
 
 pub unsafe fn object_remove_styles(object: *mut c_void) {
@@ -141,6 +157,10 @@ pub type LvxSetSizeFn = unsafe extern "C" fn(obj: *mut c_void, w: i32, h: i32);
 pub type LvxAlignFn = unsafe extern "C" fn(obj: *mut c_void, align: u32, x: i32, y: i32);
 pub type LvxAddFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
 pub type LvxDeleteFn = unsafe extern "C" fn(obj: *mut c_void);
+#[cfg(chaos_p67_v4)]
+pub type LvxStyleApplyFn =
+    unsafe extern "C" fn(obj: *mut c_void, style: *const c_void, opacity: u8, selector: u32);
+#[cfg(not(chaos_p67_v4))]
 pub type LvxStyleApplyFn =
     unsafe extern "C" fn(obj: *mut c_void, style: *const c_void, opacity: u8, selector: u32) -> i32;
 
@@ -190,23 +210,18 @@ pub unsafe fn lvx_object_delete(obj: *mut c_void) {
 
 /// Apply one of the firmware's own style objects (MiSans font sizes) to an object.
 #[inline(always)]
-pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, opacity: u8, selector: u32) -> i32 {
+pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, opacity: u8, selector: u32) {
     let f: LvxStyleApplyFn = core::mem::transmute(SYMBOLS.lvx_style_apply);
-    f(obj, style as *const c_void, opacity, selector)
+    f(obj, style as *const c_void, opacity, selector);
 }
 
 // ---- images -------------------------------------------------------------
 
-pub type LvImageCreateFn =
-    unsafe extern "C" fn(parent: *mut c_void, options: *const c_void) -> *mut c_void;
 pub type LvImageSetSrcFn = unsafe extern "C" fn(image: *mut c_void, src: *const c_void);
 
 #[inline(always)]
 pub unsafe fn lv_image_create(parent: *mut c_void) -> *mut c_void {
-    let f: LvImageCreateFn = core::mem::transmute(SYMBOLS.lv_image_create);
-    // Stock callers clear the initialization-options argument. Resource paths
-    // belong to lv_image_set_src, after creation has returned a live object.
-    f(parent, core::ptr::null())
+    create_widget(SYMBOLS.lv_image_create, parent)
 }
 
 #[inline(always)]
