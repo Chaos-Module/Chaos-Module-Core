@@ -1,0 +1,71 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "native_about_descriptor"
+address = 0x200DF9E8
+isa = "data"
+status = "static_recovered"
+evidence = "Initialized settings page record. Key at +20, signal at +60, create at +84 and destroy at +112 are checked in run_p67_v4_about.py."
+
+[[symbol]]
+name = "native_about_page_id"
+address = 0x25
+isa = "data"
+status = "static_recovered"
+evidence = "Settings page key 0x00160025 at 200DF9FC. Only this page constructs the about.settings fields below."
+
+[[symbol]]
+name = "native_about_create"
+address = 0x0C73A591
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *page, void *root, void *data)"
+status = "static_recovered"
+evidence = "Uses R1 as parent. C73A68E..842 constructs twelve 304-pixel labels. C73A8CA populates them. No result on context allocation failure."
+
+[[symbol]]
+name = "native_about_signal"
+address = 0x0C73A54D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *page, uint32_t event, void *data, void *extra)"
+status = "static_recovered"
+evidence = "C73A54C checks R1 against 0x12 and branches to the same population routine as create. Other signals return directly."
+
+[[symbol]]
+name = "native_about_name_slot"
+address = 0x2010CB08
+isa = "data"
+status = "static_recovered"
+evidence = "C73A6D4 stores label at 2010CAFC +0x0C. C73A14A..15C translates the selected device name and sets this label."
+
+[[symbol]]
+name = "native_about_model_slot"
+address = 0x2010CB10
+isa = "data"
+status = "static_recovered"
+evidence = "C73A71E stores label at +0x14. C73A1B0..B6 reads the model string from the native data block +0xE0."
+
+[[symbol]]
+name = "native_about_system_slot"
+address = 0x2010CB20
+isa = "data"
+status = "static_recovered"
+evidence = "C73A7B2 stores label at +0x24. C73A206..23C uses data +0x80 and registers the native click handler."
+
+[[symbol]]
+name = "native_about_version_slot"
+address = 0x2010CB28
+isa = "data"
+status = "static_recovered"
+evidence = "C73A7FC stores label at +0x2C. C73A270..76 uses the version string at data +0x60."
+
+[[symbol]]
+name = "native_about_align_to"
+address = 0x0C596AC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, void *anchor, uint32_t align, int32_t x, int32_t y)"
+status = "static_recovered"
+evidence = "C73A178..34C aligns each title, value and tail list to the preceding label using align 14, x=0 and y on the stack. Veneer to 1C02C7F0."

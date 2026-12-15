@@ -11,6 +11,9 @@ from unicorn.arm_const import *
 ROOT=Path(__file__).resolve().parents[1]
 
 def verify(target,ap):
+    if target == "p67-4.103.053":
+        from run_p67_v4_about import verify as verify_v4
+        return verify_v4(ap)
     n67=target.startswith('n67');base=0xc080000 if n67 else 0xc0c0000
     assert hashlib.sha256(ap).hexdigest()==tomllib.loads((ROOT/'firmwares'/target/'profile.toml').read_text())['ap_sha256']
     m=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
