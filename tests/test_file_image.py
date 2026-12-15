@@ -1,6 +1,7 @@
 """Execute the production image decoder with a tracked host allocator."""
 import ctypes
 import os
+import sys
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -80,7 +81,9 @@ class FileImageTests(unittest.TestCase):
         subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-C", "panic=abort",
                         "-C", "opt-level=2", str(module / "src/bridge.rs"), "-o", str(model)], check=True)
         subprocess.run(["clang", "-O1", "-D_CRT_SECURE_NO_WARNINGS", "-I", str(ROOT / "sdk/include"),
-                        str(module / "stream_test.c"), str(model), "-o", str(exe)], check=True)
+                        str(module / "stream_test.c"), str(model),
+                            *(["-Wl,-dead_strip"] if sys.platform == "darwin" else []),
+                            "-o", str(exe)], check=True)
         for kind, ext in enumerate(("bmp", "png", "apng", "gif")):
             path = exe.with_suffix("." + ext)
             subprocess.run([str(exe), str(kind), str(path)], check=True)

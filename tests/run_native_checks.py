@@ -85,7 +85,9 @@ def main():
                 lib=out/(module+(".lib" if os.name=="nt" else ".a"))
                 run(["rustc","--edition=2021","--crate-type=staticlib","-C","panic=abort",
                      "-C","opt-level=2",source,"-o",lib])
-                extra=[lib]
+                # Mach-O otherwise retains the unused unwinding personality
+                # from libcore even for our panic=abort, no_std model.
+                extra=[lib] + (["-Wl,-dead_strip"] if sys.platform == "darwin" else [])
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
                  "modules/Chaos-Module-"+module+"/tests.c",*extra,"-o",binary])
             run([binary])
@@ -104,6 +106,7 @@ def main():
             run([binary])
         tests = [
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
+            ("theme_indexed","tests/theme_indexed.rs",[]),
             ("calendar","tests/calendar.rs",[]),
             ("terminal","tests/terminal.rs",[]),
             ("bluetooth_name","tests/bluetooth_name.rs",[]),
