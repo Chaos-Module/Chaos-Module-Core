@@ -107,3 +107,98 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *object, uint8_t opacity, uint32_t selector)"
 status = "static_recovered"
 evidence = "2C5CA4 selects whole-object LV_STYLE_OPA (95) and tail-calls the verified style setter at 2C4898. The image-only animation property is 68 instead."
+
+[[symbol]]
+name = "transition_page_ops"
+address = 0x200EAEC8
+isa = "data"
+prototype = "const void *activity_page_ops[]"
+status = "static_recovered"
+evidence = "C714B5E..98 stores the first word of the QuickApp page. 200EADE0 holds the matching page operations alongside navigation."
+
+[[symbol]]
+name = "transition_lookup"
+address = 0x0C8A3881
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint16_t id)"
+status = "static_recovered"
+evidence = "C86CA3A..42 calls registry+1C vtable+50. C8A3880 matches node+14 and returns the first page in the nonempty list at node+3C."
+
+[[symbol]]
+name = "transition_create"
+address = 0x0C714929
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *page, void *parent, void *data)"
+status = "static_recovered"
+evidence = "C714B82 installs +54. C71492E..9A6 keeps page+4, creates a 336x480 child, sets proxy+2C and +39 and passes the launch argument to the app engine."
+
+[[symbol]]
+name = "transition_resume"
+address = 0x0C714851
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *page)"
+status = "static_recovered"
+evidence = "C714B86 installs +5C. C71486A reads page+4 and C7148B4..C8 restores visibility in the proxy before continuing to foreground."
+
+[[symbol]]
+name = "transition_pause"
+address = 0x0C714FD9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *page)"
+status = "static_recovered"
+evidence = "C714B8A installs +68. C714FF2..5006 validates the proxy and clears visible +39 on the active-to-background path."
+
+[[symbol]]
+name = "transition_destroy"
+address = 0x0C7147A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *page)"
+status = "static_recovered"
+evidence = "C714B7C installs +70. C7147B8..7D6 validates page+4, releases the view at proxy+2C and clears visible +39."
+
+[[symbol]]
+name = "transition_manager"
+address = 0x200EADE0
+isa = "data"
+prototype = "struct activity_manager"
+status = "static_recovered"
+evidence = "C86D33E..350 reads +4 for the active navigation table. The first word is the activity page operations address."
+
+[[symbol]]
+name = "transition_actions"
+address = 0x200EADFC
+isa = "data"
+prototype = "struct activity_actions"
+status = "static_recovered"
+evidence = "Startup RAM image at 200EADE4 selects this mutable navigation table. +34 is show and +74 is page_current. Neither entry is the v3 read-only table."
+
+[[symbol]]
+name = "transition_show"
+address = 0x0C86C939
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t id, void *data, const void *in, const void *out)"
+status = "static_recovered"
+evidence = "C86D340..350 passes request+6 ID, +C data and addresses of +14 and +20. C86C938 queries active and history stacks then the main page, C86C98A..992 forwards all arguments."
+
+[[symbol]]
+name = "transition_origin"
+address = 0x200EAE8D
+isa = "data"
+prototype = "uint8_t"
+status = "static_recovered"
+evidence = "C86D338..33A selects launch mode from request+8 before dispatch and C86D352 resets it to 10. Desktop launch sets mode 1 at C6C8E38."
+
+[[symbol]]
+name = "transition_origin_set"
+address = 0x0C86B821
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint8_t mode)"
+status = "static_recovered"
+evidence = "C86B820..836 stores modes 1..11 or falls back to 10. The navigation dispatcher pairs this with the default reset at C86B83C."
