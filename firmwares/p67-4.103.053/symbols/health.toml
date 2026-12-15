@@ -135,3 +135,11 @@ calling_convention = "arm-aapcs"
 prototype = "void(uint32_t saved)"
 status = "static_recovered"
 evidence = "2A2E0A restores the exact token returned by the paired entrance. C9CAA26..4E preserves the outer token across a nested call to C9CA960."
+
+[[symbol]]
+name = "fitness_daily_owner"
+address = 0x20104D68
+isa = "data"
+prototype = "AlgoDaily owner slot"
+status = "static_recovered"
+evidence = "C5B3FA4 allocates 432 bytes. C5BB542..5C8 installs the type and publishes this same object. C5BCEB4 registers its +8 payload. C5BCEDA reports the step count at +40."
