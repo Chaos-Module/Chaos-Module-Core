@@ -20,6 +20,7 @@ local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
 local NATIVE_LOADER = false -- @CHAOS_NATIVE_LOADER@
+local read_target = false -- @CHAOS_READ_TARGET@
 local AUTOSTART_SUPPORTED = TARGET_DEVICE == "p67"
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
@@ -64,6 +65,7 @@ local autostart_text
 -- @CHAOS_DEPLOYMENT@
 
 local function settings_state_text()
+  if state.read_only then return "只读检查，未访问设置" end
   if not state.inject_settings then return "已关闭，可开启「注入到设置」后更新" end
   local raw = read_all(SETTINGS_STATE, "rb")
   if type(raw) ~= "string" or #raw < 1 then return "未执行" end
@@ -375,10 +377,25 @@ local function detect_firmware()
   return version ~= "" and version or "未知", version == TARGET_FIRMWARE
 end
 
+-- A restricted watchface may expose the release but no deployment APIs.
+-- Do not create files, probe other paths or try a different backend in that case.
+local function ready_for_changes()
+  if not read_target then return true end
+  state.detected_fw, state.identity_ok, state.identity_message = read_target()
+  if not state.identity_ok then return false, state.identity_message end
+  if type(os) ~= "table" or type(os.execute) ~= "function"
+      or type(os.rename) ~= "function" or type(os.remove) ~= "function" then
+    return false, "当前表盘环境不支持部署"
+  end
+  return true
+end
+
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
   return {
     { name = "1 部署独立资源", body = function()
+        local ready, why = ready_for_changes()
+        if not ready then return false, why end
         -- Use one-level fixed paths on both targets. A nonzero mkdir result
         -- can mean EEXIST; staged writes report actual deployment failures.
         exec("mkdir " .. CHAOS_DIR)
@@ -391,6 +408,8 @@ local function deployment_steps()
         return true
       end },
     { name = "2 保存选项", body = function()
+        local ready, why = ready_for_changes()
+        if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
         if (state.loaded or module_loaded() ~= false) and not settings_dirty then return true end
         local value = string.char(state.inject_settings and 1 or 0)
@@ -399,6 +418,8 @@ local function deployment_steps()
         return write_file(SETTINGS_ENTRY_CFG, value)
       end },
     { name = "3 提交核心", body = function()
+        local ready, why = ready_for_changes()
+        if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
@@ -409,6 +430,8 @@ local function deployment_steps()
         return stage_resource(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH)
       end },
     { name = "4 加载或等待重启", body = function()
+        local ready, why = ready_for_changes()
+        if not ready then return false, why end
         local loaded = module_loaded()
         if state.loaded or loaded ~= false then
           state.loaded, state.update_pending = state.loaded or loaded == true, true
@@ -443,6 +466,8 @@ end
 
 local function reset_data(apply_settings_switch, apply_launcher_switch)
   local ok, err = start_runner({ { name = "正在清除数据", body = function()
+    local ready, reason = ready_for_changes()
+    if not ready then return false, reason end
     local unregistered, why = unregister_autostart()
     if not unregistered then return false, why end
     local cleared, problem = clear_user_data()
@@ -491,6 +516,8 @@ local function run_autostart(register, auto_progress, visible_page)
     end
   end
   local operation = function()
+    local ready, reason = ready_for_changes()
+    if not ready then return false, reason end
     -- Write only the selected registration. The manager regenerates its
     -- startup configuration after the user applies the change.
     if not register then return unregister_autostart(snapshot) end
@@ -506,15 +533,24 @@ end
 -- @CHAOS_PAGES@
 
 -- ===== 启动 =====
-exec("mkdir " .. CHAOS_DIR)
-detect_language()
-local saved = read_all(SETTINGS_ENTRY_CFG)
-if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
-local resident = module_loaded()
-state.loaded, state.residency_unknown = resident == true, resident == nil
-state.detected_fw, state.compatible = detect_firmware()
-if not state.compatible then
-  append_log("[WARN] 固件不匹配: " .. state.detected_fw .. "，需要 " .. TARGET_FIRMWARE)
+local ready, reason = ready_for_changes()
+if not ready then
+  state.compatible, state.read_only, state.manual_only = false, true, true
+  AUTOSTART_SUPPORTED = false
+  state.preview_action = "无法部署 · 查看日志"
+  append_log("设备版本 " .. state.detected_fw)
+  append_log(reason)
+else
+  exec("mkdir " .. CHAOS_DIR)
+  detect_language()
+  local saved = read_all(SETTINGS_ENTRY_CFG)
+  if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
+  local resident = module_loaded()
+  state.loaded, state.residency_unknown = resident == true, resident == nil
+  if not read_target then state.detected_fw, state.compatible = detect_firmware() end
+  if not state.compatible then
+    append_log("[WARN] 固件不匹配: " .. state.detected_fw .. "，需要 " .. TARGET_FIRMWARE)
+  end
 end
 
 local ok, err = pcall(build_ui)

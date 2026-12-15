@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 
 from verify_artifacts import ROOT, failures, parse_container
+import build
 from toolchain.imagegen import decode_for_verify
 from toolchain.installer_preview import verify_firmware
 from toolchain.preview import decode_preview
@@ -48,6 +49,15 @@ def verify(ota, lua):
         (root / "loader.lua").write_bytes(source)
         (root / "build.prop").write_bytes(properties)
         subprocess.run([lua, "tests/run_p67_identity.lua", root], cwd=ROOT, check=True)
+        # Exercise the normal template with no deployment functions. No
+        # native artifact is required or emitted by this negative test.
+        loader = (ROOT / "loader/watchface/loader.lua").read_text()
+        metadata = {name: {"size": 1, "adler32": 1} for name in [*build.CORE_RESOURCES, "chaos_core.bin"]}
+        rendered = build.render_loader(loader, report["core_version"], "/data/chaos/assets/" + "a" * 64,
+                                       metadata, device_id=profile["device_id"],
+                                       firmware_version=profile["firmware_version"])
+        (root / "loader.lua").write_text(rendered)
+        subprocess.run([lua, "tests/run_p67_identity.lua", root, "installer"], cwd=ROOT, check=True)
     print(f"{TARGET} package, preview and four LVGL images verified: {report['sha256']}")
 
 

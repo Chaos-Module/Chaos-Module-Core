@@ -1,6 +1,7 @@
 -- Run the extracted entry without shell access. Only the exact property file
 -- can be opened and every other access is counted, even inside pcall().
 local root = assert(arg[1])
+local installer = arg[2] == "installer"
 local file = assert(io.open(root .. "/build.prop", "rb"))
 local props = assert(file:read("*a"))
 assert(file:close())
@@ -28,7 +29,7 @@ local function run(content, expected, version)
     end}
   end
   local state = assert(loadfile(root .. "/loader.lua", "t", env))().status()
-  assert(state.identity_ok == expected and state.observed_fw == version, state.identity_message)
+  assert(state.identity_ok == expected and (state.observed_fw or state.detected_fw) == version, state.identity_message)
   assert(not state.loaded and not state.compatible)
   local tree = mock.__tree
   assert(#tree.roots == 1 and tree.roots[1].props.w == 336 and tree.roots[1].props.h == 480)
@@ -36,7 +37,12 @@ local function run(content, expected, version)
   for _, n in ipairs(tree.nodes) do
     if n.kind == "image" then pages[n.props.src:match("loader_(%a+).bin$")] = n.parent end
   end
-  assert(pages.main and pages.settings and pages.reset and pages.log and not pages.autostart)
+  assert(pages.main and pages.log and not pages.autostart)
+  if installer then
+    assert(state.read_only and not pages.settings and not pages.reset)
+  else
+    assert(pages.settings and pages.reset)
+  end
   for _, n in ipairs(pages.main.children) do
     local a = n.props.align
     if a and a.y_ofs == 324 and n.on_clicked then n:click() end
@@ -51,4 +57,5 @@ run(props:gsub("4%.103%.053", "3.101.043"), false, "3.101.043")
 run(props .. props, false, "未知")
 run(nil, false, "未知")
 run(false, false, "未知")
-print("P67 read-only watchface: exact OTA, other Build, old version, duplicate, missing and denied IO passed")
+print((installer and "P67 restricted installer" or "P67 read-only watchface") ..
+      ": exact OTA, other Build, old version, duplicate, missing and denied IO passed")
