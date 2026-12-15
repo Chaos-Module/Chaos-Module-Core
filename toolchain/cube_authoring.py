@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 from zipfile import ZipFile, ZipInfo
 
-from build import load_target_config
+from build import discover_targets, load_target_config
 from toolchain.cube_package import inspect_package
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,9 +45,18 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
         raise ValueError("Cube native source must be .c or .rs")
     native = output / "module.ko"
     objects = []
-    if firmware["target_id"] == "p67-3.101.043":
+    backend = firmware["loader"]["type"]
+    if firmware.get("native_ready", True) is not True or not firmware.get("cube_target"):
+        raise ValueError("Cube native ABI is not enabled for this firmware")
+    if (firmware["device_id"], backend) == ("p67", "nuttx-modlib-elf32-rel"):
+        target = firmware["target_id"]
         values = {symbol["name"]: symbol["address"] for symbol in symbols}
-        config = tomllib.loads((ROOT / "firmwares/p67-3.101.043/abi/io.toml").read_text())
+        config = tomllib.loads((ROOT / "firmwares" / target / "abi/io.toml").read_text(encoding="utf-8"))
+        if config.get("schema") != 1 or config.get("target_id") != target:
+            raise ValueError(f"Cube file IO ABI target/schema mismatch for {target}")
+        flag = config.get("o_wronly")
+        if type(flag) is not int or not 0 < flag <= 0x40000000 or flag & (flag - 1):
+            raise ValueError(f"Invalid Cube O_WRONLY flag for {target}")
         entry = output / "entry.o"
         subprocess.run([
             "clang", f"--target={RUST_TARGET}", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
@@ -57,6 +66,8 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
             "-c", str(ROOT / "loader/p67/cube_entry.c"), "-o", str(entry),
         ], check=True)
         objects = [str(entry), "-u", "chaos_cube_entry"]
+    elif (firmware["device_id"], backend) != ("n67", "n67-staged-owned-buffer"):
+        raise ValueError("Unsupported Cube registration backend")
     models = []
     if rust_model:
         model = output / "model.a"
@@ -118,7 +129,7 @@ def package(destination: Path, metadata: dict, firmware: dict, native: bytes, ic
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", required=True, choices=("p67-3.101.043", "n67-3.1.190"))
+    parser.add_argument("--target", required=True, choices=discover_targets())
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--rust-model", type=Path)
     parser.add_argument("--manifest", required=True, type=Path)
