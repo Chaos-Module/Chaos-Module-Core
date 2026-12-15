@@ -172,7 +172,7 @@ pub(crate) unsafe fn launcher_root() -> *mut c_void {
     root as *mut c_void
 }
 pub(crate) unsafe fn fit_backdrop(image: *mut c_void) {
-    fit_image(image, 1024);
+    fit_image(image, 256);
 }
 pub(crate) unsafe fn fit_image(image: *mut c_void, zoom: i32) {
     let order: unsafe extern "C" fn(*mut c_void, i32) = mem::transmute(SYMBOLS.child_move);

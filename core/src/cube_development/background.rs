@@ -9,6 +9,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 mod controls;
+mod selector;
 mod surfaces;
 type Obj = *mut c_void;
 pub(crate) type Filter = unsafe extern "C" fn(*mut u8, u32, u32) -> i32;
@@ -16,7 +17,11 @@ pub(crate) type Configure =
     extern "C" fn(u32, u32, u32, Option<Filter>, Option<Filter>, u32) -> i32;
 pub(crate) type SplitConfigure =
     extern "C" fn(u32, u32, u32, Option<Filter>, Option<Filter>, u32, u32) -> i32;
-const AREA: usize = 84 * 120;
+#[path = "scene_pixels.rs"]
+mod pixels;
+use display::texture::{Batch, Buffer, Texture};
+use pixels::{AREA, ATLAS, SCREEN};
+const SPLIT_MATERIAL: u32 = 1 << 8;
 const DELETE: u32 = 36;
 #[derive(Clone, Copy)]
 struct Config {
@@ -28,32 +33,24 @@ struct Config {
     glass: Option<Filter>,
     alpha: u32,
 }
-#[derive(Clone, Copy)]
-#[repr(C, align(64))]
-struct Descriptor([u32; 7]);
-impl Descriptor {
-    unsafe fn publish(&mut self, w: usize, h: usize, pixels: *const u32) {
-        if self.0[0] != 0 {
-            home::drop_image(self as *const Self as u32);
-        }
-        self.0 = [
-            0x1019,
-            ((h as u32) << 16) | w as u32,
-            4 * w as u32,
-            (w * h * 4) as u32,
-            pixels as u32,
-            0,
-            0,
-        ];
-        home::clean(self);
+impl Config {
+    fn frozen(self) -> bool {
+        (self.back.is_some() || self.glass.is_some())
+            && (self.back.is_none() || self.period == 0)
+            && (self.glass.is_none() || self.glass_period == 0)
     }
 }
 #[repr(align(64))]
 struct Pixels([u32; AREA]);
-static mut SOURCE: [Descriptor; 2] = [Descriptor([0; 7]); 2];
-static mut FRAMES: [Pixels; 2] = [const { Pixels([0; AREA]) }; 2];
+static mut FRAMES: [Texture; 2] = [const { Texture::EMPTY }; 2];
 static mut RAW: Pixels = Pixels([0; AREA]);
-static mut GLASS: Pixels = Pixels([0; AREA]);
+static mut WORK: Pixels = Pixels([0; AREA]);
+static mut FROZEN: Option<(u32, u32)> = None;
+static mut MATERIAL: [Buffer; 2] = [const { Buffer::EMPTY }; 2];
+static mut FRONT: usize = 0;
+static mut LAST_ROOTS: [u32; 5] = [0; 5];
+static mut ASLEEP: bool = false;
+static mut RETIRED: bool = false;
 static mut ACTIVE: usize = 0;
 static mut GENERATION: u32 = 0;
 static mut SETTINGS: Option<Config> = None;
@@ -148,6 +145,10 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
 }
 unsafe fn reset() {
     SETTINGS = None;
+    FROZEN = None;
+    LAST_ROOTS = [0; 5];
+    ASLEEP = false;
+    RETIRED = true;
     controls::clear();
     surfaces::reset();
     for i in 0..5 {
@@ -159,6 +160,25 @@ unsafe fn reset() {
     }
     CACHE = Cache::new();
     GLASS_CACHE = Cache::new();
+    reclaim();
+}
+unsafe fn reclaim() {
+    if !RETIRED {
+        return;
+    }
+    let mut batch = Batch::default();
+    let mut done = controls::retire(&mut batch);
+    if !SETTINGS.is_some_and(|c| c.back.is_some()) {
+        for image in &mut *ptr::addr_of_mut!(FRAMES) {
+            done &= image.retire(&mut batch);
+        }
+    }
+    if !SETTINGS.is_some_and(|c| c.glass.is_some()) {
+        for atlas in &mut *ptr::addr_of_mut!(MATERIAL) {
+            atlas.clear();
+        }
+    }
+    RETIRED = !done;
 }
 pub(crate) extern "C" fn register(owner: u32, filter: Option<Filter>, interval: u32) -> i32 {
     configure(owner, filter.is_some() as u32, interval, filter, None, 0)
@@ -189,7 +209,8 @@ pub(crate) extern "C" fn configure_split(
         if SETTINGS.is_some_and(|cfg| cfg.owner != owner) {
             return -16;
         }
-        if flags > 255
+        if flags > 511
+            || (flags & SPLIT_MATERIAL != 0 && glass.is_none())
             || alpha > 100
             || (glass_period != 0 && !(100..=5000).contains(&glass_period))
             || (period != 0 && !(100..=5000).contains(&period))
@@ -204,78 +225,133 @@ pub(crate) extern "C" fn configure_split(
                 return -13;
             }
         }
+        let next = Config {
+            owner,
+            flags,
+            period,
+            glass_period,
+            back,
+            glass,
+            alpha,
+        };
+        // Pixel edits and region changes in static mode reprocess the same
+        // unmodified frame. Re-entering the mode obtains a fresh snapshot.
+        let frozen = if next.frozen() && SETTINGS.is_some_and(Config::frozen) {
+            FROZEN
+        } else {
+            None
+        };
         reset();
         if flags != 0 {
-            SETTINGS = Some(Config {
-                owner,
-                flags,
-                period,
-                glass_period,
-                back,
-                glass,
-                alpha,
-            });
+            SETTINGS = Some(next);
+            FROZEN = frozen;
         }
         0
     }
 }
-unsafe fn update(cfg: Config, now: u32) {
-    if cfg.back.is_none() && cfg.glass.is_none() {
-        return;
+
+unsafe fn visible(p: u32) -> bool {
+    if p == 0 || home::flags(p) & 1 != 0 {
+        return false;
     }
+    let (x, y, w, h) = home::rect(p);
+    w > 0 && h > 0 && x < 336 && y < 480 && x.saturating_add(w) > 0 && y.saturating_add(h) > 0
+}
+
+unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch) {
     let id = home::dial_id();
-    let back = cfg
-        .back
-        .filter(|_| (&mut *ptr::addr_of_mut!(CACHE)).due(now, id, cfg.period, false));
+    let bg = &mut *ptr::addr_of_mut!(CACHE);
+    let buttons = &mut *ptr::addr_of_mut!(GLASS_CACHE);
+    let back = cfg.back.filter(|_| {
+        roots
+            .iter()
+            .enumerate()
+            .any(|(i, &root)| root != 0 && cfg.flags & (1 << i.min(3)) != 0)
+            && bg.due(now, id, cfg.period, false)
+    });
+    let shown = (cfg.flags & 16 != 0 && visible(roots[1]))
+        || (cfg.flags & 32 != 0 && visible(roots[0]) && visible(home::style_button(roots[0])));
     let glass = cfg
         .glass
-        .filter(|_| (&mut *ptr::addr_of_mut!(GLASS_CACHE)).due(now, id, cfg.glass_period, true));
+        .filter(|_| shown && buttons.due(now, id, cfg.glass_period, true));
     if back.is_none() && glass.is_none() {
         return;
     }
-    // Borrow at most one snapshot for both clocks. Only publish a layer
-    // once its filter succeeds. A failed callback cannot corrupt live pixels.
-    let raw = &mut *ptr::addr_of_mut!(RAW);
-    if !display::thumbnail(&mut raw.0) {
-        return;
-    }
-    let hash = cache::signature(&raw.0);
-    if back.is_some() && !(&*ptr::addr_of!(CACHE)).changed(id,hash) {
-        (&mut *ptr::addr_of_mut!(CACHE)).publish(id,hash);
-    } else if let Some(f) = back {
-        let next = ACTIVE ^ 1;
-        let frame = &mut *ptr::addr_of_mut!(FRAMES[next]);
-        frame.0.copy_from_slice(&raw.0);
-        if f(frame.0.as_mut_ptr().cast(), 84, 120) == 0 {
-            home::clean(frame);
-            SOURCE[next].publish(84, 120, frame.0.as_ptr());
-            ACTIVE = next;
-            (&mut *ptr::addr_of_mut!(CACHE)).publish(id, hash);
-        }
-    }
-    if glass.is_some() && !(&*ptr::addr_of!(GLASS_CACHE)).changed(id,hash) {
-        (&mut *ptr::addr_of_mut!(GLASS_CACHE)).publish(id,hash);
-    } else if let Some(f) = glass {
-        if f(raw.0.as_mut_ptr().cast(), 84, 120) == 0 {
-            (&mut *ptr::addr_of_mut!(GLASS)).0.copy_from_slice(&raw.0);
-            GENERATION = GENERATION.wrapping_add(1);
-            (&mut *ptr::addr_of_mut!(GLASS_CACHE)).publish(id, hash);
-        }
-    }
-}
-/// Glass snapshot for the s541 selector bar: the last independently filtered
-/// dial thumbnail plus its generation counter, when a glass filter is active.
-pub(super) unsafe fn glass_state() -> Option<(*const Pixels, u32)> {
-    if SETTINGS.is_some_and(|c| c.glass.is_some())
-        && GLASS_CACHE.ready
-        && GENERATION != 0
-    {
-        Some((ptr::addr_of!(GLASS), GENERATION))
+    let raw = &mut *ptr::addr_of_mut!(RAW.0);
+    let (id, hash) = if let Some(source) = FROZEN {
+        source
     } else {
-        None
+        if !display::thumbnail(raw) || id != home::dial_id() {
+            return;
+        }
+        let source = (id, cache::signature(raw));
+        if cfg.frozen() {
+            FROZEN = Some(source);
+        }
+        source
+    };
+    let working = &mut *ptr::addr_of_mut!(WORK.0);
+    let clock = || platform::motion_milliseconds().unwrap_or(now);
+    if let Some(filter) = back {
+        if !bg.changed(id, hash) {
+            bg.publish(id, hash);
+        } else if !bg.expired(clock()) {
+            working.copy_from_slice(raw);
+            if filter(working.as_mut_ptr().cast(), 84, 120) == 0 && !bg.expired(clock()) {
+                let next = ACTIVE ^ 1;
+                if FRAMES[next]
+                    .paint(batch, 336, 480, false, |out| {
+                        pixels::expand::<1>(working, out)
+                    })
+                    .is_some()
+                    && !bg.expired(clock())
+                {
+                    ACTIVE = next;
+                    bg.publish(id, hash);
+                }
+            }
+        }
+    }
+    if let Some(filter) = glass {
+        if !buttons.changed(id, hash) {
+            buttons.publish(id, hash);
+        } else if !buttons.expired(clock()) {
+            working.copy_from_slice(raw);
+            if filter(working.as_mut_ptr().cast(), 84, 120) != 0 {
+                return;
+            }
+            let next = FRONT ^ 1;
+            let Some(atlas) = MATERIAL[next].prepare(ATLAS) else {
+                return;
+            };
+            pixels::expand::<2>(working, atlas);
+            if cfg.flags & SPLIT_MATERIAL != 0 && filter(atlas.as_mut_ptr().cast(), 168, 240) != 0 {
+                return;
+            }
+            if !buttons.expired(clock()) {
+                FRONT = next;
+                GENERATION = GENERATION.wrapping_add(1).max(1);
+                buttons.publish(id, hash);
+            }
+        }
     }
 }
+
+unsafe fn backdrop() -> Option<&'static [u32; SCREEN]> {
+    if !CACHE.ready {
+        return None;
+    }
+    FRAMES[ACTIVE].read()
+}
+unsafe fn material() -> Option<&'static [u32; ATLAS]> {
+    if !GLASS_CACHE.ready {
+        return None;
+    }
+    MATERIAL[FRONT].read()
+}
+
 pub(crate) unsafe fn tick() {
+    reclaim();
     let Some(cfg) = SETTINGS else {
         return;
     };
@@ -284,34 +360,40 @@ pub(crate) unsafe fn tick() {
         return;
     }
     if display::power() != 2 {
-        (&mut *ptr::addr_of_mut!(CACHE)).wake();
-        (&mut *ptr::addr_of_mut!(GLASS_CACHE)).wake();
+        ASLEEP = true;
+        controls::animate(false);
         return;
     }
     let Some(now) = platform::motion_milliseconds() else {
         return;
     };
     let roots = home::roots();
-    if cfg.flags & 128 != 0 {
-        controls::selector(roots[0]);
+    if ASLEEP || LAST_ROOTS != roots {
+        (&mut *ptr::addr_of_mut!(CACHE)).wake();
+        (&mut *ptr::addr_of_mut!(GLASS_CACHE)).wake();
+        ASLEEP = false;
+        LAST_ROOTS = roots;
     }
+    let mut batch = Batch::default();
+    if cfg.flags & 128 != 0 && selector::poll(roots[0], now, &mut batch) {
+        // A native layout write can destroy the panel synchronously.
+        return;
+    }
+    controls::animate(
+        (cfg.flags & (128 | 32) != 0 && visible(roots[0]))
+            || (cfg.flags & 16 != 0 && visible(roots[1])),
+    );
     if !home::stable() || home::moving(&roots) {
         (&mut *ptr::addr_of_mut!(CACHE)).motion(now);
+        (&mut *ptr::addr_of_mut!(GLASS_CACHE)).motion(now);
         return;
     }
     if !(&*ptr::addr_of!(CACHE)).settled(now) {
         return;
     }
-    if roots.iter().enumerate().any(|(i, &v)| {
-        v != 0
-            && (cfg.flags & (1 << i.min(3)) != 0
-                || i == 0 && cfg.flags & 32 != 0
-                || i == 1 && cfg.flags & 16 != 0)
-    }) {
-        update(cfg, now);
-    }
+    update(cfg, now, roots, &mut batch);
     let texture = if CACHE.ready && cfg.back.is_some() {
-        ptr::addr_of!(SOURCE[ACTIVE]) as u32
+        FRAMES[ACTIVE].handle()
     } else {
         0
     };
@@ -331,14 +413,8 @@ pub(crate) unsafe fn tick() {
         }
     });
     dirty |= surfaces::update(now, parents, transparent);
-    if cfg.glass.is_some() && GLASS_CACHE.ready {
-        dirty |= controls::update(
-            roots,
-            cfg.flags,
-            cfg.alpha,
-            GENERATION,
-            &*ptr::addr_of!(GLASS.0),
-        );
+    if let Some(atlas) = material() {
+        dirty |= controls::update(roots, cfg.flags, cfg.alpha, GENERATION, atlas, &mut batch);
     }
     for i in 1..4 {
         if dirty & (1 << i) != 0 {
