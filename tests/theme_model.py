@@ -251,6 +251,57 @@ class Theme:
             "ARM: 98-byte launcher path, real DGF frames and press/hide/sleep pause passed."
         )
 
+    def original_delivery(self, settle, tap):
+        m = self.m
+        open_, close, read, write = m.font_device
+        # P67 moves the opened file to the fd table. The callback pointer can change.
+        temporary, fd, buf = m.alloc(32), m.alloc(32), m.alloc(204)
+        m.tick(150)
+
+        def status(expect):
+            assert m.call(open_, temporary) == 0
+            assert m.call(open_, temporary) == 0xfffffff0
+            if expect is None:
+                assert m.call(read, fd, buf, 192) == 0xfffffff0
+            else:
+                m.cpu.mem_write(buf, b"X" * 204)
+                assert m.call(read, fd, buf + 1, 47) == 47
+                assert m.call(read, fd, buf + 48, 256) == 145
+                assert m.call(read, fd, buf, 192) == 0
+                words = struct.unpack("<48I", m.cpu.mem_read(buf + 1, 192))
+                assert words == (0x53484332,) + (0,) * 45 + (expect, 0)
+                assert m.cpu.mem_read(buf + 193, 11) == b"X" * 11
+            assert m.call(close, fd) == 0
+
+        def send(slot, op=0x30, size=16):
+            frame = struct.pack("<4I", 0x53484331, 2, op, slot)
+            m.cpu.mem_write(buf + 1, frame)
+            assert m.call(open_, temporary) == 0
+            result = m.call(write, fd, buf + 1, size)
+            assert m.call(close, fd) == 0
+            return result
+
+        status(0)
+        for slot, op, size in [(0, 48, 16), (9, 48, 16), (1, 48, 15), (1, 1, 16)]:
+            assert send(slot, op, size) == 0xffffffea
+        assert not self.opened
+        assert send(2) == 16  # Missing slot never obtains an acknowledgement.
+        settle()
+        status(0)
+        assert send(1) == 16
+        status(0)
+        settle()
+        assert m.files[PREF][5] == 1
+        assert send(1) == 16  # watchface retries before polling its receipt
+        status(1)
+        status(None)  # no overwrite of an active face
+        assert send(1) == 0xfffffff0
+        tap("官方字体")
+        settle()
+        status(0)
+        assert self.closed == self.opened and m.files[PREF][5] == 0
+        print("ARM: legacy font frames, short reads, one receipt and live face protection passed.")
+
     def exercise(self, tap, back, texts, click, under):
         m = self.m
 
@@ -290,12 +341,13 @@ class Theme:
         settle()
         assert not self.opened and "资源格式不支持" in texts(), texts()
         m.files[FONT + b"st1.ttf"] = font_fixture()
+        self.original_delivery(settle, tap)
         tap("TestSans")
         settle()
         assert (
             self.opened
             and m.words(self.base + 24)[0]
-            == m.words(self.opened[0] + 24)[0]
+            == m.words(self.opened[-1] + 24)[0]
             != self.initial
         ), texts()
         assert m.words(self.sport + 24)[0] == self.untouched
@@ -344,6 +396,8 @@ class Theme:
         )
 
     def stopped(self):
+        self.m.tick(150)
+        assert self.m.call(self.m.font_device[0], self.m.alloc(32)) == 0xffffffed
         assert self.restored
         assert not any(delay == 20 for cb, delay in self.m.timers.values())
         print("Theme provider stopped and playback timer released.")
