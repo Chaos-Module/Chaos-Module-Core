@@ -80,6 +80,13 @@ class CubeProbe(CoreProbe):
         assert self.advance() == 1_000_000
 
     def register_driver(self, name, operations, mode, private):
+        if self.name(name) == b"/dev/chaos":
+            assert self.ui_phase and mode == 0o600 and private == 0
+            ops = struct.unpack("<12I", self.cpu.mem_read(operations, 48))
+            assert all(op & 1 for op in ops[:4]) and not any(ops[4:])
+            assert not hasattr(self, "font_device")
+            self.font_device = ops[:4]
+            return 0
         assert self.name(name) == b"/dev/cube" and mode == 0o600 and private == 0
         assert self.device_write is None
         if self.reject_driver:

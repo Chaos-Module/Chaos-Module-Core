@@ -121,7 +121,8 @@ local function stage_resource(res, dest, expected)
 end
 
 -- p67 exposes resident module names as the first CSV field in /proc/modules.
--- Core does not create /dev/chaos; retain that probe only for a legacy module.
+-- The optional P67 font compatibility endpoint can exist only while Core
+-- is resident. Older deployments may also own the path. Neither permits reload.
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
 local function module_loaded()
   if NATIVE_LOADER then

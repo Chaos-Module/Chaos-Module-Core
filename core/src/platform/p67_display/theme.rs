@@ -1,5 +1,6 @@
 //! Exact-target type and image backend. Role assignments are tied to the
 //! approved archive, never to a name received from a caller.
+mod delivery;
 mod font;
 mod frames;
 mod icons;
@@ -78,6 +79,7 @@ unsafe fn attach(owner: u32, page: u32) -> Result<i32, i32> {
             ..EMPTY
         };
     }
+    delivery::attach();
     if let Err(e) = icons::set_app(PREF.app) {
         STATE[1].error = e;
     }
@@ -98,13 +100,15 @@ unsafe fn detach(owner: u32) -> Result<i32, i32> {
         let _ = icons::set_app(old_app);
         return Err(e);
     }
+    delivery::stop();
     APP_PAGE = 0;
     STATE = [EMPTY; 2];
     Ok(0)
 }
 unsafe fn clear(k: usize) -> Result<(), i32> {
     if k == 0 {
-        font::release()?
+        font::release()?;
+        delivery::cancel_receipt();
     } else {
         icons::select(0)?
     }
@@ -126,6 +130,12 @@ unsafe fn select(k: usize, slot: u8) -> Result<(), i32> {
         icons::select(slot)?;
     }
     Ok(())
+}
+unsafe fn queue(k: usize, slot: u8) {
+    STATE[k].job = Some(slot);
+    STATE[k].retries = 0;
+    STATE[k].error = 0;
+    STATE[k].starting = false;
 }
 unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Result<i32, i32> {
     if !(1..=3).contains(&kind) || !cube_runtime::service_owner(owner) {
@@ -206,10 +216,10 @@ unsafe fn handle(owner: u32, op: u32, kind: u32, v: u32, out: *mut List) -> Resu
     }
     match op {
         4 if event => {
-            STATE[k].job = Some(slot);
-            STATE[k].retries = 0;
-            STATE[k].error = 0;
-            STATE[k].starting = false;
+            if k == 0 {
+                delivery::cancel_receipt();
+            }
+            queue(k, slot);
             Ok(0)
         }
         5 if s.selected == slot => Ok(cube_pages::theme_prompt(owner, kind as u8, slot, &name)),
@@ -270,6 +280,9 @@ pub(crate) unsafe fn tick() {
                 }
                 Ok(true) => STATE[k].error = 0,
                 result => {
+                    if k == 0 {
+                        delivery::cancel_receipt();
+                    }
                     if STATE[k].starting || k == 1 && icons::slot() != s.selected {
                         let _ = clear(k);
                     }
