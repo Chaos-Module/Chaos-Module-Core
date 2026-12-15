@@ -1,0 +1,191 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "launcher_grid_ctor"
+address = 0x0C6CE365
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(class*,object*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 D1261C class constructor stores default mode 3 at +8C0, clears +8CC..+8D8."
+
+[[symbol]]
+name = "launcher_grid_dtor"
+address = 0x0C6CD569
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(class*,object*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 D12620 destructor removes the observer before deleting the edit image at +8B4."
+
+[[symbol]]
+name = "launcher_grid_event"
+address = 0x0C6CEE89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(class*,event*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 D12624 event dispatch calls base with class 2CDD2618, reads input, current target and grid+8E0."
+
+[[symbol]]
+name = "launcher_icon_click"
+address = 0x0C6C9979
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(event*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 609FE0..E8 installs SHORT_CLICKED(4) with u16 app ID. 60BBB0..BBF2 resolves that same callback and reads descriptor +4."
+
+[[symbol]]
+name = "launcher_grid_refresh"
+address = 0x0C6CEC61
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 60EC60 counts children, recalculates mode, 60ECBE commits layout via 60D804."
+
+[[symbol]]
+name = "launcher_position_event"
+address = 0x0C6CBF3D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(event*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 60BD18..26 registers callback on the parent, user data 20108EC8. Consumes event 13, no legacy snapshot handoff."
+
+[[symbol]]
+name = "launcher_commit_rects"
+address = 0x0C6CD3DD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*,uint32_t)"
+status = "static_recovered"
+evidence = "AP 4.103.053 60EC30 native layout callback, child +18 points to rectangle data and +13 guards ongoing motion, coordinates written at +1C."
+
+[[symbol]]
+name = "layout_register"
+address = 0x1C057FBD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(callback,void*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 AC268..AC28A appends an 8-byte callback/data pair to the global layout list at +64/+68."
+
+[[symbol]]
+name = "obj_set_layout"
+address = 0x1C02AF05
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*,uint32_t)"
+status = "static_recovered"
+evidence = "AP 4.103.053 7F1B0 sets a u16 layout value via 502C4 (property 16 hex), marks the object dirty."
+
+[[symbol]]
+name = "obj_get_style_value"
+address = 0x002C3A31
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*,uint32_t,uint32_t)"
+status = "static_recovered"
+evidence = "AP 4.103.053 4DFFC merges the object state at +30 with the selector before consulting style property R2."
+
+[[symbol]]
+name = "obj_event_count"
+address = 0x002C6C35
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 51200 follows object +8 and reads the event array count via 51730. Called at 60BBC0."
+
+[[symbol]]
+name = "obj_event_descriptor"
+address = 0x002C6C51
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "descriptor*(object*,uint32_t)"
+status = "static_recovered"
+evidence = "AP 4.103.053 5121C follows object +8 and resolves index R1 via 51740. 60BBD0 reads callback at +0 and ID at +4."
+
+[[symbol]]
+name = "obj_remove_event_callback"
+address = 0x002C6C89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(object*,callback)"
+status = "static_recovered"
+evidence = "AP 4.103.053 51254 iterates the same event list and removes matching callback pointers. Called at 60BD1A."
+
+[[symbol]]
+name = "obj_event_base"
+address = 0x002C6BD5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(class*,event*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 511A0 follows the base class chain and dispatcher +0C. Called from 60EE94."
+
+[[symbol]]
+name = "event_input_device"
+address = 0x002C7271
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "indev*(event*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 5183C returns event +10. Grid event reads it at 60EEA6."
+
+[[symbol]]
+name = "event_current_target"
+address = 0x002C723D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "object*(event*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 51808 reads event +0. Called at 6099A0 for the clicked icon."
+
+[[symbol]]
+name = "input_device_vector"
+address = 0x1C0538D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(indev*,point*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 A7B84 writes a two-word vector to R1, used by the stock launcher at 60EF06."
+
+[[symbol]]
+name = "input_device_point"
+address = 0x1C053829
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(indev*,point*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 A7AD4 uses the pointer type and copies a two-word point to R1."
+
+[[symbol]]
+name = "image_set_zoom"
+address = 0x1C074089
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(image*,uint32_t)"
+status = "static_recovered"
+evidence = "AP 4.103.053 C8334 tests both scales at +50/+54 and tail-calls C74F0 with equal nonzero axes."
+
+[[symbol]]
+name = "animation_delete"
+address = 0x1C05E259
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void*,callback)"
+status = "static_recovered"
+evidence = "AP 4.103.053 B2504 iterates native animations matching variable and callback. Called at 60F72A."
+
+[[symbol]]
+name = "grid_invalidate"
+address = 0x1C02B969
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(object*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 7FC14 invalidates the bounds at +1C..28. Used at C8426 after a native image update."
