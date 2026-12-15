@@ -58,6 +58,14 @@ pub(crate) fn set_auto(enabled: u32) -> i32 {
 
 #[cfg(chaos_target_generated)]
 unsafe fn apply(nit: u32) {
+    #[cfg(chaos_p67_v4)]
+    {
+        let set: unsafe extern "C" fn(u32, u32) = core::mem::transmute(SYMBOLS.brightness_apply);
+        let mode = (SYMBOLS.brightness_state as *const u8).add(0x18).read_volatile();
+        set(nit, u32::from(mode));
+    }
+    #[cfg(not(chaos_p67_v4))]
     let apply: unsafe extern "C" fn(u32) = core::mem::transmute(SYMBOLS.brightness_apply);
+    #[cfg(not(chaos_p67_v4))]
     apply(nit);
 }

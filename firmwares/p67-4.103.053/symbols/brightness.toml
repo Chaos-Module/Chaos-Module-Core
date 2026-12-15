@@ -1,0 +1,28 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "brightness_state"
+address = 0x20117628
+isa = "data"
+prototype = "brightness state: auto u8 +4, target u32 +16, driver i32 +28"
+status = "static_recovered"
+evidence = "State at C8D4A90 and C8D564C. +4 auto, +10 target, +1C signed driver."
+
+[[symbol]]
+name = "brightness_apply"
+address = 0x0C8D48B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t nit, uint32_t mode)"
+status = "static_recovered"
+evidence = "Native caller C8D54BA loads second parameter from state+18. C8D48B8 checks driver, C8D48E2 and C8D4972 store target."
+
+[[symbol]]
+name = "brightness_auto_set"
+address = 0x0C8D558D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t enabled)"
+status = "static_recovered"
+evidence = "C8D559C writes byte +4 then evaluates display policy. See run_brightness_firmware_checks.py."
