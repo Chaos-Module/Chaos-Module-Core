@@ -1,7 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Read-only firmware check for targets whose /etc/build.prop contains a
--- complete ro.build.id. Caller supplies the exact release from the manifest.
-return function(version, build)
+-- complete build identifier. The manifest selects a single authoritative key.
+return function(version, build, property)
+  property = property or "ro.build.id"
+  if property ~= "ro.build.id" and property ~= "ro.build.customer_version" then
+    return "未知", false, "固件属性无效"
+  end
   local unknown = "未知"
   if type(io) ~= "table" or type(io.open) ~= "function" then
     return unknown, false, "系统未提供文件读取接口"
@@ -35,7 +39,7 @@ return function(version, build)
     return unknown, false, "固件版本无效"
   end
   if actual ~= version then return actual, false, "固件版本不匹配" end
-  if type(build) ~= "string" or #build == 0 or fields["ro.build.id"] ~= build then
+  if type(build) ~= "string" or #build == 0 or fields[property] ~= build then
     return actual, false, "固件构建号不匹配"
   end
   return actual, true, "版本与构建号匹配"

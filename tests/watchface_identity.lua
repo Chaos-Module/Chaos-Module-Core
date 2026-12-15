@@ -52,4 +52,22 @@ for _,bad in ipairs({"", header, footer, header .. header .. footer, body .. "\n
                      body .. "_alt", "broken\n" .. body, "extra." .. body, body .. "\n =x"}) do
   test(bad, false)
 end
+local legacy = "CONBINE_LTALM078_T3.101.043_08041658"
+local old = "ro.build.version=3.101.043\nro.build.id=CONBINE_LTALM078_T3.101.043\n"
+  .."ro.build.customer_version="..legacy.."\n"
+test(old, false, nil, "3.101.043")
+-- Give each call a fresh property stream.
+local function field(data, version, build, key, expected)
+  env.io = {open=function()
+    local first = true
+    return {read=function() if first then first=false; return data end end,close=function() return true end}
+  end}
+  local _, ok = check(version, build, key)
+  assert(ok == expected)
+  calls=calls+1
+end
+field(old, "3.101.043", legacy, "ro.build.customer_version", true)
+field(old, "3.101.043", legacy, "ro.build.id", false)
+field(body, version, build, "ro.build.customer_version", false)
+field(body, version, version, "ro.build.version", false)
 print(("watchface identity: %d read-only cases passed"):format(calls))

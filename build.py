@@ -324,7 +324,7 @@ def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_hom
     return "/data/chaos/assets/" + digest.hexdigest()
 
 
-def render_firmware_check(device_id: str, firmware_version: str) -> str:
+def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool = False) -> str:
     """Only targets with a complete, read-only build property use this gate."""
     target = f"{device_id}-{firmware_version}"
     profile = tomllib.loads((FIRMWARES_DIR / target / "profile.toml").read_text())
@@ -332,12 +332,18 @@ def render_firmware_check(device_id: str, firmware_version: str) -> str:
             or profile["firmware_version"] != firmware_version):
         raise ValueError("watchface profile identity mismatch")
     cells = profile["boot_identity"]
-    if cells.get("build_property") != "ro.build.id":
+    key = cells.get("build_property")
+    legacy_theme = theme and target == "p67-3.101.043"
+    if legacy_theme:
+        key = profile["installer"].get("theme_build_property")
+        if key != "ro.build.customer_version":
+            raise ValueError("missing P67 v3 theme build identity")
+    elif key != "ro.build.id":
         if profile.get("native_layout") == "p67_v4":
             raise ValueError("P67 v4 requires the exact build property")
         return "false"
     build_id = profile["firmware_build"]
-    if (cells.get("match_build") is not True or cells.get("terminator") != "lf"
+    if ((not legacy_theme and (cells.get("match_build") is not True or cells.get("terminator") != "lf"))
             or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,255}", build_id)):
         raise ValueError("invalid watchface build identity")
     check = (ROOT / "loader/watchface/identity.lua").read_text(encoding="utf-8")
@@ -345,7 +351,7 @@ def render_firmware_check(device_id: str, firmware_version: str) -> str:
   local read = (function()
 {check}
   end)()
-  return function() return read(TARGET_FIRMWARE, {json.dumps(build_id)}) end
+  return function() return read(TARGET_FIRMWARE, {json.dumps(build_id)}, {json.dumps(key)}) end
 end)()"""
 
 

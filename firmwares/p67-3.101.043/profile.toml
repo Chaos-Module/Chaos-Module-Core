@@ -18,6 +18,9 @@ container_flags = 0x00000800
 watchface_id = "979820260926"
 watchface_style = "样式1"
 watchface_title = "Chaos 安装器 10p 3.101.043"
+# Standalone resources validate /etc/build.prop before writing. In this
+# image the full build (including timestamp) is in the customer field.
+theme_build_property = "ro.build.customer_version"
 
 [loader]
 type = "nuttx-modlib-elf32-rel"
