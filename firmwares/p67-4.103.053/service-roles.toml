@@ -2,3 +2,5 @@
 system_appearance = 3
 # Role 4 may change the local activity and sleep views after confirmation.
 health_data_edit = 4
+# Role 5 can request only the bundled animated Chaos icon on next startup.
+system_about = 5
