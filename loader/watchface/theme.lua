@@ -166,11 +166,16 @@ local function install()
   job.files={}
   job.dir=nil
 end
-local function step(t)
+local function step()
   if not job then return end
   local ok,msg=coroutine.resume(job.thread)
-  if ok and coroutine.status(job.thread)~="dead" then t:ready() return end
-  t:pause()
+  if ok and coroutine.status(job.thread)~="dead" then
+    -- A periodic timer already schedules the next chunk. Some LVGL builds
+    -- do not expose the optional ready method.
+    if job.ready and not pcall(job.ready,timer) then job.ready=nil end
+    return
+  end
+  pcall(timer.pause,timer)
   for f in pairs(job.handles) do pcall(f.close,f) end
   for path in pairs(job.files) do pcall(os.remove,path) end
   if job.dir then pcall(os.execute,"rmdir "..job.dir) end
@@ -178,12 +183,25 @@ local function step(t)
   if ok then show("已安装，请到系统美化选择")
   else show(tostring(msg):match("([^:]+)$") or "安装失败") end
 end
+local function start()
+  if type(coroutine)~="table" or type(coroutine.create)~="function"
+    or type(coroutine.resume)~="function" or type(coroutine.status)~="function"
+    or type(coroutine.yield)~="function" then return false end
+  timer=timer or lvgl.Timer{period=20,repeat_count=-1,paused=true,cb=step}
+  if not timer or type(timer.resume)~="function" or type(timer.pause)~="function" then
+    return false
+  end
+  job={thread=coroutine.create(install),files={},handles={},
+    ready=type(timer.ready)=="function" and timer.ready or nil}
+  return timer:resume()~=false
+end
 local bound=bind_click(lvgl,button,function()
   if job then return end
-  timer=timer or lvgl.Timer{period=20,repeat_count=-1,paused=true,cb=step}
-  if not timer then show("无法启动安装") return end
-  job={thread=coroutine.create(install),files={},handles={}}
-  timer:resume()
+  local ok,started=pcall(start)
+  if not ok or not started then
+    job=nil
+    show("无法启动安装")
+  end
 end)
 if not bound then
   button:clear_flag(lvgl.FLAG.CLICKABLE)

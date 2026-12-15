@@ -62,11 +62,24 @@ if modern then
 end
 local function view() return widget end
 local timer={resume=function() running=true end,pause=function() running=false end,ready=function()end}
-local function make(t) timer.cb=t.cb return timer end
+local function make(t)
+    if fault=="timer_error" then error("timer unavailable") end
+    if fault=="no_timer" then return nil end
+    timer.cb=t.cb
+    return timer
+end
+if fault=="missing_timer" then make=nil end
+if fault=="no_coroutine" then coroutine=nil end
+if fault=="no_pause" then timer.pause=nil end
+if fault=="bad_resume" then timer.resume=function() error("disabled") end end
+if fault=="refuse_resume" then timer.resume=function() return false end end
+if fault=="no_ready" then timer.ready=nil end
+if fault=="bad_ready" then timer.ready=function() error("unavailable") end end
 package.preload.lvgl=function() return {Object=view,Label=view,Font=view,Timer=make,
  OPA=view,FLAG={},ALIGN={},EVENT=modern and {CLICKED=7} or nil,HOR_RES=function()return 336 end,VER_RES=function()return 480 end} end
 function run()
  click()
+ if running then click() end
  for i=1,30000 do if not running then return message end timer.cb(timer) end
  error("delivery did not terminate")
 end
@@ -137,6 +150,11 @@ def exercise_target(kind, label, source, target):
         for fault in ("denied", "sandbox", "readonly"):
             assert "已安装" not in run_lua(root, script, properties, fault=fault)
             assert not (root / "data/chaos").exists()
+        for fault in ("missing_timer", "timer_error", "no_timer", "no_coroutine", "no_pause",
+                      "bad_resume", "refuse_resume"):
+            msg = run_lua(root, script, properties, fault=fault)
+            assert msg == "无法启动安装", (fault, msg)
+            assert not (root / "data/chaos").exists()
         assert "固件" in run_lua(root, script, properties, fault="changed")
         assert not list(directory.iterdir())
         asset.write_bytes(data[:-1])
@@ -147,7 +165,7 @@ def exercise_target(kind, label, source, target):
         assert "清单保存失败" in run(root, script, True) and not index.exists()
         assert not list(directory.iterdir())
         index.write_bytes(b"02 Kept        \n" + b" " * 112)
-        msg = run(root, script)
+        msg = run_lua(root, script, properties, fault="no_ready" if target.endswith(".053") else "bad_ready")
         assert "已安装" in msg, msg
         expected = (
             b"02 Kept        \n01 " + label.encode().ljust(12) + b"\n" + b" " * 96
