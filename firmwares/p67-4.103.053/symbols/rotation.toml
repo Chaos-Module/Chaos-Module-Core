@@ -1,0 +1,29 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "display_get_default"
+address = 0x1C0303F9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(void)"
+status = "static_recovered"
+evidence = "Default display loaded at 20101308+18 by getter and both null-display branches."
+
+[[symbol]]
+name = "display_get_rotation"
+address = 0x1C031079
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "unsigned(void*)"
+status = "static_recovered"
+evidence = "Extracts bits 1..2 from display +2F8."
+
+[[symbol]]
+name = "display_set_rotation"
+address = 0x1C031049
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,unsigned)"
+status = "static_recovered"
+evidence = "Stores bits 1..2 at +2F8, then enters refresh at 1C02FF88. See run_rotation_firmware_checks.py."
