@@ -70,4 +70,30 @@ field(old, "3.101.043", legacy, "ro.build.customer_version", true)
 field(old, "3.101.043", legacy, "ro.build.id", false)
 field(body, version, build, "ro.build.customer_version", false)
 field(body, version, version, "ro.build.version", false)
+local routes = {
+  ["3.101.043"] = {build=legacy, property="ro.build.customer_version"},
+  ["4.103.053"] = {build=build, property="ro.build.id"},
+}
+local function route(data, expected)
+  local opened, closed = 0, 0
+  env.io = {open=function(path, mode)
+    assert(path == "/etc/build.prop" and mode == "rb")
+    opened=opened+1
+    local first = true
+    return {read=function() if first then first=false; return data end end,
+            close=function() closed=closed+1; return true end}
+  end}
+  local actual, accepted = check(routes)
+  assert(accepted == (expected ~= nil) and (not expected or expected == actual))
+  assert(opened == 1 and closed == 1)
+  calls=calls+1
+end
+route(old, "3.101.043")
+route(body, version)
+route((body:gsub("4%.103%.053", "4.103.054")))
+route((old:gsub("_08041658", "")))
+route(header .. "ro.build.customer_version=" .. build .. "\nro.build.id=" .. legacy)
+route(old .. body)
+routes[version].property=nil
+route(body)
 print(("watchface identity: %d read-only cases passed"):format(calls))
