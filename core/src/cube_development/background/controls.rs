@@ -8,6 +8,8 @@ static CHOICE: AtomicU32 = AtomicU32::new(3);
 #[derive(Clone, Copy)]
 struct Selector {
     root: u32,
+    parent: u32,
+    layer: u32,
     button: u32,
     track: u32,
     cells: [u32; 3],
@@ -24,6 +26,8 @@ struct Selector {
 }
 const NONE: Selector = Selector {
     root: 0,
+    parent: 0,
+    layer: 0,
     button: 0,
     track: 0,
     cells: [0; 3],
@@ -46,9 +50,16 @@ unsafe extern "C" fn selected(event: Obj) {
 }
 unsafe extern "C" fn removed(event: Obj) {
     let item = platform::motion_event_object(event) as u32;
+    if BAR.layer == item {
+        BAR.layer = 0;
+        BAR.track = 0;
+        BAR.cells = [0; 3];
+        BAR.glass_view = 0;
+    }
     if BAR.track == item {
         BAR.track = 0;
         BAR.cells = [0; 3];
+        BAR.glass_view = 0;
     }
     if BAR.button == item {
         BAR.button = 0;
@@ -64,7 +75,12 @@ unsafe fn release() {
     if old.root == 0 {
         return;
     }
-    if home::contains(old.root, old.track) {
+    // The layer is parented to old.parent (launcher panel content), not to root.
+    // Deleting the layer removes track and all its children in one sweep.
+    if old.layer != 0 && home::contains(old.parent, old.layer) {
+        crate::motion::forget_tree(old.layer as Obj);
+        platform::lvx_object_delete(old.layer as Obj);
+    } else if old.track != 0 && home::contains(old.root, old.track) {
         crate::motion::forget_tree(old.track as Obj);
         platform::lvx_object_delete(old.track as Obj);
     }
@@ -107,11 +123,17 @@ pub(super) unsafe fn selector(root: u32) {
         BAR.alpha = home::style(b, 95);
         BAR.hit = home::flags(b) & 2 != 0;
         let backend = components::backend();
-        // 旧版 s541_launcher 先在 root 上创建一个336×480的全屏透明层（LAYER），
-        // 再在LAYER上创建288×96的控制条容器（VIEW），防止 launcher root 的
-        // overflow clipping 裁掉屏幕边缘附近的控制条。
+        // 旧版 s541_launcher: ROOT = native::parent(grid) = launcher panel content（全屏）。
+        // 新版 roots[0] 是 home_box_class，是 content 的子对象，高度仅为图标区域，
+        // 会裁掉溢出边缘的控制条。将 LAYER 挂到 roots[0] 的父级（即 panel content）
+        // 才能与旧版保持一致，避免 overflow clip。
+        let layer_parent = {
+            let p = home::parent(root);
+            if p != 0 { p } else { root }
+        };
+        BAR.parent = layer_parent;
         let layer = {
-            let obj = platform::object_create(root as Obj);
+            let obj = platform::object_create(layer_parent as Obj);
             if obj.is_null() {
                 release();
                 return;
@@ -124,6 +146,12 @@ pub(super) unsafe fn selector(root: u32) {
             platform::lvx_object_add_flag(obj, platform::LV_OBJ_FLAG_FLOATING | 0x8000);
             obj
         };
+        BAR.layer = layer as u32;
+        if !home::listen(BAR.layer, removed, DELETE) {
+            platform::lvx_object_delete(layer);
+            release();
+            return;
+        }
         let track = chaos_ui::floating::surface(
             &backend,
             layer,
