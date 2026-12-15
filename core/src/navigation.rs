@@ -9,7 +9,7 @@ pub(crate) use touch_back::pointer_event;
 
 const STACK_CAPACITY: usize = 8;
 const SCROLL_CHAIN_HOR: u32 = 1 << 8;
-const PRESS_LOCK: u32 = 0x2000;
+pub(crate) const PRESS_LOCK: u32 = 0x2000;
 const GESTURE_BUBBLE: u32 = 0x8000;
 const SWIPE_EDGE_WIDTH: i32 = 44;
 
@@ -193,7 +193,7 @@ unsafe fn capture_gesture(surface: *mut c_void, capture: bool) {
 }
 
 unsafe extern "C" fn gesture(event: *mut c_void) {
-    if event.is_null() || touch_back::owns_pointer()
+    if event.is_null() || touch_back::owns_pointer() || crate::cube_pages::dragging_card()
         || (DEPTH == 0 && !matches!(PENDING, Some(Request::Open(..))))
         || !platform::consume_right_gesture(event)
     {

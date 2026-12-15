@@ -5,6 +5,10 @@ use chaos_sdk::{DirectoryEntry, DATA_RELATIVE_PATH_BYTES};
 use core::{ffi::c_void, mem, ptr, slice, str};
 
 #[cfg(chaos_target_generated)]
+mod editor;
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe fn dragging_card() -> bool { editor::dragging() }
+#[cfg(chaos_target_generated)]
 mod keyboard_motion;
 #[cfg(chaos_target_generated)]
 mod transition;
@@ -103,7 +107,7 @@ struct Route {
 
 impl Route {
     fn reading_slot(self) -> usize {
-        if self.owner.is_none() { PAGE_DEPTH } else { self.depth }
+        if self.owner.is_none() { PAGE_DEPTH + usize::from(self.page == 1) } else { self.depth }
     }
 }
 
@@ -134,7 +138,7 @@ impl ListIdentity {
 struct ListBookmark { route: Route, list: ListIdentity, y: i32 }
 
 static mut PRESENTED: Option<Presented> = None;
-static mut READING: [Option<(Route, i32)>; PAGE_DEPTH + 1] = [None; PAGE_DEPTH + 1];
+static mut READING: [Option<(Route, i32)>; PAGE_DEPTH + 2] = [None; PAGE_DEPTH + 2];
 static mut BOOKMARKS: [Option<ListBookmark>; LIST_BOOKMARKS] = [None; LIST_BOOKMARKS];
 
 #[cfg(chaos_target_generated)]
@@ -241,6 +245,8 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 }
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    editor::reset();
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     { keyboard_motion::reset(); transition::finish(); }
@@ -257,7 +263,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     PRESENTED = None;
     #[cfg(chaos_target_generated)]
     { CHOICES = [None; ROWS]; }
-    READING = [None; PAGE_DEPTH + 1];
+    READING = [None; PAGE_DEPTH + 2];
     BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
@@ -271,6 +277,8 @@ pub(crate) unsafe fn create(root: *mut c_void) {
 
 pub(crate) unsafe fn resume() {
     if let Some(index) = ptr::replace(ptr::addr_of_mut!(OPENING), None) {
+        #[cfg(chaos_target_generated)]
+        editor::reset();
         READING[0] = None;
         SELECTED = Some(index);
         FROM_MANAGER = true;
@@ -283,6 +291,8 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    #[cfg(chaos_target_generated)]
+    editor::cancel();
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     { keyboard_motion::reset(); transition::finish(); }
@@ -292,6 +302,8 @@ pub(crate) unsafe fn pause() {
 }
 
 pub(crate) unsafe fn destroy() {
+    #[cfg(chaos_target_generated)]
+    editor::reset();
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     { keyboard_motion::reset(); transition::finish(); }
@@ -309,7 +321,7 @@ pub(crate) unsafe fn destroy() {
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
     PRESENTED = None;
-    READING = [None; PAGE_DEPTH + 1];
+    READING = [None; PAGE_DEPTH + 2];
     BOOKMARKS = [None; LIST_BOOKMARKS];
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
@@ -350,11 +362,17 @@ pub(crate) unsafe fn repaint() {
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     if keyboard_motion::closing() { return; }
+    #[cfg(chaos_target_generated)]
+    editor::unmount();
     let page = SELECTED.and_then(active_pages);
+    #[cfg(chaos_target_generated)]
+    let editing_cards = editor::active();
+    #[cfg(not(chaos_target_generated))]
+    let editing_cards = false;
     let route = Route {
         owner: page.map(|(_, owner)| owner),
         depth: if page.is_some() { DEPTH } else { 0 },
-        page: if page.is_some() { STACK[DEPTH] } else { 0 },
+        page: if page.is_some() { STACK[DEPTH] } else { u32::from(editing_cards) },
         input: matches!(INPUT_RETURN, Some(_)),
     };
     #[cfg(chaos_target_generated)]
@@ -428,6 +446,9 @@ pub(crate) unsafe fn repaint() {
     let number = STACK[DEPTH];
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
+        #[cfg(chaos_target_generated)]
+        None => editor::title(),
+        #[cfg(not(chaos_target_generated))]
         None => "更多\0".as_bytes(),
     };
     #[cfg(chaos_target_generated)]
@@ -500,32 +521,37 @@ pub(crate) unsafe fn repaint() {
         }
         if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
-        chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
-        let mut y = top + 56;
-        for (index, callback) in CLICK.iter().copied().take(COUNT).enumerate() {
-            if crate::cube_input::managed_only(index) {continue;}
-            if let Some((module, _)) = active_pages(index) {
-                let title = text((module.title)(0), 128).unwrap_or("功能\0".as_bytes());
-                let (_, height) = chaos_ui::wrapping_action_card(
-                    &b, content, y, title, Some(callback),
-                );
-                y += height + 8;
+        #[cfg(chaos_target_generated)]
+        editor::render(&b, content, top);
+        #[cfg(not(chaos_target_generated))]
+        {
+            chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
+            let mut y = top + 56;
+            for (index, callback) in CLICK.iter().copied().take(COUNT).enumerate() {
+                if crate::cube_input::managed_only(index) {continue;}
+                if let Some((module, _)) = active_pages(index) {
+                    let title = text((module.title)(0), 128).unwrap_or("功能\0".as_bytes());
+                    let (_, height) = chaos_ui::wrapping_action_card(
+                        &b, content, y, title, Some(callback),
+                    );
+                    y += height + 8;
+                }
             }
+            if y == top + 56 {
+                chaos_ui::label(
+                    &b,
+                    content,
+                    chaos_ui::LabelSpec {
+                        text: "暂无已启用功能\0".as_bytes(),
+                        x: 20,
+                        y,
+                        ..Default::default()
+                    },
+                );
+                y += 44;
+            }
+            chaos_ui::list_spacer(&b, content, y, 20);
         }
-        if y == top + 56 {
-            chaos_ui::label(
-                &b,
-                content,
-                chaos_ui::LabelSpec {
-                    text: "暂无已启用功能\0".as_bytes(),
-                    x: 20,
-                    y,
-                    ..Default::default()
-                },
-            );
-            y += 44;
-        }
-        chaos_ui::list_spacer(&b, content, y, 20);
         (None, None)
     };
     #[cfg(chaos_target_generated)]
@@ -551,8 +577,10 @@ pub(crate) unsafe fn repaint() {
         let confirmation = matches!(CONFIRMATION, Some(_));
         let previous_key = transition::Key { route: previous.route, list: previous.list };
         let next_key = transition::Key { route, list };
-        if was_confirmation != confirmation || previous.route.owner != route.owner {
+        if was_confirmation != confirmation || previous.route.owner != route.owner
+            || (route.owner.is_none() && previous.route.page != route.page) {
             let forward = if was_confirmation != confirmation { confirmation }
+                else if route.owner.is_none() && previous.route.owner.is_none() { editing_cards }
                 else { route.owner.is_some() && (previous.route.owner.is_none() || route.depth>=previous.route.depth) };
             transition::start_page(retired, previous_key, next_key, forward, interrupted);
         } else if previous.route == route
@@ -614,6 +642,8 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         return true;
     }
     if matches!(SELECTED, None) {
+        #[cfg(chaos_target_generated)]
+        if editor::active() { editor::finish(); return true; }
         return false;
     }
     if let Some(action) = (&*ptr::addr_of!(PRESENTED)).as_ref()
@@ -715,6 +745,10 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         }
     }
     let Some(index) = SELECTED else {
+        #[cfg(chaos_target_generated)]
+        if editor::active() || !crate::cards::offers(action_index,crate::cards::Section::More) {
+            return;
+        }
         if active_pages(action_index).is_some() {
             READING[0] = None;
             SELECTED = Some(action_index);
