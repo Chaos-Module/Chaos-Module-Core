@@ -78,11 +78,31 @@ def validate_static(data, animated=False):
         raise ValueError("invalid image dimensions")
     if animated and (w, h) != (96, 96):
         raise ValueError("animated poster must also be 96x96")
-    if data[1] not in (15, 16, 10) or data[2:4] != bytes(2):
+    rle = data[1:4] == b"\x0a\x08\x00"
+    if data[1] not in (15, 16, 10) or (not rle and data[2:4] != bytes(2)):
         raise ValueError("unsupported static format")
     minimum = w * ({15: 3, 16: 4, 10: 1}[data[1]])
     palette = 1024 if data[1] == 10 else 0
-    if not minimum <= stride <= minimum + 64 or len(data) != 12 + palette + stride * h:
+    expected = palette + stride * h
+    if not minimum <= stride <= minimum + 64 or expected > MAX_STATIC - 12:
+        raise ValueError("invalid image stride")
+    if rle:
+        if len(data) < 24 or struct.unpack_from("<III", data, 12) != (
+            1, len(data) - 24, expected
+        ):
+            raise ValueError("invalid I8 compression header")
+        at = 24
+        remaining = expected
+        while at < len(data):
+            tag = data[at]
+            count = tag & 127
+            at += 1 + (count if tag & 128 else 1)
+            if not count or at > len(data) or count > remaining:
+                raise ValueError("invalid I8 run")
+            remaining -= count
+        if remaining:
+            raise ValueError("incomplete I8 image")
+    elif len(data) != 12 + expected:
         raise ValueError("invalid native pixels/stride")
     return w, h
 
