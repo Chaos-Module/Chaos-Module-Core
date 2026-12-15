@@ -9,7 +9,7 @@ fn tm(epoch:i64,local:bool)->Option<[i32;11]> {
     let mut result=[0;11];
     if unsafe {call(&epoch,result.as_mut_ptr())}.is_null() {None}else{Some(result)}
 }
-fn snapshot()->Option<(i64,DateTime)> {
+pub(super) fn snapshot()->Option<(i64,DateTime)> {
     let epoch=unsafe {platform::realtime_seconds()}?;
     let fields=tm(epoch,true)?;
     let out=DateTime {year:(fields[5]+1900) as u32,month:(fields[4]+1) as u32,day:fields[3] as u32,

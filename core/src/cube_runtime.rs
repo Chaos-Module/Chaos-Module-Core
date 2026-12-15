@@ -99,6 +99,8 @@ struct HostV1 {
     scene_split: crate::cube_development::background::SplitConfigure,
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
     theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::p67_display::theme::List)->i32,
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -112,7 +114,7 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    assert!(mem::size_of::<HostV1>() == 236);
+    assert!(mem::offset_of!(HostV1,health)==236 && mem::size_of::<HostV1>()==240);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -184,6 +186,8 @@ impl HostV1 {
             scene_split: crate::cube_development::background::configure_split,
             #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
             theme:platform::p67_display::theme::command,
+            #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+            health:platform::p67_health::command,
         }
     }
 }
