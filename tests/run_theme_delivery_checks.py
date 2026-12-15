@@ -1,6 +1,7 @@
 """P67 packer and Lua integration with real files in a disposable directory."""
 
 import argparse
+import hashlib
 import sys
 import tempfile
 from pathlib import Path
@@ -13,7 +14,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from toolchain.theme_icons import decode_cipk, encode_cipk, validate_animation
-from toolchain.theme_pack import TARGETS, build, delivery, font, icon_files
+from toolchain.theme_pack import TARGETS, build, delivery, font, icon_files, theme_profile
 from verify_artifacts import failures, parse_container
 
 PROPERTIES = {
@@ -22,6 +23,19 @@ PROPERTIES = {
     "p67-4.103.053": ("ro.build.version=4.103.053\nro.build.customer_version=CONBINE_LTALM078_T\n"
                      "ro.build.id=CONBINE_LTALM078_T4.103.053\n"),
 }
+
+
+def stock_properties(target, path):
+    image = path.read_bytes()
+    profile = theme_profile(target)
+    if len(image) != profile["ap_size_bytes"] or hashlib.sha256(image).hexdigest() != profile["ap_sha256"]:
+        raise ValueError(f"Expected the exact {target} AP")
+    marker = b"build.prop".ljust(16, b"\0")
+    start = image.index(marker + b"ro.build.version=") + len(marker)
+    data = image[start:image.index(b"\0", start, start + 4097)]
+    assert data.endswith(b"\n") and len(data) <= 4096
+    return data.decode("utf-8")
+
 
 MOCK = r"""
 local function path(p)
@@ -288,7 +302,12 @@ def main():
     parser.add_argument("icons", type=Path, nargs="?", help="CIPK or legacy Chaos icon watchface")
     parser.add_argument("--font-name", default="文楷")
     parser.add_argument("--icon-name", default="Legacy")
+    parser.add_argument("--p67-aps", type=Path, nargs=2, metavar=("AP043", "AP053"),
+                        help="use the two exact stock build.prop records instead of synthetic inputs")
     args = parser.parse_args()
+    if args.p67_aps:
+        PROPERTIES.update({target: stock_properties(target, path)
+                           for target, path in zip(TARGETS, args.p67_aps, strict=True)})
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         example = root / "sample.ttf"
@@ -325,7 +344,8 @@ def main():
     if args.icons:
         exercise("icons", args.icon_name, args.icons)
     print(
-        "Both P67 targets passed identity, permission denial, Lua install, readback, rollback, collision, full catalog, standalone and mixed CIPK tests."
+        "Both P67 targets passed single and universal selection, permission denial, Lua install, "
+        "readback, rollback, collision, full catalog, standalone font and mixed CIPK tests."
     )
 
 

@@ -26,7 +26,7 @@ def cases(old, ap, ota, lua):
     yield "build-preview", [PY, "build.py", "--target", FW.name, "--ui-baseline", ota]
     yield "check-preview", [PY, "tests/verify_p67_identity.py", ota, "--lua", lua]
     yield "watchface-identity", [lua, "tests/watchface_identity.lua"]
-    yield "theme-delivery", [PY, "tests/run_theme_delivery_checks.py"]
+    yield "theme-delivery", [PY, "tests/run_theme_delivery_checks.py", "--p67-aps", old, ap]
     yield "lvgl-events", [PY, "tests/run_p67_event_numbers.py", old, ap]
     for target, image in ((BASELINE, old), (FW.name, ap)):
         yield f"{target}-core", [PY, "tests/check_p67_core.py", image]
