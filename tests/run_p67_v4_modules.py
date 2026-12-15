@@ -14,6 +14,7 @@ import tomllib
 
 from elftools.elf.elffile import ELFFile
 from p67_v4_firmware import Firmware, FW, ROOT
+from p67_business_host import BusinessHost
 from p67_v4_rust import load_probe
 from toolchain.cube_authoring import compile_sources
 from toolchain.cube_modules import discover, git, pinned
@@ -85,7 +86,7 @@ def link(module, work):
     return binary, sorted(kinds)
 
 
-def descriptor(m, entry, binary, identifier):
+def descriptor(m, entry, binary, identifier, host):
     end = BASE
     m.cpu.mem_map(BASE, WINDOW)
     try:
@@ -121,7 +122,8 @@ def descriptor(m, entry, binary, identifier):
         m.put(desc + 20, old & ~1)
         assert not m.call(entry, *args)
         m.put(desc + 20, old)
-        return count - 1
+        code = range(text["sh_addr"], text["sh_addr"] + text["sh_size"])
+        return count - 1, host.exercise(identifier, desc, count - 1, code)
     finally:
         m.cpu.mem_unmap(BASE, WINDOW)
 
@@ -133,15 +135,17 @@ def verify(ap):
     modules = inventory()
     entry = load_probe(m, PROBE, ["check"], shared_sdk=True)["check"]
     result = []
+    host = BusinessHost(m)
     for module in modules:
         identifier = module["metadata"]["id"]
         with tempfile.TemporaryDirectory(prefix="p67-v4-abi-") as tmp:
             binary, relocations = link(module, Path(tmp))
-            pages = descriptor(m, entry, binary, identifier)
+            pages, lifecycle = descriptor(m, entry, binary, identifier, host)
             pinned(module["repository"], module["revision"])
-            result.append(dict(id=identifier, gitlink=module["revision"], pages=pages,
+            result.append(dict(id=identifier, gitlink=module["revision"], pages=pages, lifecycle=lifecycle,
                                relocations=relocations, test_elf_sha256=hashlib.sha256(binary.read_bytes()).hexdigest()))
-        print(f"{identifier}: ABI 1, {pages} page(s), {module['revision'][:10]}", flush=True)
+        print(f"{identifier}: ABI 1, {len(lifecycle['rendered'])}/{pages} pages, "
+              f"{lifecycle['cycles']} cycles, {module['revision'][:10]}", flush=True)
     assert inventory() == modules
     return result
 
@@ -158,5 +162,7 @@ if __name__ == "__main__":
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(dict(target=FW.name, baseline=BASELINE, ap_sha256=hashlib.sha256(ap).hexdigest(),
         source_commit=revision, source_dirty=bool(git(ROOT, "status", "--porcelain")),
-        test="ARM business ABI only", deployed=False, modules=modules), indent=2) + "\n")
-    print(f"Verified {len(modules)} pinned P67 business descriptors in the ARM model. Report at {dest}")
+        test="ARM business callbacks with modeled SDK services", deployed=False, modules=modules), indent=2, ensure_ascii=False) + "\n")
+    rendered = sum(len(m["lifecycle"]["rendered"]) for m in modules)
+    pages = sum(m["pages"] for m in modules)
+    print(f"Verified {len(modules)} pinned P67 modules and {rendered}/{pages} pages in the ARM model. Report at {dest}")
