@@ -375,6 +375,13 @@ pub(crate) unsafe fn repaint() {
         page: if page.is_some() { STACK[DEPTH] } else { u32::from(editing_cards) },
         input: matches!(INPUT_RETURN, Some(_)),
     };
+    // File UI methods exist only during render. Carry a confirmed path to
+    // exactly the next repaint of the same dialog, never across navigation.
+    // A theme key starts with NUL and can only be consumed during its event.
+    let file_permit = ptr::replace(ptr::addr_of_mut!(DELETE_PERMIT), None).filter(|p| {
+        p.path[0] != 0 && route.owner == Some(p.owner) && !route.input
+            && (&*ptr::addr_of!(PRESENTED)).as_ref().is_some_and(|v| v.route == route)
+    });
     #[cfg(chaos_target_generated)]
     let departure = keyboard_motion::take_departure(route.input);
     DIRTY = false;
@@ -492,6 +499,7 @@ pub(crate) unsafe fn repaint() {
             window: None,
         });
         let api = file_ui(owner, content);
+        DELETE_PERMIT = file_permit;
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
@@ -783,7 +791,11 @@ unsafe fn dispatch_action(module: crate::cube_abi::Pages, owner: u32, action: u1
     let result = (module.event)(STACK[DEPTH], u32::from(action));
     EVENT = None;
     KEYBOARD_EDIT_PENDING = editing && result == 0 && REDRAW && matches!(NEXT_PAGE, None);
-    DELETE_PERMIT=None;
+    if result != 0 || !REDRAW || matches!(NEXT_PAGE, Some(_))
+        || DELETE_PERMIT.is_some_and(|p| p.path[0] == 0)
+    {
+        DELETE_PERMIT = None;
+    }
     if result == 0 {
         if let Some(page) = NEXT_PAGE {
             DEPTH += 1;
