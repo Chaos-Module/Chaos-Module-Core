@@ -1,0 +1,244 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "lvx_page_content_create"
+address = 0x0C89E6C9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "Class 2CDFAEC0, parent in R1. Calls the same class allocator and initializer as stock objects."
+
+[[symbol]]
+name = "lvx_label_create"
+address = 0x1C074819
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "C597170 forwards to class 2CD87834, parent in R1."
+
+[[symbol]]
+name = "lvx_label_set_text"
+address = 0x1C075625
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *label, const char *text)"
+status = "static_recovered"
+evidence = "1C07563C..84 manages owned text at +34, allocates and copies caller text, clears static bit and refreshes."
+
+[[symbol]]
+name = "lvx_object_set_size"
+address = 0x1C02AD15
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t width, int32_t height)"
+status = "static_recovered"
+evidence = "C596248 forwards width and height. Queries local size before applying width and height."
+
+[[symbol]]
+name = "lvx_object_align"
+address = 0x1C02AFDD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t align, int32_t x, int32_t y)"
+status = "static_recovered"
+evidence = "C597290 passes R1 alignment, retaining signed x and y across the local style update."
+
+[[symbol]]
+name = "lvx_object_add_flag"
+address = 0x1C029299
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t flag)"
+status = "static_recovered"
+evidence = "C596CF0. Mask in R1, object flag word +2C."
+
+[[symbol]]
+name = "lvx_object_delete"
+address = 0x1C02F83D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object)"
+status = "static_recovered"
+evidence = "Native teardown C869982 calls C597748 before clearing the page root. Checks deleting bit at +33."
+
+[[symbol]]
+name = "lvx_style_apply"
+address = 0x0C909365
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, const void *style, uint8_t opacity, uint32_t selector)"
+status = "static_recovered"
+evidence = "C90942C..62 applies base and selected styles to the same selector then forwards opacity to 002C5BE0. No status return."
+
+[[symbol]]
+name = "lv_image_create"
+address = 0x1C0733B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "C5965A8 forwards here. Class 2CD871C4, parent only, source set separately."
+
+[[symbol]]
+name = "lv_image_set_src"
+address = 0x1C0737F9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *image, const void *src)"
+status = "static_recovered"
+evidence = "C5963E8 forwards here. 1C073806 decodes source kind from saved R1 before updating the image."
+
+[[symbol]]
+name = "image_cache_drop"
+address = 0x1C05D545
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *source)"
+status = "static_recovered"
+evidence = "C595E08. Source key at stack +4, type at +8, cache 20101308 +150. Null is the separate drop-all case."
+
+[[symbol]]
+name = "lv_bar_create"
+address = 0x1C06C52D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "C5970C0. Native progress class 2CD86EF0, parent in R1."
+
+[[symbol]]
+name = "lv_bar_set_range"
+address = 0x1C06C6E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *bar, int32_t min, int32_t max)"
+status = "static_recovered"
+evidence = "C597478. Updates signed limits +38/+3C, direction +54 and clamps the current value."
+
+[[symbol]]
+name = "lv_bar_set_value"
+address = 0x1C06C549
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *bar, int32_t value, uint32_t anim)"
+status = "static_recovered"
+evidence = "C596680. Current value +34, signed limits +38/+3C. Animation mode in R2."
+
+[[symbol]]
+name = "lv_timer_create"
+address = 0x1C064F41
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *callback, uint32_t period, void *user_data)"
+status = "static_recovered"
+evidence = "C596ED8. Period +0, tick +4, callback +8, user data +C, repeat +10. Failure returns null."
+
+[[symbol]]
+name = "lv_timer_del"
+address = 0x1C064FB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "C596EC8. Removes timer from list at 20101388, marks deletion and releases the same pointer."
+
+[[symbol]]
+name = "lv_obj_create"
+address = 0x1C02927D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "C595BB0. Class 2CD80EB0, parent in R1, no options argument."
+
+[[symbol]]
+name = "lv_obj_remove_style_all"
+address = 0x002C4739
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object)"
+status = "static_recovered"
+evidence = "Object method C8E1D02 calls C597388. Checks style count at +32, null and empty are no-ops."
+
+[[symbol]]
+name = "lv_obj_set_style_text_opa"
+address = 0x002C5BE1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint8_t opacity, uint32_t selector)"
+status = "static_recovered"
+evidence = "C596868. C909462 forwards opacity and selector. Writes property 59 hex."
+
+[[symbol]]
+name = "lv_obj_set_style_text_color"
+address = 0x002C5BB5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t packed_rgb, uint32_t selector)"
+status = "static_recovered"
+evidence = "C5966A0. Masks packed color to 24 bits, local property 58 hex with selector in R3."
+
+[[symbol]]
+name = "lv_obj_set_scroll_dir"
+address = 0x1C02D331
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t direction)"
+status = "static_recovered"
+evidence = "C596078. Changes bits 6..9 at object attributes +36 without changing scrollbar mode."
+
+[[symbol]]
+name = "lv_obj_set_scrollbar_mode"
+address = 0x1C02D301
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t mode)"
+status = "static_recovered"
+evidence = "C595B40. Updates only bits 0..1 at object attributes +36. Invalidates on change."
+
+[[symbol]]
+name = "lv_event_get_code"
+address = 0x002C725D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *event)"
+status = "static_recovered"
+evidence = "C596998. Reads lower 15 bits of event halfword +8."
+
+[[symbol]]
+name = "style_misans_medium_20"
+address = 0x20119F2C
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 20, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
+
+[[symbol]]
+name = "style_misans_medium_24"
+address = 0x20119F44
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 24, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
+
+[[symbol]]
+name = "style_misans_medium_28"
+address = 0x20119F5C
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 28, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
+
+[[symbol]]
+name = "style_misans_medium_32"
+address = 0x20119F74
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 32, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
+
+[[symbol]]
+name = "style_misans_medium_40"
+address = 0x20119FA4
+isa = "data"
+status = "static_recovered"
+evidence = "C90976C..874 family 1, size 40, weight argument zero. Verified initializer and setter via run_p67_v4_ui.py."
