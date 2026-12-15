@@ -117,12 +117,31 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
         if fw_profile.get("ap_sha256") != AP_SHA256.hex():
             raise SystemExit("Error: N67 staged loader requires its exact verified AP identity")
 
+    layout = fw_profile.get("native_layout", "standard")
+    if layout not in ("standard", "p67_v4") or (layout == "p67_v4") != (target_id == "p67-4.103.053"):
+        raise SystemExit(f"Error: native layout mismatch for {target_id}")
+    if target_id != f"{device_id}-{fw_profile['firmware_version']}" or not re.fullmatch(
+            "[0-9a-f]{64}", fw_profile["ap_sha256"]) or fw_profile["ap_sha256"] == "0" * 64:
+        raise SystemExit(f"Error: invalid firmware identity for {target_id}")
+
     symbols: list[dict] = []
     sym_dir = fw_dir / "symbols"
     if sym_dir.exists():
         for sym_file in sorted(sym_dir.glob("*.toml")):
             with sym_file.open("rb") as f:
-                symbols.extend(tomllib.load(f).get("symbol", []))
+                table = tomllib.load(f)
+            if table.get("target_id", target_id) != target_id or table.get("schema", 1) != 1:
+                raise SystemExit(f"Error: wrong symbol target/schema in {sym_file}")
+            if layout == "p67_v4" and table.get("target_id") != target_id:
+                raise SystemExit(f"Error: missing exact symbol target in {sym_file}")
+            for sym in table["symbol"]:
+                value = sym["address"]
+                if (type(value) is not int or not 0 <= value <= 0xffffffff
+                        or sym.get("isa") not in ("thumb", "data")
+                        or (sym["isa"] == "thumb" and (value < 3 or value % 2 == 0))
+                        or sym.get("status") not in ("static", "static_recovered", "device_proven")):
+                    raise SystemExit(f"Error: invalid binding {sym['name']} in {sym_file}")
+                symbols.append(sym)
 
     if not symbols:
         raise SystemExit(f"Error: no symbols declared for {target_id}")
@@ -254,6 +273,10 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
         lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
     cells = firmware["boot_identity"]
+    build_key = cells.get("build_property", "ro.build.customer_version")
+    if build_key not in ("ro.build.customer_version", "ro.build.id"):
+        raise ValueError("invalid build property")
+    lines.append(f'pub const BUILD_PROPERTY: &[u8] = b"{build_key}\\0";')
     match_build = cells.get("match_build", True)
     if type(match_build) is not bool:
         raise ValueError("invalid runtime identity policy")
@@ -399,12 +422,12 @@ def verify_assets() -> list[str]:
 
 def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_abi: str,
                       probe_specs: Path | None = None, cube_approvals: Path | None = None,
-                      *, display: tuple[int, int]) -> Path:
+                      *, display: tuple[int, int], native_layout: str = "standard") -> Path:
     kind = f"{cube_approvals.parent.name}-cargo" if cube_approvals else "probe-cargo"
     cargo_dir = bindings_dir.parent / kind
     environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir,
                    "CHAOS_BINDINGS_DIR": str(bindings_dir), "CHAOS_UI_ABI": ui_abi,
-                   "CARGO_TARGET_DIR": str(cargo_dir)}
+                   "CARGO_TARGET_DIR": str(cargo_dir), "CHAOS_NATIVE_LAYOUT": native_layout}
     features = []
     if probe_specs is not None:
         features = ["--features", "p2-probe"]
@@ -747,7 +770,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe, bundled=bundled_names)
     display = dev_profile["display"]
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals,
-                                display=(display["width"], display["height"]))
+                                display=(display["width"], display["height"]),
+                                native_layout=fw_profile.get("native_layout", "standard"))
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []

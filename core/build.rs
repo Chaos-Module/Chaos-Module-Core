@@ -35,6 +35,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(chaos_manual_entry)");
     println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
     println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
+    println!("cargo:rerun-if-env-changed=CHAOS_NATIVE_LAYOUT");
+    println!("cargo:rustc-check-cfg=cfg(chaos_p67_v4)");
+    match env::var("CHAOS_NATIVE_LAYOUT").as_deref() {
+        Ok("p67_v4") => println!("cargo:rustc-cfg=chaos_p67_v4"),
+        Ok("standard") | Err(env::VarError::NotPresent) => (),
+        _ => panic!("unsupported native ABI layout"),
+    }
     if let Ok(directory) = env::var("CHAOS_BINDINGS_DIR") {
         println!("cargo:rustc-cfg=chaos_target_generated");
         for name in ["symbols.rs", "identity.rs"] {

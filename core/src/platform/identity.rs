@@ -8,7 +8,7 @@ pub fn read_model(read:fn(&[u8],&mut[u8;256])->bool,output:&mut[u8;256])->bool {
     let mut build=[0;256];
     if !read(b"ro.build.version\0",&mut version)
         || version.get(..FIRMWARE_VERSION.len())!=Some(FIRMWARE_VERSION)
-        || (REQUIRE_BUILD_IDENTITY && (!read(b"ro.build.customer_version\0",&mut build)
+        || (REQUIRE_BUILD_IDENTITY && (!read(crate::generated_identity::BUILD_PROPERTY,&mut build)
             || build.get(..FIRMWARE_BUILD.len())!=Some(FIRMWARE_BUILD))) {
         return false;
     }
