@@ -5,7 +5,12 @@ use core::ffi::c_void;
 static mut OWNER: Option<u32> = None;
 static mut VALUES: [[u8; 64]; 4] = [[0; 64]; 4];
 static mut INSTALLED: bool = false;
-type Signal = unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void) -> i32;
+// The v4 callbacks can return directly without setting a result register.
+#[cfg(chaos_p67_v4)]
+type CallbackResult = ();
+#[cfg(not(chaos_p67_v4))]
+type CallbackResult = i32;
+type Signal = unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void) -> CallbackResult;
 unsafe fn signal_slot() -> *mut u32 {
     (SYMBOLS.native_about_descriptor
         + core::mem::offset_of!(crate::app::FirmwarePageDescriptor, on_signal)) as *mut u32
@@ -15,12 +20,14 @@ unsafe extern "C" fn signal(
     event: u32,
     data: *mut c_void,
     extra: *mut c_void,
-) -> i32 {
+) -> CallbackResult {
     let original: Signal = core::mem::transmute(SYMBOLS.native_about_signal);
     let result = original(page, event, data, extra);
-    // Both stock pages repopulate labels on locale signal 0x12. No label
+    // Stock pages repopulate labels on locale signal 0x12. No label
     // handles survive callbacks; only read slots while the page has a root.
     if event == 0x12
+        && !page.is_null()
+        && owns_callbacks()
         && !(*(page as *const crate::app::FirmwarePageDescriptor))
             .root_object
             .is_null()
@@ -29,10 +36,15 @@ unsafe extern "C" fn signal(
     }
     result
 }
-type Create = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+type Create = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> CallbackResult;
 unsafe fn slot() -> *mut u32 {
     (SYMBOLS.native_about_descriptor
         + core::mem::offset_of!(crate::app::FirmwarePageDescriptor, on_create)) as *mut u32
+}
+unsafe fn owns_callbacks() -> bool {
+    INSTALLED
+        && slot().read_volatile() == create as *const () as u32 | 1
+        && signal_slot().read_volatile() == signal as *const () as u32 | 1
 }
 unsafe fn apply() {
     let fields = [
@@ -68,18 +80,22 @@ unsafe fn apply() {
 
 unsafe fn reflow() {
     // Exact layouts recovered from each AP's original population routine.
-    // Both start with title/value at +0x0c/+0x10. Subsequent groups are
-    // title/value pairs, but their order, alignments and gaps differ.
-    let base = SYMBOLS.native_about_name_slot - 0x10;
-    #[cfg(not(chaos_lvgl8))]
-    let (titles, alignment, group_gap, value_gap) = ([0x14, 0x2c, 0x24, 0x1c, 0x44], 14, 20, 0);
+    // Each value follows its title in memory, independent of display order.
+    #[cfg(chaos_p67_v4)]
+    let (first, titles, alignment, group_gap, value_gap) =
+        (0x08, [0x10, 0x20, 0x28, 0x18, 0x30], 14, 20, 0);
+    #[cfg(not(any(chaos_lvgl8, chaos_p67_v4)))]
+    let (first, titles, alignment, group_gap, value_gap) =
+        (0x0c, [0x14, 0x2c, 0x24, 0x1c, 0x44], 14, 20, 0);
     #[cfg(chaos_lvgl8)]
-    let (titles, alignment, group_gap, value_gap) = ([0x14, 0x1c, 0x24, 0x30, 0x40], 13, 15, 5);
+    let (first, titles, alignment, group_gap, value_gap) =
+        (0x0c, [0x14, 0x1c, 0x24, 0x30, 0x40], 13, 15, 5);
+    let base = SYMBOLS.native_about_name_slot - (first + 4);
     let align: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, i32, i32) =
         core::mem::transmute(SYMBOLS.native_about_align_to);
     let object = |offset: usize| ((base + offset) as *const *mut c_void).read_volatile();
-    let mut previous = object(0x0c);
-    for (offset, gap) in core::iter::once((0x10, value_gap)).chain(
+    let mut previous = object(first);
+    for (offset, gap) in core::iter::once((first + 4, value_gap)).chain(
         titles
             .into_iter()
             .flat_map(|title| [(title, group_gap), (title + 4, value_gap)]),
@@ -92,22 +108,34 @@ unsafe fn reflow() {
             previous = current;
         }
     }
-    #[cfg(chaos_lvgl8)]
+    #[cfg(any(chaos_lvgl8, chaos_p67_v4))]
     {
-        // The native trailing menu is part of the same flow; leave its middle
-        // alignment intact and place the added branding card after that menu.
+        // The native trailing menu is part of the same flow on these targets.
+        #[cfg(chaos_p67_v4)]
+        let footer = object(0x38);
+        #[cfg(chaos_lvgl8)]
         let footer = object(0x48);
         if !footer.is_null() && !previous.is_null() {
             align(footer, previous, 14, 0, group_gap);
-            let update: unsafe extern "C" fn(*mut c_void) =
-                core::mem::transmute(SYMBOLS.native_about_update_layout);
-            update(footer);
+            #[cfg(chaos_lvgl8)]
+            {
+                let update: unsafe extern "C" fn(*mut c_void) =
+                    core::mem::transmute(SYMBOLS.native_about_update_layout);
+                update(footer);
+            }
         }
     }
 }
-unsafe extern "C" fn create(page: *mut c_void, root: *mut c_void, data: *mut c_void) -> i32 {
+unsafe extern "C" fn create(
+    page: *mut c_void,
+    root: *mut c_void,
+    data: *mut c_void,
+) -> CallbackResult {
     let original: Create = core::mem::transmute(SYMBOLS.native_about_create);
     let result = original(page, root, data);
+    if root.is_null() || !owns_callbacks() {
+        return result;
+    }
     apply();
     #[cfg(chaos_lvgl8)]
     {
@@ -164,7 +192,7 @@ pub unsafe fn set(owner: u32, field: u32, bytes: &[u8]) -> i32 {
         signal_slot().write_volatile(signal as *const () as u32 | 1);
         slot().write_volatile(replacement);
         INSTALLED = true;
-    } else if current != replacement {
+    } else if !owns_callbacks() {
         return -16;
     }
     OWNER = Some(owner);
