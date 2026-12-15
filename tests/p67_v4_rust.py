@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from build import generate_bindings, generate_identity
 
 
-def load_probe(m, source, entries):
+def load_probe(m, source, entries, *, shared_ui=False):
     """Generate bindings from the same exact AP and resolve the requested probes."""
     with tempfile.TemporaryDirectory(prefix="p67-v4-probe-") as tmp:
         out = Path(tmp)
@@ -47,9 +47,17 @@ SECTIONS {
 }
 """)
         binary = out / "probe.elf"
+        rust = ["rustc", "--edition=2021", "--target", "thumbv8m.main-none-eabi",
+                "-C", "panic=abort", "-C", "opt-level=s", "-C", "relocation-model=static"]
+        libraries = []
+        if shared_ui:
+            ui = out / "libchaos_ui.rlib"
+            subprocess.run([*rust, "--crate-name=chaos_ui", "--crate-type=rlib",
+                            ROOT / "modules/Chaos-UI-Components/src/lib.rs", "-o", ui],
+                           cwd=ROOT, check=True)
+            libraries.extend(["--extern", f"chaos_ui={ui}"])
         subprocess.run([
-            "rustc", "--edition=2021", "--target", "thumbv8m.main-none-eabi", "--cfg", "chaos_p67_v4",
-            "-C", "panic=abort", "-C", "opt-level=s", "-C", "relocation-model=static",
+            *rust, "--cfg", "chaos_p67_v4", *libraries,
             "-C", f"link-arg=-T{out / 'probe.ld'}", "-C", f"link-arg=--entry={entries[0]}",
             *(f"-Clink-arg=--undefined={entry}" for entry in entries), out / "probe.rs", "-o", binary,
         ], cwd=ROOT, check=True, env={**os.environ, "CHAOS_ASSET_DIR": "/data/chaos/assets/test"})
