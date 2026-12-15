@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUST_TARGET = "thumbv8m.main-none-eabi"
 
 
-def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict],
-                   rust_model: Path | None = None) -> bytes:
+def compile_sources(source: Path, output: Path, rust_model: Path | None = None) -> list[Path]:
+    """Compile business code only. No target entry point, constructor or packaging."""
     if rust_model is not None and (source.suffix != ".c" or rust_model.suffix != ".rs"):
         raise ValueError("Cube rust_model requires a C entry and Rust model")
     library = output / "module.a"
@@ -43,11 +43,27 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
         ], cwd=ROOT, check=True)
     else:
         raise ValueError("Cube native source must be .c or .rs")
+    inputs = [library]
+    if rust_model:
+        model = output / "model.a"
+        subprocess.run([
+            "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=cube_model",
+            "--target", RUST_TARGET, "-C", "opt-level=z", "-C", "panic=abort",
+            "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
+            "--remap-path-prefix", f"{rust_model.parent}=src", str(rust_model), "-o", str(model),
+        ], cwd=ROOT, check=True)
+        inputs.append(model)
+    return inputs
+
+
+def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dict],
+                   rust_model: Path | None = None) -> bytes:
+    if firmware.get("native_ready", True) is not True or not firmware.get("cube_target"):
+        raise ValueError("Cube native ABI is not enabled for this firmware")
+    inputs = compile_sources(source, output, rust_model)
     native = output / "module.ko"
     objects = []
     backend = firmware["loader"]["type"]
-    if firmware.get("native_ready", True) is not True or not firmware.get("cube_target"):
-        raise ValueError("Cube native ABI is not enabled for this firmware")
     if (firmware["device_id"], backend) == ("p67", "nuttx-modlib-elf32-rel"):
         target = firmware["target_id"]
         values = {symbol["name"]: symbol["address"] for symbol in symbols}
@@ -68,19 +84,9 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
         objects = [str(entry), "-u", "chaos_cube_entry"]
     elif (firmware["device_id"], backend) != ("n67", "n67-staged-owned-buffer"):
         raise ValueError("Unsupported Cube registration backend")
-    models = []
-    if rust_model:
-        model = output / "model.a"
-        subprocess.run([
-            "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=cube_model",
-            "--target", RUST_TARGET, "-C", "opt-level=z", "-C", "panic=abort",
-            "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
-            "--remap-path-prefix", f"{rust_model.parent}=src", str(rust_model), "-o", str(model),
-        ], cwd=ROOT, check=True)
-        models = [str(model)]
     subprocess.run([
         shutil.which("ld.lld") or "ld.lld", "-r", "--gc-sections", "-u", "cube_plugin", "-T",
-        str(ROOT / "toolchain/module.ld"), "-o", str(native), *objects, str(library), *models,
+        str(ROOT / "toolchain/module.ld"), "-o", str(native), *objects, *inputs,
     ], check=True)
     return native.read_bytes()
 

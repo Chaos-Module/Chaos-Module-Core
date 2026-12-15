@@ -56,6 +56,15 @@ class OfficialCubeModules(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cube_modules.discover(self.root, 'p67')
 
+    def test_pending_native_abi_is_rejected_before_compiling_sources(self):
+        from toolchain import cube_authoring
+        with patch.object(cube_authoring, "compile_sources") as compile_sources:
+            for flag in (False, None, 1, "true"):
+                profile = {"native_ready": flag, "cube_target": "band10pro-4.103.053"}
+                with self.assertRaisesRegex(ValueError, "native ABI is not enabled"):
+                    cube_authoring.native_archive(self.root / "main.c", self.root, profile, [])
+            compile_sources.assert_not_called()
+
     def test_full_build_never_compiles_undeclared_or_blocked_targets(self):
         n67, p67 = 'n67-3.1.190', 'p67-3.101.043'
         self.module('OnlyP67', 'bluetooth_name', (p67,), declared=(p67,))
