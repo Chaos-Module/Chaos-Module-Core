@@ -37,6 +37,9 @@ impl Key {
 pub(super) struct Entry {
     pub key: Key,
     pub hidden: bool,
+    // Unpin returns an automatically hidden card to More. A user-initiated
+    // hide survives unpinning, even after a restart.
+    automatic: bool,
     rank: u8,
 }
 impl Entry {
@@ -46,6 +49,7 @@ impl Entry {
             readout: None,
         },
         hidden: false,
+        automatic: false,
         rank: OFF,
     };
     pub fn pinned(self) -> bool {
@@ -133,16 +137,23 @@ impl Order {
         };
         match edit {
             Edit::Hide(hide) if src.key.readout.is_none() && src.hidden != hide => {
-                self.slots[i].hidden = hide
+                self.slots[i].hidden = hide;
+                self.slots[i].automatic = false;
             }
             Edit::Pin(pin) if src.key.readout.is_none() && src.pinned() != pin => {
                 if pin {
                     if src.hidden {
                         return false;
                     }
+                    self.slots[i].hidden = true;
+                    self.slots[i].automatic = true;
                     self.slots[i].rank = self.homes;
                     self.homes += 1;
                 } else {
+                    if src.automatic {
+                        self.slots[i].hidden = false;
+                        self.slots[i].automatic = false;
+                    }
                     self.remove_rank(i);
                 }
             }
@@ -152,7 +163,10 @@ impl Order {
                 };
                 if home {
                     let (a, b) = (src.rank, dst.rank);
-                    if a == OFF || b == OFF {
+                    if a == OFF
+                        || b == OFF
+                        || src.key.readout.is_some() != dst.key.readout.is_some()
+                    {
                         return false;
                     }
                     for e in &mut self.slots[..self.len] {
@@ -189,7 +203,7 @@ impl Order {
     }
     pub fn encode<'a>(&self, out: &'a mut [u8; MAX_BYTES]) -> &'a [u8] {
         let bytes = &mut out[..PREFIX + SLOT * self.len];
-        bytes[..4].copy_from_slice(b"CCL1");
+        bytes[..4].copy_from_slice(b"CCL2");
         bytes[4..8].copy_from_slice(&(self.len as u32).to_le_bytes());
         for (b, e) in bytes[PREFIX..].chunks_exact_mut(SLOT).zip(self.entries()) {
             b[..32].copy_from_slice(&e.key.id);
@@ -197,7 +211,7 @@ impl Order {
             b[36] = e.key.readout.is_some() as u8;
             b[37] = e.hidden as u8;
             b[38] = e.rank;
-            b[39] = 0;
+            b[39] = e.automatic as u8;
         }
         let crc = checksum(&bytes[PREFIX..]);
         bytes[8..12].copy_from_slice(&crc.to_le_bytes());
@@ -207,9 +221,14 @@ impl Order {
     pub fn decode(&mut self, bytes: &[u8]) -> bool {
         self.len = 0;
         self.homes = 0;
-        if !(PREFIX..=MAX_BYTES).contains(&bytes.len()) || &bytes[..4] != b"CCL1" {
+        if !(PREFIX..=MAX_BYTES).contains(&bytes.len()) {
             return false;
         }
+        let legacy = match &bytes[..4] {
+            b"CCL1" => true,
+            b"CCL2" => false,
+            _ => return false,
+        };
         let n = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
         if n > CAPACITY
             || PREFIX + SLOT * n != bytes.len()
@@ -226,7 +245,8 @@ impl Order {
             if b[end..32].iter().any(|x| *x != 0)
                 || b[36] > 1
                 || b[37] > 1
-                || b[39] != 0
+                || b[39] > 1
+                || (b[39] != 0 && (legacy || b[36] != 0 || b[37] == 0 || b[38] == OFF))
                 || (b[36] == 0 && value != 0)
                 || (b[36] == 1 && (b[37] != 0 || b[38] == OFF))
             {
@@ -246,9 +266,13 @@ impl Order {
                 ranks[r] = true;
                 self.homes += 1;
             }
+            // CCL1 exposed every newly pinned tool twice. Hide those duplicates
+            // on upgrade, preserving manual hides and both relative orders.
+            let automatic = b[39] == 1 || (legacy && b[36] == 0 && b[38] != OFF && b[37] == 0);
             self.slots[self.len] = Entry {
                 key,
-                hidden: b[37] != 0,
+                hidden: automatic || b[37] != 0,
+                automatic,
                 rank: b[38],
             };
             self.len += 1;
