@@ -57,6 +57,7 @@ static mut GENERATION: u32 = 0;
 static mut SETTINGS: Option<Config> = None;
 static mut CACHE: Cache = Cache::new();
 static mut GLASS_CACHE: Cache = Cache::new();
+static mut REFRESH_PREVIEWS: bool = false;
 #[path = "scene_cache.rs"]
 mod cache;
 use cache::Cache;
@@ -185,6 +186,7 @@ unsafe fn reset() {
     }
     CACHE = Cache::new();
     GLASS_CACHE = Cache::new();
+    REFRESH_PREVIEWS = false;
     reclaim();
 }
 unsafe fn reclaim() {
@@ -285,19 +287,23 @@ unsafe fn visible(p: u32) -> bool {
     w > 0 && h > 0 && x < 336 && y < 480 && x.saturating_add(w) > 0 && y.saturating_add(h) > 0
 }
 
-unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch) {
+unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, sliding: bool) {
     let id = home::dial_id();
     let bg = &mut *ptr::addr_of_mut!(CACHE);
     let buttons = &mut *ptr::addr_of_mut!(GLASS_CACHE);
     let back = cfg.back.filter(|_| {
+        if sliding {
+            return bg.live_due(now, id, cfg.period);
+        }
         roots
             .iter()
             .enumerate()
             .any(|(i, &root)| root != 0 && cfg.flags & (1 << i.min(3)) != 0)
             && bg.due(now, id, cfg.period, false)
     });
-    let shown = (cfg.flags & 16 != 0 && visible(roots[1]))
-        || (cfg.flags & 32 != 0 && visible(roots[0]) && visible(home::style_button(roots[0])));
+    let shown = !sliding
+        && ((cfg.flags & 16 != 0 && visible(roots[1]))
+            || (cfg.flags & 32 != 0 && visible(roots[0]) && visible(home::style_button(roots[0]))));
     let glass = cfg
         .glass
         .filter(|_| shown && buttons.due(now, id, cfg.glass_period, true));
@@ -410,6 +416,25 @@ pub(crate) unsafe fn tick() {
         (cfg.flags & (128 | 32) != 0 && visible(roots[0]))
             || (cfg.flags & 16 != 0 && visible(roots[1])),
     );
+    #[cfg(not(chaos_p67_v4))]
+    if cfg.period != 0 && cfg.flags & 1 != 0 && display::grid::live::sampling(roots[0]) {
+        // No view creation, layout changes or other panel snapshots during
+        // the gesture. The UI owner publishes only a fully painted frame.
+        if !platform::p67_transitions::frame_idle() {
+            return;
+        }
+        let previous = ACTIVE;
+        update(cfg, now, roots, &mut batch, true);
+        if ACTIVE != previous {
+            let texture = FRAMES[ACTIVE].handle();
+            display::grid::live::present(roots[0], texture);
+            LAYERS[0].texture = texture;
+            // The ring can wrap back to the same descriptor before settle.
+            // Refresh a native preview once, even when its pointer is unchanged.
+            REFRESH_PREVIEWS = true;
+        }
+        return;
+    }
     if !home::stable() || home::moving(&roots) {
         (&mut *ptr::addr_of_mut!(CACHE)).motion(now);
         (&mut *ptr::addr_of_mut!(GLASS_CACHE)).motion(now);
@@ -418,14 +443,15 @@ pub(crate) unsafe fn tick() {
     if !(&*ptr::addr_of!(CACHE)).settled(now) {
         return;
     }
-    update(cfg, now, roots, &mut batch);
+    update(cfg, now, roots, &mut batch, false);
     let texture = if CACHE.ready && cfg.back.is_some() {
         FRAMES[ACTIVE].handle()
     } else {
         0
     };
     let transparent = cfg.flags & 64 != 0;
-    let mut dirty = 0;
+    let mut dirty = if REFRESH_PREVIEWS { cfg.flags & 14 } else { 0 };
+    REFRESH_PREVIEWS = false;
     for (i, &p) in roots.iter().enumerate() {
         let enabled = cfg.flags & (1 << i.min(3)) != 0 && (texture != 0 || transparent);
         if apply_layer(i, if enabled { p } else { 0 }, transparent, texture) {

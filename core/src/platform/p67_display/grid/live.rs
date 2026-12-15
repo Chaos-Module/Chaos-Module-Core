@@ -50,6 +50,24 @@ pub(crate) unsafe fn bind(root: u32, owner: u32, texture: u32) -> bool {
     true
 }
 
+/// Crossing a screen edge is handled by the draw callback even when the
+/// display is busy. The caller separately checks the display queue.
+pub(crate) unsafe fn sampling(root: u32) -> bool {
+    BINDING.is_some_and(|b| b.root == root)
+        && !home::launcher_still()
+        && home::flags(root) & 1 == 0
+        && (1..480).contains(&home::rect(root).1)
+}
+
+pub(crate) unsafe fn present(root: u32, texture: u32) {
+    if let Some(b) = BINDING {
+        if b.root == root && texture != 0 && b.texture != texture {
+            BINDING = Some(Binding { texture, ..b });
+            invalidate(root);
+        }
+    }
+}
+
 unsafe fn invalidate(root: u32) {
     let f: unsafe extern "C" fn(u32) = transmute(SYMBOLS.surface_invalidate);
     f(root);
