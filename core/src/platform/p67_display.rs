@@ -133,7 +133,8 @@ pub(crate) unsafe fn toggle_mute() -> i32 {
 
 pub(crate) unsafe fn return_home() -> i32 {
     let slot = ptr::read_volatile(SYMBOLS.home_request_slot as *const usize);
-    if slot & 1 == 0 || !(0x0c0c0001..0x0cde8190).contains(&slot) {
+    let end = 0x0c0c0000 + crate::generated_identity::AP_SIZE_BYTES as usize;
+    if slot & 1 == 0 || !(0x0c0c0001..end).contains(&slot) {
         return -19;
     }
     let prepare: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.home_prepare);
@@ -145,6 +146,21 @@ pub(crate) unsafe fn return_home() -> i32 {
 
 pub(crate) fn showing_dial() -> bool {
     unsafe { ptr::read_volatile(SYMBOLS.dial_visible as *const u8) == 1 }
+}
+fn resource_range(src: u32, len: usize) -> bool {
+    use crate::generated_identity::AP_SIZE_BYTES;
+    let Some(end) = src.checked_add(len as u32) else {
+        return false;
+    };
+    [
+        (0x20000000, 0x20160000),
+        (0x38000000, 0x3a000000),
+        (0x3c000000, 0x3e000000),
+        (0x2c0c0000, 0x2c0c0000 + AP_SIZE_BYTES),
+        (0x0c0c0000, 0x0c0c0000 + AP_SIZE_BYTES),
+    ]
+    .iter()
+    .any(|&(lo, hi)| src >= lo && end <= hi)
 }
 fn data_range(p: usize, bytes: usize) -> bool {
     let Some(end) = p.checked_add(bytes) else {

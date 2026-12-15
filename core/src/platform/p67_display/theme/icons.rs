@@ -208,17 +208,7 @@ unsafe fn original(id: u32) -> Option<u32> {
     None
 }
 unsafe fn copy_name(src: u32, out: &mut [u8; SOURCE_BYTES]) -> Option<usize> {
-    let end = src.checked_add(out.len() as u32)?;
-    if ![
-        (0x20000000, 0x20160000),
-        (0x38000000, 0x3a000000),
-        (0x3c000000, 0x3e000000),
-        (0x2c0c0000, 0x2c0c0000 + 13795728),
-        (0x0c0c0000, 0x0c0c0000 + 13795728),
-    ]
-    .iter()
-    .any(|&(a, b)| src >= a && end <= b)
-    {
+    if !super::super::resource_range(src, out.len()) {
         return None;
     }
     for (n, x) in out.iter_mut().enumerate() {

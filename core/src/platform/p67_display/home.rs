@@ -245,7 +245,7 @@ pub(crate) unsafe fn moving(roots: &[u32; 5]) -> bool {
     false
 }
 
-// P67 .043 stock empty-list asset. Only read the exact firmware-owned
+// P67 stock empty-list asset. Only read the exact firmware-owned
 // resource. No file path or native object is supplied by a Cube.
 pub(crate) const NOTICE_PATH: &[u8] = b"/resource/app/notifications/no_message.bin\0";
 pub(crate) unsafe fn notice_source(obj: u32) -> Option<u32> {
@@ -256,19 +256,7 @@ pub(crate) unsafe fn notice_source(obj: u32) -> Option<u32> {
     }
 }
 pub(crate) unsafe fn is_notice_path(src: u32) -> bool {
-    let Some(end) = src.checked_add(NOTICE_PATH.len() as u32) else {
-        return false;
-    };
-    if ![
-        (0x20000000, 0x20160000),
-        (0x38000000, 0x3a000000),
-        (0x3c000000, 0x3e000000),
-        (0x2c0c0000, 0x2c0c0000 + 13795728),
-        (0x0c0c0000, 0x0c0c0000 + 13795728),
-    ]
-    .iter()
-    .any(|&(lo, hi)| src >= lo && end <= hi)
-    {
+    if !super::resource_range(src, NOTICE_PATH.len()) {
         return false;
     }
     NOTICE_PATH
