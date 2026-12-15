@@ -1,9 +1,9 @@
 //! Resolve volatile native state afresh for each operation. No retained native
 //! reference, dispatch through another task's fd or synthetic sensor event.
-use super::codec::{Day, STALE, VIGOR};
+use super::codec::{Day, COUNTS, DELTA, STALE, VIGOR, VIGOR_SIZE, VIGOR_VERSION};
+use super::guard::critical;
 use crate::generated_symbols::SYMBOLS as S;
 use core::ptr;
-use super::guard::critical;
 const UNAVAILABLE: i32 = -19;
 fn ram(a: usize, n: usize) -> bool {
     a & 3 == 0
@@ -55,7 +55,9 @@ unsafe fn vigor() -> Result<usize, i32> {
             continue;
         }
         let owner = file - 0x20;
-        if !ram(owner, 0x70) || word(owner) != S.fitness_vigor_type {
+        if !ram(owner, if cfg!(chaos_p67_v4) { 0xb0 } else { 0x70 })
+            || word(owner) != S.fitness_vigor_type
+        {
             continue;
         }
         if word(file + 20) != root || word(file + 4) > 0x7fff || result.replace(owner).is_some() {
@@ -68,10 +70,16 @@ unsafe fn vigor() -> Result<usize, i32> {
     result.ok_or(UNAVAILABLE)
 }
 
+// v3 has no second all-day step counter. Its old offset now holds a float.
+#[cfg(chaos_p67_v4)]
+const SAMPLES: usize = 5;
+#[cfg(not(chaos_p67_v4))]
+const SAMPLES: usize = 6;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Snapshot {
-    fields: [usize; 6],
-    values: [u32; 6],
+    fields: [usize; SAMPLES],
+    values: [u32; SAMPLES],
     pending: u32,
     minute: u32,
     owner: usize,
@@ -84,6 +92,17 @@ impl Snapshot {
         let b = object(S.fitness_daily_slot, 12, S.fitness_daily_db_type)?;
         let all = word(a + 8);
         let daily = word(b + 8).checked_sub(8).ok_or(UNAVAILABLE)?;
+        #[cfg(chaos_p67_v4)]
+        {
+            let parent = all.checked_sub(48).ok_or(UNAVAILABLE)?;
+            if !ram(parent, 200)
+                || word(parent) != S.fitness_allday_type
+                || daily != object(S.fitness_daily_owner, 432, S.fitness_daily_type)?
+            {
+                return Err(UNAVAILABLE);
+            }
+        }
+        #[cfg(not(chaos_p67_v4))]
         if all != S.fitness_counters || !ram(daily, 0x140) || word(daily) != S.fitness_daily_type {
             return Err(UNAVAILABLE);
         }
@@ -92,8 +111,8 @@ impl Snapshot {
         if !ram(head, VIGOR)
             || head != word(owner + 0x2c)
             || head + 24 != word(owner + 0x44)
-            || word(head) >> 16 != 0xb01
-            || word(head + 12) >> 16 != 364
+            || word(head) >> 16 != (0xb00 | usize::from(VIGOR_VERSION))
+            || word(head + 12) >> 16 != VIGOR_SIZE
         {
             return Err(UNAVAILABLE);
         }
@@ -105,7 +124,24 @@ impl Snapshot {
             return Err(STALE);
         }
         let payload = head + 24;
-        let pending = word(payload + 0x144) as u32 & 65535;
+        let slot = word(payload + COUNTS) >> 24;
+        if slot > 48 {
+            return Err(UNAVAILABLE);
+        }
+        let pending = if cfg!(chaos_p67_v4) && slot == 0 {
+            0
+        } else {
+            word(payload + DELTA) as u32 & 65535
+        };
+        #[cfg(chaos_p67_v4)]
+        let fields = [
+            all + 8,
+            daily + 0x40,
+            payload,
+            owner + 0x50,
+            S.fitness_activity + 0x6c,
+        ];
+        #[cfg(not(chaos_p67_v4))]
         let fields = [
             all + 8,
             all + 0x24,
@@ -130,14 +166,18 @@ impl Snapshot {
         self.values[0]
     }
     pub fn committed(&self, value: u32) -> Result<u32, i32> {
-        if self.values[0] != self.values[1] || self.values[0] != self.values[2] {
+        if self.values[..SAMPLES - 3]
+            .iter()
+            .any(|&n| n != self.values[0])
+        {
             return Err(-16);
         }
         value.checked_sub(self.pending).ok_or(-16)
     }
     pub fn publish(self, day: Day, target: u32) -> Result<(), i32> {
         let base = self.committed(target)?;
-        let new = [target, target, target, base, target, target];
+        let mut new = [target; SAMPLES];
+        new[SAMPLES - 3] = base;
         critical(|| unsafe {
             if Self::capture(day)? != self {
                 return Err(STALE);

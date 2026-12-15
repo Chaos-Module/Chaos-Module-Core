@@ -1,12 +1,37 @@
-//! P67 .043 fitness views. No file or firmware pointers are accepted here.
+//! Target-specific P67 fitness views. No file or firmware pointers are accepted here.
 pub(super) const HEADER: usize = 24;
 pub(super) const RECORD: usize = 1192;
 pub(super) const STAGE: usize = 1488;
 pub(super) const MAX_VIEW: usize = HEADER + RECORD * 150;
 pub(super) const MAX_STAGE: usize = 1 + STAGE * 6;
-pub(super) const DAILY: usize = 240;
-pub(super) const ALL_DAY: usize = 54;
-pub(super) const VIGOR: usize = HEADER + 364;
+// These values are attested by each firmware's serializers and view reader.
+#[cfg(chaos_p67_v4)]
+mod format {
+    pub const DAILY_LAST: u8 = 73;
+    pub const ALL_TAGS: &[u8] = &[2, 4, 5, 6, 10];
+    pub const VIGOR_SIZE: usize = 520;
+    pub const VIGOR_VERSION: u8 = 3;
+    pub const VIGOR_SUFFIX: &[u8] = b"_vigor_v3\0";
+    pub const COUNTS: usize = 0x10;
+    pub const HOUR_FLAGS: usize = 0x134;
+    pub const DELTA: usize = 0x1dc;
+}
+#[cfg(not(chaos_p67_v4))]
+mod format {
+    pub const DAILY_LAST: u8 = 71;
+    pub const ALL_TAGS: &[u8] = &[2, 3, 4, 5, 6, 7, 8, 9, 10];
+    pub const VIGOR_SIZE: usize = 364;
+    pub const VIGOR_VERSION: u8 = 1;
+    // The LF belongs to the filename only on .043.
+    pub const VIGOR_SUFFIX: &[u8] = b"_vigor_v1\n\0";
+    pub const COUNTS: usize = 8;
+    pub const HOUR_FLAGS: usize = 0x12c;
+    pub const DELTA: usize = 0x144;
+}
+pub(super) use format::*;
+pub(super) const DAILY: usize = (36 + DAILY_LAST as usize - 59) * 5;
+pub(super) const ALL_DAY: usize = 9 + ALL_TAGS.len() * 5;
+pub(super) const VIGOR: usize = HEADER + VIGOR_SIZE;
 pub(super) const STEP_FIELDS: [usize; 3] = [15 * 5 + 1, 10, HEADER];
 pub(super) const INVALID: i32 = -74;
 pub(super) const STALE: i32 = -116;
@@ -30,11 +55,7 @@ impl Day {
                 b"_stage_for_ui\0".as_slice(),
             )
         } else {
-            // Yes, the LF belongs to the filename on this firmware.
-            (
-                b"/data/fitness/view/vigor/".as_slice(),
-                b"_vigor_v1\n\0".as_slice(),
-            )
+            (b"/data/fitness/view/vigor/".as_slice(), VIGOR_SUFFIX)
         };
         let start = prefix.len();
         let end = start + 8;
@@ -68,16 +89,16 @@ pub(super) fn step_fields(day: Day, files: [&[u8]; 3]) -> Result<[u32; 3], i32> 
         || vigor.len() != VIGOR
         || daily
             .chunks_exact(5)
-            .zip((1..=36).chain(60..=71))
+            .zip((1..=36).chain(60..=DAILY_LAST))
             .any(|(b, tag)| b[0] != tag)
         || all[0] != 1
         || all[9..]
             .chunks_exact(5)
-            .zip(2..=10)
+            .zip(ALL_TAGS.iter().copied())
             .any(|(b, tag)| b[0] != tag)
-        || vigor[2..4] != [1, 11]
-        || half(vigor, 14) != 364
-        || vigor[HEADER + 11] > 48
+        || vigor[2..4] != [VIGOR_VERSION, 11]
+        || usize::from(half(vigor, 14)) != VIGOR_SIZE
+        || vigor[HEADER + COUNTS + 3] > 48
     {
         return Err(INVALID);
     }

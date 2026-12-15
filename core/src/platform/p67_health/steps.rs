@@ -27,7 +27,21 @@ pub(super) fn set(day: Day, before: u32, value: u32) -> Result<u32, i32> {
         storage::load(paths[2], VIGOR, false)?,
     ];
     let old = step_fields(day, [&files[0], &files[1], &files[2]])?;
-    let new = [value, value, live.committed(value)?];
+    #[cfg(not(chaos_p67_v4))]
+    let base = live.committed(value)?;
+    // A v3 flush can lag the live minute. The stock reader adds the
+    // on-disk delta only when a valid half-hour slot is active.
+    #[cfg(chaos_p67_v4)]
+    let base = {
+        live.committed(value)?;
+        let pending = if files[2][HEADER + COUNTS + 3] == 0 {
+            0
+        } else {
+            u32_at(&files[2], HEADER + DELTA) & 65535
+        };
+        value.checked_sub(pending).ok_or(-16)?
+    };
+    let new = [value, value, base];
     let apply = (|| {
         for i in 0..3 {
             storage::patch(paths[i], &mut files[i], STEP_FIELDS[i], new[i])?;
