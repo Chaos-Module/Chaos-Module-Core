@@ -86,12 +86,12 @@ class StockLoader:
         self.cpu.reg_write(UC_ARM_REG_SP, SCRATCH + 0xF000)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.reg_write(UC_ARM_REG_XPSR, 0x1000000)
-        # The stock loader relocates every section of the enlarged Core.
-        # Keep a finite, separate budget for loading, leaving UI calls unchanged.
-        # With a 651,880-byte image the loader is still relocating at 6M
-        # instructions and returns by 6.1M. Bound work by image size and a cap.
+        # Relocations dominate this call. Reducing the .rodata payload by
+        # 118 KiB left the loader at the same 6.0–6.1M instructions for
+        # the 9,121-relocation P67 Core. Bound the loader separately from
+        # UI callbacks, independent of embedded artwork or package padding.
         if function == 0x0C203A50:
-            limit = max(6_000_000, min(9_000_000, len(self.image) * 11))
+            limit = 7_500_000
         else:
             limit = getattr(self, "callback_budgets", {}).get(function, 3_000_000)
         self.cpu.emu_start(function | 1, RETURN, count=limit)
