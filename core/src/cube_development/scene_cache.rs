@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene identity drives V3. An interval only limits a pending request.
-//! Visible control sprites can additionally request periodic dial samples.
+//! A partially revealed live Launcher can also probe the underlying dial.
+//! A held, unchanging scene backs off independently of the screen frame rate.
 #[derive(Clone, Copy)]
 pub(super) struct Cache {
     pub ready: bool,
@@ -9,6 +10,7 @@ pub(super) struct Cache {
     pending: Option<u32>,
     cooldown: Option<u32>,
     refresh: bool,
+    repeats: u8,
     id: u32,
     hash: u32,
 }
@@ -21,15 +23,17 @@ impl Cache {
             pending: None,
             cooldown: None,
             refresh: true,
+            repeats: 0,
             id: 0,
             hash: 0,
         }
     }
     pub fn motion(&mut self, now: u32) {
         self.moving = Some(now);
-        self.refresh = true;
+        self.wake();
     }
     pub fn wake(&mut self) {
+        self.repeats = 0;
         self.refresh = true;
     }
     pub fn settled(&self, now: u32) -> bool {
@@ -68,10 +72,28 @@ impl Cache {
         self.last = Some(now);
         true
     }
+    pub fn live_due(&mut self, now: u32, id: u32, period: u32) -> bool {
+        if !self.ready || period == 0 {
+            return false;
+        }
+        // Only the probe backs off. Every exposed frame is still drawn at
+        // its actual location. Never shorten a user-selected long interval.
+        let wait = if self.id == id && !self.refresh {
+            period.max((period << self.repeats).min(1000))
+        } else {
+            period
+        };
+        self.due(now, id, wait, true)
+    }
     pub fn changed(&self, id: u32, hash: u32) -> bool {
         !self.ready || self.id != id || self.hash != hash
     }
     pub fn publish(&mut self, id: u32, hash: u32) {
+        self.repeats = if self.changed(id, hash) {
+            0
+        } else {
+            (self.repeats + 1).min(4)
+        };
         self.ready = true;
         self.refresh = false;
         self.pending = None;
@@ -104,6 +126,27 @@ mod tests {
         assert!(background.changed(5, 44) && !glass.changed(5, 44));
         background.wake();
         assert!(background.due(2000, 5, 600, false));
+    }
+    #[test]
+    fn live_drag_tracks_changes_and_bounds_stationary_capture_cost() {
+        let mut c = Cache::new();
+        assert!(!c.live_due(0, 1, 100));
+        assert!(c.due(0, 1, 100, false));
+        c.publish(1, 10);
+        for t in [100, 300, 700, 1500, 2500] {
+            assert!(!c.live_due(t - 1, 1, 100));
+            assert!(c.live_due(t, 1, 100));
+            c.publish(1, 10);
+        }
+        assert!(c.live_due(2600, 2, 100));
+        c.publish(2, 11);
+        assert!(c.live_due(2700, 2, 100));
+        c.publish(2, 12);
+        assert!(!c.live_due(4000, 2, 5000));
+        assert!(c.live_due(7700, 2, 5000));
+        c.publish(2, 12);
+        assert!(!c.live_due(9000, 2, 0));
+        assert!(!c.due(9000, 2, 100, false));
     }
     #[test]
     fn frozen_is_independent_of_dial_and_wake() {
