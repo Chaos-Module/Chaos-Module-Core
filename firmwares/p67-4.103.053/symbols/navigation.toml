@@ -36,3 +36,21 @@ calling_convention = "arm-aapcs"
 prototype = "void(const void *indev, int32_t point[2])"
 status = "static_recovered"
 evidence = "0x1C05382E..50 accepts types 1 and 3, copies two words from +0x38 and +0x3C. Other non-null input types return (-1,-1)."
+
+[[symbol]]
+name = "activity_page_goto"
+address = 0x0C86BE31
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t page_key, uint32_t start_data, uint32_t param, uint32_t callbacks)"
+status = "static_recovered"
+evidence = "C86BEF2..BF02 matches page +20 and follows +76. C86BF10..18 stages R1, C86BED6..DE forwards R2 and R3. Foreground reentry dispatches +96. No status."
+
+[[symbol]]
+name = "activity_page_finish"
+address = 0x0C86ACC5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *page_descriptor)"
+status = "static_recovered"
+evidence = "C86ACCA..AD68 saves R0 and compares it with the foreground descriptor. C86AF0E..4E removes the page and dispatches teardown. C86AEEE returns without status."

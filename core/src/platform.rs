@@ -97,8 +97,15 @@ pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16) -> i32;
 #[cfg(chaos_p67_v4)]
 pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16);
 
+#[cfg(chaos_p67_v4)]
+pub type ActivityPageFinishFn = unsafe extern "C" fn(page_desc: *mut c_void);
+#[cfg(not(chaos_p67_v4))]
 pub type ActivityPageFinishFn = unsafe extern "C" fn(page_desc: *mut c_void) -> i32;
 pub type AppLookupFn = unsafe extern "C" fn(app_id: u32) -> *mut c_void;
+#[cfg(chaos_p67_v4)]
+pub type ActivityPageGotoFn =
+    unsafe extern "C" fn(page_key: u32, start_data: u32, param: u32, callbacks: u32);
+#[cfg(not(chaos_p67_v4))]
 pub type ActivityPageGotoFn =
     unsafe extern "C" fn(page_key: u32, start_data: u32, param: u32, callbacks: u32) -> i32;
 pub type LvEventGetCodeFn = unsafe extern "C" fn(event: *mut c_void) -> u32;
@@ -120,15 +127,15 @@ pub unsafe fn app_launcher_add(app_id: u16) {
 }
 
 #[inline(always)]
-pub unsafe fn activity_page_finish(page_desc: *mut c_void) -> i32 {
+pub unsafe fn activity_page_finish(page_desc: *mut c_void) {
     let f: ActivityPageFinishFn = core::mem::transmute(SYMBOLS.activity_page_finish);
-    f(page_desc)
+    f(page_desc);
 }
 
 #[inline(always)]
-pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) -> i32 {
+pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) {
     let f: ActivityPageGotoFn = core::mem::transmute(SYMBOLS.activity_page_goto);
-    f(page_key, start_data, param, callbacks)
+    f(page_key, start_data, param, callbacks);
 }
 
 pub unsafe fn activity_page_back() {
