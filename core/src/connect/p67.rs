@@ -120,19 +120,7 @@ pub(crate) fn resolved(epoch: u32) -> Option<Permission> {
 }
 
 pub(crate) fn supported() -> bool {
-    use crate::generated_identity::{
-        BOOT_BUILD_ADDRESS, BOOT_VERSION_ADDRESS, FIRMWARE_BUILD, FIRMWARE_VERSION,
-    };
-    [
-        (BOOT_VERSION_ADDRESS, FIRMWARE_VERSION),
-        (BOOT_BUILD_ADDRESS, FIRMWARE_BUILD),
-    ]
-    .iter()
-    .all(|&(address, expected)| {
-        expected.iter().enumerate().all(|(index, byte)| unsafe {
-            ((address + index) as *const u8).read_volatile() == *byte
-        })
-    })
+    crate::platform::identity::exact_boot_target_matches()
 }
 
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {

@@ -19,19 +19,31 @@ pub fn read_model(read:fn(&[u8],&mut[u8;256])->bool,output:&mut[u8;256])->bool {
 /// Read only the selected target's immutable identity cells. No firmware API or
 /// heap access is allowed until this succeeds (manual and boot-time loading).
 pub fn matches_boot_identity(read: impl Fn(usize) -> u8) -> bool {
-    use crate::generated_identity::{BOOT_VERSION_ADDRESS, BOOT_BUILD_ADDRESS, BOOT_TERMINATOR};
-    for (address, expected) in [(BOOT_VERSION_ADDRESS, FIRMWARE_VERSION),
-                                (BOOT_BUILD_ADDRESS, FIRMWARE_BUILD)] {
-        if address == BOOT_BUILD_ADDRESS && !REQUIRE_BUILD_IDENTITY { continue; }
-        for (offset, byte) in expected.iter().enumerate() {
-            // Property values stay C strings even when the flash record ends in LF.
-            let expected_byte = if *byte == 0 { BOOT_TERMINATOR } else { *byte };
-            if read(address + offset) != expected_byte { return false; }
-        }
-    }
-    true
+    matches_cells(read, REQUIRE_BUILD_IDENTITY)
+}
+
+fn matches_cells(read: impl Fn(usize) -> u8, require_build: bool) -> bool {
+    use crate::generated_identity::{BOOT_BUILD_ADDRESS, BOOT_TERMINATOR, BOOT_VERSION_ADDRESS};
+    let matches = |address: usize, expected: &[u8]| {
+        expected.iter().enumerate().all(|(offset, &byte)| {
+            // The generated values are C strings even when flash records end in LF.
+            let expected_byte = if byte == 0 { BOOT_TERMINATOR } else { byte };
+            read(address + offset) == expected_byte
+        })
+    };
+    matches(BOOT_VERSION_ADDRESS, FIRMWARE_VERSION)
+        && (!require_build || matches(BOOT_BUILD_ADDRESS, FIRMWARE_BUILD))
+}
+
+fn read_cell(address: usize) -> u8 {
+    unsafe { core::ptr::read_volatile(address as *const u8) }
 }
 
 pub fn boot_target_matches() -> bool {
-    matches_boot_identity(|address| unsafe { core::ptr::read_volatile(address as *const u8) })
+    matches_boot_identity(read_cell)
+}
+
+/// ChaosConnect also requires the full Build on version-only boot targets.
+pub fn exact_boot_target_matches() -> bool {
+    matches_cells(read_cell, true)
 }

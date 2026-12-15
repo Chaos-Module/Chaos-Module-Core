@@ -6,7 +6,7 @@ pub(crate) mod platform {
         FS_O_CREAT as O_CREAT, FS_O_RDONLY as O_RDONLY, FS_O_TRUNC as O_TRUNC,
         FS_O_WRONLY as O_WRONLY,
     };
-    pub(crate) use crate::{native_modules, p67_proxy, spp as p67_spp};
+    pub(crate) use crate::{identity, native_modules, p67_proxy, spp as p67_spp};
     use core::ffi::c_void;
 
     pub(crate) unsafe fn fs_open(_: *const u8, _: i32, _: i32) -> i32 {
@@ -33,6 +33,12 @@ pub(crate) mod cube_intake {
 
 pub(crate) mod io {
     pub(crate) unsafe fn fs_write_all(_: i32, _: &[u8]) -> bool {
+        false
+    }
+}
+
+pub(crate) mod cube_runtime {
+    pub(crate) fn idle_backoff_requested() -> bool {
         false
     }
 }

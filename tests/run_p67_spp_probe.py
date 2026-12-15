@@ -157,13 +157,15 @@ def build_probe(device, profile, symbols, mirage_module):
         work = Path(path)
         header = work / "bindings.rs"
         generate_bindings(symbols, profile["target_id"], header)
-        rust = {**os.environ, "CHAOS_SPP_BINDINGS": str(header)}
+        identity = work / "identity.rs"
+        generate_identity(device, profile, identity)
+        rust = {**os.environ, "CHAOS_SPP_BINDINGS": str(header), "CHAOS_SPP_IDENTITY": str(identity)}
         library = work / "probe.a"
         exe = work / "probe.elf"
         compile_probe = [
             "rustc", "--edition=2021", "--crate-type=staticlib", "-Clto=fat", "-Ccodegen-units=1",
             "--target=thumbv8m.main-none-eabi", "-Copt-level=z", "-Cpanic=abort",
-            "tests/p67_spp_probe.rs",
+            "--cfg=chaos_target_generated", '--cfg=feature="cube-intake"', "tests/p67_spp_probe.rs",
         ]
         if profile["target_id"] == P67_V4:
             compile_probe += ["--cfg=chaos_p67_v4"]
@@ -183,14 +185,11 @@ def build_probe(device, profile, symbols, mirage_module):
         if mirage_module is not None:
             from toolchain.elf_postprocess import validate_and_postprocess
 
-            identity = work / "identity.rs"
-            generate_identity(device, profile, identity)
             mirage_library = work / "mirage.a"
             mirage_obj = work / "mirage.o"
             mirage_elf = work / "mirage.elf"
-            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "--cfg=chaos_target_generated",
-                            '--cfg=feature="cube-intake"', "-o", mirage_library], cwd=ROOT,
-                           env={**rust, "CHAOS_SPP_IDENTITY": str(identity)}, check=True)
+            subprocess.run([*compile_probe, "--cfg=chaos_spp_mirage", "-o", mirage_library],
+                           cwd=ROOT, env=rust, check=True)
             subprocess.run([linker, "-r", "--undefined=spp_probe", "-o", mirage_obj, mirage_library], check=True)
             link_module(mirage_obj, mirage_elf)
             mirage_module.parent.mkdir(parents=True, exist_ok=True)
@@ -214,6 +213,19 @@ def main():
     assert sha256(ap).hexdigest() == profile["ap_sha256"]
     elf = build_probe(device, profile, symbols, args.mirage_module)
     entry = radio.load_probe(elf)
+
+    # Exercise the production UI support check independently of the SPP driver.
+    # Both firmware lines must match the complete Build, including its delimiter.
+    assert radio.call(entry, 6) == 1, "ChaosConnect rejected the exact AP"
+    for key, field in (("version_address", "firmware_version"), ("build_address", "firmware_build")):
+        address = profile["boot_identity"][key]
+        for offset in range(len(profile[field].encode()) + 1):
+            at = address + offset
+            old = bytes(radio.cpu.mem_read(at, 1))
+            radio.cpu.mem_write(at, bytes([old[0] ^ 1]))
+            assert radio.call(entry, 6) == 0, (field, offset)
+            radio.cpu.mem_write(at, old)
+    assert radio.call(entry, 6) == 1 and not radio.events
 
     register, unregister, listen, stop, disconnect, bonded, encrypted = radio.commands
     radio.responses[register] = 9

@@ -41,6 +41,9 @@ static mut SERVER: Server = Server::new();
 pub extern "C" fn spp_probe(command: u32) -> u32 {
     // The harness serializes all commands on one task.
     let server = unsafe { &mut *core::ptr::addr_of_mut!(SERVER) };
+    if command == 6 {
+        return u32::from(connect::p67::supported());
+    }
     if command == 3 {
         return u32::from(unsafe {
             server.is_secure_peer(Peer {
@@ -94,28 +97,27 @@ pub extern "C" fn spp_probe(command: u32) -> u32 {
     }
 }
 
-#[cfg(chaos_spp_mirage)]
 #[allow(dead_code)]
 #[path = "../core/src/platform/native_modules.rs"]
 pub(crate) mod native_modules;
 
-#[cfg(chaos_spp_mirage)]
+#[allow(dead_code)]
 #[path = "../core/src/platform/p67_proxy.rs"]
 pub(crate) mod p67_proxy;
 
-#[cfg(chaos_spp_mirage)]
 #[allow(dead_code)]
 #[path = "../core/src/connect/mod.rs"]
 mod connect;
 
-#[cfg(chaos_spp_mirage)]
 #[path = "p67_worker_fixture.rs"]
 mod worker_fixture;
 
-#[cfg(chaos_spp_mirage)]
-use worker_fixture::{cube_intake, io, platform};
+use worker_fixture::{cube_intake, cube_runtime, io, platform};
 
-#[cfg(chaos_spp_mirage)]
+#[allow(dead_code)]
+#[path = "../core/src/platform/identity.rs"]
+pub(crate) mod identity;
+
 #[allow(dead_code)]
 mod generated_identity {
     include!(env!("CHAOS_SPP_IDENTITY"));
@@ -126,7 +128,6 @@ mod mirage {
     use super::p67_proxy::{Address, Error as SocketError, Socket, CLOEXEC, NONBLOCK};
     use super::{
         connect::p67::{self, Status},
-        generated_identity as identity,
         generated_symbols::SYMBOLS,
         native_modules, spp_probe,
     };
@@ -145,15 +146,8 @@ mod mirage {
     static INIT: extern "C" fn() = start;
 
     extern "C" fn start() {
-        for (address, expected) in [
-            (identity::BOOT_VERSION_ADDRESS, identity::FIRMWARE_VERSION),
-            (identity::BOOT_BUILD_ADDRESS, identity::FIRMWARE_BUILD),
-        ] {
-            if expected.iter().enumerate().any(|(offset, byte)| {
-                (unsafe { core::ptr::read_volatile((address + offset) as *const u8) }) != *byte
-            }) {
-                return;
-            }
+        if !p67::supported() {
+            return;
         }
         unsafe {
             if native_modules::spawn(b"chaos.spp.qa\0", worker) <= 0 {
