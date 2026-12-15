@@ -11,8 +11,15 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from toolchain.theme_icons import decode_cipk, encode_cipk, validate_animation
-from toolchain.theme_pack import build, delivery, font, icon_files
+from toolchain.theme_pack import TARGETS, build, delivery, font, icon_files
 from verify_artifacts import failures, parse_container
+
+PROPERTIES = {
+    "p67-3.101.043": ("ro.build.version=3.101.043\nro.build.customer_version=CONBINE_LTALM078_T3.101.043_08041658\n"
+                     "ro.build.id=CONBINE_LTALM078_T3.101.043\n"),
+    "p67-4.103.053": ("ro.build.version=4.103.053\nro.build.customer_version=CONBINE_LTALM078_T\n"
+                     "ro.build.id=CONBINE_LTALM078_T4.103.053\n"),
+}
 
 MOCK = r"""
 local function path(p)
@@ -21,7 +28,19 @@ local function path(p)
     return sandbox..p
 end
 local open,remove,rename=io.open,os.remove,os.rename
-io.open=function(p,mode) return open(path(p),mode) end
+local checks=0
+io.open=function(p,mode)
+    if p=="/etc/build.prop" then
+        assert(mode=="rb")
+        checks=checks+1
+        if fault=="denied" or (fault=="changed" and checks>1) then return nil end
+        local first=true
+        return {read=function(_,n)
+            if first then first=false return properties:sub(1,n) end
+        end, close=function() return true end}
+    end
+    return open(path(p),mode)
+end
 os.remove=function(p) return remove(path(p)) end
 os.rename=function(a,b)
     if fail_commit and b:sub(-9)=="index.txt" then return nil end
@@ -32,6 +51,8 @@ os.execute=function(cmd)
     assert(cmd:sub(1,6)=="mkdir ")
     return mkdir(path(cmd:sub(7)))
 end
+if fault=="sandbox" then os.execute=nil end
+if fault=="readonly" then os.rename=nil end
 SCRIPT_PATH="/asset/"
 local widget={clear_flag=function()end,add_flag=function()end,
   onClicked=function(self,cb) click=cb end,set=function(self,t) message=t.text end}
@@ -48,9 +69,11 @@ end
 """
 
 
-def run(root, script, broken=False):
+def run_lua(root, script, properties, broken=False, fault=None):
     lua = LuaRuntime()
     lua.globals().sandbox = root.as_posix()
+    lua.globals().properties = properties
+    lua.globals().fault = fault
 
     def mkdir(p):
         try:
@@ -69,13 +92,22 @@ def run(root, script, broken=False):
 
 
 def exercise(kind, label, source):
-    script, data = delivery(kind, label, source)
+    ids = [exercise_target(kind, label, source, target) for target in TARGETS]
+    assert len(set(ids)) == len(TARGETS)
+
+
+def exercise_target(kind, label, source, target):
+    script, data = delivery(kind, label, source, target=target)
+    properties = PROPERTIES[target]
+
+    def run(root, script, broken=False):
+        return run_lua(root, script, properties, broken)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         # Verify the two records actually shipped, including when the input
         # watchface also contains its own script and legacy native code.
         output = root / "delivery.bin"
-        build(kind, label, source, output)
+        build(kind, label, source, output, target=target)
         records = parse_container(output.read_bytes())
         assert not failures, failures
         payload = "font.ttf" if kind == "font" else "pack.bin"
@@ -90,6 +122,18 @@ def exercise(kind, label, source):
         asset = root / "asset" / ("font.ttf" if kind == "font" else "pack.bin")
         directory = root / "data/chaos" / kind
         index = directory / "index.txt"
+        assert f'local TARGET_FIRMWARE = "{target[4:]}"' in script
+        assert "insmod" not in script and ".ko" not in script
+        asset.write_bytes(data)
+        other = next(value for key, value in PROPERTIES.items() if key != target)
+        for wrong in (other, properties.replace("CONBINE_", "OTHER_"), properties + properties):
+            assert "固件" in run_lua(root, script, wrong)
+            assert not (root / "data/chaos").exists()
+        for fault in ("denied", "sandbox", "readonly"):
+            assert "已安装" not in run_lua(root, script, properties, fault=fault)
+            assert not (root / "data/chaos").exists()
+        assert "固件" in run_lua(root, script, properties, fault="changed")
+        assert not list(directory.iterdir())
         asset.write_bytes(data[:-1])
         assert "已安装" not in run(root, script) and not index.exists()
         asset.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
@@ -113,6 +157,7 @@ def exercise(kind, label, source):
         full = b"".join(b"0%d Other       \n" % i for i in range(1, 9))
         index.write_bytes(full)
         assert "空闲" in run(root, script) and index.read_bytes() == full
+        return output.read_bytes()[40:52]
 
 
 def rejects(f, *args):
@@ -163,7 +208,7 @@ def main():
     if args.icons:
         exercise("icons", args.icon_name, args.icons)
     print(
-        "Passed Lua install, readback, rollback, collision, full catalog, standalone and mixed CIPK tests."
+        "Both P67 targets passed identity, permission denial, Lua install, readback, rollback, collision, full catalog, standalone and mixed CIPK tests."
     )
 
 

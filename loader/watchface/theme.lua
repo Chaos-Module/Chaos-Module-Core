@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- P67. Only the packer-supplied flat names are used for output paths.
 local lvgl = require("lvgl")
+local TARGET_FIRMWARE = "@TARGET_FIRMWARE@"
+local read_target = @FIRMWARE_CHECK@
 local kind, label = "@KIND@", "@SHORT_NAME@"
 local entries = {@ENTRIES@}
 local font = kind == "font"
@@ -102,8 +104,16 @@ local function verify(path,entry)
   assert(not f:read(1) and a==entry[3] and b==entry[4],"资源校验失败")
   close(f)
 end
-local function install()
+local function check_target()
   assert(lvgl.HOR_RES()==336 and lvgl.VER_RES()==480,"设备不匹配")
+  local _, matched, message = read_target()
+  assert(matched, message)
+  assert(type(io)=="table" and type(io.open)=="function" and type(os)=="table"
+    and type(os.execute)=="function" and type(os.rename)=="function" and type(os.remove)=="function",
+    "当前表盘环境不支持安装")
+end
+local function install()
+  check_target()
   mkdir("/data/chaos")
   mkdir(base)
   local raw=catalog()
@@ -134,6 +144,7 @@ local function install()
     close(f)
     show("正在校验")
     verify(tmp,entry)
+    check_target()
     assert(catalog()==raw,"清单已变化")
     assert(os.rename(tmp,final),"保存失败")
     job.files[tmp],job.files[final]=nil,true
@@ -149,6 +160,7 @@ local function install()
   assert(f:read(129)==updated,"清单校验失败")
   close(f)
   assert(catalog()==raw,"清单已变化")
+  check_target()
   assert(os.rename(tmp,index),"清单保存失败")
   job.files={}
   job.dir=nil

@@ -9,6 +9,7 @@ import tomllib
 import zlib
 from pathlib import Path
 
+from build import render_firmware_check
 from installer.package import build_installer_package
 
 from . import theme_icons as icons
@@ -17,6 +18,17 @@ from .preview import write_preview
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "p67-3.101.043"
+TARGETS = (TARGET, "p67-4.103.053")
+
+
+def theme_profile(target):
+    if target not in TARGETS:
+        raise ValueError("unsupported P67 theme target")
+    profile = tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text(encoding="utf8"))
+    if (profile.get("schema") != 1 or profile.get("target_id") != target
+            or profile.get("device_id") != "p67" or "p67-" + profile["firmware_version"] != target):
+        raise ValueError("incorrect P67 theme identity")
+    return profile
 
 
 def font(path):
@@ -71,7 +83,11 @@ def icon_files(source):
     return entries
 
 
-def delivery(kind, name, source):
+def delivery(kind, name, source, *, target=TARGET):
+    profile = theme_profile(target)
+    check = render_firmware_check(profile["device_id"], profile["firmware_version"], theme=True)
+    if check == "false":
+        raise ValueError("missing P67 theme build identity")
     if kind not in ("font", "icons") or not (1 <= len(name.encode()) <= 12):
         raise ValueError("select font/icons and a 1–12 byte name")
     if (
@@ -87,6 +103,9 @@ def delivery(kind, name, source):
     # Only validated flat file names reach the Lua table. Encode the label as
     # decimal UTF-8 bytes so that quotes, slashes and Lua escapes stay inert.
     script = (ROOT / "loader/watchface/theme.lua").read_text(encoding="utf8")
+    if script.count("@FIRMWARE_CHECK@") != 1 or script.count("@TARGET_FIRMWARE@") != 1:
+        raise ValueError("missing or duplicate theme identity check")
+    script = script.replace("@TARGET_FIRMWARE@", profile["firmware_version"]).replace("@FIRMWARE_CHECK@", check)
     rows = [
         f'{{"{key}",{len(data)},{zlib.adler32(data) & 65535},{zlib.adler32(data) >> 16}}}'
         for key, data in entries
@@ -99,11 +118,9 @@ def delivery(kind, name, source):
     return script, body
 
 
-def build(kind, name, source, output, raw=None):
-    script, payload = delivery(kind, name, source)
-    profile = tomllib.loads(
-        (ROOT / "firmwares" / TARGET / "profile.toml").read_text(encoding="utf8")
-    )
+def build(kind, name, source, output, raw=None, *, target=TARGET):
+    script, payload = delivery(kind, name, source, target=target)
+    profile = theme_profile(target)
     # A separate numeric ID keeps each delivery independent of the Core installer.
     digest = hashlib.sha256(script.encode() + payload).digest()
     profile["installer"].update(
@@ -119,7 +136,7 @@ def build(kind, name, source, output, raw=None):
         write_preview(ROOT / "loader/watchface/assets/loader_main.bin", preview)
         output.parent.mkdir(parents=True, exist_ok=True)
         build_installer_package(
-            TARGET,
+            target,
             profile,
             lua,
             [("font.ttf" if kind == "font" else "pack.bin", payload)],
@@ -133,6 +150,7 @@ def build(kind, name, source, output, raw=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=TARGETS, default=TARGET)
     parser.add_argument("kind", choices=["font", "icons"])
     parser.add_argument("name")
     parser.add_argument(
