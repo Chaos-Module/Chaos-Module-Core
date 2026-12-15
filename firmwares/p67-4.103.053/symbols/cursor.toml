@@ -1,0 +1,100 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "pointer_create"
+address = 0x1C053275
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "Native touchscreen driver calls 1C053274 at 1C0526B8. Input occupies 0x16C bytes on v4, includes read timer at +0x28 and display at +0x24."
+
+[[symbol]]
+name = "pointer_next"
+address = 0x1C053325
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *previous)"
+status = "static_recovered"
+evidence = "C6B451C..26 iterates a null-terminated input list. 1C053324 resolves head and successor through 20101354."
+
+[[symbol]]
+name = "pointer_type"
+address = 0x1C053385
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *input, uint32_t type)"
+status = "static_recovered"
+evidence = "1C0526E2..E8 sets type 1 for the touchscreen. Stores the low byte at +0 and marks the input for reset."
+
+[[symbol]]
+name = "pointer_reader"
+address = 0x1C05339D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *input, void (*reader)(void *, void *))"
+status = "static_recovered"
+evidence = "1C0526F0 installs the touchscreen reader. 1C054252..60 calls +4 with a 36-byte packet. 1C052570 clears the callback on shutdown. The +8 callback has a different ABI."
+
+[[symbol]]
+name = "pointer_reset"
+address = 0x1C053449
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *input, void *object)"
+status = "static_recovered"
+evidence = "1C053458..6A marks reset and clears the active target. Null object releases all held targets at +0x70..7C with native input reset events."
+
+[[symbol]]
+name = "pointer_period"
+address = 0x1C065021
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer, uint32_t period)"
+status = "static_recovered"
+evidence = "The timer constructor stores the period at +0 (1C064F66) and 1C065024 changes just this word."
+
+[[symbol]]
+name = "pointer_timer_pause"
+address = 0x1C064FD9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "1C064FDA..E2 sets paused bit 0 in timer byte +0x14. Native input logic also uses this routine at 1C05326A."
+
+[[symbol]]
+name = "pointer_timer_resume"
+address = 0x1C064FED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "1C064FF0..5000 clears paused bit and resets the timer scheduler deadline. Requires UI thread."
+
+[[symbol]]
+name = "pointer_scan"
+address = 0x1C054DD9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *timer)"
+status = "static_recovered"
+evidence = "1C0532A4..AA installs this input timer handler with input as user data. 1C054DDA loads the same pointer and validates its display."
+
+[[symbol]]
+name = "cursor_arc_create"
+address = 0x1C069BAD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *parent)"
+status = "static_recovered"
+evidence = "1C069BB2..BE passes the arc class and the supplied parent to LVGL allocation, then initializes it."
+
+[[symbol]]
+name = "cursor_arc_class"
+address = 0x2CD86EA8
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "Class name arc at +0x14. Constructor 1C069A40 initializes native angle fields +0x34..44 and event handler at +12 is 1C06A8D9."
