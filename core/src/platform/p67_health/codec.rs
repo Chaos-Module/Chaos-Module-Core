@@ -99,7 +99,7 @@ pub(super) struct Session {
     pub seconds: u32,
 }
 impl Session {
-    fn matches(self, stage: &[u8]) -> bool {
+    pub(super) fn matches(self, stage: &[u8]) -> bool {
         u32_at(stage, 1448) == self.start
             && u32_at(stage, 1456) == self.end
             && u32_at(stage, 1452) == 0

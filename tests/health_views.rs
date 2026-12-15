@@ -2,6 +2,8 @@
 #[path = "../core/src/platform/p67_health/codec.rs"]
 mod codec;
 use codec::*;
+#[path = "../core/src/platform/p67_health/details.rs"]
+mod details;
 
 const DAY: Day = Day {
     date: 20261212,
@@ -189,5 +191,72 @@ fn clock_intervals_are_completed_local_minutes_even_across_midnight() {
             }
             assert_eq!(end, p.end);
         }
+    }
+}
+
+#[test]
+fn sleep_form_reads_original_values_and_preserves_unedited_series() {
+    use details::*;
+    let mut edit = read_sleep(DAY, &[], &[]).unwrap();
+    edit.from = 17 * 60 + 5;
+    edit.to = 55;
+    edit.deep = 25;
+    edit.rem = 20;
+    edit.pulse = 63;
+    edit.oxygen = 97;
+    edit.breathing = 16;
+    edit.hrv = 49;
+    edit.changed = RANGE | STAGES | PULSE | OXYGEN | BREATH | HRV;
+    let mut h = vec![0; MAX_VIEW];
+    let mut d = vec![0; MAX_STAGE];
+    let (n, m, updated) = prepare_sleep(DAY, edit, &[], &[], &mut h, &mut d).unwrap();
+    assert!(updated);
+    let (mut hist, stages) = (h[..n].to_owned(), d[..m].to_owned());
+    hist[HEADER + 36..HEADER + 70].fill(0x36);
+    let mut current = read_sleep(DAY, &hist, &stages).unwrap();
+    assert_eq!(
+        (current.seconds, current.from, current.to),
+        (470 * 60, 1025, 55)
+    );
+    assert_eq!(
+        (current.deep, current.rem, current.breathing, current.hrv),
+        (25, 20, 16, 49)
+    );
+    assert_eq!((current.pulse, current.oxygen), (63, 97));
+    current.changed = HRV;
+    current.hrv = 321;
+    assert_eq!(
+        prepare_sleep(DAY, current, &hist, &stages, &mut h, &mut d),
+        Ok((n, m, false))
+    );
+    assert_eq!(&d[..m], &stages);
+    hist[HEADER + 28..HEADER + 30].copy_from_slice(&321u16.to_le_bytes());
+    assert_eq!(&h[..n], &hist);
+    assert_eq!(
+        prepare_sleep(DAY, current, &hist, &stages, &mut h, &mut d),
+        Err(STALE)
+    );
+    current.revision = revision(&hist, &stages);
+    for (bit, limit) in [
+        (BREATH, 255),
+        (HRV, 65535),
+        (PULSE, 255),
+        (OXYGEN, 101),
+        (CALORIES, 0),
+        (INTENSITY, 0),
+        (STAND, 0),
+    ] {
+        let invalid = Edit {
+            changed: bit,
+            pulse: limit,
+            oxygen: limit,
+            breathing: limit,
+            hrv: limit,
+            ..current
+        };
+        assert_eq!(
+            prepare_sleep(DAY, invalid, &hist, &stages, &mut h, &mut d),
+            Err(-22)
+        );
     }
 }
