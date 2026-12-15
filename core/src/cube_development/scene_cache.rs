@@ -1,8 +1,14 @@
-//! Cadence and content identity are independent of the LVGL owner.
+// SPDX-License-Identifier: Apache-2.0
+//! Scene identity drives V3. An interval only limits a pending request.
+//! Visible control sprites can additionally request periodic dial samples.
+#[derive(Clone, Copy)]
 pub(super) struct Cache {
     pub ready: bool,
     last: Option<u32>,
     moving: Option<u32>,
+    pending: Option<u32>,
+    cooldown: Option<u32>,
+    refresh: bool,
     id: u32,
     hash: u32,
 }
@@ -12,29 +18,53 @@ impl Cache {
             ready: false,
             last: None,
             moving: None,
+            pending: None,
+            cooldown: None,
+            refresh: true,
             id: 0,
             hash: 0,
         }
     }
     pub fn motion(&mut self, now: u32) {
         self.moving = Some(now);
+        self.refresh = true;
+    }
+    pub fn wake(&mut self) {
+        self.refresh = true;
     }
     pub fn settled(&self, now: u32) -> bool {
         self.moving.is_none_or(|t| now.wrapping_sub(t) >= 160)
     }
-    pub fn due(&mut self, now: u32, id: u32, period: u32) -> bool {
-        if !self.settled(now) {
+    pub fn expired(&mut self, now: u32) -> bool {
+        if self.pending.is_some_and(|t| now.wrapping_sub(t) >= 1500) {
+            self.pending = None;
+            self.cooldown = Some(now);
+            self.refresh = true;
+            return true;
+        }
+        false
+    }
+    pub fn due(&mut self, now: u32, id: u32, period: u32, periodic: bool) -> bool {
+        if !self.settled(now) || self.expired(now) {
             return false;
+        }
+        if let Some(t) = self.cooldown {
+            if now.wrapping_sub(t) < 3000 {
+                return false;
+            }
+            self.cooldown = None;
         }
         if self.ready
             && (period == 0
-                || (self.id == id && self.last.is_some_and(|t| now.wrapping_sub(t) < period)))
+                || (!periodic && !self.refresh && self.id == id && self.pending.is_none()))
         {
             return false;
         }
-        if !self.ready && self.last.is_some_and(|t| now.wrapping_sub(t) < 500) {
+        let wait = if self.pending.is_some() { 500 } else { period };
+        if self.last.is_some_and(|t| now.wrapping_sub(t) < wait) {
             return false;
         }
+        self.pending.get_or_insert(now);
         self.last = Some(now);
         true
     }
@@ -43,6 +73,8 @@ impl Cache {
     }
     pub fn publish(&mut self, id: u32, hash: u32) {
         self.ready = true;
+        self.refresh = false;
+        self.pending = None;
         self.id = id;
         self.hash = hash;
     }
@@ -56,44 +88,52 @@ pub(super) fn signature(frame: &[u32]) -> u32 {
 mod tests {
     use super::*;
     #[test]
-    fn split_sampling() {
-        let mut background = Cache::new();
-        let mut buttons = Cache::new();
-        for t in [0, 150, 300, 450, 600, 750, 900, 1050, 1200] {
-            assert_eq!(background.due(t, 5, 600), t % 600 == 0);
-            assert_eq!(buttons.due(t, 5, 300), t % 300 == 0);
-            if t == 0 {
-                background.publish(5, 22);
-                buttons.publish(5, 22);
+    fn scenes_and_visible_glass_have_independent_clocks() {
+        let (mut background, mut glass) = (Cache::new(), Cache::new());
+        for t in (0..=1800).step_by(150) {
+            let id = if t < 900 { 4 } else { 5 };
+            assert_eq!(background.due(t, id, 600, false), t == 0 || t == 900);
+            if matches!(t, 0 | 900) {
+                background.publish(id, 22);
+            }
+            assert_eq!(glass.due(t, id, 300, true), t % 300 == 0);
+            if t % 300 == 0 {
+                glass.publish(id, 44);
             }
         }
-        buttons.publish(5, 44);
-        assert!(!buttons.changed(5, 44) && background.changed(5, 44));
-        assert!(buttons.due(1201, 6, 300) && background.due(1201, 6, 600));
+        assert!(background.changed(5, 44) && !glass.changed(5, 44));
+        background.wake();
+        assert!(background.due(2000, 5, 600, false));
     }
     #[test]
-    fn static_and_live() {
+    fn frozen_is_independent_of_dial_and_wake() {
         let mut c = Cache::new();
-        let mut pixels = [0x112233; 84 * 120];
-        assert!(c.due(10, 1, 500));
-        c.publish(1, signature(&pixels));
-        assert!(!c.due(500, 1, 500));
-        assert!(c.due(510, 1, 500));
-        assert!(!c.changed(1, signature(&pixels)));
-        pixels[84 * 120 - 1] ^= 1;
-        assert!(c.changed(1, signature(&pixels)));
-        assert!(c.due(511, 2, 500));
-        assert!(!c.due(12000, 2, 0));
+        let mut src = [99; 84 * 120];
+        assert!(c.due(0, 1, 0, true));
+        c.publish(1, signature(&src));
+        c.motion(30);
+        c.wake();
+        assert!(!c.due(1500, 2, 0, true));
+        assert!(!c.changed(1, signature(&src)));
+        src[84 * 120 - 1] ^= 1;
+        assert!(c.changed(1, signature(&src)));
     }
     #[test]
-    fn settle_wrap_and_failed_frame() {
+    fn settle_wrap_and_bounded_failure_keep_last_publication() {
         let mut c = Cache::new();
         c.motion(u32::MAX - 36);
-        assert!(!c.due(122, 0, 500));
-        assert!(c.due(123, 0, 500));
-        assert!(!c.due(622, 0, 500));
-        assert!(c.due(623, 0, 500));
+        assert!(!c.due(122, 0, 500, false));
+        assert!(c.due(123, 0, 500, false));
         c.publish(0, 101);
-        assert!(!c.changed(0, 101));
+        assert!(!c.due(622, 2, 500, false));
+        for time in [623, 1123, 1623] {
+            assert!(c.due(time, 2, 500, false));
+        }
+        assert!(!c.due(2123, 2, 500, false));
+        assert!(c.ready && !c.changed(0, 101));
+        assert!(!c.due(5122, 2, 500, false));
+        assert!(c.due(5123, 2, 500, false));
+        assert!(c.expired(6623));
+        assert!(!c.due(6624, 2, 500, false));
     }
 }

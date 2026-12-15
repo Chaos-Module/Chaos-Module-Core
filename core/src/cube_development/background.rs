@@ -226,10 +226,10 @@ unsafe fn update(cfg: Config, now: u32) {
     let id = home::dial_id();
     let back = cfg
         .back
-        .filter(|_| (&mut *ptr::addr_of_mut!(CACHE)).due(now, id, cfg.period));
+        .filter(|_| (&mut *ptr::addr_of_mut!(CACHE)).due(now, id, cfg.period, false));
     let glass = cfg
         .glass
-        .filter(|_| (&mut *ptr::addr_of_mut!(GLASS_CACHE)).due(now, id, cfg.glass_period));
+        .filter(|_| (&mut *ptr::addr_of_mut!(GLASS_CACHE)).due(now, id, cfg.glass_period, true));
     if back.is_none() && glass.is_none() {
         return;
     }
@@ -240,7 +240,9 @@ unsafe fn update(cfg: Config, now: u32) {
         return;
     }
     let hash = cache::signature(&raw.0);
-    if let Some(f) = back.filter(|_| (&*ptr::addr_of!(CACHE)).changed(id, hash)) {
+    if back.is_some() && !(&*ptr::addr_of!(CACHE)).changed(id,hash) {
+        (&mut *ptr::addr_of_mut!(CACHE)).publish(id,hash);
+    } else if let Some(f) = back {
         let next = ACTIVE ^ 1;
         let frame = &mut *ptr::addr_of_mut!(FRAMES[next]);
         frame.0.copy_from_slice(&raw.0);
@@ -251,7 +253,9 @@ unsafe fn update(cfg: Config, now: u32) {
             (&mut *ptr::addr_of_mut!(CACHE)).publish(id, hash);
         }
     }
-    if let Some(f) = glass.filter(|_| (&*ptr::addr_of!(GLASS_CACHE)).changed(id, hash)) {
+    if glass.is_some() && !(&*ptr::addr_of!(GLASS_CACHE)).changed(id,hash) {
+        (&mut *ptr::addr_of_mut!(GLASS_CACHE)).publish(id,hash);
+    } else if let Some(f) = glass {
         if f(raw.0.as_mut_ptr().cast(), 84, 120) == 0 {
             (&mut *ptr::addr_of_mut!(GLASS)).0.copy_from_slice(&raw.0);
             GENERATION = GENERATION.wrapping_add(1);
@@ -280,6 +284,8 @@ pub(crate) unsafe fn tick() {
         return;
     }
     if display::power() != 2 {
+        (&mut *ptr::addr_of_mut!(CACHE)).wake();
+        (&mut *ptr::addr_of_mut!(GLASS_CACHE)).wake();
         return;
     }
     let Some(now) = platform::motion_milliseconds() else {
