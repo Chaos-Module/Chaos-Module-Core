@@ -71,3 +71,39 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *buffer)"
 status = "static_recovered"
 evidence = "1C065EBC releases a failed draw buffer using 1C0328AC. The destructor checks ownership and magic before freeing original storage and descriptor."
+
+[[symbol]]
+name = "transition_init"
+address = 0x0C870835
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *context)"
+status = "static_recovered"
+evidence = "C870838 clears exactly 0x118 bytes and sets twelve default scalar fields to 0x7fff. C6C8E18 initializes the launch context and C8FC168 copies the same size."
+
+[[symbol]]
+name = "transition_enter"
+address = 0x0C871E81
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, void (*done)(void *animation), const void *context)"
+status = "static_recovered"
+evidence = "C6C8E28 selects IN. C871E80 reads alpha, scale, pivot +24, timing +2C and the list +54. C871358 dispatches through C871AFC after the last component."
+
+[[symbol]]
+name = "transition_leave"
+address = 0x0C871F11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, void (*done)(void *animation), const void *context)"
+status = "static_recovered"
+evidence = "C6C8E30 selects OUT 12 bytes after IN. C871F10 reads the 280-byte context with reversed defaults, C87138C selects completion at C871B7C."
+
+[[symbol]]
+name = "transition_opacity"
+address = 0x002C5CA5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint8_t opacity, uint32_t selector)"
+status = "static_recovered"
+evidence = "2C5CA4 selects whole-object LV_STYLE_OPA (95) and tail-calls the verified style setter at 2C4898. The image-only animation property is 68 instead."
