@@ -1,0 +1,101 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "bt_client_create"
+address = 0x0C34B30D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "C34B310 allocates a 0xF8-byte private client via CA58054. C34B330 obtains its owner and C34B344 registers it. C34B364..6A closes and frees a failed client."
+
+[[symbol]]
+name = "bt_client_destroy"
+address = 0x0C34B3B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *client)"
+status = "static_recovered"
+evidence = "C34B3B0..D0 invokes C350EC4 on the handle, C34BB5C on its client and CA57F88 to free the allocation."
+
+[[symbol]]
+name = "bt_spp_register"
+address = 0x0C34D8A5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *client, const struct spp_callbacks *)"
+status = "static_recovered"
+evidence = "C34D8A4..B2 passes callbacks with a null name to C34D808. It checks client+0xA4, installs callbacks via C348538 and makes request 0xFC."
+
+[[symbol]]
+name = "bt_spp_unregister"
+address = 0x0C34D8B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app)"
+status = "static_recovered"
+evidence = "C34D8CE..E8 detaches callbacks, releases the app, clears client+0xA4 and issues 0xFD. CLZ and shift at C34D8F2..F6 mean success returns 1."
+
+[[symbol]]
+name = "bt_spp_listen"
+address = 0x0C34D905
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app, uint16_t channel, const struct bt_uuid *, uint8_t max_peers)"
+status = "static_recovered"
+evidence = "C34D90C reads the fifth parameter. C34D91A..38 writes the 16-bit channel, 20-byte UUID and 8-bit peer limit, then issues 0xFE."
+
+[[symbol]]
+name = "bt_spp_stop"
+address = 0x0C34D95D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app, uint16_t channel)"
+status = "static_recovered"
+evidence = "C34D95E..70 serializes the third argument as a 16-bit server channel and sends request 0xFF."
+
+[[symbol]]
+name = "nuttx_socket"
+address = 0x0CA21699
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int domain, int type, int protocol)"
+status = "static_recovered"
+evidence = "CA2169E and CA216B8 decode 0x80000 and 0x800 in type. CA216D8 creates a socket from domain, type and protocol. CA216EE installs the fd."
+
+[[symbol]]
+name = "nuttx_connect"
+address = 0x0CA5CA49
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, const struct sockaddr *address, uint32_t length)"
+status = "static_recovered"
+evidence = "CA5CA50..58 saves address and length while resolving the fd. CA5CA84..8E dispatches connect(socket,address,length) via operation +12."
+
+[[symbol]]
+name = "bt_device_is_encrypted"
+address = 0x0C34A5B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "bool(void *client, const uint8_t address[6], uint32_t transport)"
+status = "static_recovered"
+evidence = "bttool C1C8F2C prints IsEnc via literal 2CBC2818. C34A5BC..D2 serializes a six-byte address and transport for request 0x60. IPC error returns false."
+
+[[symbol]]
+name = "bt_device_is_bonded"
+address = 0x0C34A685
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "bool(void *client, const uint8_t address[6], uint32_t transport)"
+status = "static_recovered"
+evidence = "bttool C1C8F42 prints IsBonded via literal 2CBC2830. C34A690..A6 serializes the address and transport for request 0x63. IPC error returns false."
+
+[[symbol]]
+name = "bt_spp_disconnect"
+address = 0x0C34DA61
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, void *app, const uint8_t address[6], uint16_t port)"
+status = "static_recovered"
+evidence = "C34DA6A..84 writes the six-byte address and 16-bit port and issues request 0x101 after the two connect variants."
