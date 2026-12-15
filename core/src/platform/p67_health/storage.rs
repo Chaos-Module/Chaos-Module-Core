@@ -231,13 +231,20 @@ pub(super) fn pair(
     view: View<'_>,
     same_day: impl Fn() -> bool,
 ) -> Result<(), i32> {
-    detail.stage(detail.next)?;
+    // A summary-only edit must not rewrite the native timeline. This also
+    // handles a valid historical session which has no stage file at all.
+    let update_detail = detail.original != detail.next;
+    if update_detail {
+        detail.stage(detail.next)?;
+    }
     view.stage(view.next)?;
     matches(view.path, view.original)?;
     if !same_day() {
         return Err(STALE);
     }
-    detail.replace(detail.original)?;
+    if update_detail {
+        detail.replace(detail.original)?;
+    }
     let mut published = false;
     let result = (|| {
         matches(detail.path, detail.next)?;
@@ -247,11 +254,15 @@ pub(super) fn pair(
         view.replace(view.original)?;
         published = true;
         matches(view.path, view.next)?;
-        matches(detail.path, detail.next)
+        matches(detail.path, detail.next)?;
+        if !same_day() {
+            return Err(STALE);
+        }
+        Ok(())
     })();
     if result.is_err() {
         let a = !published || view.restore().is_ok();
-        let b = detail.restore().is_ok();
+        let b = !update_detail || detail.restore().is_ok();
         if !a || !b {
             return Err(-117);
         }

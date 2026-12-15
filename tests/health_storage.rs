@@ -228,3 +228,41 @@ fn repair_partial_write_while_refusing_to_revert_external_changes() {
     matches(name, &[35u8; 388]).unwrap();
     clean();
 }
+
+#[test]
+fn summary_updates_do_not_create_or_replace_a_timeline() {
+    let publish = |original: &[u8], clock: &dyn Fn() -> bool| {
+        pair(
+            View {
+                path: b"detail\0",
+                temp: b"d.tmp\0",
+                original,
+                next: original,
+            },
+            View {
+                path: b"history\0",
+                temp: b"h.tmp\0",
+                original: b"old",
+                next: b"after",
+            },
+            clock,
+        )
+    };
+    put(b"history\0", b"old");
+    let at = std::cell::Cell::new(0);
+    assert_eq!(
+        publish(&[], &|| {
+            at.set(at.get() + 1);
+            at.get() < 3
+        }),
+        Err(codec::STALE)
+    );
+    matches(b"history\0", b"old").unwrap();
+    matches(b"detail\0", &[]).unwrap();
+    put(b"detail\0", b"untouched");
+    assert_eq!(publish(&[], &|| true), Err(codec::STALE));
+    publish(b"untouched", &|| true).unwrap();
+    matches(b"history\0", b"after").unwrap();
+    matches(b"detail\0", b"untouched").unwrap();
+    clean();
+}
