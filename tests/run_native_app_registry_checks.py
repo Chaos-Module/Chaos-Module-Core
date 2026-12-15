@@ -1,4 +1,4 @@
-"""Verify stock application lookup on the two exact APs using a modeled registry."""
+"""Verify stock application lookup on exact AP images using a modeled registry."""
 
 import argparse
 import hashlib
@@ -15,6 +15,7 @@ from unicorn.arm_const import (
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     "p67-3.101.043": (0x0C0C0000, "core.toml"),
+    "p67-4.103.053": (0x0C0C0000, "core.toml"),
     "n67-3.1.190": (0x0C080000, "native.toml"),
 }
 RAM = 0x20000000
@@ -31,7 +32,7 @@ def verify(target, image):
     symbols = tomllib.loads((directory / "symbols" / symbols_path).read_text())["symbol"]
     lookup, = (symbol["address"] for symbol in symbols if symbol["name"] == "app_lookup")
 
-    # The first load in both bindings is a Thumb literal load. Its data cell
+    # The first load in each binding is a Thumb literal load. Its data cell
     # points to the registry sentinel, as seen on the running P67 simulator.
     literal_load = (lookup & ~1) + 2
     opcode, = struct.unpack_from("<H", image, literal_load - base)
@@ -61,8 +62,10 @@ def verify(target, image):
     addresses = [RAM + 0x2100, RAM + 0x2150, RAM + 0x21A0]
     identifiers = [0x53, 1, 0x1A3]
     links = [SENTINEL, *addresses, SENTINEL]
+    id_offset = 20 if target == "p67-4.103.053" else 16
     for index, (address, ident) in enumerate(zip(addresses, identifiers)):
-        cpu.mem_write(address, struct.pack("<IIIIH", links[index], links[index + 2], 0, 0, ident))
+        cpu.mem_write(address, struct.pack("<II", links[index], links[index + 2]))
+        cpu.mem_write(address + id_offset, struct.pack("<H", ident))
     cpu.mem_write(SENTINEL, struct.pack("<II", addresses[-1], addresses[0]))
 
     for ident, address in zip(identifiers, addresses):

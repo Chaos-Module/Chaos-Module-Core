@@ -1,0 +1,101 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "app_install"
+address = 0x0C8A4AD9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *app_desc, const void *const *pages, uint32_t page_count)"
+status = "static_recovered"
+evidence = "0x0C8A4AD8 checks package +12 and id +20. 0x0C8A4B24..3C copies 84 bytes. 0x0C8A4BBA..CA retains pages. Check via app_lookup."
+
+[[symbol]]
+name = "app_launcher_add"
+address = 0x0C6C87DD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t app_id)"
+status = "static_recovered"
+evidence = "0x0C6C87E6..EE forwards id and launcher model +0x70 to 0x0C6C6CFC. Insertion at 0x0C6C65D4 checks icon +16 and hidden bit +76. No defined status."
+
+[[symbol]]
+name = "lv_display_get_horizontal_resolution"
+address = 0x0C144761
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t disp)"
+status = "static_recovered"
+evidence = "0x0C144760 loads display +0, default from 0x20101308 +0x18."
+
+[[symbol]]
+name = "lv_display_get_vertical_resolution"
+address = 0x0C144781
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(uint32_t disp)"
+status = "static_recovered"
+evidence = "0x0C144780 loads display +4, default from 0x20101308 +0x18."
+
+[[symbol]]
+name = "lv_obj_add_event_cb"
+address = 0x0C595E51
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, void *cb, uint32_t filter, void *user_data)"
+status = "static_recovered"
+evidence = "Veneer to 0x002C6C0D. 0x002C6C24 locates event list at attributes +12 and forwards callback, filter and data to 0x002C711C."
+
+[[symbol]]
+name = "lv_obj_clear_flag"
+address = 0x0C5964B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, uint32_t flag)"
+status = "static_recovered"
+evidence = "Veneer to 0x1C029345. 0x1C02935A..5E clears mask in object flags at +44."
+
+[[symbol]]
+name = "lv_obj_set_style_bg_opa"
+address = 0x0C596F61
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *obj, uint8_t value, uint32_t selector)"
+status = "static_recovered"
+evidence = "Veneer to 0x002C578D. Local style property 0x1D with selector forwarded in R3 to 0x002C4898."
+
+[[symbol]]
+name = "lv_obj_set_style_bg_color"
+address = 0x0C5964D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, uint32_t packed_color, uint32_t selector)"
+status = "static_recovered"
+evidence = "Veneer to 0x002C5761. Packs three RGB bytes as local style property 0x1C with selector in R3."
+
+[[symbol]]
+name = "lv_obj_set_style_radius"
+address = 0x0C597239
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *object, int32_t radius, uint32_t selector)"
+status = "static_recovered"
+evidence = "Veneer to 0x002C5C6D. Local style property 0x0C with selector forwarded in R3 to 0x002C4898."
+
+[[symbol]]
+name = "activity_page_back"
+address = 0x0C8ABC39
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void)"
+status = "static_recovered"
+evidence = "0x0C8ABC38 constructs a 32-byte event with code 0x4B at +12, calls 0x0C8AAD34."
+
+[[symbol]]
+name = "app_lookup"
+address = 0x0C8A3611
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t app_id)"
+status = "static_recovered"
+evidence = "0x0C8A3610 uses sentinel at *0x200EB200, link +4, 16-bit app id +20. See run_native_app_registry_checks.py."
