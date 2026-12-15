@@ -7,6 +7,8 @@ from pathlib import Path
 
 from lupa import LuaRuntime
 from PIL import Image
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -219,6 +221,28 @@ def rejects(f, *args):
     raise AssertionError(f.__name__)
 
 
+def sample_font(path):
+    """Write a tiny valid SFNT without depending on the host's fonts."""
+    builder = FontBuilder(1024, isTTF=True)
+    builder.setupGlyphOrder([".notdef", "triangle"])
+    builder.setupCharacterMap({0x25B2: "triangle"})
+    pen = TTGlyphPen(None)
+    pen.moveTo((50, 0))
+    pen.lineTo((400, 700))
+    pen.lineTo((750, 0))
+    pen.closePath()
+    builder.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "triangle": pen.glyph()})
+    builder.setupHorizontalMetrics({g: (800, 50) for g in builder.font.getGlyphOrder()})
+    builder.setupHorizontalHeader(ascent=800, descent=-224)
+    builder.setupNameTable({"familyName": "P67 Test", "styleName": "Regular"})
+    builder.setupOS2(sTypoAscender=800, sTypoDescender=-224, usWinAscent=800, usWinDescent=224)
+    builder.setupPost()
+    builder.setupMaxp()
+    builder.font.recalcTimestamp = False
+    builder.font["head"].created = builder.font["head"].modified = 3850070400
+    builder.save(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("font", type=Path, nargs="?", help="SFNT or legacy Chaos font watchface")
@@ -228,6 +252,9 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        example = root / "sample.ttf"
+        sample_font(example)
+        exercise("font", "三角", example)
         d = root / "src"
         d.mkdir()
         first = Image.new("RGB", (96, 96), "red")
