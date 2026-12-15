@@ -155,10 +155,20 @@ unsafe fn arc(parent: Obj, width: i32, color: u32) -> Obj {
     a
 }
 unsafe fn sweep(a: Obj, pct: u32) {
-    let last = 90.0 + pct.min(100) as f32 * 3.6;
+    // The Core KO has no floating-point runtime. Bake the 101 IEEE-754
+    // encodings at compile time instead of pulling in soft-float helpers.
+    const ANGLES: [u32; 101] = {
+        let mut table = [0; 101];
+        let mut i = 0;
+        while i < table.len() {
+            table[i] = (90.0f32 + i as f32 * 3.6).to_bits();
+            i += 1;
+        }
+        table
+    };
     a.byte_add(0x3c)
         .cast::<u32>()
-        .write_volatile(last.to_bits());
+        .write_volatile(ANGLES[pct.min(100) as usize]);
     let redraw: unsafe extern "C" fn(Obj) = transmute(S.surface_invalidate);
     redraw(a);
 }
