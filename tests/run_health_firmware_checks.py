@@ -34,6 +34,28 @@ def verify(ap: bytes):
     assert b"%s%lu_vigor_v1\n\0" in ap
     assert b"/data/fitness/view/sleep/view_sleep_v2\0" in ap
     assert b"_stage_for_ui\0" in ap
+    # Decode the consumers as well as checking symbol literals. The words
+    # immediately after stage dispatch are branch tables, never instructions.
+    from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
+    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
+    for addr, mnemonic, operands in [
+        (0xC6400CC, "ldrb", "r2, [r5, #0x10]"),
+        (0xC6400E0, "ldrb", "r2, [r5, #0x11]"),
+        (0xC6400EE, "ldrb", "r2, [r5, #0x12]"),
+        (0xC6401B8, "ldrh", "r2, [r5, #0x1c]"),
+        (0xC63FFE0, "cmp", "r3, #3"),
+        (0xC6BC518, "ldrh.w", "r1, [r4, #0x146]"),
+        (0xC6BC53A, "ldrh.w", "r2, [r4, #0x14a]"),
+        (0xC438154, "vstr", "s15, [r4, #0x58]"),
+        (0xC43815E, "strh.w", "r3, [r4, #0x5c]"),
+        (0xC43819C, "strh.w", "r2, [r4, #0x5e]"),
+        (0xC4CF6E6, "str", "r1, [r4, #4]"),
+        (0xC4CF710, "str.w", "r2, [r4, #0xd4]"),
+        (0xC4CF732, "str.w", "r3, [r4, #0x13c]"),
+    ]:
+        opcode = next(md.disasm(ap[addr - base:addr - base + 4], addr))
+        assert (opcode.mnemonic, opcode.op_str) == (mnemonic, operands), hex(addr)
+    print("P67 .043 REM, respiration, HRV, minute deltas, Vigor owner and activity cache passed")
     print("P67 .043 AP digest, 11 object/type literals, 3 native entries and view paths passed")
 
 
