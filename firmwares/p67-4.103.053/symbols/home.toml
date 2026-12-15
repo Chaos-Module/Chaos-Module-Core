@@ -35,3 +35,11 @@ calling_convention = "arm-aapcs"
 prototype = "uint32_t(void *object, uint32_t format, void *image)"
 status = "static_recovered"
 evidence = "C88EB94..BE holds the render lock around 1C065C58 and returns its result. C82D542 and C6F1D78 use the same format-15 path."
+
+[[symbol]]
+name = "home_button_class"
+address = 0x2CDD267C
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C6D0A9C creates layout_btn on the same parent as the grid. C6CEDCE stores it at grid +7C and C6CEE02 retrieves it."

@@ -189,3 +189,27 @@ calling_convention = "arm-aapcs"
 prototype = "void(object*)"
 status = "static_recovered"
 evidence = "AP 4.103.053 7FC14 invalidates the bounds at +1C..28. Used at C8426 after a native image update."
+
+[[symbol]]
+name = "launcher_root_slot"
+address = 0x20108ECC
+isa = "data"
+prototype = "embedded launcher root pointer"
+status = "static_recovered"
+evidence = "C6CBC70..CC stores the embedded page root at context +4. C6CA38A uses it as grid parent. C6CBC3C clears the slot."
+
+[[symbol]]
+name = "launcher_grid_slot"
+address = 0x20108ED4
+isa = "data"
+prototype = "embedded launcher grid pointer"
+status = "static_recovered"
+evidence = "C6CA38A..90 builds the grid under +4 and stores it at +0C. C6CBDD4 restores this field after reparenting from cache +08. C6CBC30 clears it."
+
+[[symbol]]
+name = "launcher_grid_class"
+address = 0x2CDD2618
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C6CEC44 instantiates this 336 by 480 class. Table entries at +4/+8/+C match grid ctor/dtor/event. Packed size at +20 is 08F0."
