@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from build import generate_bindings, generate_identity
 
 
-def load_probe(m, source, entries, *, shared_ui=False, platform_extra=""):
+def load_probe(m, source, entries, *, shared_ui=False, platform_extra="", platform_modules=()):
     """Generate bindings from the same exact AP and resolve the requested probes."""
     with tempfile.TemporaryDirectory(prefix="p67-v4-probe-") as tmp:
         out = Path(tmp)
@@ -28,6 +28,15 @@ def load_probe(m, source, entries, *, shared_ui=False, platform_extra=""):
         (out / "platform").mkdir()
         for path in ("platform.rs", "platform/identity.rs", "platform/events.rs"):
             shutil.copyfile(ROOT / "core/src" / path, out / path)
+        # File modules with nested children must retain their real relative
+        # paths, including target-specific child modules selected by cfg.
+        for name in platform_modules:
+            assert name.isidentifier()
+            module = Path("platform") / name
+            shutil.copyfile(ROOT / "core/src" / module.with_suffix(".rs"), out / module.with_suffix(".rs"))
+            if (ROOT / "core/src" / module).is_dir():
+                shutil.copytree(ROOT / "core/src" / module, out / module)
+            platform_extra += f"\npub mod {name};"
         if platform_extra:
             with (out / "platform.rs").open("a") as platform:
                 platform.write("\n" + platform_extra)
