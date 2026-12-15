@@ -1,0 +1,19 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "screen_dimmer_timeout_ms"
+address = 0x201178E4
+isa = "data"
+prototype = "volatile int32_t user dimmer timeout in milliseconds"
+status = "static_recovered"
+evidence = "Getter C8D8C0C reads 20117810+D4. Refresh C8D6DE0 separately computes effective +1C8 over sessions at +E8."
+
+[[symbol]]
+name = "screen_dimmer_timeout_set"
+address = 0x0C8D8BB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32 milliseconds)"
+status = "static_recovered"
+evidence = "C8D8BB0 rejects negative signed values and maps zero to 5000. Persists changed values via C281B38. Host requests only positive values."

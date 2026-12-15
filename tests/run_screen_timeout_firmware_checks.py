@@ -16,7 +16,10 @@ def verify(target, ap):
     symbol=tomllib.loads((ROOT/'firmwares'/target/'symbols/screen_timeout.toml').read_text())['symbol'][0]
     n67=target.startswith('n67')
     xip=0xc080000 if n67 else 0xc0c0000
-    screen=0x200b5bd0 if n67 else 0x2013f368
+    v4=target=="p67-4.103.053"
+    link, effective = (0xe8, 0x1c8) if v4 else (0xe4, 0x1b8)
+    refresh = 0xc44bae0 if n67 else 0xc8d6de0 if v4 else 0xca70360
+    screen=0x200b5bd0 if n67 else 0x20117810 if v4 else 0x2013f368
     assert symbol['address']==screen+0xd4
     m=Uc(UC_ARCH_ARM, UC_MODE_THUMB|UC_MODE_MCLASS)
     for address in (xip,xip+0x20000000):
@@ -29,49 +32,54 @@ def verify(target, ap):
         m.reg_write(UC_ARM_REG_XPSR,0x1000000)
         m.emu_start(address|1,0x20001000,count=1000)
         assert m.reg_read(UC_ARM_REG_PC)==0x20001000
-    sentinel=screen+0xe0
+    sentinel=screen+link-(0 if v4 else 4)
     # No sessions: original refresh reads +D4, compares with effective +1B8.
     for ms in (1000,5000,15000,2147483000):
-        write(screen+0xd4,ms);write(screen+0x1b8,ms);write(screen+0xe4,sentinel)
-        call(0xc44bae0 if n67 else 0xca70360)
+        write(screen+0xd4,ms);write(screen+effective,ms);write(screen+link,sentinel)
+        call(refresh)
         assert word(symbol['address'])==ms
         if not n67:
-            call(0xca722dc);assert m.reg_read(UC_ARM_REG_R0)==ms
+            call(0xc8d8c0c if v4 else 0xca722dc);assert m.reg_read(UC_ARM_REG_R0)==ms
     # A temporary session can extend the effective deadline independently.
     session=0x20002000
-    write(session+4,sentinel);write(session+12,600000)
-    write(screen+0xe4,session);write(screen+0xd4,5000);write(screen+0x1b8,600000)
-    call(0xc44bae0 if n67 else 0xca70360)
-    assert word(symbol['address'])==5000 and word(screen+0x1b8)==600000
+    write(session+(0 if v4 else 4),sentinel);write(session+12,600000)
+    write(screen+link,session);write(screen+0xd4,5000);write(screen+effective,600000)
+    call(refresh)
+    assert word(symbol['address'])==5000 and word(screen+effective)==600000
     symbols={s['name']:s['address'] for s in tomllib.loads(
         (ROOT/'firmwares'/target/'symbols/screen_timeout.toml').read_text())['symbol']}
     properties=[]
     def string(pointer):return bytes(m.mem_read(pointer,80)).split(b'\0')[0]
     def service(cpu,address,size,data):
         a,b,c,d=(cpu.reg_read(r) for r in (UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3))
-        if address==(0xc4487e8 if n67 else 0xc2e4a98):
+        if address==(0xc4487e8 if n67 else 0xc281b38 if v4 else 0xc2e4a98):
             key,value=(string(a),b) if n67 else (string(b),int(string(c)))
             assert key==b'persist.screen.dimmer_timeout'
             properties.append(value)
-        elif not n67 and address==0xc1ea8bc:
+        elif not n67 and address==(0xca46938 if v4 else 0xc1ea8bc):
             assert b==32
             cpu.mem_write(a,str(d).encode()+b'\0')
         else:return
         cpu.reg_write(UC_ARM_REG_R0,0);cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
     m.hook_add(UC_HOOK_CODE,service)
-    write(screen+0xe4,sentinel)
+    write(screen+link,sentinel)
     for value in (1000,30000,2147483000):
         # Keep the effective value equal to avoid modeling timer hardware;
         # the original setter and refresh still execute against configured RAM.
-        write(screen+0x1b8,value)
+        write(screen+effective,value)
         m.reg_write(UC_ARM_REG_R0,value);call(symbols['screen_dimmer_timeout_set'])
         assert word(symbol['address'])==value and properties[-1]==value
         count=len(properties)
         m.reg_write(UC_ARM_REG_R0,value);call(symbols['screen_dimmer_timeout_set'])
         assert len(properties)==count
-    for value in (0,0x80000000,0xffffffff):
+    if v4:
+        write(screen+effective,5000)
+        m.reg_write(UC_ARM_REG_R0,0);call(symbols['screen_dimmer_timeout_set'])
+        assert properties[-1]==5000 and word(symbol['address'])==5000
+        count=len(properties)
+    for value in ((0x80000000,0xffffffff) if v4 else (0,0x80000000,0xffffffff)):
         m.reg_write(UC_ARM_REG_R0,value);call(symbols['screen_dimmer_timeout_set'])
-        assert word(symbol['address'])==2147483000 and len(properties)==count
+        assert word(symbol['address'])==(5000 if v4 else 2147483000) and len(properties)==count
     print(target+': exact AP timeout setter/property, unchanged/invalid refusal and temporary lease separation passed')
 
 
