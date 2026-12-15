@@ -143,13 +143,13 @@ def check(ap, build, identifier="system_appearance"):
         tap("触控点")
         fields = ["启用", "移动灵敏度", "点击确认时间", "点击位移灵敏度", "切页暂停时间"]
         assert set(fields) <= texts(), texts()
-        # No simulated touch injection. The pointer stays opt-in until the
-        # physical user enables it, including after returning to tools.
+        # Loading and revisiting the page must leave virtual input off.
         assert config not in m.files
         back()
         tap("触控点")
         assert set(fields) <= texts() and config not in m.files
-        print("ARM P67: pointer controls, safe defaults and re-entry passed.")
+        from pointer_model import exercise
+        exercise(m, stub, symbols, word, tap, request, config_open)
         return
     if identifier == "screen_capture":
         tap("截屏与录屏")
