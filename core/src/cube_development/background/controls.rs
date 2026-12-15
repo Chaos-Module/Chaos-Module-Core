@@ -145,7 +145,7 @@ pub(super) unsafe fn selector(root: u32) {
             release();
             return;
         }
-        platform::lvx_object_add_flag(track, 0x8000); // GESTURE_BUBBLE only, no OVERFLOW_HIDDEN
+        platform::lvx_object_add_flag(track, platform::LV_OBJ_FLAG_FLOATING | 0x8000);
         // flush 回调：将指定范围从 CPU D-cache 写回，供 GPU 读取
         unsafe fn flush_buf(p: *const core::ffi::c_void, n: usize) {
             home::clean_buf(p.cast(), n);
