@@ -266,3 +266,58 @@ fn summary_updates_do_not_create_or_replace_a_timeline() {
     matches(b"detail\0", b"untouched").unwrap();
     clean();
 }
+
+#[test]
+fn single_history_checks_newer_writes_and_rolls_back_after_publish() {
+    use std::cell::Cell;
+    let name = b"history\0";
+    let publish = |original: &[u8], ready: &dyn Fn() -> Result<(), i32>| {
+        storage::single(
+            View {
+                path: name,
+                temp: b"h.tmp\0",
+                original,
+                next: b"new",
+            },
+            ready,
+        )
+    };
+    for original in [&b""[..], b"old"] {
+        if !original.is_empty() {
+            put(name, original);
+        }
+        for action in [0, 1, 2] {
+            fs(|s| {
+                s.fail_sync = action == 0;
+                s.fail_rename = action == 1;
+            });
+            let before = Cell::new(true);
+            assert_eq!(
+                publish(original, &|| if before.replace(false) {
+                    Ok(())
+                } else {
+                    Err(-16)
+                }),
+                Err(if action == 2 { -16 } else { -5 })
+            );
+            matches(name, original).unwrap();
+            clean();
+        }
+    }
+    let before = Cell::new(true);
+    assert_eq!(
+        publish(b"old", &|| {
+            if before.replace(false) {
+                return Ok(());
+            }
+            put(name, b"external");
+            Err(codec::STALE)
+        }),
+        Err(-117)
+    );
+    matches(name, b"external").unwrap();
+    assert_eq!(publish(b"old", &|| Ok(())), Err(codec::STALE));
+    publish(b"external", &|| Ok(())).unwrap();
+    matches(name, b"new").unwrap();
+    clean();
+}

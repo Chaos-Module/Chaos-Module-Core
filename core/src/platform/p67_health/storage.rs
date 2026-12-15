@@ -269,3 +269,17 @@ pub(super) fn pair(
     }
     result
 }
+
+/// V3 keeps the timeline in the history file. Re-check any in-flight native
+/// view before and after publishing, and never roll back over a newer writer.
+#[cfg(any(chaos_p67_v4, test))]
+pub(super) fn single(view: View<'_>, ready: impl Fn() -> Result<(), i32>) -> Result<(), i32> {
+    view.stage(view.next)?;
+    ready()?;
+    view.replace(view.original)?;
+    let result = matches(view.path, view.next).and_then(|()| ready());
+    if result.is_err() && view.restore().is_err() {
+        return Err(-117);
+    }
+    result
+}
