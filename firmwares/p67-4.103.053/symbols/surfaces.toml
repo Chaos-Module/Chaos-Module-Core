@@ -151,3 +151,19 @@ calling_convention = "arm-aapcs"
 prototype = "uint32_t(uint32_t choice)"
 status = "static_recovered"
 evidence = "C6C86DE passes the choice and model +70 to C6C6994. Changed values update layout_v1 and post 10000 only on a one-byte KVDB write."
+
+[[symbol]]
+name = "power_state"
+address = 0x20117D59
+isa = "data"
+prototype = "screen power u8"
+status = "static_recovered"
+evidence = "MiWearScreen C8D6D14..4E updates 20117810 +549. C8D9FA8 reads it. The log table 2CE00A14 maps OFF/AOD/ON to 0/1/2. Watchface resume C82D496 requires 2."
+
+[[symbol]]
+name = "dial_visible"
+address = 0x2011582A
+isa = "data"
+prototype = "watchface active u8"
+status = "static_recovered"
+evidence = "Watchface main page pause C82D034..54 clears the byte. Resume C82D0C8..F6 sets it to one. The method at 2CDED954 reads it."

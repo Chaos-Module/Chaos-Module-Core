@@ -7,6 +7,22 @@ from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_SP
 from p67_v4_firmware import Firmware
 
 
+def screen(m):
+    m.model(0x0CA4EF40, lambda *_: None)
+    posted = []
+    m.model(0x0C27EA2C, lambda task, *_: posted.append(task))
+    for old, new, label in ((0, 1, b"AOD"), (1, 2, b"ON"), (2, 0, b"OFF")):
+        m.cpu.mem_write(0x20117810 + 0x778, b"\0")
+        assert m.read(m.word(0x2CE00A14 + new * 4), len(label) + 1) == label + b"\0"
+        m.call(0x0C8D6D14, old, new, 0)
+        assert m.call(0x0C8D9FA8) == m.read(m.symbols["power_state"], 1)[0] == new
+        m.call(0x0C8D6D14, new, new, 0)
+    assert posted == [0x20117F90] * 3
+    for visible in (1, 1, 0, 0, 1, 0):
+        m.call(0x0C82D0C8 if visible else 0x0C82D034)
+        assert m.call(m.word(0x2CDED954)) == m.read(m.symbols["dial_visible"], 1)[0] == visible
+
+
 def tree(m):
     display, layer, parent, attrs, items = 0x20003000, 0x20003400, 0x20003500, 0x20003600, 0x20003700
     m.put(0x20101320, display)
@@ -112,11 +128,12 @@ def verify(ap):
     for percent in (0, 19, 20, 77, 100, 101, 0xFFFFFFFF):
         m.put(0x20116D00 + 0x84, 0xDEADBEEF, percent, 0xBADCAFE)
         assert m.call("battery_level") == percent
+    screen(m)
     tree(m)
     images(m)
     seek(m)
     cache(m)
-    print("P67 v4 AP passed battery, system layer, child order, image geometry, 64-bit seek and cache ranges")
+    print("P67 v4 AP passed screen, dial, battery, system layer, child order, image geometry, 64-bit seek and cache ranges")
 
 
 if __name__ == "__main__":
