@@ -241,12 +241,28 @@ def check(ap, build, identifier="system_appearance"):
     )
     back()
     tap("模糊区域设置")
-    assert {"通知列表", "启动器", "控制中心", "控制中心按钮", "小部件"} <= texts(), (
-        texts()
-    )
-    # All regions enabled on a fresh installation.
-    assert struct.unpack_from("<4H", m.files[config], 26) == (1, 1, 1, 1)
+    assert {"通知列表", "启动器", "控制中心", "控制中心按钮", "小部件", "启动器按钮"} <= texts(), texts()
+    # The four background regions are on by default. Both glass buttons
+    # are opt-in. The launcher switch shares its value with the style page.
+    def style():
+        return struct.unpack_from("<H", m.files[config], 34)[0]
+
+    assert struct.unpack_from("<4H", m.files[config], 26) == (1, 1, 1, 0)
+    assert style() == 0
+    tap("启动器按钮")
+    assert style() == 1
+    back()
+    tap("控制按钮样式")
+    tap("s541同款按钮")
+    assert style() == 2
+    back()
+    tap("模糊区域设置")
+    tap("启动器按钮")
+    assert style() == 1
+    tap("启动器按钮")
+    assert style() == 0
     tap("通知列表")
+    tap("控制中心按钮")
     back()
     tap("模糊参数")
     assert {
