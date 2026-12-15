@@ -158,3 +158,46 @@ isa = "data"
 prototype = "control center context slot"
 status = "static_recovered"
 evidence = "C646A28..AD4 allocates 60 bytes, storing the tile parent at +38 and the live xwin at +04. C6AFC44 is its home create callback."
+
+[[symbol]]
+name = "home_tiles_class"
+address = 0x2CDFAD84
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C89472C creates tileview under the dial host. C6AFED2 stores it at home context +44. Current index, descriptor array and count are +84, +88 and +90. C895248 rejects lifecycle reentry at +AE bit 1."
+
+[[symbol]]
+name = "home_tile_class"
+address = 0x2CDFAD60
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C894D26..4E allocates a tile child, stores it at descriptor +30 and stores the reverse link at tile +34. C891BEE..BF0 repeats this on the last tile."
+
+[[symbol]]
+name = "home_control_create"
+address = 0x0C6AFC45
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *tile, uint32_t index)"
+status = "static_recovered"
+evidence = "C6AF3C0..D6 registers the last tile, dispatching to C646A28. Only used to identify the entry."
+
+[[symbol]]
+name = "home_widget_create"
+address = 0x0C6B0099
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *tile, uint32_t index)"
+status = "static_recovered"
+evidence = "C6AF380..3AA registers one entry per widget. C6B0100 creates its 336x480 object. C6B01F6 binds the selected widget."
+
+[[symbol]]
+name = "home_widget_add_create"
+address = 0x0C6B0259
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *tile, uint32_t index)"
+status = "static_recovered"
+evidence = "C6AF46C..82 registers widget add when no widgets exist. C6B0278 creates a button and C6B02E4 sets the add_page icon."
