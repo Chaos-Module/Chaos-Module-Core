@@ -1,0 +1,20 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "bt_local_name_set"
+address = 0x0C34AE0D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *client, const char *name)"
+status = "static_recovered"
+evidence = "C34AE3C selects command 35, zeroes the 64-byte name and copies at most 63 bytes. Transport C34BA98 precedes service status +12."
+
+[[symbol]]
+name = "bt_local_name_get"
+address = 0x0C34AE65
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *client, char *out, unsigned int capacity)"
+status = "static_recovered"
+evidence = "C34AE76 selects command 36. On success with capacity >=64, copy the reply from +60. See run_bluetooth_name_firmware_checks.py."
