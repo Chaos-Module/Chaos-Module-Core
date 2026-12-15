@@ -1,0 +1,63 @@
+# Firmware Profile: p67-4.103.053
+schema = 1
+target_id = "p67-4.103.053"
+device_id = "p67"
+firmware_version = "4.103.053"
+firmware_build = "CONBINE_LTALM078_T4.103.053"
+ap_sha256 = "808c3c53f773611509011157305f69b183ef93986babdd007a36623008ca13b1"
+ap_size_bytes = 14737900
+ota_sha256 = "4df172ed28cd7b9b9a558eec3d5de868691b23fe5e0e08f6cac8fc9aa3e29071"
+native_ready = false
+native_layout = "p67_v4"
+cube_target = "band10pro-4.103.053"
+os_family = "nuttx-derived"
+module_abi = 1
+ui_abi = "lvgl9"
+
+# Preserve the legacy watchface ID and increase the version for each P67 installer update.
+[installer]
+container_version = 0x00010215
+container_flags = 0x00000800
+watchface_id = "979820260926"
+watchface_style = "样式1"
+watchface_title = "Chaos 安装器 10p 4.103.053"
+
+[loader]
+type = "nuttx-modlib-elf32-rel"
+elf_class = 32
+elf_machine = "ARM"
+elf_type = "ET_REL"
+endianness = "little"
+constructor_discovery = "init_array"
+symbol_imports = "none"
+alignment = 4
+load_command = "insmod <path> <name>"
+unload_command = "rmmod <name>"
+# Device boot validation status; does not disable staging an rc.d registration.
+persistent_autoload = false
+accepted_relocations = [
+  "R_ARM_NONE",
+  "R_ARM_ABS32",
+  "R_ARM_REL32",
+  "R_ARM_TARGET1",
+  "R_ARM_PREL31",
+  "R_ARM_THM_MOVW_ABS_NC",
+  "R_ARM_THM_MOVT_ABS",
+  "R_ARM_THM_CALL",
+  "R_ARM_THM_JUMP24",
+]
+
+# Read-only XIP identity cells, independently verified against the exact AP.
+# Checked before any firmware function, including when loaded from rc.d.
+[boot_identity]
+match_build = true
+terminator = "lf"
+build_property = "ro.build.id"
+readable_start = 0x0C0C0000
+readable_end = 0x0CECE1EC
+version_address = 0x0CE2B381
+build_address = 0x0CE2B41F
+
+[loader.resident_image]
+text_address_offset = 0x74
+text_size_offset = 0x80

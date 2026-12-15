@@ -1,0 +1,5 @@
+# Read-only migration slots per bundled owner. Slot 0 keeps the V1 mapping.
+gyro_pointer = "gyro-pointer.cfg"
+floating_dot = "floating-ball.cfg"
+screen_capture = "capture.cfg"
+system_appearance = ["blur_v2_params.cfg", "applist.cfg", "honeycomb.cfg", "blur_launcher_button.cfg", "s541-launcher.cfg", "blur_regions.cfg", "blur_cc_buttons.cfg", "blur_algo.cfg"]
