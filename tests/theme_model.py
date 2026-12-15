@@ -13,6 +13,16 @@ def catalog(name):
     return b"01 " + name.ljust(12) + b"\n" + b" " * 112
 
 
+def font_fixture():
+    # Only directory bounds are modeled here. The P67 factory itself is a stub.
+    tables = [b"cmap", b"glyf", b"head", b"hhea", b"hmtx", b"maxp"]
+    result = struct.pack(">I4H", 0x10000, len(tables), 64, 2, 32)
+    start = 12 + len(tables) * 16
+    for i, tag in enumerate(tables):
+        result += struct.pack(">4sIII", tag, 0, start + i * 64, 64)
+    return result + bytes(64 * len(tables))
+
+
 class Theme:
     def __init__(self, m, symbols, stub, word):
         self.m = m
@@ -21,7 +31,7 @@ class Theme:
         # Explicit opt-in through the legacy setting. New installs use the official icon.
         m.files[b"/data/chaos/app-icon.cfg"] = b"AIC2\x01"
         m.files[FONT + b"index.txt"] = catalog(b"TestSans")
-        m.files[FONT + b"st1.ttf"] = b"\0\1\0\0\0\1" + bytes(50)
+        m.files[FONT + b"st1.ttf"] = font_fixture()
         m.files[ICON + b"index.txt"] = catalog(b"TestIcons")
         m.files[ICON + b"01/alarm.bin"] = bytes(
             [25, 16, 0, 0, 96, 0, 96, 0, 128, 1, 0, 0]
@@ -275,6 +285,11 @@ class Theme:
         back()
         tap("更换字体")
         assert {"官方字体", "TestSans"} <= texts(), texts()
+        m.files[FONT + b"st1.ttf"] = font_fixture()[:-1]
+        tap("TestSans")
+        settle()
+        assert not self.opened and "资源格式不支持" in texts(), texts()
+        m.files[FONT + b"st1.ttf"] = font_fixture()
         tap("TestSans")
         settle()
         assert (

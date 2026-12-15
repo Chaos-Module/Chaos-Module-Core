@@ -2,7 +2,7 @@
 //! Chaos b2dcd6b9 font_apply/font_hot reports and the exact Vela AP.
 //! Keep native records untouched. A wrapper always retains its own fallback,
 //! owner and record. Restore from that live record before releasing a family.
-use super::{read, valid, word, S};
+use super::{valid, word, S};
 use core::{mem::transmute, ptr};
 const CAP: usize = 113;
 type Body = [u32; 7];
@@ -96,14 +96,7 @@ pub(super) unsafe fn start(slot: u8, path: &[u8]) -> Result<(), i32> {
     if slot == 0 {
         return release();
     }
-    let mut head = [0u8; 12];
-    read(path, &mut head, false)?;
-    let tables = u16::from_be_bytes([head[4], head[5]]);
-    if !matches!(&head[..4], b"\x00\x01\x00\x00" | b"OTTO" | b"true")
-        || !(1..=256).contains(&tables)
-    {
-        return Err(-22);
-    }
+    super::sfnt::check(path)?;
     manager()?;
     release()?;
     GEN = GEN.wrapping_add(1);
