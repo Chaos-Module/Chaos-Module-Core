@@ -4,7 +4,7 @@ use crate::{cube_abi::Resident,cube_runtime,io};
 use chaos_sdk::cube::{HomeCard,HomeCardValue,SampleResources,MAX_HOME_CARDS};
 use core::{ffi::c_void,mem,ptr};
 
-const LIMIT:usize=32;
+pub(crate) const LIMIT:usize=32;
 #[derive(Clone,Copy)]
 struct Card {owner:usize,spec:HomeCard,view:Option<chaos_ui::CardReadout>}
 struct Activation {owner:u32,resident:Resident,sampler:Option<SampleResources>,
@@ -72,14 +72,27 @@ pub(crate) unsafe fn remove(index:usize) {
 pub(crate) unsafe fn unmount() {
     for card in (&mut *ptr::addr_of_mut!(CARDS)).iter_mut().flatten() {card.view=None;}
 }
+/// The activation owns this slot. Never keep a pointer to the registry while
+/// invoking a component or a module callback.
+pub(crate) unsafe fn registered(slot:usize)->Option<(usize,HomeCard)> {
+    let card=(&*ptr::addr_of!(CARDS)).get(slot).copied().flatten()?;
+    Some((card.owner,card.spec))
+}
+pub(crate) unsafe fn mount_one(slot:usize,parent:*mut c_void,y:i32)->Option<i32> {
+    let (owner,spec)=registered(slot)?;
+    let progress=spec.progress==1;
+    let view=chaos_ui::home_readout_card(&crate::components::backend(),&crate::ui::overlay_backend(),
+        parent,y,&spec.title,progress);
+    let card=(&mut *ptr::addr_of_mut!(CARDS))[slot].as_mut()?;
+    if card.owner!=owner || card.spec.key!=spec.key {return None;}
+    card.view=Some(view);
+    Some(chaos_ui::home_readout_height(progress))
+}
+#[cfg(not(chaos_target_generated))]
 pub(crate) unsafe fn mount(parent:*mut c_void, top:i32)->i32 {
-    let b=crate::components::backend();let overlay=crate::ui::overlay_backend();
     let mut y=top+12;
-    for slot in &mut *ptr::addr_of_mut!(CARDS) {
-        let Some(card)=slot else{continue;};
-        let progress=card.spec.progress==1;
-        card.view=Some(chaos_ui::home_readout_card(&b,&overlay,parent,y,&card.spec.title,progress));
-        y+=chaos_ui::home_readout_height(progress)+12;
+    for index in 0..LIMIT {
+        if let Some(h)=mount_one(index,parent,y) {y+=h+12;}
     }
     if y==top+12 {top+6}else{y+3}
 }

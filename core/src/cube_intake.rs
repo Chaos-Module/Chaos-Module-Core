@@ -82,6 +82,12 @@ pub(crate) fn service_role(index:usize)->u8 {
     APPROVED_PACKAGES.get(index).map_or(0, |p| p.role)
 }
 
+/// Stable, NUL-terminated identity, independent of this build's package order.
+#[cfg(chaos_target_generated)]
+pub(crate) fn module_id(index: usize) -> Option<&'static [u8]> {
+    APPROVED_PACKAGES.get(index).map(|p| p.id)
+}
+
 /// Display version from the same verified package manifest as this catalog.
 pub(crate) fn module_version(index:usize)->Option<&'static [u8]> {
     APPROVED_PACKAGES.get(index).map(|p|p.version)
