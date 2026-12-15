@@ -11,6 +11,9 @@ def requests(m):
     assert m.word(s["home_notifications"] + 20) == 0x140001
     assert m.word(s["home_scene"] + 84) == 0x0C6AFE85
     assert m.word(s["home_notifications"] + 84) == 0x0C6F0C35
+    for token in (0, 0x20005000, 0x20005000, 0x20005100, 0):
+        m.put(s["home_dial_id"], token)
+        assert m.call(0x0C82D42C) == token
     calls = []
 
     def find(name, *_):
@@ -62,7 +65,7 @@ def panels(m):
     assert m.word(s["home_box_class"]) == s["home_page_class"]
     assert not m.call("home_scrolling")
     parent = m.call(0x0C6B54D0)
-    assert parent == objects[scene][0]
+    assert parent == objects[scene][0] == m.word(s["home_cross_root"])
     for i, getter in enumerate((0x0C6B550C, 0x0C6B5520, 0x0C6B5534, 0x0C6B5548)):
         record = table + 20*(3-i)
         panel, content = m.word(record), m.word(record + 12)
@@ -73,7 +76,7 @@ def panels(m):
         if i < 2:
             assert content == m.call(0x0C6B54E4 + 20*i)
         parent = objects[panel][1]
-    assert m.call(0x0C6B54BC) == parent
+    assert m.call(0x0C6B54BC) == parent == m.word(s["home_dial_host"])
     for i in range(4):
         busy = m.word(table + 20*i)
         seen = []

@@ -118,3 +118,43 @@ calling_convention = "arm-aapcs"
 prototype = "uint32_t(void)"
 status = "static_recovered"
 evidence = "C6B53C0 checks all four panel records via 1C02EF70. C6B0E52 uses this result to identify an ongoing scroll at pause."
+
+[[symbol]]
+name = "home_dial_id"
+address = 0x20115830
+isa = "data"
+prototype = "current dial record pointer"
+status = "static_recovered"
+evidence = "C82C1BC..1F6 compares the current model record with this slot before rebuilding. C82D42C is the matching getter. Compared only as an opaque cache token."
+
+[[symbol]]
+name = "home_cross_root"
+address = 0x20108CD4
+isa = "data"
+prototype = "cross view container slot"
+status = "static_recovered"
+evidence = "C6B4372..43A6 creates the container. C6AFEB8 reparents it on home create. C6B54D0 returns its current value."
+
+[[symbol]]
+name = "home_dial_host"
+address = 0x20108C80
+isa = "data"
+prototype = "inner cross view container slot"
+status = "static_recovered"
+evidence = "C6B44D8 stores the innermost child. C6AFEC4..CE stores it in home context +28 and creates the tile view below it."
+
+[[symbol]]
+name = "home_notice_context"
+address = 0x20109AE8
+isa = "data"
+prototype = "notification context slot"
+status = "static_recovered"
+evidence = "C6F423C..42B6 allocates 68 bytes, storing the panel at +0C and xwin at +08. C6F1D92 publishes the preview at +3C. C6F1B88 removes it on delete."
+
+[[symbol]]
+name = "home_control_context"
+address = 0x201068DC
+isa = "data"
+prototype = "control center context slot"
+status = "static_recovered"
+evidence = "C646A28..AD4 allocates 60 bytes, storing the tile parent at +38 and the live xwin at +04. C6AFC44 is its home create callback."
