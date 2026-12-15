@@ -196,7 +196,6 @@ impl Snapshot {
     }
 }
 
-#[cfg(not(chaos_p67_v4))]
 use super::{
     codec::*,
     details::Edit,
@@ -206,7 +205,6 @@ use super::{
 
 /// One capture per side of the VFS transaction. The memory guard covers
 /// the object chain and small aligned words, never heap allocation or I/O.
-#[cfg(not(chaos_p67_v4))]
 #[derive(PartialEq, Eq)]
 struct Activity {
     fields: [usize; 7],
@@ -214,17 +212,17 @@ struct Activity {
     totals: Totals,
     minute: u32,
     pending: u32,
+    stand: u32,
     hour_flag: u32,
 }
-#[cfg(not(chaos_p67_v4))]
 impl Activity {
     unsafe fn capture(day: Day) -> Result<Self, i32> {
         let s = Snapshot::capture(day)?;
-        let p = s.fields[3];
+        let p = s.fields[SAMPLES - 3];
         let a = S.fitness_activity;
         let fields = [
             p + 4,
-            p + 8,
+            p + COUNTS,
             s.owner + 0x58,
             s.owner + 0x5c,
             a + 4,
@@ -237,10 +235,10 @@ impl Activity {
             return Err(INVALID);
         }
         let hour_flag =
-            ptr::read_volatile((p + 0x12c + slot.saturating_sub(1) as usize / 2) as *const u8)
+            ptr::read_volatile((p + HOUR_FLAGS + slot.saturating_sub(1) as usize / 2) as *const u8)
                 as u32;
-        let pending = word(p + 0x144) as u32;
-        let stand = word(p + 0x148) as u32 >> 16 & 255;
+        let pending = word(p + DELTA) as u32;
+        let stand = word(p + DELTA + 4) as u32 >> 16 & 255;
         let totals = Totals::read([words[0], words[1]], pending >> 16, stand, hour_flag)?;
         Ok(Self {
             fields,
@@ -248,6 +246,7 @@ impl Activity {
             totals,
             minute: s.minute,
             pending,
+            stand,
             hour_flag,
         })
     }
@@ -279,7 +278,6 @@ impl Activity {
     }
 }
 
-#[cfg(not(chaos_p67_v4))]
 pub(super) fn activity(day: Day, wanted: Option<Edit>) -> Result<Edit, i32> {
     let current = critical(|| unsafe { Activity::capture(day) })?;
     let Some(wanted) = wanted else {
@@ -299,7 +297,7 @@ pub(super) fn activity(day: Day, wanted: Option<Edit>) -> Result<Edit, i32> {
             ..wanted
         },
     )?;
-    let offsets = [HEADER + 4, HEADER + 8];
+    let offsets = [HEADER + 4, HEADER + COUNTS];
     let before = offsets.map(|i| u32_at(&data, i));
     let after = disk.stored(before[1]);
     let apply = (|| {

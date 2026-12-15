@@ -1,9 +1,7 @@
-//! P67 .043 adapter for signed-off foreground local fitness edits.
+//! P67 adapter for signed-off foreground local fitness edits.
 //! All buffers are scoped to one synchronous call on the UI thread.
 mod codec;
-#[cfg(not(chaos_p67_v4))]
 mod details;
-#[cfg(not(chaos_p67_v4))]
 mod vitality;
 #[cfg(not(chaos_p67_v4))]
 pub(crate) use details::Edit;

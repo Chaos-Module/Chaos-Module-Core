@@ -18,7 +18,12 @@ impl Totals {
             return Err(INVALID);
         }
         let minute_kcal = if slot == 0 { 0 } else { delta };
-        let current_hour = if slot == 0 { 0 } else { stand ^ hour };
+        // Vigor v3 applies the in-progress hour only for a standing minute.
+        let current_hour = if slot == 0 || (cfg!(chaos_p67_v4) && stand == 0) {
+            0
+        } else {
+            stand ^ hour
+        };
         let kcal = base[0].checked_add(minute_kcal).ok_or(INVALID)?;
         let minutes = base[1] & 65535;
         let hours = (base[1] >> 16 & 255) + current_hour;
@@ -89,22 +94,25 @@ impl Totals {
 }
 
 pub(super) fn read_file(day: Day, buf: &[u8]) -> Result<Totals, i32> {
-    if buf.len() != VIGOR || buf[2..4] != [1, 11] || u32_at(buf, 12) >> 16 != 364 {
+    if buf.len() != VIGOR
+        || buf[2..4] != [VIGOR_VERSION, 11]
+        || (u32_at(buf, 12) >> 16) as usize != VIGOR_SIZE
+    {
         return Err(INVALID);
     }
     if !day.contains(u32_at(buf, 8)) {
         return Err(STALE);
     }
     let p = &buf[HEADER..];
-    let slot = usize::from(p[11]);
+    let slot = usize::from(p[COUNTS + 3]);
     if slot > 48 {
         return Err(INVALID);
     }
-    let flag = p[0x12c + slot.saturating_sub(1) / 2];
+    let flag = p[HOUR_FLAGS + slot.saturating_sub(1) / 2];
     Totals::read(
-        [u32_at(p, 4), u32_at(p, 8)],
-        u32_at(p, 0x144) >> 16,
-        u32::from(p[0x14a]),
+        [u32_at(p, 4), u32_at(p, COUNTS)],
+        u32_at(p, DELTA) >> 16,
+        u32::from(p[DELTA + 6]),
         u32::from(flag),
     )
 }

@@ -13,12 +13,21 @@ PROBE = """
 #[path = "@CORE@/platform/p67_health"]
 mod health {
     mod codec;
+    mod details;
+    mod vitality;
     mod guard;
     mod live;
     mod steps;
     mod storage;
     const DAY: codec::Day = codec::Day { date: 20261212, midnight: 1797004800, now: 1797048000, zone: 32 };
     fn same_day(_: codec::Day) -> bool { true }
+    #[no_mangle]
+    pub unsafe extern "C" fn activity(ptr: *mut details::Edit, write: bool) -> i32 {
+        match live::activity(DAY, write.then(|| ptr.read())) {
+            Ok(v) => { ptr.write(v); 0 },
+            Err(code) => code,
+        }
+    }
     #[no_mangle]
     pub extern "C" fn get() -> i32 {
         steps::current(DAY).map(|v| v as i32).unwrap_or_else(|e| e)
