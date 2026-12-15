@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+//! P67 virtual pointer, packed input and arc ABI. Called on the UI owner.
+use super::{data_range, ioctl, platform, SYMBOLS as S};
+use chaos_ui::cursor::CursorBackend;
+use core::{ffi::c_void, mem::transmute, ptr};
+type Obj = *mut c_void;
+type Reader = unsafe extern "C" fn(u32, Obj);
+
+pub(crate) unsafe fn release(input: u32) {
+    let reset: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_reset);
+    reset(input, 0);
+}
+pub(crate) unsafe fn destroy(input: u32) {
+    let delete: unsafe extern "C" fn(u32) = transmute(S.pointer_delete);
+    release(input);
+    delete(input);
+}
+pub(crate) unsafe fn set_period(timer: u32, period: u32) -> bool {
+    if !data_range(timer as usize, 20) {
+        return false;
+    }
+    let t = timer as *const u32;
+    if ptr::read_volatile(t) != period {
+        let change: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_period);
+        change(timer, period);
+    }
+    ptr::read_volatile(t) == period
+}
+pub(crate) unsafe fn cadence(input: u32, ms: u32) -> bool {
+    data_range(input as usize, 0x2c)
+        && set_period(ptr::read_volatile((input + 0x28) as *const u32), ms)
+}
+pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
+    let new: unsafe extern "C" fn() -> u32 = transmute(S.pointer_create);
+    let kind: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_type);
+    let bind: unsafe extern "C" fn(u32, Reader) = transmute(S.pointer_reader);
+    let input = new();
+    if !data_range(input as usize, 0xcc) {
+        return None;
+    }
+    if !cadence(input, 20) {
+        destroy(input);
+        return None;
+    }
+    kind(input, 1);
+    bind(input, callback);
+    Some(input)
+}
+pub(crate) unsafe fn touching(input: u32) -> bool {
+    let next: unsafe extern "C" fn(u32) -> u32 = transmute(S.pointer_next);
+    let display = ptr::read_volatile((input + 0x24) as *const u32);
+    let mut at = next(0);
+    for _ in 0..16 {
+        if at == 0 {
+            return false;
+        }
+        if !data_range(at as usize, 0x28) {
+            return true;
+        }
+        if at != input
+            && ptr::read_volatile(at as *const u8) == 1
+            && ptr::read_volatile((at + 0x24) as *const u32) == display
+            && ptr::read_volatile((at + 12) as *const u8) == 1
+        {
+            return true;
+        }
+        at = next(at);
+    }
+    at != 0
+}
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Packet {
+    pub x: i32,
+    pub y: i32,
+    key: u32,
+    button: u32,
+    encoder: i16,
+    pub state: u8,
+    again: u8,
+}
+const _: () =
+    assert!(core::mem::size_of::<Packet>() == 20 && core::mem::offset_of!(Packet, state) == 18);
+
+pub(crate) unsafe fn open() -> i32 {
+    let fd = platform::fs_open(
+        b"/dev/uorb/sensor_gyro0\0".as_ptr(),
+        platform::O_RDONLY | 0x40,
+        0,
+    );
+    if fd < 0 {
+        return -1;
+    }
+    if ioctl(fd, 0xa81, 20_000) < 0 {
+        platform::fs_close(fd);
+        return -1;
+    }
+    fd
+}
+pub(crate) enum Sample {
+    New([u32; 5]),
+    Empty,
+    Backlog,
+    Fault,
+}
+pub(crate) fn timestamp(raw: &[u32; 5]) -> u64 {
+    u64::from(raw[0]) | u64::from(raw[1]) << 32
+}
+pub(crate) unsafe fn poll(fd: i32) -> Sample {
+    let mut newest = None;
+    for _ in 0..8 {
+        let mut event = [0u32; 6];
+        let mut size = platform::fs_read(fd, event.as_mut_ptr().cast(), 24);
+        if size == -1 {
+            let errno: unsafe extern "C" fn() -> *const i32 = transmute(S.nuttx_errno_location);
+            size = -errno().read().saturating_abs();
+        }
+        match size {
+            -4 => continue,
+            0 | -11 | -61 => return newest.map_or(Sample::Empty, Sample::New),
+            24 => {
+                let packet = [event[0], event[1], event[2], event[3], event[4]];
+                if newest
+                    .as_ref()
+                    .is_none_or(|p| timestamp(&packet) > timestamp(p))
+                {
+                    newest = Some(packet)
+                }
+            }
+            _ => return Sample::Fault,
+        }
+    }
+    Sample::Backlog
+}
+
+unsafe fn style(obj: Obj, key: u32, value: u32, part: u32) {
+    let set: unsafe extern "C" fn(Obj, u32, u32, u32) = transmute(S.home_style_set);
+    set(obj, key, value, part);
+}
+unsafe fn arc(parent: Obj, width: i32, color: u32) -> Obj {
+    let make: unsafe extern "C" fn(Obj) -> Obj = transmute(S.cursor_arc_create);
+    let a = make(parent);
+    if !data_range(a as usize, 0x48) || a.cast::<usize>().read_volatile() != S.cursor_arc_class {
+        return ptr::null_mut();
+    }
+    platform::object_remove_styles(a);
+    for (key, value) in [(80, width as u32), (82, color), (83, 255)] {
+        style(a, key, value, 0x20000)
+    }
+    style(a, 95, 0, 0x30000);
+    // Own the arc object. Avoid the native setters' hard-float register ABI.
+    for (off, bits) in [(0x34, 0), (0x38, 90f32.to_bits()), (0x40, 0), (0x44, 0)] {
+        a.byte_add(off).cast::<u32>().write_volatile(bits);
+    }
+    a
+}
+unsafe fn sweep(a: Obj, pct: u32) {
+    let last = 90.0 + pct.min(100) as f32 * 3.6;
+    a.byte_add(0x3c)
+        .cast::<u32>()
+        .write_volatile(last.to_bits());
+    let redraw: unsafe extern "C" fn(Obj) = transmute(S.surface_invalidate);
+    redraw(a);
+}
+unsafe fn outline(obj: Obj, width: i32, color: u32) {
+    for (k, v) in [(48, width as u32), (49, color), (50, 255)] {
+        style(obj, k, v, 0)
+    }
+}
+unsafe fn opacity(obj: Obj, v: u8) {
+    platform::lv_obj_set_style_bg_opa(obj, v, 0)
+}
+pub(crate) unsafe fn discard(obj: Obj) {
+    crate::motion::forget_tree(obj);
+    platform::lvx_object_delete(obj);
+}
+pub(crate) const BACKEND: CursorBackend = CursorBackend {
+    arc,
+    sweep,
+    outline,
+    opacity,
+    discard,
+};

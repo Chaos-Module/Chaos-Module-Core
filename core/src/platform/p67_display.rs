@@ -3,6 +3,7 @@ pub(crate) mod grid;
 pub(crate) mod theme;
 pub(crate) mod home;
 pub(crate) mod texture;
+pub(crate) mod cursor;
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
