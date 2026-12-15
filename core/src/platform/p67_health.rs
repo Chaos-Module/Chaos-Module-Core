@@ -3,11 +3,17 @@
 mod codec;
 mod details;
 mod vitality;
-#[cfg(not(chaos_p67_v4))]
 pub(crate) use details::Edit;
 mod guard;
 mod live;
+#[cfg(not(chaos_p67_v4))]
 mod sleep;
+#[cfg(chaos_p67_v4)]
+mod history_v3;
+#[cfg(chaos_p67_v4)]
+mod sleep_v3;
+#[cfg(chaos_p67_v4)]
+use sleep_v3 as sleep;
 mod steps;
 mod storage;
 use crate::{cube_intake, cube_pages, cube_runtime, generated_symbols::SYMBOLS, platform};
@@ -75,7 +81,6 @@ pub(crate) unsafe extern "C" fn command(
         .unwrap_or_else(|e| e)
 }
 
-#[cfg(not(chaos_p67_v4))]
 unsafe fn run_record(owner: u32, op: u32, edit: *mut Edit, size: u32) -> Result<(), i32> {
     if !cube_runtime::is_ui_owner()
         || !cube_pages::callback_owner(owner)
@@ -114,7 +119,6 @@ unsafe fn run_record(owner: u32, op: u32, edit: *mut Edit, size: u32) -> Result<
         Err(-115)
     }
 }
-#[cfg(not(chaos_p67_v4))]
 pub(crate) unsafe extern "C" fn record(owner: u32, op: u32, edit: *mut Edit, size: u32) -> i32 {
     run_record(owner, op, edit, size).map_or_else(|e| e, |_| 0)
 }
