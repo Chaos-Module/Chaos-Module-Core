@@ -42,7 +42,7 @@ name = "lv_obj_add_event_cb"
 address = 0x0C595E51
 isa = "thumb"
 calling_convention = "arm-aapcs"
-prototype = "void(void *obj, void *cb, uint32_t filter, void *user_data)"
+prototype = "void *(void *obj, void *cb, uint32_t filter, void *user_data)"
 status = "static_recovered"
 evidence = "Veneer to 0x002C6C0D. 0x002C6C24 locates event list at attributes +12 and forwards callback, filter and data to 0x002C711C."
 

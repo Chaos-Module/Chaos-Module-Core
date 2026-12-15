@@ -14,6 +14,7 @@ pub(crate) mod p67_display;
 #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) mod p67_health;
 pub mod identity;
+mod events;
 #[cfg(feature = "cube-intake")]
 pub(crate) mod cube_registration;
 #[cfg(feature = "cube-intake")]
@@ -146,7 +147,7 @@ pub unsafe fn activity_page_back() {
 #[inline(always)]
 pub unsafe fn lv_event_get_code(event: *mut c_void) -> u32 {
     let f: LvEventGetCodeFn = core::mem::transmute(SYMBOLS.lv_event_get_code);
-    f(event)
+    events::received(f(event))
 }
 
 /// Resolve an app id to its live registry record. Null means the slot is free.
@@ -303,7 +304,7 @@ pub unsafe fn lv_obj_set_scrollbar_mode(obj: *mut c_void, mode: u32) {
 // ---- existing style helpers --------------------------------------------
 
 pub type LvObjAddEventCbFn =
-    unsafe extern "C" fn(obj: *mut c_void, cb: *const c_void, code: u32, user_data: *mut c_void);
+    unsafe extern "C" fn(obj: *mut c_void, cb: *const c_void, code: u32, user_data: *mut c_void) -> *mut c_void;
 pub type LvObjClearFlagFn = unsafe extern "C" fn(obj: *mut c_void, flag: u32);
 
 #[inline(always)]
@@ -313,8 +314,18 @@ pub unsafe fn lv_obj_add_event_cb(
     code: u32,
     user_data: *mut c_void,
 ) {
+    subscribe(obj, cb, code, user_data);
+}
+
+pub(crate) unsafe fn subscribe(
+    obj: *mut c_void,
+    cb: *const c_void,
+    code: u32,
+    user_data: *mut c_void,
+) -> bool {
+    let Some(filter) = events::filter(code) else { return false; };
     let f: LvObjAddEventCbFn = core::mem::transmute(SYMBOLS.lv_obj_add_event_cb);
-    f(obj, cb, code, user_data);
+    !f(obj, cb, filter, user_data).is_null()
 }
 pub type LvObjSetStyleBgOpaFn = unsafe extern "C" fn(obj: *mut c_void, value: u8, selector: u32);
 

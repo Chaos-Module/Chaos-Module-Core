@@ -39,9 +39,13 @@ def check_objects(m):
     assert m.word(obj + 0x2C) == 4
     m.call("lv_obj_remove_style_all", obj)
     m.call("lv_obj_remove_style_all", 0)
-    m.model(0x002C711C, lambda *args: calls.append(args))
-    m.call("lv_obj_add_event_cb", obj, 0x20010001, 13, 0x20010020)
-    assert calls[-1] == (attr + 12, 0x20010001, 13, 0x20010020)
+    listener = 0x20002C00
+    m.put(attr + 16, 1)
+    m.model(0x002C9638, lambda size, *_: listener if size == 12 else 0)
+    m.model(0x002C9470, lambda head, entry, *_: calls.append((head, m.word(entry))))
+    assert m.call("lv_obj_add_event_cb", obj, 0x20010001, 13, 0x20010020) == listener
+    assert calls[-1] == (attr + 12, listener)
+    assert [m.word(listener + offset) for offset in (0, 4, 8)] == [0x20010001, 0x20010020, 13]
     m.put(event, obj, parent, 0xCAFE800D)
     assert m.call("lv_event_get_code", event) == 13
     m.model(0x1C02F6DC, lambda target, *_: calls.append(("delete", target)))

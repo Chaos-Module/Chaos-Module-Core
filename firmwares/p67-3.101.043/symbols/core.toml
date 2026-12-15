@@ -40,7 +40,7 @@ name = "lv_obj_add_event_cb"
 address = 0x0C5883F1
 isa = "thumb"
 calling_convention = "arm-aapcs"
-prototype = "void(void *obj, void *cb, uint32_t filter, void *user_data)"
+prototype = "void *(void *obj, void *cb, uint32_t filter, void *user_data)"
 status = "static_recovered"
 
 [[symbol]]

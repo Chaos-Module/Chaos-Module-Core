@@ -222,9 +222,7 @@ pub(crate) unsafe fn refresh(i: usize, root: u32) {
 
 type Callback = unsafe extern "C" fn(*mut core::ffi::c_void);
 pub(crate) unsafe fn listen(p: u32, cb: Callback, event: u32) -> bool {
-    let add: unsafe extern "C" fn(u32, Callback, u32, u32) -> u32 =
-        transmute(S.lv_obj_add_event_cb);
-    add(p, cb, event, 0) != 0
+    platform::subscribe(p as _, cb as *const () as _, event, ptr::null_mut())
 }
 pub(crate) unsafe fn unlisten(p: u32, cb: Callback) {
     let remove: unsafe extern "C" fn(u32, Callback) -> u32 = transmute(S.obj_remove_event_callback);

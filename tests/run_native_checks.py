@@ -123,6 +123,7 @@ def main():
             ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
+            ("lvgl_events", "core/src/platform/events.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
             ("io_access", "tests/io_access.rs", []),
             ("connect_wire", "tests/connect_wire.rs", []),
@@ -145,6 +146,9 @@ def main():
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
             run(command,env=environment)
             run([out / name])
+            if name in ("lvgl_events", "app_registration"):
+                run([*command, "--cfg", "chaos_p67_v4"], env=environment)
+                run([out / name])
         run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
 
 
