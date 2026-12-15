@@ -16,6 +16,8 @@ pub(crate) mod p67_health;
 pub mod identity;
 #[cfg(feature = "cube-intake")]
 pub(crate) mod cube_registration;
+#[cfg(feature = "cube-intake")]
+mod local_device;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod native_modules;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]

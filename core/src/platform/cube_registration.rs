@@ -4,21 +4,14 @@ use crate::cube_abi::{calling_task, read_descriptor, Registration};
 use crate::generated_identity::{RESIDENT_TEXT_ADDRESS_OFFSET, RESIDENT_TEXT_SIZE_OFFSET};
 use crate::generated_symbols::SYMBOLS;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem};
 
 const DEVICE: &[u8] = b"/dev/cube\0";
 
 static LOADING_TASK: AtomicUsize = AtomicUsize::new(0);
 static CANDIDATE: AtomicUsize = AtomicUsize::new(0);
 
-#[repr(C)]
-struct FileOperations {
-    open: Option<extern "C" fn(*mut c_void) -> i32>,
-    close: Option<extern "C" fn(*mut c_void) -> i32>,
-    read: Option<extern "C" fn(*mut c_void, *mut u8, u32) -> i32>,
-    write: extern "C" fn(*mut c_void, *const u8, u32) -> i32,
-    unused: [usize; 8],
-}
+use super::local_device::{self, FileOperations};
 
 static OPERATIONS: FileOperations = FileOperations {
     open: None,
@@ -28,17 +21,8 @@ static OPERATIONS: FileOperations = FileOperations {
     unused: [0; 8],
 };
 
-#[cfg(target_pointer_width = "32")]
-const _: () = {
-    assert!(mem::size_of::<FileOperations>() == 48);
-    assert!(mem::offset_of!(FileOperations, write) == 12);
-};
-
 pub(crate) fn register_device() -> bool {
-    type RegisterDriver =
-        unsafe extern "C" fn(*const u8, *const FileOperations, u32, *mut c_void) -> i32;
-    let register: RegisterDriver = unsafe { mem::transmute(SYMBOLS.nuttx_register_driver) };
-    unsafe { register(DEVICE.as_ptr(), &OPERATIONS, 0o600, ptr::null_mut()) == 0 }
+    local_device::register(DEVICE, &OPERATIONS)
 }
 
 extern "C" fn register_descriptor(_file: *mut c_void, frame: *const u8, len: u32) -> i32 {
