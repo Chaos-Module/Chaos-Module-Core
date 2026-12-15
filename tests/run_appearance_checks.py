@@ -373,17 +373,29 @@ def check(ap, build, identifier="system_appearance"):
         return view
 
     buffers = set()
+    recycled = {}
     oom = [False]
+
     def allocate(align, n):
         assert align == 64 and n % 64 == 0
         if oom[0]:
             return 0
-        pointer = m.alloc(n, align)
+        # Reuse released blocks as on the device. The probe's bump allocator
+        # otherwise writes pixels into the GUI nodes starting at 0x30800000.
+        available = recycled.setdefault(n, [])
+        if available:
+            pointer = available.pop()
+            assert pointer not in m.allocations
+            m.allocations[pointer] = n
+        else:
+            pointer = m.alloc(n, align)
+            assert pointer + n <= min(m.nodes)
         buffers.add(pointer)
         return pointer
 
     def dispose(pointer):
         buffers.remove(pointer)
+        recycled[m.allocations[pointer]].append(pointer)
         return m.free(pointer)
 
     stub("user_memalign", allocate)
@@ -544,6 +556,18 @@ def check(ap, build, identifier="system_appearance"):
     back()
     tap("模糊参数")
     tap("恢复背景默认参数")
+    wait()
+    assert len(borrowed) == n and sample(launcher) == bytes([0, 140, 0, 255])
+    back()
+    tap("模糊区域设置")
+    # Notice was switched off earlier. Disabling the last consumer must free
+    # all large textures but must not turn a frozen frame into a live one.
+    for zone in ("启动器", "控制中心", "控制中心按钮", "小部件"):
+        tap(zone)
+    wait()
+    assert not buffers and len(borrowed) == n
+    for zone in ("启动器", "控制中心", "控制中心按钮", "小部件"):
+        tap(zone)
     wait()
     assert len(borrowed) == n and sample(launcher) == bytes([0, 140, 0, 255])
     back()
