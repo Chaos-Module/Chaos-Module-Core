@@ -61,10 +61,18 @@ fn apply(disable: bool) {
             crate::generated_symbols::SYMBOLS.screen_touch_palm as *mut u8,
             (!disable) as u8,
         );
-        let refresh: unsafe extern "C" fn() = core::mem::transmute(
-            crate::generated_symbols::SYMBOLS.screen_touch_palm_refresh as usize,
-        );
-        refresh();
+        let address = crate::generated_symbols::SYMBOLS.screen_touch_palm_refresh;
+        #[cfg(chaos_p67_v4)]
+        {
+            // The new service recomputes the four touch flags only for R0 != 0.
+            let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(address);
+            refresh(1);
+        }
+        #[cfg(not(chaos_p67_v4))]
+        {
+            let refresh: unsafe extern "C" fn() = core::mem::transmute(address);
+            refresh();
+        }
     }
 }
 
