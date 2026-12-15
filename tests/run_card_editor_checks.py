@@ -11,14 +11,14 @@ from pathlib import Path
 import struct
 import zlib
 
-from run_official_cube_checks import MultiCubeProbe
+from p67_tools_probe import ToolsProbe
 
 LAYOUT = b"/data/chaos/cards.v1"
 NEW = LAYOUT + b".new"
 MODULES = ("brightness", "date_settings", "file_management", "resource_monitor")
 
 
-class Probe(MultiCubeProbe):
+class Probe(ToolsProbe):
     fault = None
 
     def create_timer(self, callback, period, context):
@@ -62,63 +62,14 @@ class Probe(MultiCubeProbe):
         self.files.pop(NEW, None)
         return 0
 
-    def request(self, ident, key="load_request"):
-        pkg = self.catalog[ident]
-        self.files[pkg[key].encode()] = b"1"
-        assert self.advance() == 1_000_000
-        self.tick(150)
-        assert self.advance() == 1_000_000
-        expect = b"active\n" if key == "load_request" else b"disabled\n"
-        assert self.files[pkg["load_result"].encode()] == expect
-
     def start(self, build, packages, layout=None):
         self.managed.add(NEW)
-        self.directories.add(b"/data/chaos")
-        self.catalog = {pkg["id"]: pkg for pkg in packages}
         if layout is not None:
             self.files[LAYOUT] = layout
-        self.boot((build / "chaos_core.ko").read_bytes())
-        for ident in MODULES:
-            pkg = self.catalog[ident]
-            body = (build / pkg["artifact"]).read_bytes()
-            assert hashlib.sha256(body).hexdigest() == pkg["package_sha256"]
-            self.files[pkg["inbox"].encode()] = body
-        assert self.advance() == 1_000_000
-        for ident in MODULES:
-            self.request(ident)
-        self.root = self.mount(3)
-
-    def under(self, handle):
-        while handle in self.nodes:
-            if self.nodes[handle]["flags"] & 1:
-                return False
-            if handle == self.root:
-                return True
-            handle = self.nodes[handle]["parent"]
-        return False
-
-    def cards(self, name):
-        result = [n["parent"] for h, n in self.nodes.items()
-                  if self.under(h) and n["text"].replace("\n", "") == name]
-        return sorted(result, key=lambda h: self.nodes[h]["style"].get(8, 0))
-
-    def card(self, name, pos=0):
-        rows = self.cards(name)
-        assert len(rows) > pos, (name, [n["text"] for h, n in self.nodes.items()
-                                         if n["text"] and self.under(h)])
-        return rows[pos]
+        self.mount_tools(build, packages, MODULES)
 
     def y(self, row):
         return self.nodes[row]["style"][8]
-
-    def settle(self):
-        self.tick(150)
-        self.frame(4000)
-        self.frame(4000)
-
-    def tap(self, h):
-        self.click(h)
-        self.settle()
 
     def corner(self, row, left):
         targets = [h for h, n in self.nodes.items() if n["parent"] == row
