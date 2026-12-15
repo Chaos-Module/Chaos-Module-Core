@@ -1136,6 +1136,7 @@ unsafe extern "C" fn read_preview(
     }
 }
 
+#[cfg(not(chaos_target_generated))]
 unsafe fn release_image() {
     drop(ptr::replace(ptr::addr_of_mut!(IMAGE),None));
 }
@@ -1496,7 +1497,7 @@ unsafe extern "C" fn action_pair(owner:u32,left:*const u8,left_action:u32,right:
     // Refill keeps the original prefix and its button callbacks alive.
     #[cfg(chaos_target_generated)]
     if scrolling::refilling() && frame.window.is_none() { return 0; }
-    if frame.count+2>ACTIONS.len() || left_action>65535 || right_action>65535 {return -22;}
+    if frame.count+2>CLICK.len() || left_action>65535 || right_action>65535 {return -22;}
     let (Some(left),Some(right))=(text(left,64),text(right,64)) else{return -22;};
     let first=frame.count;
     let buttons=chaos_ui::action_pair(&components::backend(),frame.content,frame.y,left,right,
