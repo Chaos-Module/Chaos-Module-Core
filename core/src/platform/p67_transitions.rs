@@ -4,6 +4,7 @@ mod foreground;
 mod frame;
 pub(crate) use frame::{frame_fence, frame_idle};
 mod memory;
+mod recipe;
 pub(crate) use foreground::{cursor_page, foreground_resource_root};
 use foreground::{page_view, top_id, top_page};
 use memory::{half, put, ram, readable, word};
@@ -24,8 +25,6 @@ const CREATE: u32 = 0x0c547699;
 const FOREGROUND: u32 = 0x0c547765;
 const HIDE: u32 = 0x0c5475f9;
 const DESTROY: u32 = 0x0c54751d;
-const ENTER: u32 = 0x0ca46249;
-const LEAVE: u32 = 0x0ca462d9;
 static mut OWNER: u32 = 0;
 static mut HANDLER: Option<Handler> = None;
 static mut ORIGINAL: u32 = 0;
@@ -34,9 +33,9 @@ static mut TIMER: *mut c_void = ptr::null_mut();
 static mut RUNTIME: Runtime = Runtime::new();
 static mut BUSY: bool = false;
 static mut CONTEXT: [u32; 14] = [0; 14];
-static mut SHOW_CONTEXT: [u32; 14] = [0; 14];
-static mut INPUT: [u32; 2] = [0; 2];
-static mut OUTPUT: [u32; 2] = [0; 2];
+static mut SHOW_CONTEXT: recipe::Context = [0; recipe::WORDS];
+static mut INPUT: recipe::Arguments = [0; recipe::ARGS];
+static mut OUTPUT: recipe::Arguments = [0; recipe::ARGS];
 // Events write only atomics, including when a native API dispatches synchronously.
 static OBJECTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 static EVENTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
@@ -124,27 +123,6 @@ unsafe extern "C" fn completed(animation: u32) {
         }
     }
 }
-unsafe fn context(input: u32) -> [u32; 14] {
-    let init: unsafe extern "C" fn(*mut u32) = transmute(0x0ca45609usize);
-    let mut values = [0; 14];
-    init(values.as_mut_ptr());
-    values[2] = 0x33;
-    values[9] = 168;
-    values[10] = 240;
-    if input & 3 == 0 && readable(input, 8) && word(input, 0) == ENTER {
-        let data = word(input, 4);
-        if data & 3 == 0 && readable(data, 56) {
-            for i in 0..14 {
-                values[i] = word(data, i as u32 * 4);
-            }
-        }
-    }
-    values[11] = 200;
-    values[12] = 0;
-    // Native animation-list pointer is never borrowed beyond show callback.
-    values[13] = 0;
-    values
-}
 unsafe fn duration(id: u32, event: u32) -> u32 {
     HANDLER.map_or(0, |h| {
         h(
@@ -211,12 +189,7 @@ unsafe fn before_close(app: u32) {
     {
         return;
     }
-    let mut close = context(0);
-    // OUT uses the firmware defaults, alpha 255->0 and scale 256->204.
-    // The IN recipe's 0x33 starting scale must never leak into this context.
-    close[..4].fill(0x7fff);
-    close[9] = CONTEXT[9];
-    close[10] = CONTEXT[10];
+    let close = recipe::exit(CONTEXT);
     with_runtime(|runtime, b| runtime.before_close(b, id, close));
 }
 unsafe extern "C" fn on_hide(app: u32) {
@@ -241,24 +214,14 @@ unsafe extern "C" fn on_show(id: u32, arg: u32, input: u32, output: u32) -> u32 
         {
             patch(app, false);
             if !BUSY {
-                let mut owns = false;
-                with_runtime(|runtime, _| owns = runtime.owns(id));
-                if owns {
-                    return 0;
-                }
-                CONTEXT = context(input);
-                let valid_in = input == 0
-                    || input & 3 == 0 && readable(input, 8) && matches!(word(input, 0), 0 | ENTER);
-                let valid_out = output == 0
-                    || output & 3 == 0
-                        && readable(output, 8)
-                        && matches!(word(output, 0), 0 | LEAVE)
-                        && word(output, 4) == 0;
-                if duration(id, 1) != 0 && arg == 0 && valid_in && valid_out {
-                    let mut accepted = false;
-                    with_runtime(|runtime, b| accepted = runtime.open(b, id, CONTEXT));
-                    if accepted {
-                        return 0;
+                if let Some(values) = recipe::request(arg, input, output) {
+                    CONTEXT = values;
+                    if duration(id, 1) != 0 {
+                        let mut accepted = false;
+                        with_runtime(|runtime, b| accepted = runtime.open(b, id, values));
+                        if accepted {
+                            return 0;
+                        }
                     }
                 }
                 with_runtime(|runtime, b| {
@@ -503,9 +466,7 @@ impl Backend for Native {
             if !self.live(s) {
                 return;
             }
-            let f: unsafe extern "C" fn(u32, u32, *const u32) =
-                transmute(if closing { LEAVE } else { ENTER } as usize);
-            f(s.object, completed as *const () as u32, context.as_ptr());
+            recipe::animate(s.object, completed as *const () as u32, closing, context);
         }
     }
     fn fade(&mut self, s: Surface, opacity: u8) {
@@ -513,8 +474,7 @@ impl Backend for Native {
             if !self.live(s) {
                 return;
             }
-            let set: unsafe extern "C" fn(u32, u32, u32, u32) = transmute(0x002bd925usize);
-            set(s.object, 95, opacity as u32, 0);
+            recipe::opacity(s.object, opacity);
         }
     }
     fn hide(&mut self, s: Surface) {
@@ -542,9 +502,9 @@ impl Backend for Native {
     }
     fn show(&mut self, id: u32, context: &[u32; 14]) {
         unsafe {
-            SHOW_CONTEXT = *context;
-            INPUT = [ENTER, ptr::addr_of!(SHOW_CONTEXT) as u32];
-            OUTPUT = [LEAVE, 0];
+            SHOW_CONTEXT = recipe::expand(context);
+            INPUT = recipe::arguments(false, ptr::addr_of!(SHOW_CONTEXT) as u32);
+            OUTPUT = recipe::arguments(true, 0);
             let f: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 = transmute(SHOW as usize);
             f(
                 id,
@@ -556,10 +516,9 @@ impl Backend for Native {
     }
     fn animate_root(&mut self, id: u32, context: &[u32; 14]) {
         unsafe {
-            let f: unsafe extern "C" fn(u32, u32, *const u32) = transmute(ENTER as usize);
             let root = root(id);
             if root != 0 {
-                f(root, 0, context.as_ptr());
+                recipe::animate(root, 0, false, context);
             }
         }
     }
