@@ -10,6 +10,12 @@ pub(crate) unsafe fn release(input: u32) {
     let reset: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_reset);
     reset(input, 0);
 }
+#[cfg(chaos_p67_v4)]
+#[path = "cursor_v4.rs"]
+mod v4;
+#[cfg(chaos_p67_v4)]
+pub(crate) use v4::{create, destroy};
+#[cfg(not(chaos_p67_v4))]
 pub(crate) unsafe fn destroy(input: u32) {
     let delete: unsafe extern "C" fn(u32) = transmute(S.pointer_delete);
     release(input);
@@ -30,6 +36,7 @@ pub(crate) unsafe fn cadence(input: u32, ms: u32) -> bool {
     data_range(input as usize, 0x2c)
         && set_period(ptr::read_volatile((input + 0x28) as *const u32), ms)
 }
+#[cfg(not(chaos_p67_v4))]
 pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
     let new: unsafe extern "C" fn() -> u32 = transmute(S.pointer_create);
     let kind: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_type);
@@ -78,9 +85,16 @@ pub(crate) struct Packet {
     encoder: i16,
     pub state: u8,
     again: u8,
+    // Native v4 reads four additional zero-initialized fields after the
+    // common prefix. Keep the two target packet sizes independently checked.
+    #[cfg(chaos_p67_v4)]
+    extra: [u32; 4],
 }
-const _: () =
-    assert!(core::mem::size_of::<Packet>() == 20 && core::mem::offset_of!(Packet, state) == 18);
+const _: () = {
+    assert!(core::mem::offset_of!(Packet, state) == 18);
+    assert!(core::mem::offset_of!(Packet, again) == 19);
+    assert!(core::mem::size_of::<Packet>() == if cfg!(chaos_p67_v4) { 36 } else { 20 });
+};
 
 pub(crate) unsafe fn open() -> i32 {
     let fd = platform::fs_open(
