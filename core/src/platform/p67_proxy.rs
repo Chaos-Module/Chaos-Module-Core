@@ -47,7 +47,7 @@ pub(crate) fn monotonic_ms() -> Option<u64> {
         seconds: 0,
         nanoseconds: 0,
     };
-    const CLOCK_MONOTONIC: u32 = 1;
+    const CLOCK_MONOTONIC: u32 = if cfg!(chaos_p67_v4) { 2 } else { 1 };
     if unsafe { read(CLOCK_MONOTONIC, &mut time) } != 0
         || !(0..1_000_000_000).contains(&time.nanoseconds)
     {

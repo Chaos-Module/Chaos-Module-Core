@@ -1,0 +1,29 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "calendar_localtime"
+address = 0x0CA52F8D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "tm*(const int64_t*, tm*)"
+status = "static_recovered"
+evidence = "0x0C206A50 passes 64-bit epoch pointer and 44-byte tm to 0x0CA52F8C. Conversion at 0x0CA52B0C reads both epoch words and sets zone at +40."
+
+[[symbol]]
+name = "calendar_gmtime"
+address = 0x0CA53125
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "tm*(const int64_t*, tm*)"
+status = "static_recovered"
+evidence = "0x0C206A8C uses 44-byte tm. 0x0CA531CA reads both epoch words and 0x0CA531C2 sets zone at +40."
+
+[[symbol]]
+name = "nuttx_ioctl"
+address = 0x0CA27B7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, unsigned request, uintptr_t arg)"
+status = "static_recovered"
+evidence = "0x0C206ABA..D2 opens /dev/rtc0 then passes fd, 0x1901 and tm pointer. RTC 0x0C9FE260..68 dispatches 0x1902 via lower-half ops +4."
