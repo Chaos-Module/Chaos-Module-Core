@@ -112,6 +112,7 @@ def main():
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("theme_indexed","tests/theme_indexed.rs",[]),
             ("scene_pixels","tests/scene_pixels.rs",[]),
+            ("card_order","tests/card_order.rs",[]),
             ("health_views","tests/health_views.rs",[]),
             ("health_storage","tests/health_storage.rs",[]),
             ("scene_memory","tests/scene_memory.rs",[]),
