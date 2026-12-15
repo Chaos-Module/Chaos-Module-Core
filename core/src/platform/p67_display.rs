@@ -137,6 +137,10 @@ pub(crate) unsafe fn return_home() -> i32 {
     if slot & 1 == 0 || !(0x0c0c0001..end).contains(&slot) {
         return -19;
     }
+    #[cfg(chaos_p67_v4)]
+    if slot != SYMBOLS.home_request {
+        return -19;
+    }
     let prepare: unsafe extern "C" fn(u32) = mem::transmute(SYMBOLS.home_prepare);
     let request: unsafe extern "C" fn(u32) = mem::transmute(slot);
     prepare(0);

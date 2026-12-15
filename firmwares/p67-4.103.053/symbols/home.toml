@@ -43,3 +43,78 @@ isa = "data"
 prototype = "const lv_obj_class_t"
 status = "static_recovered"
 evidence = "C6D0A9C creates layout_btn on the same parent as the grid. C6CEDCE stores it at grid +7C and C6CEE02 retrieves it."
+
+[[symbol]]
+name = "home_prepare"
+address = 0x0C6B0B29
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t animate)"
+status = "static_recovered"
+evidence = "C6AD590 dispatches home_go_home_page. C6B0B32 resolves com.xiaomi.miwear.home/page_main and closes embedded panels via C6B475C. C64A4E6 pairs with home_request_slot."
+
+[[symbol]]
+name = "home_request_slot"
+address = 0x200EAEA0
+isa = "data"
+prototype = "home request callback slot"
+status = "static_recovered"
+evidence = "C64A4EA..F0 loads 200EAE90 +10. The initialized value C86D12D dispatches through C86B9B8, requesting com.xiaomi.miwear.home."
+
+[[symbol]]
+name = "home_request"
+address = 0x0C86D12D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t animate)"
+status = "static_recovered"
+evidence = "C86D12C tails to C86B9B8. C86B9D4..E8 prepares a 44-byte native home request with callbacks for animate=0."
+
+[[symbol]]
+name = "home_scene"
+address = 0x200DC610
+isa = "data"
+prototype = "main page descriptor"
+status = "static_recovered"
+evidence = "200DC610 page_main key 00100000, native callbacks C6AFE85/C6B0E99/C6B0D89. C6B0EB2..BE and C6B0DA6..B0 toggle the resumed byte at context +6."
+
+[[symbol]]
+name = "home_notifications"
+address = 0x200DDD98
+isa = "data"
+prototype = "notification page descriptor"
+status = "static_recovered"
+evidence = "200DDD98 page_aggregation, key 00140001. C6F0C34 receives the page root in R1. Native teardown C869982 clears descriptor +38."
+
+[[symbol]]
+name = "home_panel_table"
+address = 0x20108C84
+isa = "data"
+prototype = "four cross-view records of 20 bytes"
+status = "static_recovered"
+evidence = "C6B442A..44C6 populates panel +0 and content +0C in reverse order. Direction 0 is notification, 1 launcher, 2 control and 3 widget. C6B42FE stores direction at panel +18."
+
+[[symbol]]
+name = "home_box_class"
+address = 0x2CDFAEC0
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C89E6CE creates xwin. C6F42B0 and C646A82 instantiate the notification and control roots. Its base class is 2CD80EB0."
+
+[[symbol]]
+name = "home_page_class"
+address = 0x2CD80EB0
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "1C02927C creates the obj base class. C6B4214 builds the four nested panels with direct content children of this type."
+
+[[symbol]]
+name = "home_scrolling"
+address = 0x0C6B53C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "C6B53C0 checks all four panel records via 1C02EF70. C6B0E52 uses this result to identify an ongoing scroll at pause."

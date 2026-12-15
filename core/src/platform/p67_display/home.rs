@@ -182,6 +182,10 @@ pub(super) unsafe fn launcher_still() -> bool {
 }
 #[cfg(chaos_p67_v4)]
 pub(super) unsafe fn launcher_still() -> bool {
+    let scrolling: unsafe extern "C" fn() -> u32 = transmute(S.home_scrolling);
+    if scrolling() != 0 {
+        return false;
+    }
     let root = word(S.launcher_root_slot as u32, 0);
     if root == 0 {
         return true;
