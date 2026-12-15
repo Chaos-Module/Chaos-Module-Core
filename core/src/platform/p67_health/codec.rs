@@ -1,0 +1,259 @@
+//! P67 .043 fitness views. No file or firmware pointers are accepted here.
+pub(super) const HEADER: usize = 24;
+pub(super) const RECORD: usize = 1192;
+pub(super) const STAGE: usize = 1488;
+pub(super) const MAX_VIEW: usize = HEADER + RECORD * 150;
+pub(super) const MAX_STAGE: usize = 1 + STAGE * 6;
+pub(super) const DAILY: usize = 240;
+pub(super) const ALL_DAY: usize = 54;
+pub(super) const VIGOR: usize = HEADER + 364;
+pub(super) const STEP_FIELDS: [usize; 3] = [15 * 5 + 1, 10, HEADER];
+pub(super) const INVALID: i32 = -74;
+pub(super) const STALE: i32 = -116;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Day {
+    pub date: u32,
+    pub midnight: u32,
+    pub now: u32,
+    pub zone: i8,
+}
+
+impl Day {
+    pub fn contains(self, time: u32) -> bool {
+        time >= self.midnight && time - self.midnight < 86_400
+    }
+    pub fn path<'a>(self, out: &'a mut [u8; 64], sleep: bool) -> &'a [u8] {
+        let (prefix, suffix) = if sleep {
+            (
+                b"/data/fitness/view/sleep/".as_slice(),
+                b"_stage_for_ui\0".as_slice(),
+            )
+        } else {
+            // Yes, the LF belongs to the filename on this firmware.
+            (
+                b"/data/fitness/view/vigor/".as_slice(),
+                b"_vigor_v1\n\0".as_slice(),
+            )
+        };
+        let start = prefix.len();
+        let end = start + 8;
+        out[..start].copy_from_slice(prefix);
+        let mut date = self.date;
+        for c in out[start..end].iter_mut().rev() {
+            *c = b'0' + (date % 10) as u8;
+            date /= 10;
+        }
+        out[end..end + suffix.len()].copy_from_slice(suffix);
+        &out[..end + suffix.len()]
+    }
+}
+
+pub(super) fn u32_at(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+fn put(b: &mut [u8], i: usize, value: u32) {
+    b[i..i + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn half(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([b[i], b[i + 1]])
+}
+
+/// Validate complete ordered tag sets, including the unaligned 64-bit clock.
+/// Never infer an offset from a plausible value.
+pub(super) fn step_fields(day: Day, files: [&[u8]; 3]) -> Result<[u32; 3], i32> {
+    let [daily, all, vigor] = files;
+    if daily.len() != DAILY
+        || all.len() != ALL_DAY
+        || vigor.len() != VIGOR
+        || daily
+            .chunks_exact(5)
+            .zip((1..=36).chain(60..=71))
+            .any(|(b, tag)| b[0] != tag)
+        || all[0] != 1
+        || all[9..]
+            .chunks_exact(5)
+            .zip(2..=10)
+            .any(|(b, tag)| b[0] != tag)
+        || vigor[2..4] != [1, 11]
+        || half(vigor, 14) != 364
+        || vigor[HEADER + 11] > 48
+    {
+        return Err(INVALID);
+    }
+    let micros = u64::from(u32_at(all, 1)) | (u64::from(u32_at(all, 5)) << 32);
+    let secs = u32::try_from(micros / 1_000_000).map_err(|_| INVALID)?;
+    if !day.contains(u32_at(daily, 1)) || !day.contains(secs) || !day.contains(u32_at(vigor, 8)) {
+        return Err(STALE);
+    }
+    Ok(core::array::from_fn(|i| u32_at(files[i], STEP_FIELDS[i])))
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Session {
+    pub start: u32,
+    pub end: u32,
+    pub seconds: u32,
+}
+impl Session {
+    fn matches(self, stage: &[u8]) -> bool {
+        u32_at(stage, 1448) == self.start
+            && u32_at(stage, 1456) == self.end
+            && u32_at(stage, 1452) == 0
+            && u32_at(stage, 1460) == 0
+    }
+}
+fn interval(b: &[u8]) -> Session {
+    Session {
+        start: u32_at(b, 8),
+        end: u32_at(b, 12),
+        seconds: u32_at(b, 4),
+    }
+}
+
+/// Select the longest completed session ending on this local date. Other
+/// sessions and their auxiliary measurements stay byte-for-byte intact.
+pub(super) fn primary(day: Day, view: &[u8]) -> Result<Option<(usize, Session)>, i32> {
+    if view.is_empty() {
+        return Ok(None);
+    }
+    if !(HEADER..=MAX_VIEW).contains(&view.len())
+        || (view.len() - HEADER) % RECORD != 0
+        || view[..4] != [0x55, 0x49, 2, 0x15]
+        || half(view, 14) != RECORD as u16
+    {
+        return Err(INVALID);
+    }
+    let mut best: Option<(usize, Session)> = None;
+    for (idx, b) in view[HEADER..].chunks_exact(RECORD).enumerate() {
+        if b[20] & 128 == 0 {
+            continue;
+        }
+        let s = interval(b);
+        if s.end <= s.start
+            || s.seconds == 0
+            || s.seconds > s.end - s.start
+            || !(-48..=56).contains(&(b[19] as i8))
+        {
+            return Err(INVALID);
+        }
+        if u32_at(b, 0) == day.date && day.contains(s.end) {
+            if s.end > day.now {
+                return Err(STALE);
+            }
+            if best.is_none_or(|(_, old)| s.seconds >= old.seconds) {
+                best = Some((idx, s));
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// Input and output are separate buffers, so a failed preparation cannot
+/// damage either the original file or the rollback copy.
+pub(super) fn make_sleep(
+    day: Day,
+    hours: u32,
+    percent: u32,
+    view: &[u8],
+    stages: &[u8],
+    output: &mut [u8],
+    detail: &mut [u8],
+) -> Result<(usize, usize), i32> {
+    if !(1..=12).contains(&hours) || percent > 100 || !day.contains(day.now) {
+        return Err(-22);
+    }
+    let old = primary(day, view)?;
+    let end = old.map_or_else(
+        || day.now.min(day.midnight.saturating_add(7 * 3600)),
+        |(_, s)| s.end,
+    );
+    let seconds = hours * 3600;
+    let start = end.checked_sub(seconds).ok_or(-22)?;
+    let n = view.len().saturating_sub(HEADER) / RECORD;
+    let index = old.map_or(n, |(i, _)| i);
+    let count = n + usize::from(index == n);
+    let size = HEADER + count * RECORD;
+    if size > MAX_VIEW || output.len() < size {
+        return Err(-28);
+    }
+    if !view.is_empty() {
+        for (i, b) in view[HEADER..].chunks_exact(RECORD).enumerate() {
+            let s = interval(b);
+            if i != index && b[20] & 128 != 0 && start < s.end && s.start < end {
+                return Err(-17);
+            }
+        }
+    }
+    let mut k = None;
+    let mut ns = 0;
+    if !stages.is_empty() {
+        ns = usize::from(stages[0]) + 1;
+        if ns > 6 || stages.len() != 1 + STAGE * ns {
+            return Err(INVALID);
+        }
+        for (i, b) in stages[1..].chunks_exact(STAGE).enumerate() {
+            if u32_at(b, 1440) > 120 {
+                return Err(INVALID);
+            }
+            if old.is_some_and(|(_, s)| s.matches(b)) {
+                if k.replace(i).is_some() {
+                    return Err(INVALID);
+                }
+            } else if u32_at(b, 1448) < end && start < u32_at(b, 1456) {
+                return Err(-17);
+            }
+        }
+    }
+    let sn = ns + usize::from(k.is_none());
+    let total = 1 + STAGE * sn;
+    if total > MAX_STAGE || detail.len() < total {
+        return Err(-28);
+    }
+    output[..size].fill(0);
+    output[..view.len()].copy_from_slice(view);
+    if view.is_empty() {
+        output[..4].copy_from_slice(&[0x55, 0x49, 2, 0x15]);
+        output[4..8].fill(255);
+        output[14..16].copy_from_slice(&(RECORD as u16).to_le_bytes());
+    }
+    put(output, 8, day.midnight);
+    put(output, 16, count as u32);
+    let off = HEADER + index * RECORD;
+    let b = &mut output[off..off + RECORD];
+    put(b, 0, day.date);
+    put(b, 4, seconds);
+    put(b, 8, start);
+    put(b, 12, end);
+    b[19] = day.zone as u8;
+    b[20] |= 128;
+    // No fabricated pulse, oxygen or HRV readings. Keep recorded auxiliary
+    // data for the selected session, and use zeroes for a new one.
+    if old.is_none() {
+        put(b, 24, 100);
+    }
+    detail[..total].fill(0);
+    detail[..stages.len()].copy_from_slice(stages);
+    detail[0] = (sn - 1) as u8;
+    let offset = 1 + k.unwrap_or(ns) * STAGE;
+    let b = &mut detail[offset..offset + STAGE];
+    b.fill(0);
+    let minutes = hours * 60;
+    let split = end - ((minutes * percent + 50) / 100) * 60;
+    let mut count = 0;
+    for (kind, from, to) in [(1, start, split), (2, split, end)] {
+        if from == to {
+            continue;
+        }
+        b[count * 12] = kind;
+        put(b, count * 12 + 4, from);
+        put(b, count * 12 + 8, to);
+        count += 1;
+    }
+    put(b, 1440, count as u32);
+    b[1444..1446].copy_from_slice(&(minutes as u16).to_le_bytes());
+    b[1447] = 1;
+    put(b, 1448, start);
+    put(b, 1456, end);
+    Ok((size, total))
+}

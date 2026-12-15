@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+#[path = "../core/src/platform/p67_health/codec.rs"]
+mod codec;
+use codec::*;
+
+const DAY: Day = Day {
+    date: 20261212,
+    midnight: 1797004800,
+    now: 1797008400,
+    zone: 32,
+};
+fn session(day: Day, h: u32, p: u32, v: &[u8], s: &[u8]) -> Result<(Vec<u8>, Vec<u8>), i32> {
+    let mut view = vec![0xa5; MAX_VIEW];
+    let mut detail = vec![0xa5; MAX_STAGE];
+    let (a, b) = make_sleep(day, h, p, v, s, &mut view, &mut detail)?;
+    view.truncate(a);
+    detail.truncate(b);
+    Ok((view, detail))
+}
+#[test]
+fn schemas_include_unaligned_values_lf_and_day_boundary() {
+    let mut d = [0; DAILY];
+    let mut a = [0; ALL_DAY];
+    let mut v = [0; VIGOR];
+    for (b, tag) in d.chunks_exact_mut(5).zip((1..=36).chain(60..=71)) {
+        b[0] = tag;
+    }
+    a[0] = 1;
+    for (b, tag) in a[9..].chunks_exact_mut(5).zip(2..=10) {
+        b[0] = tag;
+    }
+    d[1..5].copy_from_slice(&DAY.now.to_le_bytes());
+    a[1..9].copy_from_slice(&(u64::from(DAY.now) * 1_000_000).to_le_bytes());
+    v[2..4].copy_from_slice(&[1, 11]);
+    v[8..12].copy_from_slice(&DAY.midnight.to_le_bytes());
+    v[14..16].copy_from_slice(&364u16.to_le_bytes());
+    for (buf, at, n) in [
+        (&mut d[..], 76, 212u32),
+        (&mut a[..], 10, 314),
+        (&mut v[..], 24, 58),
+    ] {
+        buf[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    assert_eq!(step_fields(DAY, [&d, &a, &v]), Ok([212, 314, 58]));
+    assert!(DAY
+        .path(&mut [0; 64], false)
+        .ends_with(b"20261212_vigor_v1\n\0"));
+    assert!(DAY
+        .path(&mut [0; 64], true)
+        .ends_with(b"20261212_stage_for_ui\0"));
+    assert_eq!(step_fields(DAY, [&d[..239], &a, &v]), Err(INVALID));
+    d[230] = 0;
+    assert_eq!(step_fields(DAY, [&d, &a, &v]), Err(INVALID));
+    d[230] = 70;
+    a[1..9].fill(0);
+    assert_eq!(step_fields(DAY, [&d, &a, &v]), Err(STALE));
+}
+#[test]
+fn seconds_in_history_minutes_in_detail_and_zero_length_stages_omitted() {
+    for p in [0, 25, 28, 100] {
+        let (v, d) = session(DAY, 7, p, &[], &[]).unwrap();
+        let (_, s) = primary(DAY, &v).unwrap().unwrap();
+        assert_eq!(
+            s,
+            Session {
+                end: DAY.now,
+                start: DAY.now - 7 * 3600,
+                seconds: 25200
+            }
+        );
+        assert_eq!(v.len(), 1216);
+        assert_eq!(d.len(), 1489);
+        assert_eq!(d[0], 0);
+        assert_eq!(u32_at(&d, 1441), if p == 0 || p == 100 { 1 } else { 2 });
+        assert_eq!(u16::from_le_bytes([d[1445], d[1446]]), 420);
+        assert_eq!(u32_at(&d, 1449), s.start);
+        assert_eq!(u32_at(&d, 1457), s.end);
+        if p == 25 {
+            assert_eq!((d[1], d[13]), (1, 2));
+            assert_eq!(u32_at(&d, 17), DAY.now - 105 * 60);
+        }
+        if p == 100 {
+            assert_eq!(d[1], 2);
+        }
+    }
+}
+#[test]
+fn replace_a_single_session_preserving_other_days_and_naps() {
+    let day = Day {
+        now: DAY.now + 12 * 3600,
+        ..DAY
+    };
+    let (mut v, mut d) = session(day, 10, 50, &[], &[]).unwrap();
+    assert_eq!(u32_at(&v, HEADER + 12), day.midnight + 7 * 3600);
+    v[HEADER + 92] = 0xbb;
+    let mut nap = v[HEADER..].to_vec();
+    nap[4..8].copy_from_slice(&1800u32.to_le_bytes());
+    nap[8..12].copy_from_slice(&(day.now - 1800).to_le_bytes());
+    nap[12..16].copy_from_slice(&day.now.to_le_bytes());
+    v.extend_from_slice(&nap);
+    let mut historic = nap.clone();
+    historic[0..4].copy_from_slice(&20261210u32.to_le_bytes());
+    for i in [8, 12] {
+        let t = u32_at(&historic, i) - 2 * 86400;
+        historic[i..i + 4].copy_from_slice(&t.to_le_bytes());
+    }
+    v.extend_from_slice(&historic);
+    let mut other = vec![0u8; STAGE];
+    other[1448..1452].copy_from_slice(&(day.now - 1800).to_le_bytes());
+    other[1456..1460].copy_from_slice(&day.now.to_le_bytes());
+    d.extend_from_slice(&other);
+    d[0] = 1;
+    let (result, detail) = session(day, 12, 20, &v, &d).unwrap();
+    assert_eq!(&result[HEADER + RECORD..], &v[HEADER + RECORD..]);
+    assert_eq!(result[HEADER + 92], 0xbb);
+    assert_eq!(&detail[1 + STAGE..], &other);
+    assert_eq!(primary(day, &result).unwrap().unwrap().1.seconds, 43200);
+}
+#[test]
+fn reject_corruption_overlap_duplicates_limits_and_future_sessions() {
+    let (mut v, d) = session(DAY, 7, 25, &[], &[]).unwrap();
+    assert_eq!(session(DAY, 13, 20, &v, &d), Err(-22));
+    assert_eq!(session(DAY, 8, 101, &v, &d), Err(-22));
+    assert_eq!(session(DAY, 7, 25, &v[..v.len() - 1], &d), Err(INVALID));
+    assert_eq!(session(DAY, 7, 25, &v, &d[1..]), Err(INVALID));
+    assert_eq!(
+        session(
+            Day {
+                now: DAY.now - 1,
+                ..DAY
+            },
+            7,
+            25,
+            &v,
+            &d
+        ),
+        Err(STALE)
+    );
+    let mut duplicate = d.clone();
+    duplicate.extend_from_slice(&d[1..]);
+    duplicate[0] = 1;
+    assert_eq!(session(DAY, 7, 25, &v, &duplicate), Err(INVALID));
+    v.extend_from_within(HEADER..);
+    assert_eq!(session(DAY, 7, 25, &v, &d), Err(-17));
+    v.resize(MAX_VIEW, 0);
+    v[HEADER..].fill(0);
+    assert_eq!(session(DAY, 7, 25, &v, &[]), Err(-28));
+}
