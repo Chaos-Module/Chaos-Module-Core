@@ -75,8 +75,9 @@ unsafe extern "C" fn gone(event: Obj) {
         BAR.track = 0;
         BAR.hits = [0; 3];
     }
-    if id == BAR.glass || BAR.track == 0 {
+    if BAR.glass != 0 && (id == BAR.glass || BAR.track == 0) {
         BAR.glass = 0;
+        super::RETIRED = true;
     }
     for i in 0..3 {
         if id == BAR.hits[i] {
@@ -87,6 +88,11 @@ unsafe extern "C" fn gone(event: Obj) {
 pub(super) unsafe fn release() {
     let old = BAR;
     BAR = NONE;
+    if old.glass != 0 {
+        // The callback may see an already cleared BAR. Defer the 288x96
+        // buffer until the next owner tick has observed an idle GPU.
+        super::RETIRED = true;
+    }
     REQUEST.store(3, Ordering::Release);
     if old.parent != 0 {
         home::unlisten(old.parent, gone);
@@ -213,12 +219,13 @@ pub(super) unsafe fn poll(root: u32, now: u32, batch: &mut Batch) -> bool {
         release();
         return false;
     };
+    let hits = BAR.hits;
     if BAR.root != root
         || BAR.button != button
         || BAR.parent != home::parent(root)
         || BAR.mode != pref
         || BAR.track == 0
-        || BAR.hits.contains(&0)
+        || hits.contains(&0)
     {
         release();
         if !mount(root, button, index) {
@@ -266,10 +273,12 @@ unsafe fn install_glass(x: usize, y: usize, batch: &mut Batch) {
     };
     let view = (components::image_backend().create)(BAR.track as Obj, src as _);
     if view.is_null() {
+        super::RETIRED = true;
         return;
     }
     if !home::listen(view as u32, gone, DELETE) {
         platform::lvx_object_delete(view);
+        super::RETIRED = true;
         return;
     }
     BAR.glass = view as u32;
