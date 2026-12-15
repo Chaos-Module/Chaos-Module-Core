@@ -184,3 +184,21 @@ calling_convention = "arm-aapcs"
 prototype = "int32_t(uint8_t *disabled)"
 status = "static_recovered"
 evidence = "C8FB722 passes the runtime byte to vibrator_is_disabled. C54E6DA sends command 15. C54E74C..56 writes only on success. Command 14 is a distinct persistent setter and is not used."
+
+[[symbol]]
+name = "surface_image_init"
+address = 0x1C0330F9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *descriptor)"
+status = "static_recovered"
+evidence = "C5F9586 calls 1C0330F8. Clears 112 bytes, sets descriptor size at +14, unit scales at +30/+34 and full opacity at +4C."
+
+[[symbol]]
+name = "surface_draw_image"
+address = 0x1C033479
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *layer, const void *descriptor, const int32_t *area)"
+status = "static_recovered"
+evidence = "C5F959A submits an image with source at +1C. 1C0334C8 creates task type 5, 1C03183E..46 copies the inclusive layer clip from +18 to task+38, 1C0334D6 copies 112 descriptor bytes."
