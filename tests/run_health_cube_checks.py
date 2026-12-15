@@ -230,7 +230,7 @@ def verify(ap, build):
     assert hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
     watch = Watch(ap, report["cube_intake"]["packages"])
     watch.start(build, report["cube_intake"]["packages"])
-    watch.press("健康修改")
+    watch.press("健康数据修改")
     watch.press("步数修改")
     assert "123" in watch.texts(), watch.texts()
     original = {p: watch.files[p] for p in FIELDS}
