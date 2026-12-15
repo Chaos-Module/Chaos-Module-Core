@@ -1,14 +1,8 @@
 //! Native application registration for Chaos.
 //!
-//! The descriptor layouts here are the firmware's own, recovered from the exact
-//! 3.101.043 image:
-//!
-//!   launcher_app_descriptor   64 bytes  (app_id @16, package name @8, icon @12)
-//!   firmware_page_descriptor 116 bytes  (lifecycle callbacks @76..100)
-//!
-//! An earlier revision of this file used a 14-byte struct with a made-up field
-//! order. `app_install` copies 64 bytes, so that would have handed the registry
-//! garbage. Nothing here is guessed.
+//! Descriptor layouts are firmware ABIs. The v4 registry copies 84 bytes
+//! and retains pointers to 168-byte page records. The 64/116-byte LVGL9
+//! and 60/112-byte LVGL8 layouts remain independently checked below.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, Ordering};
@@ -49,6 +43,8 @@ pub type PageFn = extern "C" fn(page: *mut c_void) -> i32;
 pub struct LauncherAppDescriptor {
     /// Written by `app_install` with intrusive registry links after copying.
     pub registry_links: [u32; 2],
+    #[cfg(chaos_p67_v4)]
+    pub registry_owner: *const c_void,
     /// Deep-copied by `app_install`; required non-null.
     pub package_name: *const u8,
     /// Deep-copied when non-null; `load_app_info` rejects a zero here.
@@ -58,22 +54,33 @@ pub struct LauncherAppDescriptor {
     /// bit2 = cannot be uninstalled.
     pub flags: u8,
     pub _reserved_19: u8,
+    #[cfg(chaos_p67_v4)]
+    pub registry_options: [u8; 4],
     pub owned_string_20: *const u8,
     pub owned_string_24: *const u8,
     pub launcher_metadata_callback: *const c_void,
-    #[cfg(not(chaos_lvgl8))]
+    #[cfg(chaos_p67_v4)]
+    pub _reserved_40: [u8; 20],
+    #[cfg(not(any(chaos_lvgl8, chaos_p67_v4)))]
     pub _reserved_32: [u8; 16],
     #[cfg(chaos_lvgl8)]
     pub _reserved_32: [u8; 12],
     /// Assigned by `app_install`: the allocated page registry.
     pub page_registry: *const c_void,
+    #[cfg(chaos_p67_v4)]
+    pub _reserved_64: [u8; 12],
+    #[cfg(not(chaos_p67_v4))]
     pub _reserved_52: [u8; 8],
     /// bit0 = hidden; cleared by `app_install` on success.
     pub hidden_flags: u8,
+    #[cfg(chaos_p67_v4)]
+    pub _reserved_77: [u8; 7],
+    #[cfg(not(chaos_p67_v4))]
     pub _reserved_61: [u8; 3],
 }
 
 #[repr(C)]
+#[cfg_attr(chaos_p67_v4, repr(align(8)))]
 pub struct FirmwarePageDescriptor {
     pub parent_descriptor: *const c_void,
     pub _reserved_04: [u8; 12],
@@ -86,14 +93,21 @@ pub struct FirmwarePageDescriptor {
     pub scheduler_deadline: i32,
     #[cfg(not(chaos_lvgl8))]
     pub scheduler_priority: i32,
+    #[cfg(chaos_p67_v4)]
+    pub _reserved_36: u32,
     pub async_destroy_state: u32,
+    #[cfg(chaos_p67_v4)]
+    pub page_options: u8,
     /// Registration defaults zero to 4.
     pub lifecycle_state: u8,
     /// Registration defaults zero to 4.
     pub layer: u8,
     /// Registration defaults zero to 2; quickapp uses 3.
     pub page_kind: u8,
+    #[cfg(not(chaos_p67_v4))]
     pub _reserved_43: u8,
+    #[cfg(chaos_p67_v4)]
+    pub _reserved_48: u32,
     pub activity_context: *const c_void,
     pub root_object: *mut c_void,
     pub on_signal: *const c_void,
@@ -104,6 +118,8 @@ pub struct FirmwarePageDescriptor {
     pub runtime_parent: *const c_void,
     /// Invoked as (page, root_object, start_data).
     pub on_create: Option<PageCreateFn>,
+    #[cfg(chaos_p67_v4)]
+    pub after_create: Option<PageCreateFn>,
     /// Invoked with page after the root exists.
     pub on_resume: Option<PageFn>,
     pub on_foreground_data: *const c_void,
@@ -114,7 +130,10 @@ pub struct FirmwarePageDescriptor {
     pub on_ui_destroy: Option<PageFn>,
     pub extension_104: *const c_void,
     pub extension_108: *const c_void,
+    #[cfg(not(chaos_p67_v4))]
     pub _reserved_112: [u8; 4],
+    #[cfg(chaos_p67_v4)]
+    pub runtime_tail: [u8; 44],
 }
 
 pub const PACKAGE_NAME: &[u8] = b"chaos\0";
@@ -123,14 +142,38 @@ pub const DISPLAY_NAME: &[u8] = b"Chaos\0";
 pub const LAUNCHER_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/chaos_icon.bin\0").as_bytes();
 
 /// The launcher calls this to obtain the app's display name. The descriptor
-/// slot at +28 must hold a *function*, not a string pointer: the firmware does
-/// `blx [node+0x1C]` on it, so putting a string there jumps into data.
-extern "C" fn chaos_display_name() -> *const u8 {
+/// slot is +28 on the original layouts and +36 on P67 v4.
+extern "C" fn chaos_display_name(#[cfg(chaos_p67_v4)] _app: *const LauncherAppDescriptor) -> *const u8 {
     DISPLAY_NAME.as_ptr()
 }
 
 // Every production ABI keeps independently checked descriptor boundaries.
-#[cfg(all(target_pointer_width = "32", not(chaos_lvgl8)))]
+#[cfg(all(target_pointer_width = "32", chaos_p67_v4))]
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<LauncherAppDescriptor>() == 84);
+    assert!(offset_of!(LauncherAppDescriptor, package_name) == 12);
+    assert!(offset_of!(LauncherAppDescriptor, launcher_icon_resource) == 16);
+    assert!(offset_of!(LauncherAppDescriptor, app_id) == 20);
+    assert!(offset_of!(LauncherAppDescriptor, launcher_metadata_callback) == 36);
+    assert!(offset_of!(LauncherAppDescriptor, page_registry) == 60);
+    assert!(offset_of!(LauncherAppDescriptor, hidden_flags) == 76);
+    assert!(size_of::<FirmwarePageDescriptor>() == 168);
+    assert!(align_of::<FirmwarePageDescriptor>() == 8);
+    assert!(offset_of!(FirmwarePageDescriptor, lifecycle_state) == 45);
+    assert!(offset_of!(FirmwarePageDescriptor, activity_context) == 52);
+    assert!(offset_of!(FirmwarePageDescriptor, root_object) == 56);
+    assert!(offset_of!(FirmwarePageDescriptor, on_signal) == 60);
+    assert!(offset_of!(FirmwarePageDescriptor, registry_next) == 76);
+    assert!(offset_of!(FirmwarePageDescriptor, on_create) == 84);
+    assert!(offset_of!(FirmwarePageDescriptor, after_create) == 88);
+    assert!(offset_of!(FirmwarePageDescriptor, on_resume) == 92);
+    assert!(offset_of!(FirmwarePageDescriptor, on_start) == 100);
+    assert!(offset_of!(FirmwarePageDescriptor, on_pause) == 104);
+    assert!(offset_of!(FirmwarePageDescriptor, on_stop) == 108);
+    assert!(offset_of!(FirmwarePageDescriptor, on_ui_destroy) == 112);
+};
+#[cfg(all(target_pointer_width = "32", not(any(chaos_lvgl8, chaos_p67_v4))))]
 const _: () = {
     assert!(core::mem::size_of::<LauncherAppDescriptor>() == 64);
     assert!(core::mem::size_of::<FirmwarePageDescriptor>() == 116);
@@ -153,11 +196,14 @@ const _: () = {
     assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_resume) == 76);
     assert!(core::mem::offset_of!(FirmwarePageDescriptor, on_ui_destroy) == 96);
 };
-#[cfg(target_pointer_width = "32")]
+#[cfg(all(target_pointer_width = "32", not(chaos_p67_v4)))]
 const _: () = {
     assert!(core::mem::offset_of!(LauncherAppDescriptor, package_name) == 8);
     assert!(core::mem::offset_of!(LauncherAppDescriptor, launcher_icon_resource) == 12);
     assert!(core::mem::offset_of!(LauncherAppDescriptor, launcher_metadata_callback) == 28);
+};
+#[cfg(target_pointer_width = "32")]
+const _: () = {
     assert!(core::mem::offset_of!(FirmwarePageDescriptor, page_name) == 16);
     assert!(core::mem::offset_of!(FirmwarePageDescriptor, page_id) == 20);
 };
@@ -229,21 +275,33 @@ extern "C" fn chaos_on_ui_destroy(page: *mut c_void) -> i32 {
 
 static mut APP_DESC: LauncherAppDescriptor = LauncherAppDescriptor {
     registry_links: [0, 0],
+    #[cfg(chaos_p67_v4)]
+    registry_owner: core::ptr::null(),
     package_name: PACKAGE_NAME.as_ptr(),
     launcher_icon_resource: LAUNCHER_ICON.as_ptr(),
     app_id: 0,
     flags: 0,
     _reserved_19: 0,
+    #[cfg(chaos_p67_v4)]
+    registry_options: [0; 4],
     owned_string_20: core::ptr::null(),
     owned_string_24: core::ptr::null(),
     launcher_metadata_callback: chaos_display_name as *const () as *const c_void,
-    #[cfg(not(chaos_lvgl8))]
+    #[cfg(chaos_p67_v4)]
+    _reserved_40: [0; 20],
+    #[cfg(not(any(chaos_lvgl8, chaos_p67_v4)))]
     _reserved_32: [0; 16],
     #[cfg(chaos_lvgl8)]
     _reserved_32: [0; 12],
     page_registry: core::ptr::null(),
+    #[cfg(chaos_p67_v4)]
+    _reserved_64: [0; 12],
+    #[cfg(not(chaos_p67_v4))]
     _reserved_52: [0; 8],
     hidden_flags: 0,
+    #[cfg(chaos_p67_v4)]
+    _reserved_77: [0; 7],
+    #[cfg(not(chaos_p67_v4))]
     _reserved_61: [0; 3],
 };
 
@@ -258,11 +316,18 @@ const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     scheduler_deadline: i32::MAX,
     #[cfg(not(chaos_lvgl8))]
     scheduler_priority: i32::MAX,
+    #[cfg(chaos_p67_v4)]
+    _reserved_36: 0,
     async_destroy_state: 0,
+    #[cfg(chaos_p67_v4)]
+    page_options: 0,
     lifecycle_state: 0,
     layer: 0,
     page_kind: 0,
+    #[cfg(not(chaos_p67_v4))]
     _reserved_43: 0,
+    #[cfg(chaos_p67_v4)]
+    _reserved_48: 0,
     activity_context: core::ptr::null(),
     root_object: core::ptr::null_mut(),
     on_signal: core::ptr::null(),
@@ -272,6 +337,8 @@ const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     registry_next: core::ptr::null(),
     runtime_parent: core::ptr::null(),
     on_create: Some(chaos_on_create),
+    #[cfg(chaos_p67_v4)]
+    after_create: None,
     #[cfg(chaos_manual_entry)]
     on_resume: None,
     #[cfg(not(chaos_manual_entry))]
@@ -292,7 +359,10 @@ const PAGE_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_ui_destroy: Some(chaos_on_ui_destroy),
     extension_104: core::ptr::null(),
     extension_108: core::ptr::null(),
+    #[cfg(not(chaos_p67_v4))]
     _reserved_112: [0; 4],
+    #[cfg(chaos_p67_v4)]
+    runtime_tail: [0; 44],
 };
 
 static mut PAGE_DESC: FirmwarePageDescriptor = PAGE_TEMPLATE;

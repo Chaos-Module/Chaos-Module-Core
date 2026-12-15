@@ -1,9 +1,10 @@
 //! Host regression: execute the production registration and lifecycle code.
 //! rustc --edition=2021 --test tests/app_registration.rs -o /tmp/chaos-app-tests
 #![allow(dead_code)]
+#![cfg_attr(target_os = "none", no_std)]
 
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[path = "../core/src/app.rs"]
 mod app;
@@ -47,6 +48,14 @@ mod platform {
         assert_eq!(desc.app_id, 0xc8);
         assert_eq!(page.app_id, desc.app_id);
         assert_eq!(page.page_id, 0);
+        #[cfg(chaos_p67_v4)]
+        {
+            assert!(desc.registry_owner.is_null() && desc.page_registry.is_null());
+            let title: extern "C" fn(*const app::LauncherAppDescriptor) -> *const u8 =
+                core::mem::transmute(desc.launcher_metadata_callback);
+            assert_eq!(core::ffi::CStr::from_ptr(title(desc).cast()).to_bytes(), b"Chaos");
+            assert!(page.after_create.is_none() && page.runtime_tail == [0; 44]);
+        }
         for index in 1..4 {
             let item=&*(*pages.add(index)).cast::<app::FirmwarePageDescriptor>();
             assert_eq!(item.page_id,index as u16);
@@ -56,11 +65,10 @@ mod platform {
         INSTALLED.store(ACCEPT_INSTALL.load(Ordering::SeqCst), Ordering::SeqCst);
     }
 
-    pub unsafe fn app_launcher_add(id: u16) -> i32 {
+    pub unsafe fn app_launcher_add(id: u16) {
         assert_eq!(id, 0xc8);
         assert!(INSTALLED.load(Ordering::SeqCst));
         LAUNCHER_CALLS.fetch_add(1, Ordering::SeqCst);
-        0
     }
 }
 

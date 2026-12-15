@@ -76,7 +76,10 @@ pub type AppInstallFn = unsafe extern "C" fn(
     page_count: u32,
 );
 
+#[cfg(not(chaos_p67_v4))]
 pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16) -> i32;
+#[cfg(chaos_p67_v4)]
+pub type AppLauncherAddFn = unsafe extern "C" fn(app_id: u16);
 
 pub type ActivityPageFinishFn = unsafe extern "C" fn(page_desc: *mut c_void) -> i32;
 pub type AppLookupFn = unsafe extern "C" fn(app_id: u32) -> *mut c_void;
@@ -95,9 +98,9 @@ pub unsafe fn app_install(
 }
 
 #[inline(always)]
-pub unsafe fn app_launcher_add(app_id: u16) -> i32 {
+pub unsafe fn app_launcher_add(app_id: u16) {
     let f: AppLauncherAddFn = core::mem::transmute(SYMBOLS.app_launcher_add);
-    f(app_id)
+    f(app_id);
 }
 
 #[inline(always)]
