@@ -1,0 +1,54 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "type_manager"
+address = 0x20101308
+isa = "data"
+prototype = "font manager slot"
+status = "static_recovered"
+evidence = "AP 4.103.053 2D0AE4, 2D0BC8 and 2D0C18 point to the same manager. Its +28 path table has 48/40/8 byte lists initialized at 2CFBEC..2CFC04."
+
+[[symbol]]
+name = "type_register"
+address = 0x0C390AC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char*,const char*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 2D0AC8 passes manager->paths, family, path to 2CFCA8."
+
+[[symbol]]
+name = "type_open"
+address = 0x0C390B05
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(const char*,u32,u32)"
+status = "static_recovered"
+evidence = "AP 4.103.053 2D0B04 stores name, u16 size and style before 2CFE50. Fallback is saved at wrapper +28."
+
+[[symbol]]
+name = "type_close"
+address = 0x0C390BCD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "AP 4.103.053 2D0BCC skips built-in 2CD82454, releases fallback and tail-calls 2D008C to close the wrapper."
+
+[[symbol]]
+name = "theme_registry"
+address = 0x200EB200
+isa = "data"
+prototype = "app registry sentinel slot"
+status = "static_recovered"
+evidence = "AP 4.103.053 606E8A app lookup through registry +28, vtable +4. The source field is now at record +16."
+
+[[symbol]]
+name = "theme_refresh"
+address = 0x0C6C8661
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(u32)"
+status = "static_recovered"
+evidence = "AP 4.103.053 608660 obtains the live model from 20108EB4 and tail-calls 606E44 with (model +112, id). Source transferred at 606E94..98."
