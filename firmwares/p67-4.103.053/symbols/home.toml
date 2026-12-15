@@ -1,0 +1,37 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "dial_snapshot"
+address = 0x0C82D4E5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t width)"
+status = "static_recovered"
+evidence = "Watchface method at 2CDED944. C82D4F8 branches on 336 px. Full width sets identity zoom, borrows via C907A78 and renders format 15. C82D58A returns the borrow on failure."
+
+[[symbol]]
+name = "dial_snapshot_return"
+address = 0x0C907B99
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *descriptor)"
+status = "static_recovered"
+evidence = "C907B9E..D6 accepts a nonnull descriptor matching one of three cache slots, clears only bit zero of +4C and returns one. Unknown descriptors return zero."
+
+[[symbol]]
+name = "dial_snapshot_pool"
+address = 0x20119A68
+isa = "data"
+prototype = "three snapshot slots, stride 80"
+status = "static_recovered"
+evidence = "C907A9A..B0A scans three slots at 50 hex intervals. All-busy fallback can reclaim active entries. Only use the first free initialized slot on the UI thread."
+
+[[symbol]]
+name = "home_redraw"
+address = 0x0C88EB95
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *object, uint32_t format, void *image)"
+status = "static_recovered"
+evidence = "C88EB94..BE holds the render lock around 1C065C58 and returns its result. C82D542 and C6F1D78 use the same format-15 path."
