@@ -37,6 +37,12 @@ pub(crate) unsafe fn child(p: u32, i: u32) -> u32 {
 pub(crate) unsafe fn contains(p: u32, c: u32) -> bool {
     c != 0 && (0..count(p)).any(|i| child(p, i) == c)
 }
+/// Return the direct parent object pointer stored at offset 4 of an LVGL object.
+/// Used to escape home_box clipping: the s541 LAYER must be parented to the
+/// launcher panel content container (parent of roots[0]), not the home_box itself.
+pub(crate) unsafe fn parent(obj: u32) -> u32 {
+    if valid(obj) { word(obj, 4) } else { 0 }
+}
 pub(crate) unsafe fn button(p: u32) -> bool {
     valid(p) && word(p, 0) == S.home_button_class as u32
 }
