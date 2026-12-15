@@ -35,12 +35,15 @@ mod generated_symbols {
     }
     unsafe extern "C" fn alloc(_: u32, n: u32) -> *mut u8 {
         extern "C" {
-            fn malloc(n: usize) -> *mut u8;
+            fn malloc(n: usize) -> *mut c_void;
         }
-        malloc(n as usize)
+        malloc(n as usize).cast()
     }
-    extern "C" {
-        fn free(p: *mut u8);
+    unsafe extern "C" fn release(p: *mut u8) {
+        extern "C" {
+            fn free(p: *mut c_void);
+        }
+        free(p.cast())
     }
     unsafe extern "C" fn seek(fd: i32, pos: i64, w: u32) -> i64 {
         fs(|s| {
@@ -64,7 +67,7 @@ mod generated_symbols {
     }
     pub const SYMBOLS: Symbols = Symbols {
         user_memalign: alloc,
-        user_free: free,
+        user_free: release,
         capture_lseek: seek,
         nuttx_fsync: sync,
     };
