@@ -221,7 +221,7 @@ unsafe fn ancestor_of_grid(grid: u32, ancestor: u32) -> bool {
 pub(super) unsafe fn watch_entry(grid: u32) -> bool {
     let next = motion_parent(grid);
     if WATCH_GRID != grid || MOTION_PARENT != next {
-        stop_watch();
+        remove_watch();
         WATCH_GRID = grid;
         MOTION_PARENT = next;
     }
@@ -240,6 +240,16 @@ pub(super) unsafe fn watch_entry(grid: u32) -> bool {
 }
 
 pub(super) unsafe fn stop_watch() {
+    // The layout and live scene share one instance descriptor. Releasing
+    // either client must not break a surviving live background.
+    #[cfg(not(chaos_p67_v4))]
+    if WATCH_GRID != 0 && launcher() == WATCH_GRID && super::live::uses(WATCH_GRID) {
+        return;
+    }
+    remove_watch();
+}
+
+unsafe fn remove_watch() {
     let grid = WATCH_GRID;
     if grid != 0 && launcher() == grid {
         #[cfg(not(chaos_p67_v4))]
@@ -401,7 +411,25 @@ pub(super) unsafe fn clear_snapshot(grid: u32) -> bool {
 }
 
 #[cfg(not(chaos_p67_v4))]
-pub(super) unsafe fn begin_transition(grid: u32, event: u32) -> bool {
+pub(super) unsafe fn position_bound(grid: u32) -> bool {
+    if WATCH_GRID != grid || !safe_ptr(MOTION_PARENT) || !ancestor_of_grid(grid, MOTION_PARENT) {
+        return false;
+    }
+    let cb = descriptor(MOTION_PARENT, entry_dispatch as *const () as u32);
+    cb != 0 && word(cb, 4) == parent(parent(grid)) && matches!(word(cb, 8), 0 | 9)
+}
+
+#[cfg(not(chaos_p67_v4))]
+pub(super) unsafe fn is_position_begin(grid: u32, event: u32) -> bool {
+    position_bound(grid)
+        && word(event, 0) == MOTION_PARENT
+        && word(event, 4) == MOTION_PARENT
+        && word(event, 12) == parent(parent(grid))
+        && word(SYMBOLS.launcher_snapshot_slot as u32, 0) == 0
+}
+
+#[cfg(not(chaos_p67_v4))]
+pub(super) unsafe fn begin_transition(grid: u32, event: u32, live: bool) -> bool {
     let page = word(event, 12); // same user data as root_pos_change_cb
     if !safe_ptr(page) || page != parent(parent(grid)) {
         return false;
@@ -412,14 +440,14 @@ pub(super) unsafe fn begin_transition(grid: u32, event: u32) -> bool {
     }
     core::ptr::write_volatile(SYMBOLS.launcher_transition_slot as u32 as *mut u8, 1);
     if y == 0 {
-        // Preserve the native input-block bit at close begin, without the
-        // native geometry reset that precedes its screenshot capture.
-        let flags = (grid + 0x8b8) as *mut u8;
-        core::ptr::write_volatile(flags, core::ptr::read_volatile(flags) | 4);
+        // The exact native close call updates the input bit and companion
+        // byte. With (0, 0) it does not reflow the prepared cloud.
+        let close: unsafe extern "C" fn(u32, u32, u32) = transmute(SYMBOLS.launcher_close_input);
+        close(grid, 0, 0);
     }
     // Keep the native bitmap animation, capturing the prepared honeycomb.
     // Calling the original position handler here would first reset to stock.
-    if y == 0 || y == HEIGHT {
+    if !live && (y == 0 || y == HEIGHT) {
         let capture: unsafe extern "C" fn(u32) = transmute(SYMBOLS.launcher_create_snapshot);
         capture(page);
     }

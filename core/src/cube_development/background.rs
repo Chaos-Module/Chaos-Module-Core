@@ -74,6 +74,9 @@ static mut LAYERS: [Layer; 5] = [Layer {
     texture: 0,
 }; 5];
 unsafe extern "C" fn gone(e: Obj) {
+    if e.is_null() || e.cast::<u32>().read() != e.cast::<u32>().add(1).read() {
+        return;
+    }
     let obj = platform::motion_event_object(e) as u32;
     for layer in &mut *ptr::addr_of_mut!(LAYERS) {
         if layer.view == obj {
@@ -81,6 +84,8 @@ unsafe extern "C" fn gone(e: Obj) {
             layer.texture = 0;
         }
         if layer.parent == obj {
+            #[cfg(not(chaos_p67_v4))]
+            display::grid::live::detach(obj, true);
             *layer = Layer::default();
         }
     }
@@ -89,6 +94,10 @@ unsafe fn dispose(i: usize) {
     let last = core::mem::take(&mut LAYERS[i]);
     if last.parent == 0 {
         return;
+    }
+    #[cfg(not(chaos_p67_v4))]
+    if i == 0 {
+        display::grid::live::detach(last.parent, false);
     }
     if last.view != 0 && home::contains(last.parent, last.view) {
         platform::lvx_object_delete(last.view as Obj);
@@ -122,6 +131,21 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
             dirty = true;
         }
     } else if texture != 0 {
+        #[cfg(not(chaos_p67_v4))]
+        if i == 0 {
+            if let Some(cfg) = SETTINGS.filter(|c| c.period != 0) {
+                if display::grid::live::bind(p, cfg.owner, texture) {
+                    let old = core::mem::take(&mut LAYERS[i].view);
+                    if old != 0 && home::contains(p, old) {
+                        platform::lvx_object_delete(old as Obj);
+                    }
+                    let changed = LAYERS[i].texture != texture;
+                    LAYERS[i].texture = texture;
+                    return dirty || changed;
+                }
+                display::grid::live::detach(p, false);
+            }
+        }
         let v = LAYERS[i].view;
         if v == 0 {
             let obj = (components::image_backend().create)(p as Obj, texture as _);
@@ -409,7 +433,7 @@ pub(crate) unsafe fn tick() {
         }
     }
     let parents = core::array::from_fn(|i| {
-        if transparent || LAYERS[i].view != 0 {
+        if transparent || LAYERS[i].texture != 0 {
             LAYERS[i].parent
         } else {
             0

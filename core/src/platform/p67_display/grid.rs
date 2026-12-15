@@ -5,6 +5,8 @@
 //! Native object lifetime, transitions and input dispatch. Geometry and gesture
 //! decisions come from the registered Cube. No native object pointers enter it.
 mod geometry;
+#[cfg(not(chaos_p67_v4))]
+pub(crate) mod live;
 mod native;
 use crate::{cube_runtime, platform};
 use core::ptr;
@@ -524,10 +526,14 @@ unsafe extern "C" fn entry_event(event: u32) {
 #[cfg(not(chaos_p67_v4))]
 unsafe fn before_scroll(event: u32) -> u32 {
     let code = platform::lv_event_get_code(event as _);
-    if !active() || DRAWING || IN_LAYOUT || !matches!(code, 9 | 11 | 12) {
+    if DRAWING || IN_LAYOUT || !matches!(code, 9 | 11 | 12) {
         return 0;
     }
     let grid = fw::launcher();
+    let live = code == 9 && grid != 0 && live::begin(grid, event);
+    if !active() {
+        return (live && fw::begin_transition(grid, event, true)) as u32;
+    }
     if grid == 0 || !fw::entry_source(grid, event) || !prepare(grid) {
         return 0;
     }
@@ -547,7 +553,7 @@ unsafe fn before_scroll(event: u32) -> u32 {
     if FAULT_PENDING {
         return 0;
     }
-    fw::begin_transition(OWNER, event) as u32
+    fw::begin_transition(OWNER, event, live) as u32
 }
 
 pub(crate) unsafe fn destroyed(object: u32) {
