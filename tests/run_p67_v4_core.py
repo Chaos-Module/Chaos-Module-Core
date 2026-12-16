@@ -1,18 +1,21 @@
 """Exercise the compiled P67 Core with stock application and launcher registration."""
 import argparse
 from pathlib import Path
+import tomllib
 
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_SP
 
 from p67_v4_core import Core
-from p67_v4_firmware import Firmware
+from p67_v4_firmware import Firmware, FW
 from run_p67_v4_registration import registry_model
 
 NODE, POINTERS, LOOKUP = 0x20006000, 0x20006100, 0x20006200
 MODEL, OBSERVER = 0x20006400, 0x20006600
 REGISTRATION = b"/data/chaos/core-registration.state"
 TRACE = b"/data/chaos/settings.trace"
+SETTINGS = b"/data/chaos/settings.cfg"
+STATE = b"/data/chaos/settings.state"
 PAGES = {0: "main", 1: "settings", 2: "about", 3: "tools", 5: "connect",
          6: "connect_approval", 7: "cube_management", 8: "motion_gallery"}
 CANDIDATES = (0xCD, 0xC8, 0xCE, 0xCF)
@@ -35,6 +38,8 @@ class Runtime(Firmware):
         self.allocations, self.trace = registry_model(self, NODE, POINTERS, LOOKUP)
         self.launched, self.workers, self.history = [], [], []
         self.timers, self.files = {}, {}
+        self.opens = []
+        self.read_error = self.close_error = False
         self.pending = None
         self.no_timer = False
         self.next_timer = 0x20008000
@@ -45,7 +50,8 @@ class Runtime(Firmware):
         # Run the stock launcher wrapper and its ID lookup. Model rendering.
         self.model(0x0C6C65D4, lambda model, node, *_: self.launched.append((model, node)))
         for name, callback in (
-            ("nuttx_open", self.open), ("nuttx_write", self.write), ("nuttx_close", self.close),
+            ("nuttx_open", self.open), ("nuttx_read", self.read_file),
+            ("nuttx_write", self.write), ("nuttx_close", self.close),
             ("lv_timer_create", self.timer), ("lv_timer_del", self.delete),
             ("nuttx_task_spawn", self.spawn),
         ):
@@ -59,13 +65,28 @@ class Runtime(Firmware):
     def open(self, path, flags, mode, _):
         name = self.string(path)
         assert self.pending is None
+        self.opens.append(name)
         if flags == 1:
-            assert name in (b"/data/chaos/disable-touch-palm.cfg", b"/data/chaos/settings.cfg")
-            return -2
-        assert name in (REGISTRATION, TRACE) and (flags, mode) == (0x26, 0o644), (name, flags, mode)
+            assert name in (b"/data/chaos/disable-touch-palm.cfg", SETTINGS), name
+            if name not in self.files:
+                return -2
+            self.pending, self.offset = name, 0
+            return 9
+        assert name in (REGISTRATION, TRACE, STATE) and (flags, mode) == (0x26, 0o644), (name, flags, mode)
         self.files[name] = b""
         self.pending = name
         return 9
+
+    def read_file(self, fd, out, count, _):
+        assert fd == 9 and self.pending == SETTINGS and count
+        if self.read_error and self.offset:
+            return -5
+        # A short read does not imply EOF.
+        part = self.files[self.pending][self.offset:self.offset + 1]
+        if part:
+            self.cpu.mem_write(out, part)
+            self.offset += 1
+        return len(part)
 
     def write(self, fd, src, count, _):
         assert fd == 9 and self.pending is not None and count
@@ -77,7 +98,9 @@ class Runtime(Firmware):
         assert fd == 9 and self.pending is not None
         if self.pending == REGISTRATION:
             self.history.append(self.files[self.pending])
+        error = self.pending == SETTINGS and self.close_error
         self.pending = None
+        return -5 if error else 0
 
     def timer(self, callback, period, context, _):
         assert callback & 1 and callback in self.core.code
@@ -149,6 +172,54 @@ class Runtime(Firmware):
         assert [ms for _, ms, _ in self.timers.values()] == [150]
 
 
+def check_settings(ap, core):
+    for config, read_error, close_error in (
+        (b"", False, False), (b"\0", False, False), (b"\2", False, False),
+        (b"\1x", False, False), (b"\1", True, False), (b"\1", False, True),
+    ):
+        m = Runtime(ap, core)
+        m.files[SETTINGS] = config
+        m.read_error, m.close_error = read_error, close_error
+        assert m.boot() == b"registered\n"
+        m.tick(400)
+        assert m.pending is None and m.opens.count(SETTINGS) == 1 and STATE not in m.files
+        assert [ms for _, ms, _ in m.timers.values()] == [150], (config, read_error, close_error)
+
+    m = Runtime(ap, core)
+    m.files[SETTINGS] = b"\1"
+    assert m.boot() == b"registered\n"
+    m.tick(400)
+    assert STATE not in m.files and m.pending is None
+    abi = tomllib.loads((FW / "abi/settings.toml").read_text())
+    ctx, flags = 0x2000A000, 0x2000A100
+    refreshed = []
+    m.model(0x0C901054, lambda *_: flags)
+    m.model(m.symbols["settings_list_refresh"], lambda view, *_: refreshed.append(view))
+    slot = m.symbols["settings_context"]
+    for view in (0x2000B000, 0x2000C000):
+        m.put(slot, ctx)
+        m.put(ctx, view, 0)
+        m.tick(400)
+        assert m.files[STATE] == b"\2"
+        start = view + abi["live_vtable_offset"]
+        m.put(view, m.symbols["settings_list_class"])
+        m.put(start, *abi["original_vtable"])
+        m.put(ctx + 4, view)
+        m.tick(400)
+        m.tick(400)
+        assert m.files[STATE] == b"\0" and refreshed.count(view) == 1
+        assert m.call(m.word(start + 20), view, 0) == 10
+        m.put(slot, 0)
+        m.tick(400)
+    assert m.opens.count(SETTINGS) == 1 and m.opens.count(STATE) == 4
+    assert refreshed == [0x2000B000, 0x2000C000]
+    m.put(slot, ctx)
+    m.put(start, 1)
+    m.tick(400)
+    assert m.files[STATE] == b"\1" and m.word(start) == 1 and len(refreshed) == 2
+    assert [ms for _, ms, _ in m.timers.values()] == [150]
+
+
 def partial_registration(ap, core, address, value):
     m = Runtime(ap, core)
     # Change the simulated registry between app_install and the acknowledgement.
@@ -197,6 +268,8 @@ def verify(ap):
                          (NODE + 60, 0x201FEFFC), (NODE + 60, POINTERS + 2), (NODE + 76, 1),
                          (POINTERS, 7), (POINTERS + 4, 0), (POINTERS + 8, 0), (POINTERS + 36, NODE)):
         partial_registration(ap, core, field, value)
+    check_settings(ap, core)
+    print("P67 v4 settings: exact switch, short reads, errors, rebuilt lists and state transitions passed")
     print("P67 v4 compiled Core: identity, UI owner, 4 registry slots, 8 sparse pages, launcher and Cube worker passed")
 
 

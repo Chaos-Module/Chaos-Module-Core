@@ -202,9 +202,10 @@ pub unsafe fn enabled() -> bool {
     // While observing new v4 lists there is no recurring file access.
     #[cfg(chaos_p67_v4)]
     if CONFIGURED.load(Ordering::Acquire) { return true; }
-    let mut byte = [0u8; 1];
-    let n = crate::metrics::chaos_fs_read(CFG_PATH.as_ptr(), byte.as_mut_ptr(), 1);
-    let enabled = n == 1 && byte[0] == 1;
+    // Require EOF after the switch. A longer record may have a valid prefix.
+    let mut bytes = [0u8; 2];
+    let n = crate::metrics::chaos_fs_read(CFG_PATH.as_ptr(), bytes.as_mut_ptr(), bytes.len() as u32);
+    let enabled = n == 1 && bytes[0] == 1;
     #[cfg(chaos_p67_v4)]
     CONFIGURED.store(enabled, Ordering::Release);
     enabled
