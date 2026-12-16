@@ -9,6 +9,16 @@ use super::{
 use core::mem::{align_of, size_of};
 use sha2::{Digest, Sha256};
 
+// Keep variable shifts on native words. Core links a freestanding ARM
+// object without the compiler runtime's 64-bit shift helpers.
+pub(super) fn bit(i: usize) -> u64 {
+    let half = 1u32 << (i % 32);
+    if i < 32 {
+        u64::from(half)
+    } else {
+        u64::from(half) << 32
+    }
+}
 pub(super) struct Snapshot {
     raw: [Bytes; COUNT],
     storage: Bytes,
@@ -61,12 +71,12 @@ impl Snapshot {
         if &self.revision != revision {
             return Err(STALE);
         }
-        if bits == 0 || self.book().count < 64 && bits >> self.book().count != 0 {
+        if bits == 0 || (64 - bits.leading_zeros()) as usize > self.book().count {
             return Err(-22);
         }
         if edit {
             for (i, row) in self.book().entries().iter().enumerate() {
-                if bits & (1 << i) != 0
+                if bits & bit(i) != 0
                     && (row.entry.locked()
                         || bits.count_ones() > 1 && row.entry.flags & EXCLUDED != 0)
                 {

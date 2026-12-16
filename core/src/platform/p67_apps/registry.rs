@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+//! UI-task access to the P67 3.101.043 native registry and quick app proxy.
+//! Borrowed pointers are never stored in the catalog or across a UI callback.
+use super::{
+    catalog::{Book, Entry, Package, Row, LOCKED, NATIVE},
+    Result, BAD, STALE,
+};
+use crate::{
+    generated_symbols::SYMBOLS as S,
+    platform::{
+        self,
+        p67_memory::{half, ram, readable, word},
+    },
+};
+use core::{mem::transmute, ptr};
+
+#[derive(Clone, Copy)]
+struct Node {
+    p: u32,
+    id: u32,
+}
+fn data(p: u32, n: u32) -> bool {
+    p & 3 == 0 && ram(p, n)
+}
+unsafe fn copy_name(p: u32) -> Option<Package> {
+    if !readable(p, 44) {
+        return None;
+    }
+    let mut text = [0; 44];
+    for (i, c) in text.iter_mut().enumerate() {
+        *c = ptr::read_volatile((p as *const u8).add(i));
+        if *c == 0 {
+            let s = core::str::from_utf8(&text[..i]).ok()?;
+            return (!s.is_empty() && !s.chars().any(char::is_control)).then_some(text);
+        }
+    }
+    None
+}
+unsafe fn walk(mut visit: impl FnMut(Node, Package)) -> Result<u32> {
+    let head = word(S.theme_registry as u32, 0);
+    if !data(head, 8) {
+        return Err(-11);
+    }
+    let mut p = word(head, 4);
+    let mut signature = head;
+    for _ in 0..=256 {
+        if p == head {
+            return Ok(signature);
+        }
+        if !data(p, 64) {
+            return Err(BAD);
+        }
+        let id = half(p, 16);
+        let key = word(p, 8);
+        signature = signature.rotate_left(7).wrapping_add(p ^ key ^ id);
+        if let Some(pkg) = copy_name(key) {
+            visit(Node { p, id }, pkg);
+        }
+        p = word(p, 4);
+    }
+    Err(BAD)
+}
+pub(super) unsafe fn signature() -> Result<u32> {
+    // No filesystem activity and no allocation. Include the live hidden bit so
+    // a firmware re-registration that reused the same node is also observed.
+    let mut state = 0u32;
+    let list = walk(|n, _| state = state.rotate_left(5) ^ u32::from(n.hidden()))?;
+    Ok(list ^ state)
+}
+unsafe fn lookup(pkg: &Package) -> Result<Option<Node>> {
+    let mut found = None;
+    let mut duplicate = false;
+    walk(|node, key| {
+        if key == *pkg {
+            duplicate |= found.replace(node).is_some();
+        }
+    })?;
+    if duplicate {
+        return Err(BAD);
+    }
+    if let Some(n) = found {
+        if n.id == 0 || n.id == 65535 || platform::app_lookup(n.id) as u32 != n.p {
+            return Err(STALE);
+        }
+    }
+    Ok(found)
+}
+impl Node {
+    unsafe fn hidden(self) -> bool {
+        ptr::read_volatile((self.p + 60) as *const u8) & 1 != 0
+    }
+    unsafe fn set(self, hidden: bool, force: bool) {
+        if self.hidden() == hidden && !force {
+            return;
+        }
+        let flags = (self.p + 60) as *mut u8;
+        let value = ptr::read_volatile(flags);
+        ptr::write_volatile(flags, (value & !1) | u8::from(hidden));
+        let remove: unsafe extern "C" fn(u32) = transmute(S.app_launcher_remove);
+        remove(self.id);
+        if !hidden {
+            platform::app_launcher_add(self.id as u16);
+        }
+    }
+}
+unsafe fn proxy_ready() -> bool {
+    let table = word(S.quickapp_proxy_slot as u32, 0);
+    data(table, 4)
+}
+unsafe fn valid_registry() -> bool {
+    let api = word(S.theme_registry as u32, 24);
+    readable(api, 0x5c)
+        && api & 3 == 0
+        && [4, 12, 88].iter().all(|&off| {
+            let p = word(api, off);
+            p & 1 != 0 && readable(p & !1, 2)
+        })
+}
+/// The installed proxy provides all borrowed fields, including the native
+/// extra, name, version and fingerprint. Never synthesize a registration.
+unsafe fn installed(row: &Row) -> Result<[u32; 11]> {
+    if !proxy_ready() || !valid_registry() {
+        return Err(-11);
+    }
+    if !row.signed {
+        return Err(-13);
+    }
+    let mut info = [0u32; 11];
+    let get: unsafe extern "C" fn(*const u8, *mut u32) -> i32 = transmute(S.quickapp_info);
+    if get(row.entry.package.as_ptr(), info.as_mut_ptr()) != 0 {
+        return Err(-2);
+    }
+    if copy_name(info[0]) != Some(row.entry.package)
+        || !readable(info[1], 1)
+        || !readable(info[3], 1)
+        || !readable(info[4], 20)
+        || !data(info[8], 0x127)
+        || info[8] != info[0]
+        || info[4] != info[0] + 0x10c
+    {
+        return Err(STALE);
+    }
+    for (i, b) in row.fingerprint.iter().enumerate() {
+        if ptr::read_volatile((info[4] as *const u8).add(i)) != *b {
+            return Err(STALE);
+        }
+    }
+    Ok(info)
+}
+unsafe fn context(row: &Row) -> Result<u32> {
+    if !valid_registry() {
+        return Err(-11);
+    }
+    let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
+    let ctx = get(row.entry.package.as_ptr());
+    if !data(ctx, 0xd0) || copy_name(word(ctx, 4)) != Some(row.entry.package) {
+        return Err(-2);
+    }
+    Ok(ctx)
+}
+unsafe fn restore(row: &Row) -> Result<Node> {
+    let info = installed(row)?;
+    let id = ptr::read_volatile(S.quickapp_next_id as *const u16);
+    if matches!(id, 0 | 65535) || !platform::app_lookup(id.into()).is_null() {
+        return Err(-16);
+    }
+    let add: unsafe extern "C" fn(u16, *const u32) -> i32 = transmute(S.quickapp_register);
+    if add(id, info.as_ptr()) != 0 {
+        return Err(-12);
+    }
+    let node = lookup(&row.entry.package)?.ok_or(-2)?;
+    if node.id != u32::from(id) {
+        return Err(STALE);
+    }
+    context(row)?;
+    Ok(node)
+}
+pub(super) unsafe fn visibility(row: &Row, force: bool) -> Result<()> {
+    if row.entry.locked() {
+        return Err(-13);
+    }
+    let hidden = row.entry.hidden();
+    let node = match lookup(&row.entry.package)? {
+        Some(n) => n,
+        None if hidden => return Ok(()),
+        None => restore(row)?,
+    };
+    // Refuse same-named native records without the real quick-app extra.
+    context(row)?;
+    node.set(hidden, force && hidden);
+    Ok(())
+}
+pub(super) unsafe fn launch(row: &Row) -> Result<()> {
+    installed(row)?;
+    let launch: unsafe extern "C" fn(*const u8, *const u8) -> i32 = transmute(S.quickapp_launch);
+    if launch(row.entry.package.as_ptr(), row.fingerprint.as_ptr()) != 0 {
+        return Err(-2);
+    }
+    Ok(())
+}
+pub(super) unsafe fn can_uninstall(row: &Row) -> Result<()> {
+    if row.entry.locked() {
+        return Err(-13);
+    }
+    installed(row)?;
+    lookup(&row.entry.package)?.ok_or(-2)?;
+    let ctx = context(row)?;
+    if ptr::read_volatile((ctx + 58) as *const u8) != 0 {
+        return Err(-16);
+    }
+    Ok(())
+}
+pub(super) unsafe fn uninstall(row: &Row) -> Result<()> {
+    can_uninstall(row)?;
+    let remove: unsafe extern "C" fn(*const u8, *const u8) = transmute(S.quickapp_uninstall);
+    remove(row.entry.package.as_ptr(), row.fingerprint.as_ptr());
+    Ok(())
+}
+pub(super) unsafe fn system(book: &Book, offset: u32, entries: &mut [Entry]) -> Result<(u32, u32)> {
+    let mut total = 0;
+    let mut count = 0;
+    walk(|node, pkg| {
+        if book.find(&pkg).is_some() {
+            return;
+        }
+        if total >= offset && count < entries.len().min(7) {
+            let e = &mut entries[count];
+            *e = Entry::EMPTY;
+            e.flags = NATIVE | LOCKED;
+            e.name[..44].copy_from_slice(&pkg);
+            let label = b"ID ";
+            e.package[..3].copy_from_slice(label);
+            let mut n = node.id;
+            let mut end = 4;
+            while n >= 10 {
+                end += 1;
+                n /= 10;
+            }
+            n = node.id;
+            for i in (3..end).rev() {
+                e.package[i] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+            count += 1;
+        }
+        total += 1;
+    })?;
+    Ok((count as u32, total))
+}

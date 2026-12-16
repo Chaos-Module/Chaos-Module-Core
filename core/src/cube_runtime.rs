@@ -103,6 +103,8 @@ struct HostV1 {
     health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
+    #[cfg(chaos_application_service)]
+    applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -118,7 +120,11 @@ const _: () = {
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     assert!(mem::offset_of!(HostV1, health) == 236);
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-    assert!(mem::offset_of!(HostV1, health_record) == 240 && mem::size_of::<HostV1>() == 244);
+    assert!(mem::offset_of!(HostV1, health_record) == 240);
+    #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_application_service)))]
+    assert!(mem::size_of::<HostV1>() == 244);
+    #[cfg(chaos_application_service)]
+    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::size_of::<HostV1>() == 248);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -194,6 +200,8 @@ impl HostV1 {
             health:platform::p67_health::command,
             #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
             health_record:platform::p67_health::record,
+            #[cfg(chaos_application_service)]
+            applications:platform::p67_apps::command,
         }
     }
 }
@@ -572,6 +580,8 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     crate::cube_development::background::tick();
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
     platform::p67_display::theme::tick();
+    #[cfg(chaos_application_service)]
+    platform::p67_apps::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);

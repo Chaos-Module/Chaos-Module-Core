@@ -15,6 +15,8 @@ pub(crate) mod p67_display;
 pub(crate) mod p67_health;
 #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) mod p67_storage;
+#[cfg(all(feature="cube-intake",chaos_application_service))]
+pub(crate) mod p67_apps;
 pub mod identity;
 mod events;
 #[cfg(feature = "cube-intake")]

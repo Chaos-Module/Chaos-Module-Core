@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: Apache-2.0
+//! P67 3.101.043 local application service. The public tail borrows an owned
+//! writable catalog for one UI callback. Never trust module-supplied metadata.
+mod catalog;
+mod journal;
+mod json;
+mod prefs;
+mod registry;
+mod size;
+mod snapshot;
+
+use crate::{cube_intake, cube_pages, cube_runtime};
+use catalog::{name, Entry, EXCLUDED, HIDDEN, LIMIT, RESTART};
+use core::{mem, ptr};
+use sha2::{Digest, Sha256};
+use snapshot::{bit, Snapshot};
+type Result<T> = core::result::Result<T, i32>;
+const BAD: i32 = -74;
+const STALE: i32 = -116;
+const INCOMPLETE: u32 = 2;
+const ROLE: u8 = 6;
+const LIST: u32 = 1;
+const SIZE: u32 = 2;
+const OPEN: u32 = 3;
+const HIDE: u32 = 4;
+const SHOW: u32 = 5;
+const EXCLUDE: u32 = 6;
+const INCLUDE: u32 = 7;
+const DEEP: u32 = 8;
+const NORMAL: u32 = 9;
+const REAPPLY: u32 = 10;
+const CONFIRM: u32 = 11;
+const UNINSTALL: u32 = 12;
+const SYSTEM: u32 = 13;
+const ATTACH: u32 = 14;
+const DETACH: u32 = 15;
+
+#[repr(C)]
+pub(crate) struct Catalog {
+    version: u32,
+    count: u32,
+    deep: u32,
+    status: u32,
+    revision: [u8; 32],
+    selected: [u32; 2],
+    succeeded: [u32; 2],
+    failed: [u32; 2],
+    offset: u32,
+    total: u32,
+    entries: [Entry; LIMIT],
+}
+const _: () = {
+    assert!(mem::size_of::<Catalog>() == 9552);
+    assert!(mem::size_of::<Entry>() == 148);
+    assert!(mem::offset_of!(Catalog, entries) == 80);
+};
+impl Catalog {
+    fn mask(&self) -> u64 {
+        self.selected[0] as u64 | ((self.selected[1] as u64) << 32)
+    }
+    fn set(&mut self, i: usize, ok: bool) {
+        let flags = if ok {
+            &mut self.succeeded
+        } else {
+            &mut self.failed
+        };
+        flags[i / 32] |= 1 << (i % 32);
+    }
+    fn accepted(&self) -> i32 {
+        (self.succeeded[0].count_ones() + self.succeeded[1].count_ones()) as i32
+    }
+}
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+struct State {
+    owner: u32,
+    delay: u8,
+    last: Option<u32>,
+    scan: Option<size::Scan>,
+    detail: bool,
+    watching: bool,
+    pending_refresh: u8,
+}
+impl State {
+    const EMPTY: Self = Self {
+        owner: 0,
+        delay: 0,
+        last: None,
+        scan: None,
+        detail: false,
+        watching: true,
+        pending_refresh: 0,
+    };
+}
+static mut STATE: State = State::EMPTY;
+unsafe fn read(state: &mut State, s: &Snapshot, c: &mut Catalog, system: bool) -> Result<i32> {
+    state.detail = false;
+    c.version = 1;
+    c.deep = s.deep as u32;
+    c.revision = s.revision;
+    c.selected = [0; 2];
+    if system {
+        let (count, total) = registry::system(s.book(), c.offset, &mut c.entries)?;
+        c.count = count;
+        c.total = total;
+    } else {
+        c.offset = 0;
+        c.count = s.book().count as u32;
+        c.total = c.count;
+        for (entry, row) in c.entries.iter_mut().zip(s.book().entries()) {
+            *entry = row.entry;
+        }
+    }
+    Ok(c.count as i32)
+}
+fn calculate(state: &mut State, s: &Snapshot, c: &mut Catalog, bits: u64) -> Result<i32> {
+    let pkg = s.one(bits)?.entry.package;
+    state.detail = true;
+    let i = bits.trailing_zeros() as usize;
+    if !state
+        .scan
+        .as_ref()
+        .is_some_and(|scan| scan.package == pkg && scan.revision == s.revision)
+    {
+        state.scan = Some(size::Scan::new(pkg, s.revision));
+    }
+    let scan = state.scan.as_mut().ok_or(-5)?;
+    if scan.result.is_none() {
+        scan.advance();
+    }
+    c.entries[i].bytes = scan.result.unwrap_or(Err(-11))?;
+    Ok(0)
+}
+unsafe fn edit(
+    state: &mut State,
+    s: &mut Snapshot,
+    c: &mut Catalog,
+    op: u32,
+    bits: u64,
+) -> Result<i32> {
+    let mode = matches!(op, DEEP | NORMAL);
+    let exclusion = matches!(op, EXCLUDE | INCLUDE);
+    if mode {
+        s.deep = op == DEEP;
+    }
+    if matches!(op, HIDE | SHOW | EXCLUDE | INCLUDE) {
+        let flag = if exclusion { EXCLUDED } else { HIDDEN };
+        for i in 0..s.book().count {
+            if bits & bit(i) == 0 {
+                continue;
+            }
+            let entry = &mut s.book_mut().rows[i].entry;
+            if matches!(op, HIDE | EXCLUDE) {
+                entry.flags |= flag;
+            } else {
+                entry.flags &= !flag;
+            }
+        }
+    }
+    s.save(!exclusion, exclusion, mode)?;
+    state.watching = false;
+    for (i, row) in s.book().entries().iter().enumerate() {
+        state.watching |= row.entry.hidden();
+        if if mode || op == REAPPLY {
+            !row.entry.hidden() || row.entry.locked()
+        } else {
+            bits & bit(i) == 0
+        } {
+            continue;
+        }
+        if !exclusion && registry::visibility(row, op == REAPPLY).is_err() {
+            c.entries[i].flags |= RESTART;
+            c.status |= INCOMPLETE;
+        }
+        c.set(i, true);
+    }
+    state.last = registry::signature().ok();
+    Ok(c.accepted())
+}
+unsafe fn remove(state: &mut State, s: &mut Snapshot, c: &mut Catalog, bits: u64) -> Result<i32> {
+    if !cube_pages::app_permit(state.owner, &s.revision, bits) {
+        return Err(-13);
+    }
+    s.check()?;
+    // A deep-hidden row must be published to the native registry before the
+    // system can own its removal. Never manipulate the app directory here.
+    let mut requests = 0;
+    let mut remember = 0;
+    let mut first_error = -2;
+    for i in 0..s.book().count {
+        if bits & bit(i) == 0 {
+            continue;
+        }
+        let row = &s.book().rows[i];
+        if let Err(e) = registry::can_uninstall(row) {
+            c.set(i, false);
+            first_error = e;
+            continue;
+        }
+        requests |= bit(i);
+        if row.entry.hidden() {
+            remember |= bit(i);
+        }
+        s.book_mut().rows[i].entry.flags &= !(HIDDEN | EXCLUDED);
+    }
+    if requests == 0 {
+        return Err(first_error);
+    }
+    s.save(true, true, false)?;
+    for (i, row) in s.book().entries().iter().enumerate() {
+        if requests & bit(i) == 0 {
+            continue;
+        }
+        let ok = registry::uninstall(row).is_ok();
+        if !ok && remember & bit(i) != 0 {
+            let _ = registry::visibility(row, false);
+        }
+        c.set(i, ok);
+    }
+    state.pending_refresh = 6;
+    state.delay = 1;
+    state.last = None;
+    Ok(c.accepted())
+}
+unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i32> {
+    if !cube_runtime::service_owner(owner) {
+        return Err(-13);
+    }
+    let index = cube_runtime::owner_index(owner).ok_or(-13)?;
+    if cube_intake::service_role(index) != ROLE {
+        return Err(-13);
+    }
+    let state = &mut *ptr::addr_of_mut!(STATE);
+    match op {
+        ATTACH if cube_runtime::starting(owner) && state.owner == 0 => {
+            state.owner = owner;
+            state.delay = 2;
+            return Ok(0);
+        }
+        DETACH if cube_runtime::stopping(owner) && state.owner == owner => {
+            *state = State::EMPTY;
+            return Ok(0);
+        }
+        LIST..=SYSTEM if state.owner == owner && cube_pages::callback_owner(owner) => {}
+        _ => return Err(-13),
+    }
+    let (image, current) = cube_runtime::active(index).ok_or(-13)?;
+    if current != owner
+        || (!matches!(op, LIST | SIZE | SYSTEM | CONFIRM) && !cube_pages::event_owner(owner))
+    {
+        return Err(-13);
+    }
+    if size as usize != mem::size_of::<Catalog>()
+        || !out.is_aligned()
+        || !image.contains_writable(out as usize, size as usize)
+    {
+        return Err(-22);
+    }
+    let c = &mut *out;
+    c.status = 0;
+    c.succeeded = [0; 2];
+    c.failed = [0; 2];
+    let mut s = Snapshot::load()?;
+    if matches!(op, LIST | SYSTEM) {
+        return read(state, &s, c, op == SYSTEM);
+    }
+    if c.version != 1 {
+        return Err(-71);
+    }
+    let bits = c.mask();
+    if matches!(op, DEEP | NORMAL | REAPPLY) {
+        if s.revision != c.revision {
+            return Err(STALE);
+        }
+        if bits != 0 {
+            return Err(-22);
+        }
+    } else {
+        s.validate(&c.revision, bits, !matches!(op, SIZE | OPEN))?;
+    }
+    match op {
+        SIZE => calculate(state, &s, c, bits),
+        OPEN => {
+            let row = s.one(bits)?;
+            s.check()?;
+            registry::launch(row)?;
+            Ok(1)
+        }
+        HIDE..=REAPPLY => edit(state, &mut s, c, op, bits),
+        CONFIRM => {
+            let label = if bits.is_power_of_two() {
+                name(&s.one(bits)?.entry.name)
+            } else {
+                b""
+            };
+            Ok(cube_pages::app_prompt(owner, &s.revision, bits, label))
+        }
+        UNINSTALL => remove(state, &mut s, c, bits),
+        _ => Err(-22),
+    }
+}
+pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, size: u32) -> i32 {
+    execute(owner, op, out, size).unwrap_or_else(|e| e)
+}
+/// 150 ms owner timer. Active detail scans do a bounded slice. An idle module
+/// without hidden records does no registry or filesystem work.
+pub(crate) unsafe fn tick() {
+    let state = &mut *ptr::addr_of_mut!(STATE);
+    if state.owner == 0 {
+        return;
+    }
+    let visible = cube_pages::visible_owner(state.owner);
+    if !visible || !state.detail {
+        state.scan = None;
+    } else if state.scan.as_mut().is_some_and(|s| s.advance()) {
+        cube_pages::refresh_owner(state.owner);
+    }
+    if state.pending_refresh != 0 {
+        state.pending_refresh -= 1;
+        if state.pending_refresh == 0 && visible {
+            cube_pages::refresh_owner(state.owner);
+        }
+    }
+    if state.delay > 0 {
+        state.delay -= 1;
+        return;
+    }
+    state.delay = 19;
+    if !state.watching && !visible {
+        return;
+    }
+    let Ok(signature) = registry::signature() else {
+        return;
+    };
+    if state.last == Some(signature) {
+        return;
+    }
+    let Ok(s) = Snapshot::load() else {
+        return;
+    };
+    state.watching = false;
+    for row in s
+        .book()
+        .entries()
+        .iter()
+        .filter(|r| r.entry.hidden() && !r.entry.locked())
+    {
+        state.watching = true;
+        let _ = registry::visibility(row, false);
+    }
+    let changed = state.last.is_some();
+    state.last = registry::signature().ok();
+    if visible && changed {
+        cube_pages::refresh_owner(state.owner);
+    }
+}
