@@ -125,6 +125,21 @@ _G._p67_recover_result = (function()
     return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm).." rename="..tostring(saved_rename)
 end)()
 
+-- 立即验证所有 os 函数是否正确恢复（用于调试）
+print("[chaos-loader] os.recover: " .. tostring(_G._p67_recover_result))
+print("[chaos-loader] os.execute type: " .. type(os.execute))
+print("[chaos-loader] os.remove type: " .. type(os.remove))
+print("[chaos-loader] os.rename type: " .. type(os.rename))
+if type(os.execute) == "function" then
+  print("[chaos-loader] os.execute=" .. tostring(os.execute))
+end
+if type(os.remove) == "function" then
+  print("[chaos-loader] os.remove=" .. tostring(os.remove))
+end
+if type(os.rename) == "function" then
+  print("[chaos-loader] os.rename=" .. tostring(os.rename))
+end
+
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
