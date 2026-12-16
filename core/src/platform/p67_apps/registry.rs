@@ -36,7 +36,7 @@ unsafe fn copy_name(p: u32) -> Option<Package> {
     }
     None
 }
-unsafe fn walk(mut visit: impl FnMut(Node, Package)) -> Result<u32> {
+unsafe fn walk(mut visit: impl FnMut(Node, u32)) -> Result<u32> {
     let head = word(S.theme_registry as u32, 0);
     if !data(head, 8) {
         return Err(-11);
@@ -53,15 +53,13 @@ unsafe fn walk(mut visit: impl FnMut(Node, Package)) -> Result<u32> {
         let id = half(p, 16);
         let key = word(p, 8);
         signature = signature.rotate_left(7).wrapping_add(p ^ key ^ id);
-        if let Some(pkg) = copy_name(key) {
-            visit(Node { p, id }, pkg);
-        }
+        visit(Node { p, id }, key);
         p = word(p, 4);
     }
     Err(BAD)
 }
 pub(super) unsafe fn signature() -> Result<u32> {
-    // No filesystem activity and no allocation. Include the live hidden bit so
+    // Skip string reads and allocation on the idle path. Include the hidden bit so
     // a firmware re-registration that reused the same node is also observed.
     let mut state = 0u32;
     let list = walk(|n, _| state = state.rotate_left(5) ^ u32::from(n.hidden()))?;
@@ -71,7 +69,7 @@ unsafe fn lookup(pkg: &Package) -> Result<Option<Node>> {
     let mut found = None;
     let mut duplicate = false;
     walk(|node, key| {
-        if key == *pkg {
+        if copy_name(key).as_ref() == Some(pkg) {
             duplicate |= found.replace(node).is_some();
         }
     })?;
@@ -230,7 +228,10 @@ pub(super) unsafe fn absent(package: &Package) -> bool {
 pub(super) unsafe fn system(book: &Book, offset: u32, entries: &mut [Entry]) -> Result<(u32, u32)> {
     let mut total = 0;
     let mut count = 0;
-    walk(|node, pkg| {
+    walk(|node, key| {
+        let Some(pkg) = copy_name(key) else {
+            return;
+        };
         if book.find(&pkg).is_some() {
             return;
         }
