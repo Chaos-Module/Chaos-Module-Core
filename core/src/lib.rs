@@ -139,6 +139,7 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
     report_registration(match result {
         0 => b"registered\n",
         -2 => b"app_ids_occupied\n",
+        -3 => b"page_rejected\n",
         _ => b"registration_rejected\n",
     });
     if result == 0 {

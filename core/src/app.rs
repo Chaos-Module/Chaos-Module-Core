@@ -454,6 +454,31 @@ static mut PLUGINS_DESC:FirmwarePageDescriptor=FirmwarePageDescriptor {
     on_ui_destroy:Some(crate::plugin_pages::on_destroy),..PAGE_TEMPLATE
 };
 
+/// The v4 installer copies the app but retains the original page pointers.
+/// Verify ownership before the launcher or any background service sees it.
+#[cfg(all(chaos_p67_v4, chaos_target_generated))]
+unsafe fn owns_pages(installed: *mut c_void, id: u16, pages: &[*const c_void]) -> bool {
+    if !platform::live_record(installed as u32, core::mem::size_of::<LauncherAppDescriptor>() as u32) {
+        return false;
+    }
+    let app = &*installed.cast::<LauncherAppDescriptor>();
+    if app.app_id != id || app.package_name.is_null() || app.launcher_icon_resource.is_null()
+        || app.hidden_flags & 1 != 0
+        || app.launcher_metadata_callback != chaos_display_name as *const () as *const c_void
+    {
+        return false;
+    }
+    // The AP reads a u16 count, a dictionary pointer at +4, then a dense
+    // array of retained pointers at +8. Page IDs themselves can have gaps.
+    let table = app.page_registry.cast::<u32>();
+    platform::live_record(table as u32, 8 + 4 * pages.len() as u32)
+        && table.cast::<u16>().read_volatile() as usize == pages.len()
+        && table.add(1).read_volatile() != 0
+        && pages.iter().enumerate().all(|(i, &page)| {
+            table.add(2 + i).read_volatile() == page as u32
+        })
+}
+
 pub fn register() -> i32 {
     if REGISTERED.load(Ordering::Acquire) {
         return 0;
@@ -534,6 +559,8 @@ pub fn register() -> i32 {
         // is not there walks an empty pointer and takes the system down.
         let installed = platform::app_lookup(chosen as u32);
         let rejected = installed.is_null();
+        #[cfg(all(chaos_p67_v4, chaos_target_generated))]
+        let rejected = rejected || !owns_pages(installed, chosen, &pages);
         #[cfg(chaos_manual_entry)]
         let rejected = rejected || !platform::owns_page(installed, pages[0]);
         if rejected {

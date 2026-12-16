@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 
+from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_SP
 
 from p67_v4_core import Core
@@ -148,6 +149,22 @@ class Runtime(Firmware):
         assert [ms for _, ms, _ in self.timers.values()] == [150]
 
 
+def partial_registration(ap, core, address, value):
+    m = Runtime(ap, core)
+    # Change the simulated registry between app_install and the acknowledgement.
+    # A non-null record alone cannot attest that it retained this Core's pages.
+    def change(cpu, pc, size, data):
+        if m.trace and m.trace[-1][0] == 28:
+            m.put(address, value)
+
+    lookup = m.symbols["app_lookup"] & ~1
+    m.cpu.hook_add(UC_HOOK_CODE, change, begin=lookup, end=lookup)
+    assert m.boot() == b"page_rejected\n", (hex(address), m.history)
+    assert m.allocations == [84, 40] and not (m.timers or m.launched or m.workers)
+    m.call(core.init)
+    assert not m.timers and m.history[-1] == b"page_rejected\n"
+
+
 def verify(ap):
     core = Core(ap)
     m = Runtime(ap, core)
@@ -176,6 +193,10 @@ def verify(ap):
     m.model(m.symbols["app_install"], lambda *_: 0)
     assert m.boot() == b"registration_rejected\n"
     assert not (m.allocations or m.timers or m.launched or m.workers)
+    for field, value in ((NODE + 12, 0), (NODE + 16, 0), (NODE + 36, 0), (NODE + 60, 0),
+                         (NODE + 60, 0x201FEFFC), (NODE + 60, POINTERS + 2), (NODE + 76, 1),
+                         (POINTERS, 7), (POINTERS + 4, 0), (POINTERS + 8, 0), (POINTERS + 36, NODE)):
+        partial_registration(ap, core, field, value)
     print("P67 v4 compiled Core: identity, UI owner, 4 registry slots, 8 sparse pages, launcher and Cube worker passed")
 
 
