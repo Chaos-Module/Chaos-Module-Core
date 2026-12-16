@@ -4,6 +4,19 @@
 **所有页面控件调用 Chaos-UI-Components**；需要新控件时先在组件库登记设计来源、
 实现、验证、提交，然后再接入页面，不在插件重复绘制一套 LVGL。
 
+## 原生 Cube 卡片
+
+应用管理与扩展页使用 [cube_cards.h](../sdk/include/cube_cards.h)。先检查 `cube_cards(ui)`，组件表至少 104 字节，保留原有 92 字节前缀。所有字符串在同步绘制期间借用，动作 ID 为 0 表示不绑定操作。
+
+| 入口 | 行为 |
+|---|---|
+| `status_card` | 状态卡支持标题和包名换行，两个 148×58 按钮可独立响应。批量页只给整卡分配动作，选中使用 `CUBE_CARD_SELECTED`。 |
+| `styled_pair` | 157×74 双列按钮分别配置主次状态，保留 10 px 间隙。 |
+| `edition` | 产品名、版本与品牌标识共用一张卡。 |
+| `row` 与 `CUBE_ROW_PRIMARY` | 常规单行主操作。多行信息、分组标题、开关仍沿用已有接口。 |
+
+卸载确认由宿主使用组件库的 `named_delete_confirmation` 渲染。滚动位置由 `identify_list` 标识，普通勾选沿用当前列表，翻页和新增错误提示切换到新位置。投递表盘及其选择器预览共用组件库 `lua/delivery.lua` 的文案和排版。设计来源和尺寸见[组件登记表](../modules/Chaos-UI-Components/README.md)。
+
 ## 获得绘制表
 
 ```rust
