@@ -349,8 +349,8 @@ def watchface_identity(device_id: str, firmware_version: str, *, theme: bool = F
     return build_id, key
 
 
-def watchface_reader() -> str:
-    check = (ROOT / "loader/watchface/identity.lua").read_text(encoding="utf-8")
+def watchface_helper(name: str) -> str:
+    check = (ROOT / "loader/watchface" / f"{name}.lua").read_text(encoding="utf-8")
     return f"(function()\n{check}\n  end)()"
 
 
@@ -360,7 +360,7 @@ def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool 
         return "false"
     build_id, key = identity
     return f"""(function()
-  local read = {watchface_reader()}
+  local read = {watchface_helper("identity")}
   return function() return read(TARGET_FIRMWARE, {json.dumps(build_id)}, {json.dumps(key)}) end
 end)()"""
 
@@ -394,6 +394,7 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         '336, 480 -- @CHAOS_DISPLAY@': f"{width}, {height}",
         '"p67" -- @CHAOS_TARGET_DEVICE@': json.dumps(device_id),
         '"3.101.043" -- @CHAOS_TARGET_FIRMWARE@': json.dumps(firmware_version),
+        'false -- @CHAOS_FILE_API@': watchface_helper("file_api"),
         marker: json.dumps(core_version),
     }
     if "-- @CHAOS_READ_TARGET@" in source:

@@ -58,6 +58,11 @@ def verify(ota, lua):
                                        firmware_version=profile["firmware_version"])
         (root / "loader.lua").write_text(rendered)
         subprocess.run([lua, "tests/run_p67_identity.lua", root, "installer"], cwd=ROOT, check=True)
+        # A pre-OTA installer might remain selected after the device upgrades.
+        legacy = build.render_loader(loader, report["core_version"], "/data/chaos/assets/" + "b" * 64,
+                                     metadata, device_id="p67", firmware_version="3.101.043")
+        (root / "loader.lua").write_text(legacy)
+        subprocess.run([lua, "tests/run_p67_identity.lua", root, "legacy"], cwd=ROOT, check=True)
     print(f"{TARGET} package, preview and four LVGL images verified: {report['sha256']}")
 
 

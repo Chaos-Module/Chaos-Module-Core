@@ -10,7 +10,7 @@ import tomllib
 import zlib
 from pathlib import Path
 
-from build import render_firmware_check, watchface_component, watchface_identity, watchface_reader
+from build import render_firmware_check, watchface_component, watchface_helper, watchface_identity
 from installer.package import build_installer_package
 
 from . import theme_icons as icons
@@ -56,7 +56,7 @@ def theme_gate(target):
         build_id, key = fields
         rows.append(f'[{json.dumps(version)}]={{build={json.dumps(build_id)},property={json.dumps(key)}}}')
     header = max(profiles, key=lambda p: p["installer"]["container_version"])
-    check = f"(function()\n  local read = {watchface_reader()}\n  return function() return read(TARGET_FIRMWARE) end\nend)()"
+    check = f"(function()\n  local read = {watchface_helper('identity')}\n  return function() return read(TARGET_FIRMWARE) end\nend)()"
     return header, "{\n" + ",\n".join(rows) + "\n}", check
 
 

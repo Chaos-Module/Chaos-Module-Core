@@ -3,10 +3,11 @@
 -- complete build identifier. Each exact release has one authoritative key.
 return function(version, build, property)
   local unknown = "未知"
-  if type(io) ~= "table" or type(io.open) ~= "function" then
+  local accessible, open = pcall(function() return io.open end)
+  if not accessible or type(open) ~= "function" then
     return unknown, false, "系统未提供文件读取接口"
   end
-  local opened, file = pcall(io.open, "/etc/build.prop", "rb")
+  local opened, file = pcall(open, "/etc/build.prop", "rb")
   if not opened or not file then return unknown, false, "无法读取固件信息" end
   local read, data = pcall(function()
     local body, problem = file:read(4097)

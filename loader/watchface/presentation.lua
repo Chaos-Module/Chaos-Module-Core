@@ -1,6 +1,7 @@
 -- Shared 10 Pro installer presentation. Device size is supplied by the build.
 local SCREEN_W, SCREEN_H = 336, 480 -- @CHAOS_DISPLAY@
 local lvgl = require("lvgl")
+local inspect_file_api = false -- @CHAOS_FILE_API@
 local bind_click = false -- @CHAOS_CLICK@
 local LogView = false -- @CHAOS_LOG_VIEW@
 local StageProgress = false -- @CHAOS_STAGE_PROGRESS@
@@ -74,6 +75,13 @@ end
 local function refresh_log_label()
   if not ui.log_body then return end
   ui.log_body:set_text(#log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志")
+end
+
+local function log_file_api()
+  local api = state.file_api
+  append_log("os.ex=" .. api.execute .. " os.rm=" .. api.remove)
+  append_log("os.rename=" .. api.rename)
+  append_log("io.open=" .. api.open)
 end
 
 local function set_status(text, color)

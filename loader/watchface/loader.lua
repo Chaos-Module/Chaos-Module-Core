@@ -380,11 +380,16 @@ end
 -- A restricted watchface may expose the release but no deployment APIs.
 -- Do not create files, probe other paths or try a different backend in that case.
 local function ready_for_changes()
-  if not read_target then return true end
-  state.detected_fw, state.identity_ok, state.identity_message = read_target()
-  if not state.identity_ok then return false, state.identity_message end
-  if type(os) ~= "table" or type(os.execute) ~= "function"
-      or type(os.rename) ~= "function" or type(os.remove) ~= "function" then
+  state.file_api = inspect_file_api()
+  if read_target then
+    state.detected_fw, state.identity_ok, state.identity_message = read_target()
+    if not state.identity_ok then return false, state.identity_message end
+  elseif not state.file_api.complete then
+    -- Older packages normally read the release through a deployment API.
+    -- Never show their compiled-in target as an observed release.
+    state.detected_fw = "未知"
+  end
+  if not state.file_api.complete then
     return false, "当前表盘环境不支持部署"
   end
   return true
@@ -539,6 +544,7 @@ if not ready then
   AUTOSTART_SUPPORTED = false
   state.preview_action = "无法部署 · 查看日志"
   append_log("设备版本 " .. state.detected_fw)
+  log_file_api()
   append_log(reason)
 else
   exec("mkdir " .. CHAOS_DIR)

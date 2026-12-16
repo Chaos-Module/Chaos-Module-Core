@@ -20,8 +20,11 @@ end
 
 -- @CHAOS_PAGES@
 if read_target then
+  state.read_only, state.file_api = true, inspect_file_api()
   state.observed_fw, state.identity_ok, state.identity_message = read_target()
+  state.detected_fw = state.observed_fw
   append_log("设备版本 " .. state.observed_fw)
+  log_file_api()
   append_log(state.identity_message)
   state.preview_action = "固件检查 · 查看日志"
 end

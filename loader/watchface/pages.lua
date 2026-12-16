@@ -19,10 +19,8 @@ local CLOCK_LABELS = {}
 
 -- A read-only firmware check must also run with a reduced Lua standard library.
 local function clock_text()
-  if type(os) == "table" and type(os.date) == "function" then
-    local ok, value = pcall(os.date, "%H:%M")
-    if ok and type(value) == "string" and value:match("^%d%d:%d%d$") then return value end
-  end
+  local ok, value = pcall(function() return os.date("%H:%M") end)
+  if ok and type(value) == "string" and value:match("^%d%d:%d%d$") then return value end
   return "--:--"
 end
 
@@ -213,7 +211,8 @@ local function build_ui()
   views.main = main
   CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(main, L.clock, clock)
   make_label(main, L.card1_sub, TARGET_DEVICE .. "-" .. TARGET_FIRMWARE)
-  make_label(main, L.card2_sub, (state.preview_action and "目标 " or "") .. state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
+  local prefix = state.read_only and "设备 " or state.preview_action and "目标 " or ""
+  make_label(main, L.card2_sub, prefix .. state.detected_fw .. " Core:" .. (CORE_VERSION or "未知"))
   ui.action_label = make_label(main, L.action,
     state.manual_only and state.compatible and (state.loaded and "Core 已驻留" or
       state.residency_unknown and "驻留状态未知" or "注入 Chaos") or

@@ -1,7 +1,8 @@
 -- Run the extracted entry without shell access. Only the exact property file
 -- can be opened and every other access is counted, even inside pcall().
 local root = assert(arg[1])
-local installer = arg[2] == "installer"
+local legacy = arg[2] == "legacy"
+local installer = legacy or arg[2] == "installer"
 local file = assert(io.open(root .. "/build.prop", "rb"))
 local props = assert(file:read("*a"))
 assert(file:close())
@@ -25,6 +26,12 @@ local function run(content, expected, version, modern)
   }
   if modern == "limited" then
     env.os, mock.Timer = nil, nil
+  elseif modern == "protected" then
+    env.os = setmetatable({}, {__index=function() error("restricted") end})
+  elseif modern == "no_remove" or modern == "no_execute" or modern == "no_rename" then
+    local function blocked() attempts[#attempts+1] = "unexpected operation"; error("restricted") end
+    env.os.execute, env.os.remove, env.os.rename = blocked, blocked, blocked
+    env.os[modern:sub(4)] = nil
   elseif modern == "denied" then
     env.os.date = function() error("unavailable") end
     mock.Timer = function() error("no timers") end
@@ -48,7 +55,16 @@ local function run(content, expected, version, modern)
     end}
   end
   local state = assert(loadfile(root .. "/loader.lua", "t", env))().status()
-  assert(state.identity_ok == expected and (state.observed_fw or state.detected_fw) == version, state.identity_message)
+  if legacy then version, expected = "未知", nil end
+  assert(state.identity_ok == expected and state.detected_fw == version, state.identity_message)
+  assert(state.read_only and not state.file_api.complete)
+  if modern == "protected" then
+    assert(state.file_api.execute == "denied" and state.file_api.remove == "denied")
+  else
+    for _, field in ipairs({"execute", "remove", "rename"}) do
+      assert(state.file_api[field] == type(env.os and env.os[field]))
+    end
+  end
   assert(not state.loaded and not state.compatible)
   local tree = mock.__tree
   assert(#tree.roots == 1 and tree.roots[1].props.w == 336 and tree.roots[1].props.h == 480)
@@ -58,7 +74,7 @@ local function run(content, expected, version, modern)
     if n.kind == "image" then pages[n.props.src:match("loader_(%a+).bin$")] = n.parent end
   end
   assert(pages.main and pages.log and not pages.autostart)
-  if modern == "limited" or modern == "denied" then
+  if modern == "limited" or modern == "denied" or modern == "protected" then
     assert(unknown_clocks == (installer and 2 or 4))
   else
     assert(unknown_clocks == 0)
@@ -84,8 +100,25 @@ local function run(content, expected, version, modern)
     end
   end
   assert((pages.log.props.align.y_ofs == 0) == (modern ~= "none"))
-  assert(table.concat(attempts, ",") == (content ~= nil and "/etc/build.prop:rb" or ""))
-  assert(closed == (content and 1 or 0))
+  if modern ~= "none" then
+    local observed, diagnostic = false, false
+    for _, n in ipairs(tree.nodes) do
+      if n.kind == "label" then
+        local value = n.props.text
+        if value:find("设备 " .. version .. " Core:", 1, true) then observed = true end
+        if value:find("os.ex=", 1, true) then
+          local text = value:gsub("\n", "")
+          assert(text:find("os.ex=" .. state.file_api.execute .. " os.rm=" .. state.file_api.remove, 1, true))
+          assert(text:find("os.rename=" .. state.file_api.rename, 1, true))
+          assert(text:find("io.open=" .. state.file_api.open, 1, true))
+          diagnostic = true
+        end
+      end
+    end
+    assert(observed and diagnostic)
+  end
+  assert(table.concat(attempts, ",") == (not legacy and content ~= nil and "/etc/build.prop:rb" or ""))
+  assert(closed == (not legacy and content and 1 or 0))
 end
 run(props, true, "4.103.053")
 run(props, true, "4.103.053", true)
@@ -94,10 +127,13 @@ run(props, true, "4.103.053", "none")
 run(props, true, "4.103.053", "limited")
 run(props, true, "4.103.053", "denied")
 run(props, true, "4.103.053", "no_timer")
+for _, fault in ipairs({"protected", "no_execute", "no_remove", "no_rename"}) do
+  run(props, true, "4.103.053", fault)
+end
 run(props:gsub("LTALM078_T4", "LTALM078_T9"), false, "4.103.053")
 run(props:gsub("4%.103%.053", "3.101.043"), false, "3.101.043")
 run(props .. props, false, "未知")
 run(nil, false, "未知")
 run(false, false, "未知")
-print((installer and "P67 restricted installer" or "P67 read-only watchface") ..
+print((legacy and "P67 restricted 043 installer" or installer and "P67 restricted 053 installer" or "P67 read-only watchface") ..
       ": exact OTA, other Build, old version, duplicate, restricted I/O, clocks, timers and both click APIs passed")
