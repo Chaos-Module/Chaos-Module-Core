@@ -38,8 +38,11 @@ pub(crate) unsafe fn repaint() {
     if !VISIBLE {return;}
     if DIRTY {rebuild();cube_readouts::refresh();}
 }
-unsafe extern "C" fn tick(_timer:*mut c_void) {
-    if !VISIBLE {return;}
+unsafe extern "C" fn tick(timer:*mut c_void) {
+    if timer.is_null() || timer != TIMER || !VISIBLE {return;}
+    refresh();
+}
+unsafe fn refresh() {
     repaint();
     if !CLOCK.is_null() {
         let mut text=*b"--:--\0";ui::format_clock(&mut text);
@@ -62,7 +65,7 @@ pub unsafe fn resume() {
     if ROOT.is_null() {return;}
     VISIBLE=true;
     if TIMER.is_null() {TIMER=platform::lv_timer_create(tick,1000,ptr::null_mut());}
-    tick(ptr::null_mut());
+    refresh();
 }
 pub unsafe fn pause() {
     #[cfg(chaos_target_generated)]

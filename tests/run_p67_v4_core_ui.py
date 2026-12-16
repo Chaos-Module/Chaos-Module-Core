@@ -192,11 +192,25 @@ def lifecycle(m):
             m.resume()
             assert set(m.nodes) == before and m.periods() == [150, interval]
             assert timer not in m.timers
+            count = len(m.text_updates)
+            m.call(callback, timer)
+            m.call(callback, 0)
+            assert len(m.text_updates) == count, page
             if cycle == 0:
                 m.pause()
             m.destroy()
             m.call(m.word(m.page + 92), m.page)
             assert not m.nodes and m.periods() == [150] and not m.external
+
+    # First paint must not depend on successfully obtaining a clock timer.
+    m.no_timer = True
+    m.enter(0)
+    assert EXPECTED[0] | {"08:01"} <= m.texts() and m.periods() == [150]
+    before = set(m.nodes)
+    m.no_timer = False
+    m.resume()
+    assert set(m.nodes) == before and m.periods() == [150, 1000]
+    m.destroy()
 
 
 def verify(ap):
