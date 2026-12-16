@@ -847,6 +847,13 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
             from toolchain.wide_display import reflow
             raw = reflow(name, raw)
         (output / name).write_bytes(raw)
+    # Only this generated asset namespace belongs to the bundler. Retire old
+    # .cube copies and disappeared modules when reusing an output directory.
+    bundled_names = {name for name, _ in bundled}
+    for item in output.glob("cube-*"):
+        if (item.name not in bundled_names and item.is_file()
+                and re.fullmatch(r"cube-[a-z][a-z0-9_-]{0,30}\.(?:bin|cube)", item.name)):
+            item.unlink()
     # Approved packages travel verbatim; they are already device-ready archives.
     for name, body in bundled:
         (output / name).write_bytes(body)

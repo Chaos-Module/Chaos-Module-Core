@@ -34,6 +34,20 @@ class CoreVersionTests(unittest.TestCase):
             build.prepare_target_assets('p67-3.101.043','lvgl9','p67',dist=output)
             self.assertFalse((assets/'home_content.bin').exists())
 
+    def test_retired_archives_do_not_survive_a_rebuild(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "assets"
+            assets.mkdir()
+            for name in ("cube-former.cube", "cube-former.bin", "cube-active.cube", "manual.bin", "cube-notes.txt"):
+                (assets / name).write_bytes(b"old")
+            build.prepare_target_assets("p67-3.101.043", "lvgl9", "p67", dist=root,
+                                        bundled=(("cube-active.bin", b"new"),))
+            self.assertEqual(sorted(f.name for f in assets.glob("cube-*")), ["cube-active.bin", "cube-notes.txt"])
+            self.assertEqual((assets / "cube-active.bin").read_bytes(), b"new")
+            self.assertEqual((assets / "manual.bin").read_bytes(), b"old")
+
     def test_resource_namespace_is_deterministic_and_content_sensitive(self):
         import tempfile
         import shutil

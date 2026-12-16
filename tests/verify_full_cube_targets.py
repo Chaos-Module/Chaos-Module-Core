@@ -26,12 +26,16 @@ def verify(target):
     for directory, prefix in ((intake, ''), (intake / 'assets', 'cube-'),
                               (intake / 'watchface/_Lua', 'cube-'),
                               (intake / 'watchface/resources/_lua/_Lua', 'cube-')):
-        expected = {prefix + p['id'] + '.cube': p['package_sha256'] for p in packages}
+        expected = {prefix + p['id'] + ('.bin' if prefix else '.cube'): p['package_sha256']
+                    for p in packages}
         actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                  for p in directory.glob('*.cube')}
+                  for pattern in ('*.cube', 'cube-*.bin') for p in directory.glob(pattern)}
         wrong = {name for name in expected.keys() | actual.keys()
                  if expected.get(name) != actual.get(name)}
         assert not wrong, (directory, 'missing, stale or changed packages', sorted(wrong))
+    compiled_files = {path.relative_to(dist).as_posix()
+                      for path in (dist / 'cube-modules').rglob('*.cube')}
+    assert compiled_files == {item['artifact'] for item in compiled['modules']}, compiled_files
     for item in compiled['modules']:
         module = allowed[item['id']]
         assert item['source_commit'] == module['revision']
