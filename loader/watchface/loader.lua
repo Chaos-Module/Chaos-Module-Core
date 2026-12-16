@@ -608,52 +608,47 @@ local function resolve_package_dir()
 end
 
 -- ===== 包内大文件复制 =====
--- p67-4.103.053 的 Lua 沙箱对 market 目录没有 io.open 读权限，
--- 但 os.execute("cp ...") 走 nsh，不受沙箱限制。
--- 对所有非嵌入的包内文件（目前只有 cube-keyboard.bin），
--- 用 find 定位源路径后直接 cp 到目标，完全绕过 io.open。
+-- p67-4.103.053：
+--   • io.open 对 market 目录无读权限
+--   • find / ls 重定向不可用（find 命令不存在，ls > 重定向无效）
+--   • SCRIPT_PATH（如 B:6/_lua/_Lua/）对 io.open 不可读，
+--     但 nsh cp 命令可以直接使用该路径（LVGL src= 也用这条路径加载图片）
+-- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
+-- 大小验证通过 io.open 读目标文件（目标路径 /data/chaos/... 是可读的）。
 local function deploy_via_cp(name, dest)
   append_log("[调试] cp方式部署 " .. name)
-  -- 先试用 resolve_package_dir 拿到目录
+  local tmp = dest .. ".new"
+  pcall(os.remove, tmp)
+  -- 源路径优先级：
+  -- 1. resolve_package_dir（其他固件/非虚拟路径）
+  -- 2. SCRIPT_PATH（p67-4.103.053 虚拟路径，nsh cp 可用）
   local package_dir = resolve_package_dir()
   local src
   if package_dir then
     src = package_dir .. name
     append_log("[调试] 源路径(resolve): " .. src)
+  elseif type(SCRIPT_PATH) == "string" then
+    src = SCRIPT_PATH .. name
+    append_log("[调试] 源路径(SCRIPT_PATH): " .. src)
   else
-    -- resolve 失败则用 find 在整棵 market 树里定位文件
-    local found_path = CHAOS_DIR .. "/found_" .. name .. ".lst"
-    pcall(os.remove, found_path)
-    os.execute("find " .. MARKET_ROOT .. " -name " .. name .. " > " .. found_path)
-    local line = read_all(found_path, "r")
-    if type(line) == "string" then
-      line = line:match("^%s*([^\r\n]+)")
-    end
-    append_log("[调试] find结果: " .. tostring(line))
-    if type(line) ~= "string" or line == "" then
-      return false, "find 未找到 " .. name
-    end
-    src = line
+    return false, "无法确定源路径: " .. name
   end
-  -- cp 到临时名再 mv（原子提交），避免写一半的文件被 Core 读到
-  local tmp = dest .. ".new"
-  pcall(os.remove, tmp)
   if not exec("cp " .. src .. " " .. tmp) then
     return false, "cp 失败: " .. src
   end
-  -- 验证大小
+  -- 验证大小（读目标文件，目标路径 /data/chaos/... 有读权限）
   local expected = PAYLOADS and PAYLOADS[name]
   if expected then
     local body = read_all(tmp, "rb")
     if type(body) ~= "string" then
       pcall(os.remove, tmp)
-      return false, "cp 后无法读取校验 " .. name
+      return false, "cp后无法验证 " .. name
     end
     if #body ~= expected.size then
       pcall(os.remove, tmp)
       return false, "大小不符 " .. name .. ": " .. #body .. " != " .. expected.size
     end
-    append_log("[调试] ✓ 大小验证通过: " .. #body .. " 字节")
+    append_log("[调试] ✓ 大小验证: " .. #body .. " 字节")
   end
   if not exec("mv " .. tmp .. " " .. dest) then
     pcall(os.remove, tmp)
