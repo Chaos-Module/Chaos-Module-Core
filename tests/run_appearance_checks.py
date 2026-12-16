@@ -367,6 +367,22 @@ def check(ap, build, identifier="system_appearance"):
     ]:
         stub(name, lambda: 0)
 
+    # Native launcher observers use the descriptor list on each ancestor.
+    # A synthetic grid has no stock position callbacks in this fixture.
+    descriptors = {}
+    def events(p):
+        return m.nodes.get(p, {}).get("events", [])
+    def descriptor(p, index):
+        cb, code, context = events(p)[index]
+        key = (p, cb, code, context)
+        if key not in descriptors:
+            item = m.alloc(32)
+            m.cpu.mem_write(item, struct.pack("<III", cb, context, code))
+            descriptors[key] = item
+        return descriptors[key]
+    stub("obj_event_count", lambda p: len(events(p)))
+    stub("obj_event_descriptor", descriptor)
+
     def listen(p, cb, code, context):
         m.nodes[p]["events"].append((cb, code, context))
         return 1
