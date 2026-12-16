@@ -94,7 +94,10 @@ pub(super) fn read_sleep(day: Day, view: &[u8], stages: &[u8]) -> Result<Edit, i
         revision: revision(view, stages),
         ..Default::default()
     };
-    if let Some((i, s)) = primary(day, view)? {
+    // Within primary(), STALE specifically means a completed record ends
+    // after the local clock. Keep revision conflicts distinct for the editor.
+    let current = primary(day, view).map_err(|e| if e == STALE { -34 } else { e })?;
+    if let Some((i, s)) = current {
         let b = &view[HEADER + i * RECORD..][..RECORD];
         if s.end - s.start >= 86400 {
             return Err(INVALID);

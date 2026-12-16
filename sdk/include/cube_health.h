@@ -34,6 +34,9 @@ static inline const cube_health_host *cube_health(const cube_host_v1 *h) {
  * date. WRITE requires a foreground confirmation and that same revision.
  * Successful calls return 0. -115 leaves a committed snapshot in the record.
  * Times are minutes from local midnight; end is today, start may be yesterday.
+ * SLEEP_READ returns -34 when an existing session ends after the device
+ * clock. SLEEP_WRITE also refuses future end times. -116 indicates a changed
+ * snapshot, date or time zone. Neither error commits an edit.
  * A measurement of zero clears that summary. Unchanged fields are preserved. */
 typedef struct {
     uint32_t version, date, revision, changed;

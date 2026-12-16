@@ -140,6 +140,11 @@ fn reject_corruption_overlap_duplicates_limits_and_future_sessions() {
         ),
         Err(STALE)
     );
+    // A form can distinguish a clock behind the recording from a revision
+    // conflict. The legacy whole-hour command keeps its original error.
+    let early = Day { now: DAY.now - 1, ..DAY };
+    assert_eq!(details::read_sleep(early, &v, &d).err(), Some(-34));
+    assert!(details::read_sleep(DAY, &v, &d).is_ok());
     let mut duplicate = d.clone();
     duplicate.extend_from_slice(&d[1..]);
     duplicate[0] = 1;
