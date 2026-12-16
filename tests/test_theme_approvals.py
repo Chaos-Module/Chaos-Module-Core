@@ -22,13 +22,16 @@ class ThemeApprovals(unittest.TestCase):
                             with patch("toolchain.cube_package.prepare_device_package",
                                        return_value=(meta, b"ab")):
                                 for untrusted in (None, {identifier: "ff"*32}):
-                                    unprivileged, _, _ = build.prepare_cube_intake(
+                                    unprivileged, report, _ = build.prepare_cube_intake(
                                         profile, Path(tmp), [Path("fixture")], bundled=bundled,
                                         official_hashes=untrusted)
                                     self.assertIn("role: 0,", unprivileged.read_text())
+                                    self.assertFalse(report["initial_home_tools"])
                                 # Every invocation regenerates the same approval file.
-                                specs, _, _ = build.prepare_cube_intake(
+                                specs, report, _ = build.prepare_cube_intake(
                                     profile, Path(tmp), [Path("fixture")], bundled=bundled,
                                     official_hashes={identifier: "22"*32})
                             expect = role if bundled and target.startswith("p67-") else 0
                             self.assertIn(f"role: {expect},", specs.read_text())
+                            home = bundled and identifier in ("system_appearance", "application_management")
+                            self.assertEqual(report["initial_home_tools"], [identifier] if home else [])

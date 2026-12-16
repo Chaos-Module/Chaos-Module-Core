@@ -97,8 +97,11 @@ class Watch(ToolsProbe):
                              fingerprint=fingerprint.hex(), extra={"retain": i}))
         self.relink()
         self.files[VISIBLE] = json.dumps(dict(schema=17, InstalledApps=rows)).encode()
-        self.mount_tools(build, packages, [MOD])
-        self.tap(self.card("应用管理"))
+        self.mount_tools(build, packages, [MOD], page=0)
+        assert self.nodes[self.card("应用管理")]["style"][8] < self.nodes[self.card("更多")]["style"][8]
+        self.event(self.card("应用管理"), 7)
+        self.frame()
+        self.settle()
 
     def relink(self):
         chain = [self.head, *self.native.values(), self.head]

@@ -175,6 +175,12 @@ def main():
         assert (item['id']+' active').encode() in m.files[key('/data/chaos/cube.status')]
     m.tick(1000)
     assert {'CPU占用','内存占用','存储占用','67.5%'}<=names(),names()
+    if report["target_id"] == "p67-3.101.043":
+        assert report["cube_intake"]["initial_home_tools"] == ["system_appearance", "application_management"]
+        def position(label):
+            card, = (node["parent"] for node in m.nodes.values() if node["text"] == label)
+            return m.nodes[card]["style"][8]
+        assert position("系统美化") < position("应用管理") < position("更多") < position("功能扩展包")
     saved=resources['settings_directory']+'/fixture';put(saved,b'preserve')
     pause(0);m.mount(3);m.select('文件管理')
     assert {'文件管理','当前路径','刷新'}<=names(),names()

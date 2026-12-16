@@ -81,6 +81,19 @@ pub(crate) unsafe fn sync() {
             LOADED = true;
         }
     }
+    // Apply presentation defaults only to new, officially bundled IDs. A
+    // saved record wins even when its module was once inactive or unpinned.
+    for &i in cube_intake::INITIAL_HOME_TOOLS {
+        let Some(key) = cube_intake::module_id(i).and_then(|id| Key::new(id, None)) else {
+            continue;
+        };
+        if current.find(key).is_none() {
+            ensure(current, i, None);
+            if let Some(index) = current.find(key) {
+                current.apply(index, Edit::Pin(true));
+            }
+        }
+    }
     // Reserve the approved tool order before activation finishes. The view
     // still requires actual pages and excludes manager-only input providers.
     for i in 0..cube_intake::COUNT {

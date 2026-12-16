@@ -674,6 +674,12 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     specs = BUILD_DIR / firmware["target_id"] / variant / "approved.rs"
     specs.parent.mkdir(parents=True, exist_ok=True)
     entries, packages, bundle_assets = [], [], []
+    home = tomllib.loads((ROOT / "presentation/band/home.toml").read_text(encoding="utf-8"))["tools"]
+    if (not isinstance(home, list) or not all(isinstance(key, str) and
+            re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", key) and key not in RESERVED for key in home)
+            or len(set(home)) != len(home)):
+        raise ValueError("Invalid default home tools")
+    home_slots = {}
     migration_file = FIRMWARES_DIR / firmware["target_id"] / "legacy-settings.toml"
     migration = tomllib.loads(migration_file.read_text(encoding="utf-8")) if bundled and migration_file.is_file() else {}
     roles_file = migration_file.with_name("service-roles.toml")
@@ -752,6 +758,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         role = 4 if contents is None else 0
         if bundled_asset and (official_hashes or {}).get(identifier) == metadata["package_sha256"]:
             role = roles.get(identifier, 0)
+            if identifier in home:
+                home_slots[identifier] = len(entries)
         entries.append(
             f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {role}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
@@ -767,14 +775,17 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                          "bundled_asset": bundled_asset, "default_enabled": bool(bundled_asset)})
     catalog = f"chaos-cube 1 {firmware['target_id']} {firmware['ap_sha256']}\n"
     catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages + detached)
+    default_tools = [key for key in home if key in home_slots]
+    initial = ", ".join(str(home_slots[key]) for key in default_tools)
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
-                     + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n", encoding="utf-8")
+                     + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
+                     + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,
                    "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
                    "status_request": "/data/chaos/cube.status.request",
                    "status_reply": "/data/chaos/cube.status.reply",
-                   "packages": packages, "detached": detached}, bundle_assets
+                   "packages": packages, "detached": detached, "initial_home_tools": default_tools}, bundle_assets
 
 
 def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:

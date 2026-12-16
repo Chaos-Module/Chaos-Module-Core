@@ -15,7 +15,7 @@ class ToolsProbe(MultiCubeProbe):
         expect = b"active\n" if key == "load_request" else b"disabled\n"
         assert self.files[pkg["load_result"].encode()] == expect
 
-    def mount_tools(self, build, packages, modules):
+    def mount_tools(self, build, packages, modules, *, page=3):
         self.directories.add(b"/data/chaos")
         self.catalog = {pkg["id"]: pkg for pkg in packages}
         self.boot((build / "chaos_core.ko").read_bytes())
@@ -27,7 +27,8 @@ class ToolsProbe(MultiCubeProbe):
         assert self.advance() == 1_000_000
         for ident in modules:
             self.request(ident)
-        self.root = self.mount(3)
+        self.tick(150)  # Return from the last worker poll to the UI task.
+        self.root = self.mount(page)
 
     def under(self, handle):
         while handle in self.nodes:

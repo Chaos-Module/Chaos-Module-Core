@@ -94,7 +94,8 @@ def check(ap, build, identifier="system_appearance"):
     m.files[pkg["inbox"].encode()] = (build / pkg["artifact"]).read_bytes()
     assert m.advance() == 1_000_000
     request("load_request", b"active\n")
-    root = m.mount(3)
+    m.tick(150)  # Switch from worker to UI task before clicking the home shortcut.
+    root = m.mount(0 if identifier in report["cube_intake"]["initial_home_tools"] else 3)
 
     def under(h):
         while h in m.nodes:
@@ -126,7 +127,13 @@ def check(ap, build, identifier="system_appearance"):
         assert "设置未更改" not in texts(), texts()
 
     def tap(title):
-        click(card(title))
+        if title == "系统美化" and identifier in report["cube_intake"]["initial_home_tools"]:
+            m.event(card(title), 7)
+            m.frame()
+            m.frame(4000)
+            m.frame(4000)
+        else:
+            click(card(title))
 
     def back():
         (button,) = [
