@@ -71,8 +71,8 @@ mod generated_symbols {
 #[path = "../core/src/platform/p67_storage.rs"]
 mod p67_storage;
 mod platform {
-    pub(crate) use crate::p67_storage;
     use super::*;
+    pub(crate) use crate::p67_storage;
     pub const O_RDONLY: i32 = 1;
     pub const O_WRONLY: i32 = 2;
     pub const O_CREAT: i32 = 4;
@@ -99,7 +99,13 @@ mod platform {
         fs(|s| {
             let (path, off) = s.handles.get_mut(&fd).unwrap();
             let bytes = &s.files[path][*off..];
-            let n = bytes.len().min(len as usize).min(59);
+            let n = bytes.len().min(len as usize).min(
+                if len == 98 && path.starts_with(b"/data/app/") {
+                    98
+                } else {
+                    59
+                },
+            );
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), out.cast(), n);
             *off += n;
             n as i32

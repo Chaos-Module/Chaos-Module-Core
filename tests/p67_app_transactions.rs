@@ -124,3 +124,37 @@ fn multi_file_transition_preserves_hidden_state_and_refuses_stale_indices() {
     ordinary.save(true, false, false).unwrap();
     assert!(!Snapshot::load().unwrap().book().rows[2].entry.hidden());
 }
+
+#[path = "../core/src/platform/p67_apps/size.rs"]
+mod size;
+#[test]
+fn scan_limits_per_tick_and_closes_descriptors_when_cancelled() {
+    let mut pkg = [0; 44];
+    pkg[..7].copy_from_slice(b"com.one");
+    put(b"/data/app\0", b"");
+    let mut directory = Vec::new();
+    for i in 0..60 {
+        let file = format!("file{i}");
+        let mut record = [0u8; 98];
+        record[0] = 8;
+        record[1..1 + file.len()].copy_from_slice(file.as_bytes());
+        directory.extend_from_slice(&record);
+        put(format!("/data/app/com.one/{file}\0").as_bytes(), b"abc");
+    }
+    let mut link = [0u8; 98];
+    link[0] = 10;
+    link[1..5].copy_from_slice(b"link");
+    directory.extend_from_slice(&link);
+    put(b"/data/app/com.one\0", &directory);
+    let mut scan = size::Scan::new(pkg, [0; 32]);
+    assert!(!scan.advance());
+    assert!(scan.result.is_none());
+    drop(scan);
+    fs(|s| assert!(s.handles.is_empty()));
+    let mut scan = size::Scan::new(pkg, [0; 32]);
+    for _ in 0..10 {
+        scan.advance();
+    }
+    assert_eq!(scan.result, Some(Ok(180)));
+    fs(|s| assert!(s.handles.is_empty()));
+}
