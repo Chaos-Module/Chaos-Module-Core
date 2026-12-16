@@ -84,10 +84,10 @@ local COPY_CHUNK = 65536
 local function stage_resource(res, dest, expected)
   append_log("部署 " .. dest:match("[^/]+$"))
   local temporary = dest .. ".new"
-  local src = io.open(res, "rb")
-  if not src then return false, "无法读取 " .. res end
-  local out = io.open(temporary, "wb")
-  if not out then src:close(); return false, "无法暂存 " .. dest end
+  local ok_src, src = pcall(io.open, res, "rb")
+  if not ok_src or not src then return false, "无法读取 " .. res end
+  local ok_out, out = pcall(io.open, temporary, "wb")
+  if not ok_out or not out then src:close(); return false, "无法暂存 " .. dest end
   local ok, wrote, why = pcall(function()
     local copied = 0
     while true do
@@ -126,8 +126,8 @@ end
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
 local function module_loaded()
   if NATIVE_LOADER then
-    local native = io.open("/dev/chaos_core", "rb")
-    if native then native:close(); return true end
+    local ok, native = pcall(io.open, "/dev/chaos_core", "rb")
+    if ok and native then native:close(); return true end
     return false
   end
   local modules, err = read_all("/proc/modules", "r")
@@ -136,12 +136,12 @@ local function module_loaded()
       if line:match("^%s*([^,%s]+)") == MODULE_NAME then return true end
     end
     -- The legacy module can coexist with a procfs that does not list this name.
-    local legacy = io.open(DEVICE_PATH, "rb")
-    if legacy then legacy:close(); return true end
+    local ok, legacy = pcall(io.open, DEVICE_PATH, "rb")
+    if ok and legacy then legacy:close(); return true end
     return false
   end
-  local legacy = io.open(DEVICE_PATH, "rb")
-  if legacy then legacy:close(); return true end
+  local ok, legacy = pcall(io.open, DEVICE_PATH, "rb")
+  if ok and legacy then legacy:close(); return true end
   return nil -- unknown is never permission to insmod or delete resident assets
 end
 

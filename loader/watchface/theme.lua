@@ -41,7 +41,8 @@ local function mkdir(path)
 end
 local job,timer
 local function open(path,mode)
-  local f=assert(io.open(path,mode),"文件打开失败")
+  local ok, f = pcall(io.open, path, mode)
+  assert(ok and f, "文件打开失败")
   job.handles[f]=true
   return f
 end
@@ -60,8 +61,8 @@ local function at_end(f)
   return extra==nil and not problem
 end
 local function catalog()
-  local f,_,code=io.open(index,"rb")
-  if not f then
+  local ok, f, code = pcall(io.open, index, "rb")
+  if not ok or not f then
     assert(code==2,"无法读取清单")
     return string.rep(" ",128)
   end
@@ -89,9 +90,9 @@ local function allocate(raw)
     if not used[i] then
       local dir=base.."/0"..i
       local dest=font and (base.."/st"..i..".ttf") or dir
-      local f,_,err=io.open(dest,"rb")
-      if f then close(f)
-      elseif err==2 and (font or mkdir(dir)) then
+      local ok, f, err = pcall(io.open, dest, "rb")
+      if ok and f then close(f)
+      elseif not ok or err==2 and (font or mkdir(dir)) then
         local line="0"..i.." "..label..string.rep(" ",12-#label).."\n"
         return dest,raw:sub(1,row-1)..line..raw:sub(row+16)
       end

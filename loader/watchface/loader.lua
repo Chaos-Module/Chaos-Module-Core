@@ -184,11 +184,11 @@ end
 
 local function write_raw(path, body)
   if read_all(path) == body then return true end
-  local f = io.open(path, "wb")
-  if not f then return false, "无法写入 " .. path end
-  local ok, value = pcall(f.write, f, body)
-  local closed, result = pcall(f.close, f)
-  if not ok or not value or not closed or not result then
+  local ok, f = pcall(io.open, path, "wb")
+  if not ok or not f then return false, "无法写入 " .. path end
+  local ok_write, value = pcall(f.write, f, body)
+  local ok_close, closed, result = pcall(f.close, f)
+  if not ok_write or not value or not ok_close or not closed or not result then
     return false, "写入失败 " .. path
   end
   return true
@@ -215,14 +215,14 @@ local function build_rc()
 end
 
 local function read_registration(path)
-  local f, err, code = io.open(path or RC_PATH, "rb")
-  if not f then
+  local ok, f, err, code = pcall(io.open, path or RC_PATH, "rb")
+  if not ok or not f then
     if code == 2 then return nil end -- ENOENT, not an unreadable foreign file
     return nil, err or "无法确认启动片段"
   end
-  local ok, body, problem = pcall(f.read, f, 65537)
-  local closed, result = pcall(f.close, f)
-  if not ok or problem or not closed or not result or (body and #body > 65536) then
+  local ok_read, body, problem = pcall(f.read, f, 65537)
+  local ok_close, closed, result = pcall(f.close, f)
+  if not ok_read or problem or not ok_close or not closed or not result or (body and #body > 65536) then
     return nil, "无法读取启动片段"
   end
   return body or ""
@@ -323,12 +323,12 @@ local function reset_entries()
     remove_file(RESET_LIST)
     return nil, "无法读取清理目录"
   end
-  local f = io.open(RESET_LIST, "rb")
-  if not f then return nil, "无法读取清理列表" end
-  local ok, raw, read_error = pcall(f.read, f, 65537)
-  local closed, result = pcall(f.close, f)
+  local ok, f = pcall(io.open, RESET_LIST, "rb")
+  if not ok or not f then return nil, "无法读取清理列表" end
+  local ok_read, raw, read_error = pcall(f.read, f, 65537)
+  local ok_close, closed, result = pcall(f.close, f)
   local removed = remove_file(RESET_LIST)
-  if not ok or read_error or not closed or not result or not removed or type(raw) ~= "string" or #raw > 65536 then
+  if not ok_read or read_error or not ok_close or not closed or not result or not removed or type(raw) ~= "string" or #raw > 65536 then
     return nil, "清理列表读取失败"
   end
   raw = raw:gsub("\r\n", "\n")
@@ -465,14 +465,14 @@ local function load_native_core()
   }
   if not loaded then return false, tostring(why) end
   state.loaded = true -- native image owns a driver even if UI registration fails
-  local file = io.open("/dev/chaos_core", "wb")
-  if not file then return false, "Core控制入口未就绪" end
-  local wrote, value = pcall(file.write,file,"R")
-  local closed, result = pcall(file.close,file)
-  if not wrote or not value or not closed or not result then return false, "Core页面注册失败" end
-  local status = io.open("/dev/chaos_core", "rb")
-  if not status then return false, "Core状态不可读" end
-  local raw = status:read(12);status:close()
+  local ok, file = pcall(io.open, "/dev/chaos_core", "wb")
+  if not ok or not file then return false, "Core控制入口未就绪" end
+  local ok_write, wrote, value = pcall(file.write, file, "R")
+  local ok_close, closed, result = pcall(file.close, file)
+  if not ok_write or not wrote or not value or not ok_close or not closed or not result then return false, "Core页面注册失败" end
+  local ok_status, status = pcall(io.open, "/dev/chaos_core", "rb")
+  if not ok_status or not status then return false, "Core状态不可读" end
+  local raw = status:read(12); status:close()
   if not raw or #raw~=12 or raw:sub(1,4)~="CHN1" or raw:sub(5,8)~=string.rep("\0",4) or raw:byte(9)~=1 then
     return false, "Core页面注册未确认"
   end
