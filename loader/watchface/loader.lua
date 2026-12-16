@@ -535,19 +535,34 @@ local function path_readable(path)
 end
 
 local function resolve_package_dir()
-  if type(SCRIPT_PATH) == "string"
-      and path_readable(SCRIPT_PATH .. "chaos_core.bin") then
-    return SCRIPT_PATH
+  append_log("[调试] SCRIPT_PATH=" .. tostring(SCRIPT_PATH))
+  if type(SCRIPT_PATH) == "string" then
+    local candidate = SCRIPT_PATH .. "chaos_core.bin"
+    if path_readable(candidate) then
+      append_log("[调试] 包目录: SCRIPT_PATH")
+      return SCRIPT_PATH
+    end
+    append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin: " .. candidate)
   end
-  os.execute("mkdir " .. CHAOS_DIR)
+  -- ls market 目录，逐 id 子目录探测
+  exec("mkdir " .. CHAOS_DIR)
   local listing_path = CHAOS_DIR .. "/market.lst"
   pcall(os.remove, listing_path)
-  os.execute("ls " .. MARKET_ROOT .. "/ > " .. listing_path)
+  os.execute("ls " .. MARKET_ROOT .. " > " .. listing_path)
   local listing = read_all(listing_path, "r")
+  append_log("[调试] market 列表: " .. tostring(listing))
   if type(listing) == "string" then
-    for id in listing:gmatch("[^/%s]+") do
-      local dir = MARKET_ROOT .. "/" .. id .. "/"
-      if path_readable(dir .. "chaos_core.bin") then return dir end
+    for id in listing:gmatch("[^\r\n]+") do
+      id = id:match("^%s*(.-)%s*$")  -- trim
+      if id ~= "" then
+        local dir = MARKET_ROOT .. "/" .. id .. "/"
+        local candidate = dir .. "chaos_core.bin"
+        append_log("[调试] 探测: " .. candidate)
+        if path_readable(candidate) then
+          append_log("[调试] 包目录: " .. dir)
+          return dir
+        end
+      end
     end
   end
   return nil
