@@ -526,6 +526,8 @@ end
 -- p67-4.103.053 注入的 SCRIPT_PATH 是 io.open 读不了的虚拟前缀（B:1/_lua/_Lua/），
 -- 但安装后的包文件实际落在 /data/app/watchface/market/<id>/。优先信任 SCRIPT_PATH，
 -- 读不到 chaos_core.bin 时用 nsh 列目录发现真实解包位置。
+-- 注意：nsh 在 os.execute 内支持 > 重定向，但 find -type d 兼容性差；
+--       改用 ls 枚举条目名，配合逐一 io.open 探测，始终写到 /tmp/ 保证可写。
 local MARKET_ROOT = "/data/app/watchface/market"
 
 local function path_readable(path)
@@ -536,6 +538,7 @@ end
 
 local function resolve_package_dir()
   append_log("[调试] SCRIPT_PATH=" .. tostring(SCRIPT_PATH))
+  -- 1. 非虚拟路径：SCRIPT_PATH 直接可读（其他固件）
   if type(SCRIPT_PATH) == "string" then
     if path_readable(SCRIPT_PATH .. "chaos_core.bin") then
       append_log("[调试] 包目录: SCRIPT_PATH")
@@ -543,27 +546,38 @@ local function resolve_package_dir()
     end
     append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin")
   end
-  -- nsh 不支持 > 重定向，改用 find 写文件
-  local listing_path = CHAOS_DIR .. "/market.lst"
+  -- 2. ls 枚举 market 子目录（比 find -type d 更兼容 NuttX nsh）
+  --    写到 /tmp/ 而非 /data/chaos/，确保函数在 mkdir 之前也可调用。
+  local listing_path = "/tmp/chaos_market.lst"
   pcall(os.remove, listing_path)
-  os.execute("find " .. MARKET_ROOT .. " -maxdepth 1 -type d > " .. listing_path)
+  os.execute("ls " .. MARKET_ROOT .. " > " .. listing_path)
   local listing = read_all(listing_path, "r")
-  append_log("[调试] find 结果: " .. tostring(listing))
+  append_log("[调试] ls结果: " .. tostring(listing and listing:gsub("\n","\\n") or "nil"))
   if type(listing) == "string" then
-    for dir in listing:gmatch("[^\r\n]+") do
-      dir = dir:match("^%s*(.-)%s*$")
-      -- find 会包含根目录本身，跳过
-      if dir ~= "" and dir ~= MARKET_ROOT then
-        local candidate = dir .. "/chaos_core.bin"
-        append_log("[调试] 探测: " .. candidate)
-        if path_readable(candidate) then
-          append_log("[调试] 包目录: " .. dir .. "/")
-          return dir .. "/"
-        end
+    for entry in listing:gmatch("[^%s\r\n]+") do
+      local dir = MARKET_ROOT .. "/" .. entry .. "/"
+      if path_readable(dir .. "chaos_core.bin") then
+        append_log("[调试] 包目录(ls): " .. dir)
+        return dir
       end
     end
   end
-  -- find 也不可用时，直接探测已知的包 id（从上次崩溃栈帧解出来的）
+  -- 3. find 兜底：直接搜 chaos_core.bin，从完整路径倒推目录
+  local find_path = "/tmp/chaos_core_loc.lst"
+  pcall(os.remove, find_path)
+  os.execute("find " .. MARKET_ROOT .. " -name chaos_core.bin > " .. find_path)
+  local found = read_all(find_path, "r")
+  if type(found) == "string" then
+    for line in found:gmatch("[^\r\n]+") do
+      line = line:match("^%s*(.-)%s*$")
+      local dir = line:match("^(.*)/[^/]+$")
+      if dir and dir ~= "" and dir ~= MARKET_ROOT then
+        append_log("[调试] 包目录(find): " .. dir .. "/")
+        return dir .. "/"
+      end
+    end
+  end
+  -- 4. 已知包 id 兜底（从历史崩溃栈帧提取）
   for _, id in ipairs({"979820260926", "926029268329296"}) do
     local dir = MARKET_ROOT .. "/" .. id .. "/"
     if path_readable(dir .. "chaos_core.bin") then
@@ -571,6 +585,7 @@ local function resolve_package_dir()
       return dir
     end
   end
+  append_log("[调试] 未找到包目录")
   return nil
 end
 
@@ -588,8 +603,16 @@ local function deployment_steps()
         -- 大负载（cube-keyboard.cube）不再嵌入脚本，统一从解包目录读取。
         local package_dir = resolve_package_dir()
         for _, name in ipairs(CORE_ASSETS) do
-          local source = (EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name])
-              and name or (package_dir and (package_dir .. name) or (SCRIPT_PATH .. name))
+          local is_embedded = EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name]
+          local source
+          if is_embedded then
+            source = name
+          elseif package_dir then
+            source = package_dir .. name
+          else
+            -- SCRIPT_PATH 在 p67-4.103.053 是不可读的虚拟前缀，不能作为大文件回退。
+            return false, "未找到包目录，无法读取 " .. name
+          end
           local ok, err = stage_resource(source, ASSETS_DIR .. "/" .. name)
           if not ok then return false, err end
         end
