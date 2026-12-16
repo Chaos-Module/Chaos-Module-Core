@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Keep this selection explicit. Discovery also includes installer templates
 # and script runtimes which are independent of the native ABI checks.
 NATIVE_SUITES = (
-    "build_cli", "cube_modules", "cube_package", "elf_postprocess", "file_image",
+    "build_cli", "cube_modules", "cube_package", "detached_cube", "elf_postprocess", "file_image",
     "module_package", "settings_abi", "theme_approvals", "thumb_relocation",
 )
 
@@ -86,6 +86,13 @@ def main():
         dictionary=out/"cube_pinyin"
         run(["clang","-Wall","-Wextra","-Werror","modules/Chaos-Module-Keyboard/tests/pinyin.c","-o",dictionary])
         run([dictionary])
+        apps = ROOT / "modules/Chaos-Module-ApplicationManagement"
+        app_model = out / ("selection.lib" if os.name == "nt" else "selection.a")
+        run(["rustc", "--edition=2021", "--crate-type=staticlib", "-C", "panic=abort",
+             apps / "src/model.rs", "-o", app_model])
+        run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", "sdk/include",
+             apps / "tests/pages.c", app_model, "-o", out / "application_pages"])
+        run([out / "application_pages"])
         for module in ("ScreenFlip", "SystemAbout", "NSHTerminal", "PowerSaver",
                        "GyroPointer", "BluetoothName", "FloatingDot", "ScreenCapture", "QuickAppAnimation", "SystemAppearance"):
             binary=out/("cube_"+module)
@@ -134,6 +141,7 @@ def main():
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
             ("p67_applications", "tests/p67_applications.rs", []),
+            ("application_selection", apps / "src/model.rs", []),
             ("lvgl_events", "core/src/platform/events.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
             ("io_access", "tests/io_access.rs", []),
