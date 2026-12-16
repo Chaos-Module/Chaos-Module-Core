@@ -180,6 +180,7 @@ enum IntakeError {
 
 #[derive(Clone, Copy)]
 enum Request {
+    Automatic,
     Local,
     Phone([u8; 16]),
     WatchStart,
@@ -543,11 +544,11 @@ fn process_package(
             return;
         }
         let cancel = match slot.pending {
-            // A watch switch never creates the request file, so only a stop
-            // request can cancel the enable it queued.
+            // Automatic and watch activation own no .load file. A busy UI
+            // may not have claimed the mailbox by the next worker poll.
             Pending::Enable => {
                 closing
-                    || !matches!(slot.request, Request::WatchStart)
+                    || matches!(slot.request, Request::Local | Request::Phone(_))
                         && request_state(path) == Some(false)
             }
             Pending::Remove => {
@@ -583,7 +584,7 @@ fn process_package(
             if slot.auto && matches!(slot.state(), ModuleState::Active) {
                 slot.auto = false;
             } else {
-                let request = if start_requested { Request::WatchStart } else { Request::Local };
+                let request = if start_requested { Request::WatchStart } else { Request::Automatic };
                 slot.auto = false;
                 start_enable(package, index, slot, request, driver_ready);
             }
@@ -790,7 +791,8 @@ fn finish_load(
         slot.prepared_resources = false;
     }
     if status.is_none_or(|value| publish_result(package, slot.request, value))
-        && unlink_if_present(package.load_request)
+        && (matches!(slot.request, Request::Automatic | Request::WatchStart)
+            || unlink_if_present(package.load_request))
     {
         if matches!(slot.request, Request::WatchStart) {
             slot.finished |= WATCH_START;
@@ -854,7 +856,7 @@ fn acknowledge_stop(package: &ApprovedPackage, slot: &mut WorkerSlot) -> bool {
             slot.finished |= WATCH_REMOVE;
             true
         }
-        Request::WatchStart | Request::Local | Request::Phone(_) => {
+        Request::Automatic | Request::WatchStart | Request::Local | Request::Phone(_) => {
             unlink_if_present(package.disable_request)
         }
     }
@@ -917,7 +919,7 @@ fn read_request(path: &[u8]) -> Result<Option<Request>, IntakeError> {
 
 fn publish_result(package: &ApprovedPackage, request: Request, status: &[u8]) -> bool {
     match request {
-        Request::Local => publish_status(package.load_result_stage, package.load_result, status),
+        Request::Automatic | Request::Local => publish_status(package.load_result_stage, package.load_result, status),
         Request::WatchStart | Request::WatchClose | Request::WatchRemove => true,
         Request::Phone(token) => {
             let mut reply = [0u8; 64];

@@ -733,6 +733,28 @@ def verify_resource_monitor(ap, package, core, contents):
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
 
 
+def verify_delayed_automatic_start(ap, package, core, contents, report):
+    if not package["bundled_asset"]:
+        return
+    probe = CubeProbe(ap, package)
+    p = probe.paths
+    asset = (report["core_asset_directory"] + "/" + package["bundled_asset"]).encode()
+    probe.files[asset] = contents
+    probe.boot(core)
+    # The UI can be painting the installer for several whole worker polls.
+    for _ in range(3):
+        assert probe.files[p["load_result"]] == b"waiting_ui\n"
+        assert p["load_request"] not in probe.files and not probe.lifecycle
+        assert probe.advance() == 1_000_000
+    probe.files[p["load_request"]] = b"1"
+    probe.tick(150)
+    assert probe.advance() == 1_000_000
+    assert probe.files[p["load_result"]] == b"active\n"
+    assert probe.files[p["load_request"]] == b"1"  # This request has a different owner.
+    assert len(probe.lifecycle) == 1
+    print("P67 automatic start survived a busy UI and preserved an arriving load request.")
+
+
 def verify_upgrade(ap, package, core, contents, image, report):
     probe = CubeProbe(ap, package)
     p = probe.paths
@@ -808,6 +830,7 @@ def main():
     if args.resource_monitor:
         verify_resource_monitor(ap, package, core, contents)
         return
+    verify_delayed_automatic_start(ap, package, core, contents, report)
     verify_upgrade(ap, package, core, contents, image, report)
     probe = CubeProbe(ap, package)
     paths = probe.paths
