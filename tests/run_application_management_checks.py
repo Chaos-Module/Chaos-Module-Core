@@ -115,7 +115,7 @@ class Watch(ToolsProbe):
     def info(self, name, output):
         assert self.ui_phase
         if self.name(name) not in self.entries:
-            return -2
+            return -1  # stock quickapp_info result for a missing package
         record, _, _ = self.entries[self.name(name)]
         self.put(output, record, record+128, record+128, record+192, record+268, 0, 0, 0, record, 0, 0)
         return 0
@@ -160,6 +160,24 @@ class Watch(ToolsProbe):
         self.commands.append(("remove", key))
         assert key.decode() in apps(self.files[VISIBLE])
         return 0
+
+    def finish_remove(self, name, *, keep_proxy=False):
+        # The mock native service owns deletion. No system data or host
+        # filesystem is touched, even if the requested package goes missing.
+        assert ("remove", name.encode()) in self.commands
+        data = json.loads(self.files[VISIBLE])
+        data["InstalledApps"] = [row for row in data["InstalledApps"] if row["package"] != name]
+        self.files[VISIBLE] = json.dumps(data).encode()
+        ident, = [i for i, node in self.native.items() if self.name(self.words(node+8)[0]) == name.encode()]
+        del self.native[ident]
+        self.relink()
+        if not keep_proxy:
+            del self.entries[name.encode()]
+
+    def wait_removal(self):
+        for _ in range(31):
+            self.tick(150)
+        self.settle()
 
     def sync(self, fd):
         assert self.ui_phase and self.handles[fd][0] in STAGED
@@ -312,6 +330,62 @@ def verify(ap, build):
     assert not (JOURNAL in m.files or STAGED.intersection(m.files))
     assert not any(path in FILES for path, _ in m.handles.values())
     print("ARM applications: cancellation, stale confirmation and exact batch handoff passed.")
+    assert {"系统正在卸载", "返回列表"}.issubset(m.texts()), m.texts()
+    removed, retained = sorted(others)
+    m.finish_remove(removed)
+    m.wait_removal()
+    assert "已卸载 1，未确认 1" in m.texts(), m.texts()
+    m.press("返回列表")
+    assert retained in m.texts() and removed not in m.texts(), m.texts()
+    assert first.encode() in m.files[EXCL]
+    print("ARM applications: original selection survives a reordered, partially removed native catalog.")
+
+    # A stale native fingerprint may never authorize a removal, even if
+    # the UI confirmed the current JSON revision.
+    title, = [title for title in NAMES if package(title) == first]
+    m.press(title)
+    record, _, fingerprint = m.entries[first.encode()]
+    m.cpu.mem_write(record+268, bytes(20))
+    m.press("卸载应用")
+    m.confirm()
+    assert len([op for op, _ in m.commands if op == "remove"]) == 2, m.commands
+    assert "应用列表已更新，请重新选择" in m.texts(), m.texts()
+    m.cpu.mem_write(record+268, fingerprint)
+    m.back()
+    m.press("深度隐藏")
+    m.press(title)
+    m.press("隐藏应用")
+    assert apps(m.files[HIDDEN]) == [first]
+    m.press("卸载应用")
+    m.confirm()
+    assert m.commands[-1] == ("remove", first.encode())
+    assert first in apps(m.files[VISIBLE]) and first.encode() in m.files[KEEP]
+    assert first.encode() in m.files[EXCL]
+    m.wait_removal()
+    assert "已卸载 0，未确认 1" in m.texts(), m.texts()
+    assert apps(m.files[HIDDEN]) == [first] and first not in apps(m.files[VISIBLE])
+    assert first.encode() in m.files[EXCL]
+    print("ARM applications: changed signature rejected, timeout restored deep hiding and exclusions.")
+
+    m.press("返回列表")
+    m.press(title)
+    m.press("卸载应用")
+    m.confirm()
+    m.finish_remove(first, keep_proxy=True)
+    for _ in range(8):
+        m.tick(150)
+    m.settle()
+    assert "系统正在卸载" in m.texts() and first.encode() in m.files[EXCL]
+    del m.entries[first.encode()]
+    m.wait_removal()
+    assert "已卸载 1" in m.texts(), m.texts()
+    assert all(first.encode() not in m.files[p] for p in (EXCL, KEEP, VISIBLE, HIDDEN))
+    m.press("返回列表")
+    assert title not in m.texts() and package("Protected") in m.texts()
+    assert not (JOURNAL in m.files or STAGED.intersection(m.files))
+    assert not any(path in FILES for path, _ in m.handles.values())
+    print("ARM applications: preferences released only after both registries and the catalog agreed.")
+
 
 
 if __name__ == "__main__":
