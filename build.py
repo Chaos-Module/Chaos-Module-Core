@@ -432,8 +432,12 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
     assets = core_resources(legacy_home, bundled)
 
-    # Generate embedded resources table as Lua code
-    embedded_resources = "local EMBEDDED_RESOURCES = {}\n"
+    # Generate embedded resources with lazy loading to avoid memory exhaustion at startup
+    # Resources are loaded on-demand via __index metamethod, not pre-loaded into memory
+    embedded_resources = """local EMBEDDED_RESOURCES_DATA = {}
+local function load_embedded_resource(name)
+  if EMBEDDED_RESOURCES_DATA[name] then return EMBEDDED_RESOURCES_DATA[name] end
+"""
     if resource_bytes:
         for name, body in resource_bytes:
             # Use string.char() with smaller chunks (200 bytes per call)
@@ -448,10 +452,18 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
             if chunks:
                 # Use table.concat for safe concatenation
                 if len(chunks) == 1:
-                    embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = {chunks[0]}\n'
+                    resource_expr = chunks[0]
                 else:
                     chunk_list = ', '.join(chunks)
-                    embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = table.concat({{{chunk_list}}})\n'
+                    resource_expr = f"table.concat({{{chunk_list}}})"
+
+                # Generate case statement for lazy loading
+                embedded_resources += f'  if name == {json.dumps(name)} then EMBEDDED_RESOURCES_DATA[name] = {resource_expr}; return EMBEDDED_RESOURCES_DATA[name] end\n'
+
+    embedded_resources += """  return nil
+end
+local EMBEDDED_RESOURCES = setmetatable({}, {__index = function(t, k) return load_embedded_resource(k) end})
+"""
 
     replacements = {
         'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
