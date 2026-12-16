@@ -14,6 +14,16 @@ TARGET = "p67-3.101.043"
 
 
 class InstallerPackageTests(unittest.TestCase):
+    def test_p67_post_ota_installer_can_replace_the_previous_catalog(self):
+        def installer(target):
+            path = ROOT / "firmwares" / target / "profile.toml"
+            return tomllib.loads(path.read_text(encoding="utf-8"))["installer"]
+
+        before = installer(TARGET)
+        after = installer("p67-4.103.053")
+        self.assertEqual(after["watchface_id"], before["watchface_id"])
+        self.assertGreater(after["container_version"], before["container_version"])
+
     def test_container_uses_selected_profile_and_generated_preview(self):
         profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text(encoding="utf-8"))
         preview = encode_preview(ROOT / "loader/watchface/assets/loader_main.bin")
