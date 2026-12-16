@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The P67 application service stores a JSON object per quick app. The two
+//! files may have different root metadata. Never rebuild records from labels.
+use super::{json::Value, Result, BAD};
+pub(super) const LIMIT: usize = 64;
+pub(super) const MAX_JSON: usize = 65536;
+pub(super) const EMPTY: &[u8] = br#"{"InstalledApps":[]}"#;
+pub(super) const HIDDEN: u32 = 1;
+pub(super) const EXCLUDED: u32 = 2;
+pub(super) const LOCKED: u32 = 4;
+pub(super) const NATIVE: u32 = 8;
+pub(super) const RESTART: u32 = 16;
+pub(super) type Package = [u8; 44];
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct Entry {
+    pub package: Package,
+    pub name: [u8; 64],
+    pub version: [u8; 32],
+    pub flags: u32,
+    pub bytes: u32,
+}
+impl Entry {
+    pub const EMPTY: Self = Self {
+        package: [0; 44],
+        name: [0; 64],
+        version: [0; 32],
+        flags: 0,
+        bytes: 0,
+    };
+    pub fn hidden(&self) -> bool {
+        self.flags & HIDDEN != 0
+    }
+    pub fn locked(&self) -> bool {
+        self.flags & (LOCKED | NATIVE) != 0
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) struct Row {
+    pub entry: Entry,
+    pub fingerprint: [u8; 20],
+    pub signed: bool,
+    pub source: usize,
+    start: usize,
+    end: usize,
+}
+impl Row {
+    const EMPTY: Self = Self {
+        entry: Entry::EMPTY,
+        fingerprint: [0; 20],
+        signed: false,
+        source: 0,
+        start: 0,
+        end: 0,
+    };
+}
+pub(super) struct Book {
+    pub rows: [Row; LIMIT],
+    pub count: usize,
+    ranges: [(usize, usize); 2],
+}
+pub(super) fn name(p: &[u8]) -> &[u8] {
+    &p[..p.iter().position(|b| *b == 0).unwrap_or(p.len())]
+}
+pub(super) fn package_id(s: &[u8]) -> bool {
+    (1..44).contains(&s.len())
+        && s.split(|c| *c == b'.').all(|part| {
+            !part.is_empty()
+                && part
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+}
+fn score(lang: &[u8]) -> u8 {
+    match lang {
+        b"zh_CN" | b"zh-CN" | b"zh-Hans" | b"zh" => 4,
+        b"defaults" | b"default" => 3,
+        b"en" | b"en-US" => 2,
+        _ => 1,
+    }
+}
+fn names(v: Value<'_>, label: &mut [u8; 64], rank: &mut u8) -> Result<()> {
+    let mut consider = |locale: &[u8], text: Value<'_>| {
+        let mut candidate = [0; 64];
+        let s = score(locale);
+        if s > *rank && text.text(&mut candidate).is_ok() && candidate[0] != 0 {
+            *label = candidate;
+            *rank = s;
+        }
+    };
+    match v.0[0] {
+        b'[' => v.array(|item| {
+            if item.0[0] != b'{' {
+                return Ok(());
+            }
+            let mut lang = [0; 16];
+            let mut label = None;
+            item.object(|key, val, _| {
+                match key {
+                    b"lang" => {
+                        let _ = val.text(&mut lang);
+                    }
+                    b"value" => label = Some(val),
+                    _ => {}
+                }
+                Ok(())
+            })?;
+            if let Some(value) = label {
+                consider(name(&lang), value);
+            }
+            Ok(())
+        }),
+        b'{' => v.object(|key, v, _| {
+            consider(key, v);
+            Ok(())
+        }),
+        _ => Ok(()),
+    }
+}
+fn read_fingerprint(v: Value<'_>, out: &mut [u8; 20]) -> Result<bool> {
+    let mut hex = [0; 41];
+    if v.text(&mut hex)? != 40 {
+        return Ok(false);
+    }
+    for (p, octet) in hex[..40].chunks_exact(2).zip(out) {
+        let [a, b] = [p[0], p[1]].map(|b| (b as char).to_digit(16));
+        let (Some(a), Some(b)) = (a, b) else {
+            return Ok(false);
+        };
+        *octet = ((a << 4) | b) as u8;
+    }
+    Ok(true)
+}
+fn decode(value: Value<'_>, row: &mut Row) -> Result<()> {
+    let mut rank = 0;
+    let mut seen = 0u8;
+    let e = &mut row.entry;
+    value.object(|key, val, _| {
+        let bit = match key {
+            b"package" => 1,
+            b"locked" => 2,
+            b"fingerprint" => 4,
+            b"hideFlag" => 8,
+            _ => 0,
+        };
+        if seen & bit != 0 {
+            return Err(BAD);
+        }
+        seen |= bit;
+        match key {
+            b"package" => {
+                if val.text(&mut e.package)? >= e.package.len() || !package_id(name(&e.package)) {
+                    return Err(BAD);
+                }
+            }
+            b"names" => names(val, &mut e.name, &mut rank)?,
+            b"label" | b"title" | b"appName" | b"name" if rank == 0 => {
+                if val.0[0] == b'{' {
+                    names(val, &mut e.name, &mut rank)?;
+                } else if val.text(&mut e.name).is_ok() && e.name[0] != 0 {
+                    rank = 1;
+                }
+            }
+            b"versionName" | b"version" | b"ver" if key == b"versionName" || e.version[0] == 0 => {
+                if val.0[0] == b'"' {
+                    let _ = val.text(&mut e.version);
+                } else if val.0.iter().all(u8::is_ascii_digit) && val.0.len() < 32 {
+                    e.version[..val.0.len()].copy_from_slice(val.0);
+                }
+            }
+            b"locked" => {
+                if val.boolean()? {
+                    e.flags |= LOCKED;
+                }
+            }
+            b"hideFlag" => {
+                val.boolean()?;
+            }
+            b"fingerprint" if val.0[0] == b'"' => {
+                row.signed = read_fingerprint(val, &mut row.fingerprint)?
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
+    if seen & 1 == 0 {
+        return Err(BAD);
+    }
+    if rank == 0 {
+        e.name.fill(0);
+        e.name[..44].copy_from_slice(&e.package);
+    }
+    if matches!(
+        name(&e.package),
+        b"chaos" | b"com.chaos" | b"com.xiaomi.chaos"
+    ) {
+        e.flags |= LOCKED;
+    }
+    Ok(())
+}
+impl Book {
+    #[cfg(test)]
+    pub fn empty() -> Self {
+        Self {
+            rows: [Row::EMPTY; LIMIT],
+            count: 0,
+            ranges: [(0, 0); 2],
+        }
+    }
+    pub fn entries(&self) -> &[Row] {
+        &self.rows[..self.count]
+    }
+    pub fn find(&self, pkg: &Package) -> Option<usize> {
+        self.entries().iter().position(|r| r.entry.package == *pkg)
+    }
+    pub fn read(&mut self, sources: [&[u8]; 2]) -> Result<()> {
+        self.count = 0;
+        for (source, input) in sources.into_iter().enumerate() {
+            if input.len() > MAX_JSON {
+                return Err(-75);
+            }
+            let mut array = None;
+            Value::parse(input)?.object(|key, val, _| {
+                if key == b"InstalledApps" && array.replace(val).is_some() {
+                    return Err(BAD);
+                }
+                Ok(())
+            })?;
+            let array = array.ok_or(BAD)?;
+            let start = array.offset(input);
+            self.ranges[source] = (start + 1, start + array.0.len() - 1);
+            array.array(|obj| {
+                if self.count == LIMIT {
+                    return Err(-75);
+                }
+                let mut row = Row::EMPTY;
+                row.source = source;
+                row.entry.flags = if source == 1 { HIDDEN } else { 0 };
+                row.start = obj.offset(input);
+                row.end = row.start + obj.0.len();
+                decode(obj, &mut row)?;
+                if self.find(&row.entry.package).is_some() {
+                    return Err(BAD);
+                }
+                self.rows[self.count] = row;
+                self.count += 1;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+    /// Keep each file byte-for-byte when membership does not change. When a
+    /// record crosses the boundary, adjust only the native visibility field.
+    pub fn write(
+        &self,
+        sources: [&[u8]; 2],
+        deep: bool,
+        target: usize,
+        mut emit: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let dest = |r: &Row| usize::from(deep && r.entry.hidden());
+        let input = sources[target];
+        if self.entries().iter().all(|r| dest(r) == r.source) {
+            return emit(input);
+        }
+        let (begin, end) = self.ranges[target];
+        emit(&input[..begin])?;
+        let mut comma = false;
+        for row in self.entries().iter().filter(|r| dest(r) == target) {
+            if comma {
+                emit(b",")?;
+            }
+            comma = true;
+            let raw = &sources[row.source][row.start..row.end];
+            if target == row.source {
+                emit(raw)?;
+                continue;
+            }
+            emit(b"{")?;
+            let mut sep = false;
+            Value(raw).object(|key, _, member| {
+                if key != b"hideFlag" {
+                    if sep {
+                        emit(b",")?;
+                    }
+                    emit(member)?;
+                    sep = true;
+                }
+                Ok(())
+            })?;
+            if target == 1 {
+                emit(br#","hideFlag":true"#)?;
+            }
+            emit(b"}")?;
+        }
+        emit(&input[end..])
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn encode(book: &Book, src: [&[u8]; 2], deep: bool, target: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        book.write(src, deep, target, |s| {
+            out.extend_from_slice(s);
+            Ok(())
+        })
+        .unwrap();
+        out
+    }
+    #[test]
+    fn migration_preserves_unknown_fields_and_localized_identity() {
+        let active=br#"{"rev": 7, "InstalledApps": [ {"package":"com.a","names":[{"lang":"defaults","value":"A"},{"value":"\u4f60\u597d","lang":"zh-CN"}],"versionName":"1.2","x" : ["}"],"fingerprint":"010203040506070809101112131415161718191a"}, {"package":"com.b","locked":true} ],"extra":1}"#;
+        let hidden = br#"{"schema":9,"InstalledApps":[]}    "#;
+        let mut b = Book::empty();
+        b.read([active, hidden]).unwrap();
+        assert_eq!(name(&b.rows[0].entry.name), "你好".as_bytes());
+        assert!(b.rows[1].entry.locked() && b.rows[0].signed);
+        assert_eq!(b.rows[0].fingerprint[19], 26);
+        b.rows[0].entry.flags |= HIDDEN;
+        assert_eq!(encode(&b, [active, hidden], false, 0), active);
+        let a = encode(&b, [active, hidden], true, 0);
+        let h = encode(&b, [active, hidden], true, 1);
+        assert!(h.ends_with(b"]}    "));
+        assert!(String::from_utf8_lossy(&h).contains(r#""x" : ["}"]"#));
+        assert!(String::from_utf8_lossy(&h).contains(r#""hideFlag":true"#));
+        b.read([&a, &h]).unwrap();
+        assert_eq!(b.count, 2);
+        assert!(b.rows[1].entry.hidden());
+        let restored = encode(&b, [&a, &h], false, 0);
+        let cleared = encode(&b, [&a, &h], false, 1);
+        assert_eq!(cleared, hidden);
+        assert!(!String::from_utf8_lossy(&restored).contains("hideFlag"));
+        b.read([&restored, &cleared]).unwrap();
+        assert_eq!(b.count, 2);
+        assert!(b.rows[1].signed);
+    }
+    #[test]
+    fn no_partial_catalog_on_ambiguous_identity() {
+        let mut b = Book::empty();
+        for bad in [
+            r#"{}"#,
+            r#"{"InstalledApps":[],"InstalledApps":[]}"#,
+            r#"{"InstalledApps":[{"package":".."}]}"#,
+            r#"{"InstalledApps":[{"package":"x","\u0070ackage":"y"}]}"#,
+            r#"{"InstalledApps":[{"package":"com.a/b"}]}"#,
+            r#"{"InstalledApps":[{"package":"x","locked":"true"}]}"#,
+        ] {
+            assert_eq!(b.read([bad.as_bytes(), EMPTY]), Err(BAD));
+        }
+        let doc = br#"{"InstalledApps":[{"package":"com.a"}]}"#;
+        assert_eq!(b.read([doc, doc]), Err(BAD));
+        let many = (0..65)
+            .map(|i| format!(r#"{{"package":"com.a{i}"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let doc = format!(r#"{{"InstalledApps":[{many}]}}"#);
+        assert_eq!(b.read([doc.as_bytes(), EMPTY]), Err(-75));
+    }
+}
