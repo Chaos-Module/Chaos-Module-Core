@@ -798,7 +798,7 @@ def main():
     assert hashlib.sha256(ap).hexdigest() == report["firmware_ap_sha256"]
     wanted = "resource_monitor" if args.resource_monitor else "file_management"
     package = next(p for p in report["cube_intake"]["packages"] if p["id"] == wanted)
-    PACKAGES[:] = report["cube_intake"]["packages"]
+    PACKAGES[:] = report["cube_intake"]["packages"] + report["cube_intake"].get("detached", [])
     verify_connect_pages(ap, package, args.build)
     contents = (args.build / package["artifact"]).read_bytes()
     assert hashlib.sha256(contents).hexdigest() == package["package_sha256"]

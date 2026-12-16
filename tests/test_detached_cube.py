@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A clean Core build must never need a paid checkout or embed its bytes."""
+import json
+from pathlib import Path
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+
+import build
+from toolchain.detached_cube import approval
+
+
+def profile(target):
+    path = build.FIRMWARES_DIR / target / "profile.toml"
+    return tomllib.loads(path.read_text())
+
+
+class DetachedApproval(unittest.TestCase):
+    def test_only_exact_target_has_an_external_slot(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, "BUILD_DIR", Path(tmp)):
+            for target in ("p67-3.101.043", "p67-4.103.053", "n67-3.1.190"):
+                specs, report, assets = build.prepare_cube_intake(profile(target), Path(tmp), [], bundled=True)
+                self.assertFalse(assets or report["packages"] or list(Path(tmp).glob("*.cube")))
+                count = int(target == "p67-3.101.043")
+                self.assertEqual(len(report["detached"]), count)
+                self.assertEqual(specs.read_text().count("role: 4,"), count)
+                if count:
+                    self.assertIn("bundled: None", specs.read_text())
+                    self.assertNotIn("artifact", report["detached"][0])
+
+    def test_external_file_cannot_claim_privileged_id(self):
+        for identifier in ("feature_pack", "health_data_edit"):
+            with patch("toolchain.cube_package.prepare_device_package", return_value=({"id": identifier}, b"x")):
+                with self.assertRaisesRegex(ValueError, "Reserved Cube"):
+                    build.prepare_cube_intake(profile("p67-3.101.043"), Path("."), [Path("unused")])
+
+    def test_reject_malformed_pins_and_reuse_across_targets(self):
+        fw = profile("p67-3.101.043")
+        name = "feature-pack.json"
+        pin = json.loads((build.FIRMWARES_DIR / fw["target_id"] / name).read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            for field, value in (("id", "other"), ("version", "1"), ("ap_sha256", "1"*64),
+                                 ("module_bytes", 0), ("module_offset", pin["size_bytes"]),
+                                 ("module_sha256", "f"*63), ("source", "payload")):
+                (Path(tmp) / name).write_text(json.dumps({**pin, field: value}))
+                with self.assertRaises(ValueError):
+                    approval(Path(tmp), fw)
+            (Path(tmp) / name).write_text(json.dumps(pin))
+            with self.assertRaises(ValueError):
+                approval(Path(tmp), profile("p67-4.103.053"))

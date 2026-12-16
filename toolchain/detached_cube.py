@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Metadata-only approvals for separately delivered, resource-free native Cubes."""
+import json
+import re
+
+from toolchain.cube_package import MAX_PACKAGE, VERSION
+
+RESERVED = {"feature_pack", "health_data_edit"}
+
+
+def approval(directory, firmware):
+    path = directory / "feature-pack.json"
+    if not path.is_file():
+        return None
+    pin = json.loads(path.read_text())
+    required = {"id", "name", "version", "target_id", "ap_sha256", "package_sha256",
+                "module_sha256", "module_offset", "module_bytes", "size_bytes"}
+    if not isinstance(pin, dict) or pin.keys() != required:
+        raise ValueError("Unexpected detached approval fields")
+    if (pin["id"] != "feature_pack" or pin["name"] != "功能扩展包"
+            or pin["target_id"] != firmware["target_id"] or pin["ap_sha256"] != firmware["ap_sha256"]
+            or firmware["device_id"] != "p67" or firmware["target_id"] != "p67-3.101.043"
+            or firmware["cube_target"] != "band10pro-3.101.043"
+            or not isinstance(pin["version"], str) or len(pin["version"]) >= 16
+            or not VERSION.fullmatch(pin["version"])):
+        raise ValueError("Detached Cube identity does not match the exact target")
+    for field in ("package_sha256", "module_sha256", "ap_sha256"):
+        if not isinstance(pin[field], str) or not re.fullmatch(r"[0-9a-f]{64}", pin[field]):
+            raise ValueError("Invalid detached Cube digest")
+    for field in ("module_offset", "module_bytes", "size_bytes"):
+        if type(pin[field]) is not int or not 0 < pin[field] <= MAX_PACKAGE:
+            raise ValueError("Invalid detached Cube span")
+    if pin["module_offset"] + pin["module_bytes"] > pin["size_bytes"]:
+        raise ValueError("Detached module outside archive")
+    return dict(pin, resources=[])

@@ -651,6 +651,7 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                         bundled: bool = False) -> tuple[Path, dict, list[tuple[str, bytes]]]:
     from toolchain.cube_package import prepare_device_package
+    from toolchain.detached_cube import RESERVED, approval
 
     if len(approved) > 64:
         raise ValueError("Cube intake supports up to 64 approved packages")
@@ -658,6 +659,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     for path in approved:
         metadata, contents = prepare_device_package(path, firmware)
         identifier = metadata["id"]
+        if identifier in RESERVED:
+            raise ValueError(f"Reserved Cube cannot be bundled or approved by path: {identifier}")
         if identifier in sources:
             raise ValueError(f"Duplicate approved Cube package ID: {identifier}")
         sources[identifier] = (metadata, contents)
@@ -671,6 +674,14 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     roles = tomllib.loads(roles_file.read_text(encoding="utf-8")) if bundled and roles_file.is_file() else {}
     if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 5 for v in roles.values()):
         raise ValueError("Invalid target service roles")
+    detached = []
+    pin = approval(migration_file.parent, firmware) if bundled else None
+    if 4 in roles.values():
+        raise ValueError("The detached role cannot be granted to bundled packages")
+    if pin is not None:
+        if len(sources) >= 64:
+            raise ValueError("No room for the detached Cube approval")
+        sources[pin["id"]] = (pin, None)
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
@@ -699,7 +710,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         }
         rust_paths = ", ".join(f'{key}: b"{value}\\0"' for key, value in paths.items())
         artifact = f"{identifier}.cube"
-        (dist / artifact).write_bytes(contents)
+        if contents is not None:
+            (dist / artifact).write_bytes(contents)
         archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
         module_digest = list(bytes.fromhex(deployment["sha256"]))
         load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
@@ -710,7 +722,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         # The watchface container's resource layer only materializes .bin and
         # .lua entries on the filesystem; a .cube suffix is skipped during
         # extraction, so bundled archives must travel as .bin files.
-        bundled_asset = f"cube-{identifier}.bin" if bundled else None
+        bundled_asset = f"cube-{identifier}.bin" if bundled and contents is not None else None
         if bundled_asset:
             bundle_assets.append((bundled_asset, contents))
         # `nul` renders the two characters `\0` into the generated literal, so
@@ -730,17 +742,20 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             slots.append(f'b"/data/chaos/{name}{nul}"')
         legacy = "&[" + ", ".join(slots) + "]"
         entries.append(
-            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {roles.get(identifier,0) if bundled_asset else 0}, "
+            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {4 if contents is None else roles.get(identifier,0) if bundled_asset else 0}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '
             f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
             f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0", version: b"{display_version}\\0" }},\n'
         )
+        if contents is None:
+            detached.append({**metadata, **paths, "bundled_asset": None, "default_enabled": False})
+            continue
         packages.append({**metadata, **paths, "artifact": artifact,
                          "bundled_asset": bundled_asset, "default_enabled": bool(bundled_asset)})
     catalog = f"chaos-cube 1 {firmware['target_id']} {firmware['ap_sha256']}\n"
-    catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages)
+    catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages + detached)
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n", encoding="utf-8")
@@ -748,7 +763,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                    "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
                    "status_request": "/data/chaos/cube.status.request",
                    "status_reply": "/data/chaos/cube.status.reply",
-                   "packages": packages}, bundle_assets
+                   "packages": packages, "detached": detached}, bundle_assets
 
 
 def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:
