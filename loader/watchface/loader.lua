@@ -607,6 +607,62 @@ local function resolve_package_dir()
   return nil
 end
 
+-- ===== 包内大文件复制 =====
+-- p67-4.103.053 的 Lua 沙箱对 market 目录没有 io.open 读权限，
+-- 但 os.execute("cp ...") 走 nsh，不受沙箱限制。
+-- 对所有非嵌入的包内文件（目前只有 cube-keyboard.bin），
+-- 用 find 定位源路径后直接 cp 到目标，完全绕过 io.open。
+local function deploy_via_cp(name, dest)
+  append_log("[调试] cp方式部署 " .. name)
+  -- 先试用 resolve_package_dir 拿到目录
+  local package_dir = resolve_package_dir()
+  local src
+  if package_dir then
+    src = package_dir .. name
+    append_log("[调试] 源路径(resolve): " .. src)
+  else
+    -- resolve 失败则用 find 在整棵 market 树里定位文件
+    local found_path = CHAOS_DIR .. "/found_" .. name .. ".lst"
+    pcall(os.remove, found_path)
+    os.execute("find " .. MARKET_ROOT .. " -name " .. name .. " > " .. found_path)
+    local line = read_all(found_path, "r")
+    if type(line) == "string" then
+      line = line:match("^%s*([^\r\n]+)")
+    end
+    append_log("[调试] find结果: " .. tostring(line))
+    if type(line) ~= "string" or line == "" then
+      return false, "find 未找到 " .. name
+    end
+    src = line
+  end
+  -- cp 到临时名再 mv（原子提交），避免写一半的文件被 Core 读到
+  local tmp = dest .. ".new"
+  pcall(os.remove, tmp)
+  if not exec("cp " .. src .. " " .. tmp) then
+    return false, "cp 失败: " .. src
+  end
+  -- 验证大小
+  local expected = PAYLOADS and PAYLOADS[name]
+  if expected then
+    local body = read_all(tmp, "rb")
+    if type(body) ~= "string" then
+      pcall(os.remove, tmp)
+      return false, "cp 后无法读取校验 " .. name
+    end
+    if #body ~= expected.size then
+      pcall(os.remove, tmp)
+      return false, "大小不符 " .. name .. ": " .. #body .. " != " .. expected.size
+    end
+    append_log("[调试] ✓ 大小验证通过: " .. #body .. " 字节")
+  end
+  if not exec("mv " .. tmp .. " " .. dest) then
+    pcall(os.remove, tmp)
+    return false, "mv 失败: " .. dest
+  end
+  append_log("[调试] ✓ cp部署成功: " .. dest)
+  return true
+end
+
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
   return {
@@ -618,21 +674,16 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
-        -- 大负载（cube-keyboard.bin）不再嵌入脚本，统一从解包目录读取。
-        -- 注：表盘容器只落地 .bin/.lua 文件，捆绑包以 cube-<id>.bin 命名。
-        local package_dir = resolve_package_dir()
+        -- 嵌入资源通过 stage_resource 写出；非嵌入的大文件（cube-keyboard.bin）
+        -- 走 deploy_via_cp，绕过 Lua io 沙箱对 market 目录的读权限限制。
         for _, name in ipairs(CORE_ASSETS) do
           local is_embedded = EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name]
-          local source
+          local ok, err
           if is_embedded then
-            source = name
-          elseif package_dir then
-            source = package_dir .. name
+            ok, err = stage_resource(name, ASSETS_DIR .. "/" .. name)
           else
-            -- SCRIPT_PATH 在 p67-4.103.053 是不可读的虚拟前缀，不能作为大文件回退。
-            return false, "未找到包目录，无法读取 " .. name
+            ok, err = deploy_via_cp(name, ASSETS_DIR .. "/" .. name)
           end
-          local ok, err = stage_resource(source, ASSETS_DIR .. "/" .. name)
           if not ok then return false, err end
         end
         return true
@@ -651,17 +702,14 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
-        local package_dir = resolve_package_dir()
-        if not package_dir then
-          return false, "未找到表盘包目录（chaos_core.bin）"
-        end
+        -- chaos_core.bin 同样用 cp 绕过 Lua io 沙箱。
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
-            local ok, err=stage_resource(package_dir..name,CHAOS_DIR.."/"..name)
-            if not ok then return false,err end
+            local ok, err = deploy_via_cp(name, CHAOS_DIR .. "/" .. name)
+            if not ok then return false, err end
           end
         end
-        return stage_resource(package_dir .. "chaos_core.bin", CORE_KO_PATH)
+        return deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
       end },
     { name = "4 加载或等待重启", body = function()
         local ready, why = ready_for_changes()
