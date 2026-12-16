@@ -56,6 +56,8 @@ local pending_rc_backup
 local append_log
 function append_log(message)
   local text = tostring(message):gsub("[\r\n]", " ")
+  -- 同时输出到 shell 日志
+  print("[chaos-loader] " .. text)
   local first, i, units, rows = 1, 1, 0, 0
   while i <= #text and rows < 12 do
     local byte = text:byte(i)
