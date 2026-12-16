@@ -147,8 +147,57 @@ class Screen(Runtime):
     def periods(self):
         return sorted(ms for _, ms, _ in self.timers.values())
 
+    def visible(self, obj):
+        while obj:
+            if self.word(obj + 0x2C) & 1:
+                return False
+            obj = self.nodes[obj]["parent"]
+        return True
+
     def texts(self):
-        return {n["text"] for n in self.nodes.values() if n["text"]}
+        return {n["text"] for obj, n in self.nodes.items() if n["text"] and self.visible(obj)}
+
+    def click(self, action, code=7):
+        # Header hit labels are empty. Other controls own a text descendant.
+        owners = set()
+        for obj, node in self.nodes.items():
+            if not self.visible(obj) or node["kind"] != "label":
+                continue
+            if isinstance(action, int):
+                if node["text"] or node["style"].get((8, 0)) != action:
+                    continue
+            elif node["text"] != action:
+                continue
+            while obj:
+                callbacks = [cb for event, cb, data in self.nodes[obj]["events"] if event == 7 and not data]
+                if callbacks:
+                    callback, = callbacks
+                    owners.add((obj, callback))
+                    break
+                obj = self.nodes[obj]["parent"]
+        assert len(owners) == 1, (action, self.texts(), owners)
+        obj, callback = owners.pop()
+        assert self.word(obj + 0x2C) & 2
+        event = 0x2000C000
+        self.put(event, obj, obj, code, 0, 0, 0, 0)
+        self.call(callback, event, limit=2000000)
+
+    def frame(self):
+        self.now += 16
+        for ptr, (cb, period, _) in list(self.timers.items()):
+            if period == 16 and ptr in self.timers:
+                self.call(cb, ptr, limit=3000000)
+
+    def settle(self, destination):
+        for _ in range(100):
+            if 16 not in self.periods():
+                break
+            self.frame()
+        assert self.periods() == [150, 250 if destination in (5, 6, 7) else 1000]
+        assert EXPECTED[destination] <= self.texts(), (destination, self.texts())
+        active = [obj for obj, n in self.nodes.items() if n["parent"] == self.root and self.visible(obj)]
+        assert len(active) == 1 and self.nodes[active[0]]["style"].get((8, 0)) == 0
+        assert not self.external
 
 
 EXPECTED = {
@@ -213,10 +262,45 @@ def lifecycle(m):
     m.destroy()
 
 
+def navigation(m):
+    back, settings = 6, 258
+    m.enter(0)
+    home = set(m.nodes)
+    for code in (1, 4, 8, 14, 39):
+        m.click(settings, code)
+        assert m.periods() == [150, 1000] and set(m.nodes) == home
+    m.click("更多")
+    m.click(back)  # A quick return before dispatch cancels the pending push.
+    assert m.periods() == [150, 1000] and set(m.nodes) == home
+    for action, dest in (("更多", 3), (back, 0), (settings, 1), ("关于", 2), (back, 1),
+                         ("模块管理", 7), (back, 1), ("ChaosConnect", 5), ("App 权限", 6),
+                         (back, 5), (back, 1), ("动效预览", 8), (back, 1), (back, 0)):
+        m.click(action)
+        assert m.periods().count(16) == 1
+        m.settle(dest)
+    assert set(m.nodes) == home
+    m.click(settings)
+    m.frame()
+    assert 16 in m.periods()
+    m.pause()  # The system can suspend the activity during a transition.
+    assert m.periods() == [150]
+    m.resume()
+    m.settle(1)
+    m.click("关于")
+    m.frame()
+    m.destroy()  # No frame or label may outlive the root.
+    m.enter(0)
+    m.click(back)
+    assert m.external == ["back"]
+    m.destroy()
+
+
 def verify(ap):
     core = Core(ap)
     lifecycle(Screen(ap, core))
     print("P67 v4 compiled Core: stock dispatch, 8 UI trees, clock updates, pause, resume and 2 teardown cycles passed")
+    navigation(Screen(ap, core))
+    print("P67 v4 compiled Core: 14 internal routes, cancelled push, suspended transition and root exit passed")
 
 
 if __name__ == "__main__":
