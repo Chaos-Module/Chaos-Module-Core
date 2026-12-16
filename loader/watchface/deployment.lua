@@ -49,8 +49,8 @@ local function read_all(path, mode)
   local ok, fh = pcall(io.open, path, mode or "rb")
   if not ok or not fh then return nil, "无法打开 " .. path end
   local ok_read, body, message = pcall(fh.read, fh, "*a")
-  local ok_close, closed, result = pcall(fh.close, fh)
-  if not ok_read or not ok_close or not closed or not result then return nil, "读取失败 " .. path end
+  local ok_close, closed = pcall(fh.close, fh)
+  if not ok_read or not ok_close or not closed then return nil, "读取失败 " .. path end
   return body, message
 end
 
@@ -166,8 +166,8 @@ local function stage_resource(res, dest, expected)
     end
     offset = chunk_end + 1
   end
-  pcall(function() return out:close() end)
-  if write_failed then
+  local ok_close, closed = pcall(out.close, out)
+  if write_failed or not ok_close or not closed then
     remove_file(temporary)
     return false, "写入失败"
   end

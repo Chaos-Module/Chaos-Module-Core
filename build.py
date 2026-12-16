@@ -981,11 +981,11 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     core_body = ko_out.read_bytes()
-    # 嵌入只保留 <=64KB 的小资源。大文件（cube-keyboard.cube 802KB、
-    # chaos_core.bin ~500KB）嵌入后字节码达 6.9MB，miwear 加载时 OOM。
-    # 大文件作为包内普通文件分发，运行时从解包目录读取。
-    embedded_res = [(n, b) for n, b in resource_bytes
-                    if n not in LOADER_RESOURCES and n != "chaos_core.bin" and len(b) <= 65536]
+    # P67 extracts every asset as a file. Duplicating those bytes as Lua
+    # instructions keeps several MiB of script data alive at activation and
+    # leaves no contiguous buffer for the 336x480 compositor.
+    embedded_res = [] if dev_profile["device_id"] == "p67" else [
+        (n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and len(b) <= 65536]
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
         print(f"  - {name} ({len(body)} bytes)")

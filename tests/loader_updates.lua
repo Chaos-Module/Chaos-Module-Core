@@ -54,7 +54,11 @@ local function scenario(options)
   if options.registration then files[RC]=options.registration end
   if options.backup then files[BACKUP]=options.backup end
   if options.prior_backup then files[PRIOR_BACKUP]=options.prior_backup end
-  if options.corrupt then files['/package/'..options.corrupt]=files['/package/'..options.corrupt]..'damaged' end
+  if options.corrupt then
+    local path='/package/'..options.corrupt
+    files[path]=options.same_size and string.char(255-files[path]:byte(1))..files[path]:sub(2)
+        or files[path]..'damaged'
+  end
   local commands,renames,writes={}, {}, {}
   local dirs={['/data']=true,['/data/chaos']=true}
   if options.empty_root then dirs['/data/chaos']=nil end
@@ -153,6 +157,17 @@ local function scenario(options)
       files['/data/chaos/.reset-list']=options.list_output or table.concat(lines,'\n')..'\n'
       return 0
     end
+    local from,to=cmd:match('^cp ([/%w._-]+) ([/%w._-]+)$')
+    if from then
+      local body=files[from]
+      local target=open(to,'wb')
+      if not body or not target then return 1 end
+      local wrote=target:write(body)
+      local closed=target:close()
+      return wrote and closed and 0 or 1
+    end
+    from,to=cmd:match('^mv ([/%w._-]+) ([/%w._-]+)$')
+    if from then return env.os.rename(from,to) and 0 or 1 end
     if cmd:match('^insmod ') then
       assert(not native,'N67 must never invoke insmod')
       assert(cmd=='insmod '..CORE..' chaos_core','unexpected load command')
@@ -329,16 +344,13 @@ end)
     local s=scenario{loaded=true,mkdir_fail=generation};s.click(324)
     s.unchanged();assert(not s.api.status().update_pending)
   end)
-test('installer copies changed package bytes without checksum or readback gates',function()
-  for _,name in ipairs(native and {'chaos_core.n67b','n67-stage1.bin'} or {'chaos_core.bin','home_header.bin'}) do
-    local s=scenario{loaded=true,corrupt=name};s.click(324)
-    assert(s.api.status().update_pending,'package update failed: '..name..' '..tostring(s.action_text()))
-    local dest=name=='chaos_core.bin' and CORE or
-      (name=='chaos_core.n67b' or name=='n67-stage1.bin') and '/data/chaos/'..name or generation..'/'..name
-    assert(s.files[dest]==payloads['/package/'..name]..'damaged')
+test('failed or truncated staging never replaces the resident Core',function()
+  for _,opts in ipairs({{corrupt='chaos_core.bin'},{read_fail=CORE..'.new'},
+      {short_write=CORE..'.new'},{corrupt='chaos_core.bin',same_size=true}}) do
+    opts.loaded=true
+    local s=scenario(opts);s.click(324);s.unchanged()
+    assert(not s.api.status().update_pending and not s.files[CORE..'.new'])
   end
-  local s=scenario{loaded=true,read_fail=CORE..'.new'};s.click(324)
-  assert(s.api.status().update_pending,'copy still depends on readback')
 end)
 test('log retains more than ten lines inside a clipped scrollable viewport',function()
   local s=scenario{};s.click(324);s.click(402);s.click(native and 345 or 429)

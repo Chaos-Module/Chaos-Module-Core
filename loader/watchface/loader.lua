@@ -204,8 +204,8 @@ local function write_raw(path, body)
   local ok, f = pcall(io.open, path, "wb")
   if not ok or not f then return false, "无法写入 " .. path end
   local ok_write, value = pcall(f.write, f, body)
-  local ok_close, closed, result = pcall(f.close, f)
-  if not ok_write or not value or not ok_close or not closed or not result then
+  local ok_close, closed = pcall(f.close, f)
+  if not ok_write or not value or not ok_close or not closed then
     return false, "写入失败 " .. path
   end
   return true
@@ -238,8 +238,8 @@ local function read_registration(path)
     return nil, err or "无法确认启动片段"
   end
   local ok_read, body, problem = pcall(f.read, f, 65537)
-  local ok_close, closed, result = pcall(f.close, f)
-  if not ok_read or problem or not ok_close or not closed or not result or (body and #body > 65536) then
+  local ok_close, closed = pcall(f.close, f)
+  if not ok_read or problem or not ok_close or not closed or (body and #body > 65536) then
     return nil, "无法读取启动片段"
   end
   return body or ""
@@ -343,9 +343,9 @@ local function reset_entries()
   local ok, f = pcall(io.open, RESET_LIST, "rb")
   if not ok or not f then return nil, "无法读取清理列表" end
   local ok_read, raw, read_error = pcall(f.read, f, 65537)
-  local ok_close, closed, result = pcall(f.close, f)
+  local ok_close, closed = pcall(f.close, f)
   local removed = remove_file(RESET_LIST)
-  if not ok_read or read_error or not ok_close or not closed or not result or not removed or type(raw) ~= "string" or #raw > 65536 then
+  if not ok_read or read_error or not ok_close or not closed or not removed or type(raw) ~= "string" or #raw > 65536 then
     return nil, "清理列表读取失败"
   end
   raw = raw:gsub("\r\n", "\n")
@@ -484,9 +484,9 @@ local function load_native_core()
   state.loaded = true -- native image owns a driver even if UI registration fails
   local ok, file = pcall(io.open, "/dev/chaos_core", "wb")
   if not ok or not file then return false, "Core控制入口未就绪" end
-  local ok_write, wrote, value = pcall(file.write, file, "R")
-  local ok_close, closed, result = pcall(file.close, file)
-  if not ok_write or not wrote or not value or not ok_close or not closed or not result then return false, "Core页面注册失败" end
+  local ok_write, wrote = pcall(file.write, file, "R")
+  local ok_close, closed = pcall(file.close, file)
+  if not ok_write or not wrote or not ok_close or not closed then return false, "Core页面注册失败" end
   local ok_status, status = pcall(io.open, "/dev/chaos_core", "rb")
   if not ok_status or not status then return false, "Core状态不可读" end
   local raw = status:read(12); status:close()
@@ -585,8 +585,8 @@ local function resolve_package_dir()
   os.execute("find " .. MARKET_ROOT .. " -name chaos_core.bin > " .. find_path)
   local found_text = read_all(find_path, "r")
   if type(found_text) == "string" then
-    for line in found_text:gmatch("[^\r\n]+") do
-      line = line:match("^%s*(.-)%s*$")
+    for raw_line in found_text:gmatch("[^\r\n]+") do
+      local line = raw_line:match("^%s*(.-)%s*$")
       local dir = line:match("^(.*)/[^/]+$")
       if dir and dir ~= "" and dir ~= MARKET_ROOT then
         append_log("[调试] 包目录(find): " .. dir .. "/")
@@ -614,7 +614,34 @@ end
 --   • SCRIPT_PATH（如 B:6/_lua/_Lua/）对 io.open 不可读，
 --     但 nsh cp 命令可以直接使用该路径（LVGL src= 也用这条路径加载图片）
 -- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
--- 大小验证通过 io.open 读目标文件（目标路径 /data/chaos/... 是可读的）。
+-- 按清单分块校验可读的暂存文件，再提交到目标路径。
+-- Read back the staged destination in small blocks. Avoid holding an entire
+-- Cube in Lua alongside the resident modules and the compositor's buffers.
+local function staged_matches(path, expected)
+  if not expected then return false end
+  local ok, file = pcall(io.open, path, "rb")
+  if not ok or not file then return false end
+  local left, a, b = expected.size, 1, 0
+  local valid, matches = pcall(function()
+    while left > 0 do
+      local chunk, err = file:read(math.min(left, 2048))
+      if err or not chunk or #chunk == 0 or #chunk > left then return false end
+      -- 2048 bytes keep both intermediate sums below 2^31.
+      for i = 1, #chunk do
+        a = a + chunk:byte(i)
+        b = b + a
+      end
+      a, b = a % 65521, b % 65521
+      left = left - #chunk
+      if left > 0 and left % 65536 < #chunk then cooperate() end
+    end
+    local extra, err = file:read(1)
+    return not extra and not err and b * 65536 + a == expected.adler32
+  end)
+  local closed, result = pcall(file.close, file)
+  return valid and matches and closed and result
+end
+
 local function deploy_via_cp(name, dest)
   append_log("[调试] cp方式部署 " .. name)
   local tmp = dest .. ".new"
@@ -634,21 +661,12 @@ local function deploy_via_cp(name, dest)
     return false, "无法确定源路径: " .. name
   end
   if not exec("cp " .. src .. " " .. tmp) then
+    pcall(os.remove, tmp)
     return false, "cp 失败: " .. src
   end
-  -- 验证大小（读目标文件，目标路径 /data/chaos/... 有读权限）
-  local expected = PAYLOADS and PAYLOADS[name]
-  if expected then
-    local body = read_all(tmp, "rb")
-    if type(body) ~= "string" then
-      pcall(os.remove, tmp)
-      return false, "cp后无法验证 " .. name
-    end
-    if #body ~= expected.size then
-      pcall(os.remove, tmp)
-      return false, "大小不符 " .. name .. ": " .. #body .. " != " .. expected.size
-    end
-    append_log("[调试] ✓ 大小验证: " .. #body .. " 字节")
+  if not staged_matches(tmp, PAYLOADS and PAYLOADS[name]) then
+    pcall(os.remove, tmp)
+    return false, "暂存资源校验失败 " .. name
   end
   if not exec("mv " .. tmp .. " " .. dest) then
     pcall(os.remove, tmp)
@@ -669,8 +687,7 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
-        -- 嵌入资源通过 stage_resource 写出；非嵌入的大文件（cube-keyboard.bin）
-        -- 走 deploy_via_cp，绕过 Lua io 沙箱对 market 目录的读权限限制。
+        -- P67 通过包内文件投递，避免 Lua 同时持有资源与模块映像。
         for _, name in ipairs(CORE_ASSETS) do
           local is_embedded = EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name]
           local ok, err
