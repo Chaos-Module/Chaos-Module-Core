@@ -82,6 +82,7 @@ struct State {
     scan: Option<size::Scan>,
     detail: bool,
     watching: bool,
+    retries: u8,
     removal: removal::Removal,
 }
 impl State {
@@ -92,6 +93,7 @@ impl State {
         scan: None,
         detail: false,
         watching: true,
+        retries: 0,
         removal: removal::Removal::EMPTY,
     };
 }
@@ -162,9 +164,8 @@ unsafe fn edit(
         }
     }
     s.save(!exclusion, exclusion, mode)?;
-    state.watching = false;
+    state.watching = s.watch_hidden();
     for (i, row) in s.book().entries().iter().enumerate() {
-        state.watching |= row.entry.hidden();
         if if mode || op == REAPPLY {
             !row.entry.hidden() || row.entry.locked()
         } else {
@@ -178,7 +179,12 @@ unsafe fn edit(
         }
         c.set(i, true);
     }
-    state.last = registry::signature().ok();
+    state.retries = 0;
+    state.last = if c.status & INCOMPLETE != 0 && state.watching {
+        None
+    } else {
+        registry::signature().ok()
+    };
     Ok(c.accepted())
 }
 unsafe fn remove(state: &mut State, s: &mut Snapshot, c: &mut Catalog, bits: u64) -> Result<i32> {
@@ -340,18 +346,28 @@ pub(crate) unsafe fn tick() {
     let Ok(s) = Snapshot::load() else {
         return;
     };
-    state.watching = false;
+    state.watching = s.watch_hidden();
+    let migrate = s.needs_migration();
+    let mut pending = migrate && s.save(true, false, false).is_err();
     for row in s
         .book()
         .entries()
         .iter()
         .filter(|r| r.entry.hidden() && !r.entry.locked())
     {
-        state.watching = true;
-        let _ = registry::visibility(row, false);
+        pending |= registry::visibility(row, false).is_err();
     }
-    let changed = state.last.is_some();
-    state.last = registry::signature().ok();
+    let changed = state.last.is_some() || migrate;
+    // Firmware can install a node before its quick-app context becomes
+    // available. Retry on the slow cadence without polling storage forever.
+    if pending && state.retries < 3 {
+        state.retries += 1;
+        state.last = None;
+        state.watching = true;
+    } else {
+        state.retries = 0;
+        state.last = registry::signature().ok();
+    }
     if visible && changed {
         cube_pages::refresh_owner(state.owner);
     }

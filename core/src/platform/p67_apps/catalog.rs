@@ -46,6 +46,14 @@ pub(super) struct Row {
     end: usize,
 }
 impl Row {
+    // Mode changes and automatic reconciliation never move protected rows.
+    pub fn destination(&self, deep: bool) -> usize {
+        if self.entry.locked() {
+            self.source
+        } else {
+            usize::from(deep && self.entry.hidden())
+        }
+    }
     const EMPTY: Self = Self {
         entry: Entry::EMPTY,
         fingerprint: [0; 20],
@@ -259,7 +267,7 @@ impl Book {
         target: usize,
         mut emit: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
-        let dest = |r: &Row| usize::from(deep && r.entry.hidden());
+        let dest = |r: &Row| r.destination(deep);
         let input = sources[target];
         if self.entries().iter().all(|r| dest(r) == r.source) {
             return emit(input);

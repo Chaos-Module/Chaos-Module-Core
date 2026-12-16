@@ -200,3 +200,42 @@ fn pending_removal_keeps_hidden_intent_and_forgets_only_a_confirmed_absence() {
     let reinstalled = Snapshot::load().unwrap();
     assert_eq!(reinstalled.book().rows[0].entry.flags, 0);
 }
+
+#[test]
+fn startup_reconciles_old_hidden_intent_without_moving_protected_apps() {
+    use snapshot::Snapshot;
+    fs(|s| *s = Fs::default());
+    put(
+        A,
+        br#"{"InstalledApps":[{"package":"com.keep"},{"package":"com.lock","locked":true}]}"#,
+    );
+    let mut keep = [0; prefs::KEEP_LEN];
+    keep[..4].copy_from_slice(b"KH01");
+    keep[4..12].copy_from_slice(b"com.keep");
+    keep[48..56].copy_from_slice(b"com.lock");
+    put(b"/data/chaos/appmgr_keep.bin\0", &keep);
+    let s = Snapshot::load().unwrap();
+    assert!(s.needs_migration() && s.watch_hidden());
+    s.save(true, false, false).unwrap();
+    let s = Snapshot::load().unwrap();
+    assert!(!s.needs_migration() && s.watch_hidden());
+    assert_eq!(s.book().rows[0].source, 0);
+    assert!(s.book().rows[0].entry.locked());
+    assert_eq!(s.book().rows[1].source, 1);
+    assert!(s.book().rows[1].entry.hidden());
+    // An old entry for a temporarily absent app still needs re-registration
+    // monitoring. Clearing the last present entry does not.
+    put(A, catalog::EMPTY);
+    put(B, catalog::EMPTY);
+    put(b"/data/chaos/appmgr_keep.bin\0", &keep);
+    assert!(Snapshot::load().unwrap().watch_hidden());
+    put(
+        A,
+        br#"{"InstalledApps":[{"package":"com.keep"},{"package":"com.lock"}]}"#,
+    );
+    let mut clear = Snapshot::load().unwrap();
+    for row in &mut clear.book_mut().rows[..2] {
+        row.entry.flags = 0;
+    }
+    assert!(!clear.watch_hidden());
+}

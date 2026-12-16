@@ -2,7 +2,7 @@
 //! A revision binds bit positions to exactly one on-disk catalog, including
 //! exclusion flags. Never use the caller's copy of a package for system calls.
 use super::{
-    catalog::{Book, Package, Row, EMPTY, EXCLUDED, HIDDEN, MAX_JSON},
+    catalog::{name, Book, Package, Row, EMPTY, EXCLUDED, HIDDEN, MAX_JSON},
     journal::{self, Bytes, COUNT},
     prefs, Result, BAD, STALE,
 };
@@ -87,6 +87,30 @@ impl Snapshot {
         }
         Ok(())
     }
+    /// This also covers a restart during an asynchronous uninstall. Its
+    /// temporary active record still has a KH01 entry until verified absent.
+    pub fn needs_migration(&self) -> bool {
+        self.book()
+            .entries()
+            .iter()
+            .any(|r| r.source != r.destination(self.deep))
+    }
+    pub fn watch_hidden(&self) -> bool {
+        self.book()
+            .entries()
+            .iter()
+            .any(|r| r.entry.hidden() && !r.entry.locked())
+            || self.raw[2].get(4..).is_some_and(|payload| {
+                payload.chunks_exact(44).any(|p| {
+                    p[0] != 0
+                        && !self
+                            .book()
+                            .entries()
+                            .iter()
+                            .any(|row| name(&row.entry.package) == name(p))
+                })
+            })
+    }
     pub fn check(&self) -> Result<()> {
         journal::check(&self.raw)
     }
@@ -167,12 +191,7 @@ impl Snapshot {
     ) -> Result<()> {
         let mut plan = [None, None, None, None, None];
         if visibility {
-            if self
-                .book()
-                .entries()
-                .iter()
-                .any(|r| r.source != usize::from(self.deep && r.entry.hidden()))
-            {
+            if self.needs_migration() {
                 plan[0] = Some(self.encode(0)?);
                 plan[1] = Some(self.encode(1)?);
             }
