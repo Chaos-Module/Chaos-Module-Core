@@ -106,6 +106,11 @@ fn panic(_info: &PanicInfo) -> ! {
 
 #[cfg(not(chaos_lvgl8))]
 static REGISTER_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+// Covers the interval before the UI timer is published as well as the
+// lifetime of the services that are started after successful registration.
+#[cfg(not(chaos_lvgl8))]
+static REGISTRATION_STARTED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(not(chaos_lvgl8))]
 fn report_registration(state: &[u8]) {
@@ -124,10 +129,12 @@ fn report_registration(state: &[u8]) {
 /// place — hence the timer.
 #[cfg(not(chaos_lvgl8))]
 extern "C" fn register_on_ui_thread(timer: *mut c_void) {
-    if !timer.is_null() {
-        unsafe { platform::lv_timer_del(timer) };
+    if timer.is_null()
+        || REGISTER_TIMER.compare_exchange(timer, ptr::null_mut(), Ordering::AcqRel, Ordering::Acquire).is_err()
+    {
+        return;
     }
-    REGISTER_TIMER.store(ptr::null_mut(), Ordering::Release);
+    unsafe { platform::lv_timer_del(timer) };
     let result = app::register();
     report_registration(match result {
         0 => b"registered\n",
@@ -142,6 +149,10 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         unsafe { p2_probe::start() };
         #[cfg(feature = "cube-intake")]
         cube_intake::start();
+    } else if matches!(result, -1 | -2) {
+        // No record was published. Allow an explicit retry once the registry
+        // has room. A partially retained descriptor must not be submitted again.
+        REGISTRATION_STARTED.store(false, Ordering::Release);
     }
 }
 
@@ -217,6 +228,7 @@ unsafe fn schedule_settings_entry() {
 #[cfg(not(chaos_lvgl8))]
 pub extern "C" fn chaos_core_init() {
     if !platform::identity::boot_target_matches() { return; }
+    if REGISTRATION_STARTED.swap(true, Ordering::AcqRel) { return; }
     #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
     report_registration(b"waiting_ui\n");
@@ -224,6 +236,8 @@ pub extern "C" fn chaos_core_init() {
         let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());
         if timer.is_null() {
             report_registration(b"timer_unavailable\n");
+            REGISTRATION_STARTED.store(false, Ordering::Release);
+            return;
         }
         REGISTER_TIMER.store(timer, Ordering::Release);
     }

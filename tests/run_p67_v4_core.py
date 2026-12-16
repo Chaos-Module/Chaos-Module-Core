@@ -105,11 +105,21 @@ class Runtime(Firmware):
         assert self.history[-1] == b"waiting_ui\n"
         assert not self.launched and not self.workers and not self.allocations
         assert len(self.timers) == 1 and next(iter(self.timers.values()))[1:] == (50, 0)
+        (timer, (callback, _, _)), = self.timers.items()
+        before = self.history.copy()
+        self.call(self.core.init)
+        self.call(callback, 0)
+        self.call(callback, timer + 4)
+        assert self.history == before and list(self.timers) == [timer]
         self.tick(50)
+        self.call(callback, timer)  # late delivery after the UI owner deleted it
         return self.history[-1]
 
     def check(self, identifier):
         assert self.boot() == b"registered\n"
+        before = self.history.copy()
+        self.call(self.core.init)
+        assert self.history == before
         assert self.call("app_lookup", identifier) == NODE
         assert self.launched == [(MODEL + 0x70, NODE)]
         assert self.allocations == [84, 40] and len(self.workers) == 1
@@ -159,6 +169,9 @@ def verify(ap):
     m = Runtime(ap, core, CANDIDATES)
     assert m.boot() == b"app_ids_occupied\n"
     assert not (m.allocations or m.timers or m.launched or m.workers)
+    sentinel = m.word(m.symbols["theme_registry"])
+    m.put(sentinel, sentinel, sentinel)
+    m.check(CANDIDATES[0])
     m = Runtime(ap, core)
     m.model(m.symbols["app_install"], lambda *_: 0)
     assert m.boot() == b"registration_rejected\n"
