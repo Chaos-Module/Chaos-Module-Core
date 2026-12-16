@@ -34,6 +34,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(chaos_manual_entry)");
     println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_application_service)");
     println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
     println!("cargo:rerun-if-env-changed=CHAOS_NATIVE_LAYOUT");
     println!("cargo:rustc-check-cfg=cfg(chaos_p67_v4)");
@@ -44,6 +45,11 @@ fn main() {
     }
     if let Ok(directory) = env::var("CHAOS_BINDINGS_DIR") {
         println!("cargo:rustc-cfg=chaos_target_generated");
+        let symbols = fs::read_to_string(PathBuf::from(&directory).join("symbols.rs"))
+            .expect("read generated target bindings");
+        if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p67-3.101.043";"#) {
+            println!("cargo:rustc-cfg=chaos_application_service");
+        }
         for name in ["symbols.rs", "identity.rs"] {
             println!("cargo:rerun-if-changed={directory}/{name}");
         }

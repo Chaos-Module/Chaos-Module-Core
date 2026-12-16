@@ -14,6 +14,10 @@ mod keyboard_motion;
 mod transition;
 
 mod cards;
+#[cfg(chaos_application_service)]
+mod app_confirm;
+#[cfg(chaos_application_service)]
+pub(crate) use app_confirm::{app_permit,app_prompt};
 #[cfg(chaos_target_generated)]
 pub(crate) mod extension;
 const PAGE_DEPTH: usize = 8;
@@ -344,6 +348,10 @@ pub(crate) unsafe fn destroy() {
     DIRTY = true;
 }
 
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
+    VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_,id)|id==owner)
+}
 #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) unsafe fn refresh_owner(owner: u32) {
     if VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_, id)| id == owner) {
