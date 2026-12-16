@@ -536,6 +536,22 @@ local function path_readable(path)
   return false
 end
 
+-- 安装器以 _lua/_Lua/<name> 打包所有资源；设备解压时保留该子路径，
+-- 所以包内文件的真实位置是 MARKET_ROOT/<id>/_lua/_Lua/<name>，
+-- 而非 MARKET_ROOT/<id>/<name>。每次探测都同时检查两种布局。
+local LUA_SUBDIR = "_lua/_Lua/"
+
+local function probe_dir(base)
+  -- base 末尾含 /
+  if path_readable(base .. LUA_SUBDIR .. "chaos_core.bin") then
+    return base .. LUA_SUBDIR
+  end
+  if path_readable(base .. "chaos_core.bin") then
+    return base
+  end
+  return nil
+end
+
 local function resolve_package_dir()
   append_log("[调试] SCRIPT_PATH=" .. tostring(SCRIPT_PATH))
   -- 1. 非虚拟路径：SCRIPT_PATH 直接可读（其他固件）
@@ -546,29 +562,30 @@ local function resolve_package_dir()
     end
     append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin")
   end
-  -- 2. ls 枚举 market 子目录（比 find -type d 更兼容 NuttX nsh）
-  --    写到 /tmp/ 而非 /data/chaos/，确保函数在 mkdir 之前也可调用。
-  local listing_path = "/tmp/chaos_market.lst"
+  -- 2. ls 枚举 market 子目录。
+  --    写到 /data/chaos/（由 mkdir 步骤保证存在）而非 /tmp/（NuttX 无此目录）。
+  local listing_path = CHAOS_DIR .. "/market.lst"
   pcall(os.remove, listing_path)
   os.execute("ls " .. MARKET_ROOT .. " > " .. listing_path)
   local listing = read_all(listing_path, "r")
   append_log("[调试] ls结果: " .. tostring(listing and listing:gsub("\n","\\n") or "nil"))
   if type(listing) == "string" then
     for entry in listing:gmatch("[^%s\r\n]+") do
-      local dir = MARKET_ROOT .. "/" .. entry .. "/"
-      if path_readable(dir .. "chaos_core.bin") then
-        append_log("[调试] 包目录(ls): " .. dir)
-        return dir
+      local base = MARKET_ROOT .. "/" .. entry .. "/"
+      local found = probe_dir(base)
+      if found then
+        append_log("[调试] 包目录(ls): " .. found)
+        return found
       end
     end
   end
-  -- 3. find 兜底：直接搜 chaos_core.bin，从完整路径倒推目录
-  local find_path = "/tmp/chaos_core_loc.lst"
+  -- 3. find 兜底：搜 chaos_core.bin，从完整路径倒推目录。
+  local find_path = CHAOS_DIR .. "/core_loc.lst"
   pcall(os.remove, find_path)
   os.execute("find " .. MARKET_ROOT .. " -name chaos_core.bin > " .. find_path)
-  local found = read_all(find_path, "r")
-  if type(found) == "string" then
-    for line in found:gmatch("[^\r\n]+") do
+  local found_text = read_all(find_path, "r")
+  if type(found_text) == "string" then
+    for line in found_text:gmatch("[^\r\n]+") do
       line = line:match("^%s*(.-)%s*$")
       local dir = line:match("^(.*)/[^/]+$")
       if dir and dir ~= "" and dir ~= MARKET_ROOT then
@@ -577,12 +594,13 @@ local function resolve_package_dir()
       end
     end
   end
-  -- 4. 已知包 id 兜底（从历史崩溃栈帧提取）
+  -- 4. 已知包 id 兜底（从历史崩溃栈帧提取）；同时检查 _lua/_Lua/ 子目录
   for _, id in ipairs({"979820260926", "926029268329296"}) do
-    local dir = MARKET_ROOT .. "/" .. id .. "/"
-    if path_readable(dir .. "chaos_core.bin") then
-      append_log("[调试] 包目录(hardcoded): " .. dir)
-      return dir
+    local base = MARKET_ROOT .. "/" .. id .. "/"
+    local found = probe_dir(base)
+    if found then
+      append_log("[调试] 包目录(hardcoded): " .. found)
+      return found
     end
   end
   append_log("[调试] 未找到包目录")
