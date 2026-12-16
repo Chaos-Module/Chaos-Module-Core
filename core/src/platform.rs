@@ -85,6 +85,17 @@ pub fn runtime_property(key: &[u8], value: &mut [u8;256]) -> bool {
         && core::str::from_utf8(&value[..n as usize]).is_ok()
 }
 
+/// UI-owned lists and application records on P67 v4 can reside
+/// in internal SRAM or either P67 PSRAM data alias. Exclude code aliases.
+#[cfg(chaos_p67_v4)]
+pub(crate) fn live_record(p: u32, size: u32) -> bool {
+    p & 3 == 0 && p.checked_add(size).is_some_and(|end| {
+        (p >= SETTINGS_RAM_START && end <= SETTINGS_RAM_END)
+            || (p >= 0x38000000 && end <= 0x3a000000)
+            || (p >= 0x3c000000 && end <= 0x3e000000)
+    })
+}
+
 // ---- app registry -------------------------------------------------------
 
 pub type AppInstallFn = unsafe extern "C" fn(

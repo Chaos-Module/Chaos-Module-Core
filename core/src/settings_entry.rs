@@ -264,17 +264,6 @@ pub unsafe fn install() -> i32 {
     0
 }
 
-/// The pointers come from the UI-owned settings context. Allocation can be
-/// in internal SRAM or either P67 PSRAM data alias. Exclude code aliases.
-#[cfg(chaos_p67_v4)]
-fn live_range(p: u32, size: u32) -> bool {
-    p & 3 == 0 && p.checked_add(size).is_some_and(|end| {
-        (p >= SETTINGS_RAM_START && end <= SETTINGS_RAM_END)
-            || (p >= 0x38000000 && end <= 0x3a000000)
-            || (p >= 0x3c000000 && end <= 0x3e000000)
-    })
-}
-
 /// Attach once per live v4 settings list, after the firmware has published
 /// both references. -304 means that no page is open; leave the last report.
 #[cfg(chaos_p67_v4)]
@@ -282,10 +271,10 @@ pub unsafe fn install() -> i32 {
     if !app::registered() { return -102; }
     let ctx = read_volatile(SYMBOLS.settings_context as *const u32);
     if ctx == 0 { return -304; }
-    if !live_range(ctx, 12) { return -301; }
+    if !platform::live_record(ctx, 12) { return -301; }
     let list = read_slot(ctx as usize, 0);
     if list == 0 || list != read_slot(ctx as usize, 1) { return -303; }
-    if !live_range(list, 0x554) || read_slot(list as usize, 0) != SYMBOLS.settings_list_class as u32 {
+    if !platform::live_record(list, 0x554) || read_slot(list as usize, 0) != SYMBOLS.settings_list_class as u32 {
         return -301;
     }
     let address = (list + SETTINGS_LIVE_VTABLE_OFFSET) as usize;
