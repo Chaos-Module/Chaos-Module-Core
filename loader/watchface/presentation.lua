@@ -83,7 +83,22 @@ local function log_file_api()
   append_log("os.rename=" .. api.rename)
   append_log("io.open=" .. api.open)
   -- p67 诊断（保留用于问题排查）
-  append_log("rcv:" .. tostring(_G._p67_recover_result):sub(1, 40))
+  append_log("rcv:" .. tostring(_G._p67_recover_result):sub(1, 60))
+
+  -- 详细输出 os 函数恢复状态
+  append_log("os.execute type: " .. type(os.execute))
+  append_log("os.remove type: " .. type(os.remove))
+  append_log("os.rename type: " .. type(os.rename))
+
+  if type(os.execute) == "function" then
+    append_log("os.execute=" .. tostring(os.execute))
+  end
+  if type(os.remove) == "function" then
+    append_log("os.remove=" .. tostring(os.remove))
+  end
+  if type(os.rename) == "function" then
+    append_log("os.rename=" .. tostring(os.rename))
+  end
 end
 
 local function set_status(text, color)
