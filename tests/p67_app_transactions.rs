@@ -158,3 +158,45 @@ fn scan_limits_per_tick_and_closes_descriptors_when_cancelled() {
     assert_eq!(scan.result, Some(Ok(180)));
     fs(|s| assert!(s.handles.is_empty()));
 }
+
+#[test]
+fn pending_removal_keeps_hidden_intent_and_forgets_only_a_confirmed_absence() {
+    use catalog::{EXCLUDED, HIDDEN};
+    use snapshot::Snapshot;
+    fs(|s| *s = Fs::default());
+    put(
+        A,
+        br#"{"InstalledApps":[{"package":"com.aa"},{"package":"com.bb"}]}"#,
+    );
+    let mut s = Snapshot::load().unwrap();
+    s.book_mut().rows[0].entry.flags |= EXCLUDED | HIDDEN;
+    s.book_mut().rows[1].entry.flags |= EXCLUDED | HIDDEN;
+    s.save(true, true, false).unwrap();
+
+    let mut s = Snapshot::load().unwrap();
+    let one = s.book().rows[0].entry.package;
+    s.prepare_uninstall(1).unwrap();
+    let s = Snapshot::load().unwrap();
+    assert_eq!(s.book().rows[0].source, 0);
+    assert_eq!(s.book().rows[0].entry.flags, HIDDEN | EXCLUDED);
+    assert_eq!(s.book().rows[1].source, 1);
+    assert_eq!(s.finish_uninstall(&[one]), Err(STALE));
+    s.finish_uninstall(&[]).unwrap();
+    let mut restored = Snapshot::load().unwrap();
+    assert!(restored
+        .book()
+        .entries()
+        .iter()
+        .all(|r| r.source == 1 && r.entry.flags == HIDDEN | EXCLUDED));
+    restored.prepare_uninstall(1).unwrap();
+    // Native removal owns the active file. The remaining row keeps both preferences.
+    put(A, catalog::EMPTY);
+    let after = Snapshot::load().unwrap();
+    after.finish_uninstall(&[one]).unwrap();
+    let other = Snapshot::load().unwrap();
+    assert_eq!(other.book().count, 1);
+    assert_eq!(other.book().rows[0].entry.flags, HIDDEN | EXCLUDED);
+    put(A, br#"{"InstalledApps":[{"package":"com.aa"}]}"#);
+    let reinstalled = Snapshot::load().unwrap();
+    assert_eq!(reinstalled.book().rows[0].entry.flags, 0);
+}

@@ -62,6 +62,7 @@ pub(super) fn encode(
     data: &[u8],
     flag: u32,
     deep: bool,
+    removed: &[Package],
     out: &mut [u8],
 ) -> Result<()> {
     let excl = flag == EXCLUDED;
@@ -82,7 +83,7 @@ pub(super) fn encode(
     // Cleaning up an unrelated, temporarily unregistered package would lose
     // the user's preference. Only explicit removal may forget that identity.
     slots(data, flag, |pkg| {
-        if book.find(pkg).is_none() {
+        if book.find(pkg).is_none() && !removed.contains(pkg) {
             push(pkg)
         } else {
             Ok(())
@@ -123,7 +124,7 @@ mod tests {
             b.rows[1].entry.flags |= flag;
             b.rows[0].entry.flags &= !flag;
             let mut new = vec![0; if flag == EXCLUDED { EXCL_LEN } else { KEEP_LEN }];
-            encode(&b, &old, flag, false, &mut new).unwrap();
+            encode(&b, &old, flag, false, &[], &mut new).unwrap();
             assert_eq!(&new[4..11], b"org.old");
             assert_eq!(&new[48..55], b"org.two");
             assert_eq!(apply(&mut b, &new, flag), Ok(()));
@@ -133,7 +134,7 @@ mod tests {
                 new[9] ^= 1;
                 assert_eq!(apply(&mut b, &new, flag), Err(BAD));
             } else {
-                encode(&b, &old, flag, true, &mut new).unwrap();
+                encode(&b, &old, flag, true, &[], &mut new).unwrap();
                 assert_eq!(new[48], 0);
             }
         }

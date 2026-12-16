@@ -2,7 +2,7 @@
 //! A revision binds bit positions to exactly one on-disk catalog, including
 //! exclusion flags. Never use the caller's copy of a package for system calls.
 use super::{
-    catalog::{Book, Row, EMPTY, EXCLUDED, HIDDEN, MAX_JSON},
+    catalog::{Book, Package, Row, EMPTY, EXCLUDED, HIDDEN, MAX_JSON},
     journal::{self, Bytes, COUNT},
     prefs, Result, BAD, STALE,
 };
@@ -113,7 +113,57 @@ impl Snapshot {
         }
         Ok(bytes)
     }
+    /// Only the native service owns uninstallation. If it needs a hidden
+    /// record back in the active file, keep the hidden intent in KH01 in the
+    /// same transaction. A declined or interrupted request must not make a
+    /// previously hidden app visible. The native hidden bit remains set.
+    pub fn prepare_uninstall(&mut self, selected: u64) -> Result<()> {
+        if !self
+            .book()
+            .entries()
+            .iter()
+            .enumerate()
+            .any(|(i, row)| selected & bit(i) != 0 && row.source == 1)
+        {
+            return self.check();
+        }
+        let mut keep = Bytes::zeroed(prefs::KEEP_LEN)?;
+        prefs::encode(self.book(), &self.raw[2], HIDDEN, false, &[], &mut keep)?;
+        for i in 0..self.book().count {
+            if selected & bit(i) != 0 {
+                self.book_mut().rows[i].entry.flags &= !HIDDEN;
+            }
+        }
+        let plan = [
+            Some(self.encode(0)?),
+            Some(self.encode(1)?),
+            Some(keep),
+            None,
+            None,
+        ];
+        journal::commit(&self.raw, &plan)
+    }
+    pub fn finish_uninstall(&self, removed: &[Package]) -> Result<()> {
+        if removed.iter().any(|pkg| self.book().find(pkg).is_some()) {
+            return Err(STALE);
+        }
+        self.save_except(
+            true,
+            !removed.is_empty() && !self.raw[3].is_empty(),
+            false,
+            removed,
+        )
+    }
     pub fn save(&self, visibility: bool, exclude: bool, mode: bool) -> Result<()> {
+        self.save_except(visibility, exclude, mode, &[])
+    }
+    fn save_except(
+        &self,
+        visibility: bool,
+        exclude: bool,
+        mode: bool,
+        removed: &[Package],
+    ) -> Result<()> {
         let mut plan = [None, None, None, None, None];
         if visibility {
             if self
@@ -129,13 +179,27 @@ impl Snapshot {
                 || !self.deep && self.book().entries().iter().any(|r| r.entry.hidden())
             {
                 let mut out = Bytes::zeroed(prefs::KEEP_LEN)?;
-                prefs::encode(self.book(), &self.raw[2], HIDDEN, self.deep, &mut out)?;
+                prefs::encode(
+                    self.book(),
+                    &self.raw[2],
+                    HIDDEN,
+                    self.deep,
+                    removed,
+                    &mut out,
+                )?;
                 plan[2] = Some(out);
             }
         }
         if exclude {
             let mut out = Bytes::zeroed(prefs::EXCL_LEN)?;
-            prefs::encode(self.book(), &self.raw[3], EXCLUDED, self.deep, &mut out)?;
+            prefs::encode(
+                self.book(),
+                &self.raw[3],
+                EXCLUDED,
+                self.deep,
+                removed,
+                &mut out,
+            )?;
             plan[3] = Some(out);
         }
         if mode {
