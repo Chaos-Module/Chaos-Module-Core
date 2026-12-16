@@ -46,11 +46,11 @@ end
 
 local function read_all(path, mode)
   if type(io) ~= "table" then return nil end
-  local fh = io.open(path, mode or "rb")
-  if not fh then return nil, "无法打开 " .. path end
-  local ok, body, message = pcall(fh.read, fh, "*a")
-  local closed, result = pcall(fh.close, fh)
-  if not ok or not closed or not result then return nil, "读取失败 " .. path end
+  local ok, fh = pcall(io.open, path, mode or "rb")
+  if not ok or not fh then return nil, "无法打开 " .. path end
+  local ok_read, body, message = pcall(fh.read, fh, "*a")
+  local ok_close, closed, result = pcall(fh.close, fh)
+  if not ok_read or not ok_close or not closed or not result then return nil, "读取失败 " .. path end
   return body, message
 end
 
