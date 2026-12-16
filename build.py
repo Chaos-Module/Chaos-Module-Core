@@ -436,21 +436,22 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     embedded_resources = "local EMBEDDED_RESOURCES = {}\n"
     if resource_bytes:
         for name, body in resource_bytes:
-            # Use string.char() instead of escape sequences for safety
-            # Split into chunks of 1000 bytes to avoid very long lines
+            # Use string.char() with smaller chunks (200 bytes per call)
+            # and table.concat() to avoid exceeding Lua's register limits
             chunks = []
-            for i in range(0, len(body), 1000):
-                chunk = body[i:i+1000]
+            for i in range(0, len(body), 200):
+                chunk = body[i:i+200]
                 # Convert bytes to string.char() calls
                 byte_list = ', '.join(str(b) for b in chunk)
                 chunks.append(f"string.char({byte_list})")
 
             if chunks:
-                # Concatenate chunks if there are multiple
+                # Use table.concat for safe concatenation
                 if len(chunks) == 1:
                     embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = {chunks[0]}\n'
                 else:
-                    embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = {" .. ".join(chunks)}\n'
+                    chunk_list = ', '.join(chunks)
+                    embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = table.concat({{{chunk_list}}})\n'
 
     replacements = {
         'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
