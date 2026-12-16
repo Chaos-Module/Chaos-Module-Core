@@ -94,3 +94,33 @@ fn next_open_recovers_interrupted_publish_but_never_overwrites_a_newer_catalog()
     p67_storage::matches(A, b"other writer").unwrap();
     p67_storage::matches(B, b"hidden").unwrap();
 }
+#[path = "../core/src/platform/p67_apps/snapshot.rs"]
+mod snapshot;
+#[test]
+fn multi_file_transition_preserves_hidden_state_and_refuses_stale_indices() {
+    use catalog::{EXCLUDED, HIDDEN};
+    use snapshot::Snapshot;
+    put(A,br#"{"InstalledApps":[{"package":"com.a"},{"package":"com.b","locked":true},{"package":"com.c"}]}"#);
+    let mut first = Snapshot::load().unwrap();
+    assert!(first.deep);
+    assert_eq!(first.validate(&first.revision, 2, true), Err(-13));
+    assert_eq!(first.validate(&first.revision, 8, true), Err(-22));
+    first.book_mut().rows[0].entry.flags |= HIDDEN;
+    first.book_mut().rows[2].entry.flags |= EXCLUDED;
+    first.save(true, true, false).unwrap();
+    let mut hidden = Snapshot::load().unwrap();
+    assert!(hidden.book().rows[2].entry.hidden());
+    assert_eq!(hidden.validate(&first.revision, 1, true), Err(STALE));
+    assert_eq!(hidden.validate(&hidden.revision, 6, true), Err(-13));
+    assert_eq!(first.save(true, true, false), Err(STALE));
+    hidden.deep = false;
+    hidden.save(true, false, true).unwrap();
+    let mut ordinary = Snapshot::load().unwrap();
+    assert!(!ordinary.deep);
+    assert_eq!(ordinary.book().rows[2].source, 0);
+    assert!(ordinary.book().rows[2].entry.hidden());
+    assert_eq!(ordinary.book().rows[1].entry.flags, EXCLUDED);
+    ordinary.book_mut().rows[2].entry.flags &= !HIDDEN;
+    ordinary.save(true, false, false).unwrap();
+    assert!(!Snapshot::load().unwrap().book().rows[2].entry.hidden());
+}

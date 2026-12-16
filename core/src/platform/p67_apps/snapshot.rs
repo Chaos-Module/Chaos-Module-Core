@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A revision binds bit positions to exactly one on-disk catalog, including
+//! exclusion flags. Never use the caller's copy of a package for system calls.
+use super::{
+    catalog::{Book, Row, EMPTY, EXCLUDED, HIDDEN, MAX_JSON},
+    journal::{self, Bytes, COUNT},
+    prefs, Result, BAD, STALE,
+};
+use core::mem::{align_of, size_of};
+use sha2::{Digest, Sha256};
+
+pub(super) struct Snapshot {
+    raw: [Bytes; COUNT],
+    storage: Bytes,
+    pub deep: bool,
+    pub revision: [u8; 32],
+}
+const _: () = assert!(size_of::<Book>() < MAX_JSON && align_of::<Book>() <= 8);
+fn sources(raw: &[Bytes; COUNT]) -> [&[u8]; 2] {
+    [&raw[0], if raw[1].is_empty() { EMPTY } else { &raw[1] }]
+}
+impl Snapshot {
+    pub fn load() -> Result<Self> {
+        let raw = journal::snapshot()?;
+        let mut hash = Sha256::new();
+        for file in &raw {
+            hash.update((file.len() as u32).to_le_bytes());
+            hash.update(&file[..]);
+        }
+        let deep = prefs::deep(&raw[4])?;
+        // Buffer is eight-byte aligned. Book is a plain, zero-valid collection
+        // of integer arrays and bools. Its lifetime is bounded by this snapshot.
+        let mut storage = Bytes::zeroed(size_of::<Book>())?;
+        let book = unsafe { &mut *storage.as_mut_ptr().cast::<Book>() };
+        book.read(sources(&raw))?;
+        prefs::apply(book, &raw[2], HIDDEN)?;
+        prefs::apply(book, &raw[3], EXCLUDED)?;
+        Ok(Self {
+            raw,
+            storage,
+            deep,
+            revision: hash.finalize().into(),
+        })
+    }
+    pub fn book(&self) -> &Book {
+        unsafe { &*self.storage.as_ptr().cast() }
+    }
+    pub fn book_mut(&mut self) -> &mut Book {
+        unsafe { &mut *self.storage.as_mut_ptr().cast() }
+    }
+    pub fn one(&self, selected: u64) -> Result<&Row> {
+        if !selected.is_power_of_two() {
+            return Err(-22);
+        }
+        self.book()
+            .entries()
+            .get(selected.trailing_zeros() as usize)
+            .ok_or(-22)
+    }
+    pub fn validate(&self, revision: &[u8; 32], bits: u64, edit: bool) -> Result<()> {
+        if &self.revision != revision {
+            return Err(STALE);
+        }
+        if bits == 0 || self.book().count < 64 && bits >> self.book().count != 0 {
+            return Err(-22);
+        }
+        if edit {
+            for (i, row) in self.book().entries().iter().enumerate() {
+                if bits & (1 << i) != 0
+                    && (row.entry.locked()
+                        || bits.count_ones() > 1 && row.entry.flags & EXCLUDED != 0)
+                {
+                    return Err(-13);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn check(&self) -> Result<()> {
+        journal::check(&self.raw)
+    }
+    fn encode(&self, target: usize) -> Result<Bytes> {
+        let mut length = 0usize;
+        let mut fill = |s: &[u8]| {
+            length = length
+                .checked_add(s.len())
+                .filter(|n| *n <= MAX_JSON)
+                .ok_or(-75)?;
+            Ok(())
+        };
+        self.book()
+            .write(sources(&self.raw), self.deep, target, &mut fill)?;
+        let mut bytes = Bytes::zeroed(length)?;
+        let mut at = 0;
+        self.book()
+            .write(sources(&self.raw), self.deep, target, |s| {
+                bytes[at..at + s.len()].copy_from_slice(s);
+                at += s.len();
+                Ok(())
+            })?;
+        if at != length {
+            return Err(BAD);
+        }
+        Ok(bytes)
+    }
+    pub fn save(&self, visibility: bool, exclude: bool, mode: bool) -> Result<()> {
+        let mut plan = [None, None, None, None, None];
+        if visibility {
+            if self
+                .book()
+                .entries()
+                .iter()
+                .any(|r| r.source != usize::from(self.deep && r.entry.hidden()))
+            {
+                plan[0] = Some(self.encode(0)?);
+                plan[1] = Some(self.encode(1)?);
+            }
+            if !self.raw[2].is_empty()
+                || !self.deep && self.book().entries().iter().any(|r| r.entry.hidden())
+            {
+                let mut out = Bytes::zeroed(prefs::KEEP_LEN)?;
+                prefs::encode(self.book(), &self.raw[2], HIDDEN, self.deep, &mut out)?;
+                plan[2] = Some(out);
+            }
+        }
+        if exclude {
+            let mut out = Bytes::zeroed(prefs::EXCL_LEN)?;
+            prefs::encode(self.book(), &self.raw[3], EXCLUDED, self.deep, &mut out)?;
+            plan[3] = Some(out);
+        }
+        if mode {
+            let mut out = Bytes::zeroed(2)?;
+            out.copy_from_slice(if self.deep { b"20" } else { b"21" });
+            plan[4] = Some(out);
+        }
+        journal::commit(&self.raw, &plan)
+    }
+}
