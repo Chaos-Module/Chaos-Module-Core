@@ -127,12 +127,11 @@ class StockLoader:
         self.cpu.reg_write(UC_ARM_REG_SP, SCRATCH + 0xF000)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.reg_write(UC_ARM_REG_XPSR, 0x1000000)
-        # Relocations dominate this call. Reducing the .rodata payload by
-        # 118 KiB left the loader at the same 6.0–6.1M instructions for
-        # the 9,121-relocation P67 Core. Bound the loader separately from
-        # UI callbacks, independent of embedded artwork or package padding.
+        # The .043 stock loader returned between 7.530M and 7.531M
+        # instructions for the 10,547-relocation Core (measured in 1K
+        # slices). Keep its finite ceiling separate from UI callbacks.
         if function == getattr(self, "insmod", None):
-            limit = 7_500_000
+            limit = 8_500_000 if self.target == TARGET else 7_500_000
         else:
             limit = getattr(self, "callback_budgets", {}).get(function, 3_000_000)
         self.cpu.emu_start(function | 1, RETURN, count=limit)
