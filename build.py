@@ -436,9 +436,21 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     embedded_resources = "local EMBEDDED_RESOURCES = {}\n"
     if resource_bytes:
         for name, body in resource_bytes:
-            # Encode binary data as Lua string literal with escape sequences
-            escaped = ''.join(f'\\x{b:02x}' if b < 32 or b > 126 or b in (34, 92) else chr(b) for b in body)
-            embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = "{escaped}"\n'
+            # Use string.char() instead of escape sequences for safety
+            # Split into chunks of 1000 bytes to avoid very long lines
+            chunks = []
+            for i in range(0, len(body), 1000):
+                chunk = body[i:i+1000]
+                # Convert bytes to string.char() calls
+                byte_list = ', '.join(str(b) for b in chunk)
+                chunks.append(f"string.char({byte_list})")
+
+            if chunks:
+                # Concatenate chunks if there are multiple
+                if len(chunks) == 1:
+                    embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = {chunks[0]}\n'
+                else:
+                    embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = {" .. ".join(chunks)}\n'
 
     replacements = {
         'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
@@ -927,6 +939,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_out = dist_target / "loader.lua"
     # 准备嵌入资源：只包含 CORE_ASSETS（不包含 loader resources 和 chaos_core.bin）
     embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and n != "chaos_core.bin"]
+    print(f"[build] Embedding {len(embedded_res)} resources:")
+    for name, body in embedded_res:
+        print(f"  - {name} ({len(body)} bytes)")
     loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
         {name:{"size":len(body),"adler32":zlib.adler32(body)}
         for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
