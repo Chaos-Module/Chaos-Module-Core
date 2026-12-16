@@ -63,6 +63,17 @@ struct ApprovedPackage {
     resources: ResourcePlan,
 }
 
+impl ApprovedPackage {
+    // Only this target's detached approval may start after verified delivery.
+    // Arbitrary unbundled Cubes still need an explicit load request.
+    fn detached(&self) -> bool { self.role == 4 && self.bundled.is_none() }
+}
+
+#[cfg(chaos_target_generated)]
+pub(crate) fn extension_slot() -> Option<usize> {
+    APPROVED_PACKAGES.iter().position(ApprovedPackage::detached)
+}
+
 struct Artifact {
     size: usize,
     digest: [u8; 32],
@@ -290,9 +301,9 @@ impl ModuleState {
 fn desired_enabled(package: &ApprovedPackage) -> Option<bool> {
     let fd = open(package.enabled_path, READ);
     if fd < 0 {
-        // Without a preference a bundled package starts on; anything else waits
-        // for a delivery.
-        return missing_file(fd).then_some(package.bundled.is_some());
+        // A detached approval has no installer asset. A missing preference
+        // only permits start after delivery and complete archive verification.
+        return missing_file(fd).then_some(package.bundled.is_some() || package.detached());
     }
     let mut value = [0u8; 2];
     let count = unsafe { platform::fs_read(fd, value.as_mut_ptr().cast(), 2) };
@@ -624,6 +635,11 @@ fn process_inbox(package: &ApprovedPackage, slot: &mut WorkerSlot) {
         return;
     }
     let result = stage_package(package, fd);
+    if result.is_ok() && package.detached() && !slot.protects_resources
+        && !slot.restart_required && slot.enabled == Some(true)
+    {
+        slot.auto = true;
+    }
     slot.deployed |= result.is_ok();
     let status = match result {
         Ok(()) => b"verified\n".as_slice(),
