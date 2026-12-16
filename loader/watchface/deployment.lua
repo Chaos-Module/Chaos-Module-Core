@@ -88,42 +88,101 @@ local function stage_resource(res, dest, expected)
   -- 优先从嵌入式资源读取
   local embedded_name = res:match("([^/]+)$")
   local body
-  if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[embedded_name] then
-    body = EMBEDDED_RESOURCES[embedded_name]
+
+  -- 调试：显示嵌入资源表状态
+  if not EMBEDDED_RESOURCES then
+    append_log("[调试] EMBEDDED_RESOURCES 未定义")
   else
-    -- 回退到文件系统读取
-    local ok_src, src = pcall(io.open, res, "rb")
-    if not ok_src or not src then return false, "无法读取 " .. res end
-    local ok_read, content = pcall(src.read, src, "*a")
-    local ok_close = pcall(src.close, src)
-    if not ok_read or not ok_close then return false, "读取失败" end
-    body = content
+    append_log("[调试] EMBEDDED_RESOURCES 已定义，键数: " .. tostring(#(next(EMBEDDED_RESOURCES, nil) and EMBEDDED_RESOURCES or {})))
   end
 
-  if not body or #body == 0 then return false, "资源为空 " .. res end
+  append_log("[调试] 寻找: " .. embedded_name)
+
+  if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[embedded_name] then
+    body = EMBEDDED_RESOURCES[embedded_name]
+    append_log("[调试] ✓ 从嵌入资源读取: " .. #body .. " 字节")
+  else
+    -- 回退到文件系统读取
+    append_log("[调试] 嵌入资源不可用，尝试文件系统: " .. res)
+    local ok_src, src = pcall(io.open, res, "rb")
+    if not ok_src or not src then
+      append_log("[调试] io.open 失败")
+      return false, "无法读取 " .. res
+    end
+    local ok_read, content = pcall(src.read, src, "*a")
+    local ok_close = pcall(src.close, src)
+    if not ok_read then
+      append_log("[调试] 文件读取失败")
+      return false, "读取失败"
+    end
+    if not ok_close then
+      append_log("[调试] 文件关闭失败")
+      return false, "关闭失败"
+    end
+    body = content
+    append_log("[调试] ✓ 从文件系统读取: " .. #body .. " 字节")
+  end
+
+  if not body or #body == 0 then
+    append_log("[调试] 资源体为空或nil")
+    return false, "资源为空 " .. res
+  end
 
   -- 验证资源大小和校验和
   if expected then
+    append_log("[调试] 验证: 大小 " .. #body .. "/" .. expected.size)
     if #body ~= expected.size then
+      append_log("[调试] 大小不符!")
       return false, "资源大小不符 " .. res .. ": " .. #body .. " != " .. expected.size
     end
-    if sha256(body) ~= expected.sha256 then
+    local actual_sha = sha256(body)
+    append_log("[调试] SHA256: " .. actual_sha:sub(1, 16) .. "...")
+    if actual_sha ~= expected.sha256 then
+      append_log("[调试] 校验和不符!")
       return false, "资源校验失败 " .. res
     end
+    append_log("[调试] ✓ 验证通过")
   end
 
   -- 写入目标文件
+  append_log("[调试] 写入到: " .. temporary)
   local ok_out, out = pcall(io.open, temporary, "wb")
-  if not ok_out or not out then return false, "无法暂存 " .. dest end
+  if not ok_out or not out then
+    append_log("[调试] 打开目标文件失败")
+    return false, "无法暂存 " .. dest
+  end
+
   local ok_write, write_result = pcall(function() return out:write(body) end)
-  local ok_close, close_result = pcall(function() return out:close() end)
-  if not ok_write or not write_result or not ok_close or not close_result then
+  if not ok_write then
+    append_log("[调试] 写入操作异常")
+    pcall(out.close, out)
+    remove_file(temporary)
+    return false, "写入异常"
+  end
+  if not write_result then
+    append_log("[调试] 写入返回失败")
+    pcall(out.close, out)
     remove_file(temporary)
     return false, "写入失败"
   end
+  append_log("[调试] ✓ 写入成功")
 
+  local ok_close, close_result = pcall(function() return out:close() end)
+  if not ok_close or not close_result then
+    append_log("[调试] 关闭文件失败")
+    remove_file(temporary)
+    return false, "关闭失败"
+  end
+  append_log("[调试] ✓ 关闭成功")
+
+  append_log("[调试] 提交: " .. temporary .. " -> " .. dest)
   local committed, err = commit_file(temporary, dest)
-  if not committed then remove_file(temporary) end
+  if not committed then
+    append_log("[调试] 提交失败: " .. tostring(err))
+    remove_file(temporary)
+  else
+    append_log("[调试] ✓ 提交成功")
+  end
   return committed, err
 end
 
