@@ -159,18 +159,24 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
 
 static SETTINGS_TIMER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
+fn stop_settings_timer(timer: *mut c_void) {
+    if SETTINGS_TIMER.compare_exchange(timer, ptr::null_mut(), Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        unsafe { platform::lv_timer_del(timer) };
+    }
+}
+
 /// The settings page rebuilds itself as it becomes visible, so installing the
 /// extra row waits for a stable list without a deadline. Opening settings may
 /// happen long after loading Core; a temporary rebuild must not lose the row.
 extern "C" fn install_settings_entry(timer: *mut c_void) {
+    if timer.is_null() || timer != SETTINGS_TIMER.load(Ordering::Acquire) {
+        return;
+    }
     settings_entry::trace_step(1, b"01 config-read\n");
     // The loader writes this file from the "注入到设置" switch. No file means
     // the user has not asked for the row, so leave the settings page alone.
     if !unsafe { settings_entry::enabled() } {
-        if !timer.is_null() {
-            unsafe { platform::lv_timer_del(timer) };
-        }
-        SETTINGS_TIMER.store(ptr::null_mut(), Ordering::Release);
+        stop_settings_timer(timer);
         return;
     }
     let rc = unsafe { settings_entry::install() };
@@ -184,10 +190,7 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
     // -301: the vtable is not what we expect on this firmware — never retry.
     // -303: the page is mid-rebuild — retry next tick.
     if !settings_entry::retry_after(rc) {
-        if !timer.is_null() {
-            unsafe { platform::lv_timer_del(timer) };
-        }
-        SETTINGS_TIMER.store(ptr::null_mut(), Ordering::Release);
+        stop_settings_timer(timer);
     }
 }
 

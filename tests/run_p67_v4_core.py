@@ -188,6 +188,10 @@ def check_settings(ap, core):
     m = Runtime(ap, core)
     m.files[SETTINGS] = b"\1"
     assert m.boot() == b"registered\n"
+    (owner, callback), = [(ptr, cb) for ptr, (cb, ms, _) in m.timers.items() if ms == 400]
+    m.call(callback, 0)
+    m.call(callback, owner + 4)
+    assert TRACE not in m.files and SETTINGS not in m.opens
     m.tick(400)
     assert STATE not in m.files and m.pending is None
     abi = tomllib.loads((FW / "abi/settings.toml").read_text())
@@ -218,6 +222,9 @@ def check_settings(ap, core):
     m.tick(400)
     assert m.files[STATE] == b"\1" and m.word(start) == 1 and len(refreshed) == 2
     assert [ms for _, ms, _ in m.timers.values()] == [150]
+    m.put(start, *abi["original_vtable"])
+    m.call(callback, owner)
+    assert len(refreshed) == 2 and m.files[STATE] == b"\1" and m.opens.count(STATE) == 5
 
 
 def partial_registration(ap, core, address, value):
