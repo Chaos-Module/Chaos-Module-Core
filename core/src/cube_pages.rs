@@ -13,6 +13,7 @@ mod keyboard_motion;
 #[cfg(chaos_target_generated)]
 mod transition;
 
+mod cards;
 const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
 #[cfg(chaos_target_generated)]
@@ -32,7 +33,9 @@ const ROW_MARQUEE: u32 = 128;
 const ROW_HEADING:u32=256;
 const ROW_PANEL:u32=512;
 const ROW_GAP:u32=1024;
+const ROW_PRIMARY:u32=2048;
 const ROW_FLAGS: u32 =
+    ROW_PRIMARY |
     ROW_INFO | ROW_LINK | ROW_SWITCH | ROW_CHECKED | ROW_RADIO | ROW_TEXT | ROW_WRAP | ROW_MARQUEE | ROW_HEADING | ROW_PANEL | ROW_GAP;
 
 // These values belong to the firmware's UI owner. Host callbacks check the
@@ -205,6 +208,9 @@ struct FileUiV1 {
     candidate_page: unsafe extern "C" fn(u32, *const CandidateBar, u32) -> i32,
     preference: unsafe extern "C" fn(u32,*const u8,*const u8,*const u8,*const u8,u32,u32)->i32,
     list_window: unsafe extern "C" fn(u32,u32,u32)->i32,
+    status_card: unsafe extern "C" fn(u32,*const cards::Status)->i32,
+    styled_pair: unsafe extern "C" fn(u32,*const u8,u32,*const u8,u32,u32)->i32,
+    edition: unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -219,7 +225,8 @@ const _: () = {
     assert!(mem::offset_of!(FileUiV1, candidate_page) == 80);
     assert!(mem::offset_of!(FileUiV1, preference) == 84);
     assert!(mem::offset_of!(FileUiV1, list_window) == 88);
-    assert!(mem::size_of::<FileUiV1>() == 92);
+    assert!(mem::offset_of!(FileUiV1, status_card) == 92);
+    assert!(mem::size_of::<FileUiV1>() == 104);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -237,6 +244,7 @@ fn file_ui(owner: u32, content: *mut c_void) -> FileUiV1 {
         read_preview,
         read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
         identify_list, list_navigation: configure_list_navigation, candidate_page, preference, list_window,
+        status_card: cards::status_card, styled_pair: cards::styled_pair, edition: cards::edition,
     }
 }
 
@@ -911,7 +919,14 @@ unsafe extern "C" fn row(
     } else {
         None
     };
-    let surface = if flags & ROW_HEADING != 0 {
+    let surface = if flags & ROW_PRIMARY != 0 {
+        if flags & !(ROW_PRIMARY | ROW_INFO | ROW_LINK) != 0 || !subtitle.is_null() { return 0; }
+        let card = chaos_ui::action_card_with_background(
+            &b, frame.content, frame.y, 106, title, chaos_ui::THEME.accent, button,
+        );
+        frame.y += 106 + gap(8);
+        card
+    } else if flags & ROW_HEADING != 0 {
         let heading=chaos_ui::section_heading(&b,frame.content,frame.y,title);
         frame.y+=50;
         heading
