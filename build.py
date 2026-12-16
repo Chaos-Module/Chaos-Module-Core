@@ -951,10 +951,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     core_body = ko_out.read_bytes()
-    # 准备嵌入资源：包含 CORE_ASSETS 和 chaos_core.bin（watchface 运行时注入的
-    # SCRIPT_PATH 在部分固件上不可靠，所有部署载荷一律嵌入脚本内按需读取）。
-    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
-    embedded_res.append(("chaos_core.bin", core_body))
+    # 嵌入资源只包含小体积 CORE_ASSETS。chaos_core.bin（~500KB）以数值常量展开
+    # 会让 loader 字节码膨胀 ~7MB，miwear 加载脚本时直接 OOM（mm_malloc.c:420）。
+    # 内核对象继续作为独立包文件分发，运行时从解包目录读取。
+    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and n != "chaos_core.bin"]
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
         print(f"  - {name} ({len(body)} bytes)")

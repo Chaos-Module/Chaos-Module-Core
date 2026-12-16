@@ -522,6 +522,37 @@ local function ready_for_changes()
   return true
 end
 
+-- ===== 表盘包目录解析 =====
+-- p67-4.103.053 注入的 SCRIPT_PATH 是 io.open 读不了的虚拟前缀（B:1/_lua/_Lua/），
+-- 但安装后的包文件实际落在 /data/app/watchface/market/<id>/。优先信任 SCRIPT_PATH，
+-- 读不到 chaos_core.bin 时用 nsh 列目录发现真实解包位置。
+local MARKET_ROOT = "/data/app/watchface/market"
+
+local function path_readable(path)
+  local ok, fh = pcall(io.open, path, "rb")
+  if ok and fh then fh:close(); return true end
+  return false
+end
+
+local function resolve_package_dir()
+  if type(SCRIPT_PATH) == "string"
+      and path_readable(SCRIPT_PATH .. "chaos_core.bin") then
+    return SCRIPT_PATH
+  end
+  os.execute("mkdir " .. CHAOS_DIR)
+  local listing_path = CHAOS_DIR .. "/market.lst"
+  pcall(os.remove, listing_path)
+  os.execute("ls " .. MARKET_ROOT .. "/ > " .. listing_path)
+  local listing = read_all(listing_path, "r")
+  if type(listing) == "string" then
+    for id in listing:gmatch("[^/%s]+") do
+      local dir = MARKET_ROOT .. "/" .. id .. "/"
+      if path_readable(dir .. "chaos_core.bin") then return dir end
+    end
+  end
+  return nil
+end
+
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
   return {
@@ -553,13 +584,17 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
+        local package_dir = resolve_package_dir()
+        if not package_dir then
+          return false, "未找到表盘包目录（chaos_core.bin）"
+        end
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
-            local ok, err=stage_resource(SCRIPT_PATH..name,CHAOS_DIR.."/"..name)
+            local ok, err=stage_resource(package_dir..name,CHAOS_DIR.."/"..name)
             if not ok then return false,err end
           end
         end
-        return stage_resource(SCRIPT_PATH .. "chaos_core.bin", CORE_KO_PATH)
+        return stage_resource(package_dir .. "chaos_core.bin", CORE_KO_PATH)
       end },
     { name = "4 加载或等待重启", body = function()
         local ready, why = ready_for_changes()
