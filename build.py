@@ -654,7 +654,8 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
 
 
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
-                        bundled: bool = False) -> tuple[Path, dict, list[tuple[str, bytes]]]:
+                        bundled: bool = False, official_hashes: dict[str, str] | None = None
+                        ) -> tuple[Path, dict, list[tuple[str, bytes]]]:
     from toolchain.cube_package import prepare_device_package
     from toolchain.detached_cube import RESERVED, approval
 
@@ -677,7 +678,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     migration = tomllib.loads(migration_file.read_text(encoding="utf-8")) if bundled and migration_file.is_file() else {}
     roles_file = migration_file.with_name("service-roles.toml")
     roles = tomllib.loads(roles_file.read_text(encoding="utf-8")) if bundled and roles_file.is_file() else {}
-    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 5 for v in roles.values()):
+    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 6 for v in roles.values()):
         raise ValueError("Invalid target service roles")
     detached = []
     pin = approval(migration_file.parent, firmware) if bundled else None
@@ -746,8 +747,13 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                 raise ValueError(f"Invalid legacy preference for {identifier}")
             slots.append(f'b"/data/chaos/{name}{nul}"')
         legacy = "&[" + ", ".join(slots) + "]"
+        # A caller-supplied path can be bundled alongside the keyboard. Its
+        # manifest ID alone must never grant a privileged native service.
+        role = 4 if contents is None else 0
+        if bundled_asset and (official_hashes or {}).get(identifier) == metadata["package_sha256"]:
+            role = roles.get(identifier, 0)
         entries.append(
-            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {4 if contents is None else roles.get(identifier,0) if bundled_asset else 0}, "
+            f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {role}, "
             f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
             f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
             f'module_offset: {deployment["offset"]}, '
@@ -849,7 +855,8 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
 
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
                  p2_probe: bool = False, approved_modules: list[Path] | None = None,
-                 approved_cubes: list[Path] | None = None, bundle_cubes: bool = False) -> None:
+                 approved_cubes: list[Path] | None = None, bundle_cubes: bool = False,
+                 official_hashes: dict[str, str] | None = None) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
 
@@ -891,7 +898,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         )
     else:
         cube_approvals, cube_report, bundle_assets = prepare_cube_intake(
-            fw_profile, dist_target, approved_cubes or [], bundled=bundle_cubes
+            fw_profile, dist_target, approved_cubes or [], bundled=bundle_cubes, official_hashes=official_hashes
         )
     ui_abi = fw_profile["ui_abi"]
     bundled_names = tuple(name for name, _ in bundle_assets)
@@ -1208,12 +1215,16 @@ def main() -> None:
             if approve_all:
                 from toolchain.cube_modules import build_all
                 _, firmware, symbols = load_target_config(target)
-                options["approved_cubes"] = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols) + cube_paths
+                options["official_hashes"] = {}
+                options["approved_cubes"] = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols,
+                                                       approved_hashes=options["official_hashes"]) + cube_paths
                 options["bundle_cubes"] = True
             elif not args.p2_probe:
                 from toolchain.cube_modules import build_all
                 _, firmware, symbols = load_target_config(target)
-                required = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols, only={"keyboard"})
+                options["official_hashes"] = {}
+                required = build_all(ROOT, BUILD_DIR, DIST_DIR, firmware, symbols, only={"keyboard"},
+                                     approved_hashes=options["official_hashes"])
                 options["approved_cubes"] = required + cube_paths
                 options["bundle_cubes"] = True
             build_target(target, args.regen_assets, core_only=args.core, **options)

@@ -14,14 +14,21 @@ class ThemeApprovals(unittest.TestCase):
             for target in ("p67-3.101.043", "p67-4.103.053", "n67-3.1.190"):
                 profile = tomllib.loads((build.FIRMWARES_DIR / target / "profile.toml").read_text())
                 for bundled in (False, True):
-                    for identifier, role in (("system_about", 5), ("system_appearance", 3), ("other", 0)):
+                    for identifier, role in (("system_about", 5), ("system_appearance", 3), ("application_management", 6 if target=="p67-3.101.043" else 0), ("other", 0)):
                         with self.subTest(target=target, bundled=bundled, id=identifier):
                             meta = dict(id=identifier, name=identifier, version="1", module_offset=1,
                                         module_bytes=1, size_bytes=2, module_sha256="11"*32,
                                         package_sha256="22"*32, resources=[])
                             with patch("toolchain.cube_package.prepare_device_package",
                                        return_value=(meta, b"ab")):
-                                specs, _, _ = build.prepare_cube_intake(profile, Path(tmp), [Path("fixture")],
-                                                                        bundled=bundled)
+                                for untrusted in (None, {identifier: "ff"*32}):
+                                    unprivileged, _, _ = build.prepare_cube_intake(
+                                        profile, Path(tmp), [Path("fixture")], bundled=bundled,
+                                        official_hashes=untrusted)
+                                    self.assertIn("role: 0,", unprivileged.read_text())
+                                # Every invocation regenerates the same approval file.
+                                specs, _, _ = build.prepare_cube_intake(
+                                    profile, Path(tmp), [Path("fixture")], bundled=bundled,
+                                    official_hashes={identifier: "22"*32})
                             expect = role if bundled and target.startswith("p67-") else 0
                             self.assertIn(f"role: {expect},", specs.read_text())

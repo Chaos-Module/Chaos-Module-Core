@@ -75,8 +75,8 @@ class BuildCliTests(unittest.TestCase):
                     patch.object(sys, "argv", ["build.py", "--all", *options]):
                 build.main()
                 self.assertEqual(compile_target.call_args_list,
-                                 [call(target, regen, core_only=core,approved_cubes=[Path("keyboard.cube")],bundle_cubes=True) for target in targets])
-                self.assertTrue(all(item.kwargs=={"only":{"keyboard"}} for item in modules.call_args_list))
+                                 [call(target, regen, core_only=core,approved_cubes=[Path("keyboard.cube")],bundle_cubes=True,official_hashes={}) for target in targets])
+                self.assertTrue(all(item.kwargs=={"only":{"keyboard"},"approved_hashes":{}} for item in modules.call_args_list))
 
     def test_all_cube_selector_builds_packages_for_each_target(self):
         targets=['p67-3.101.043','n67-3.1.190']
@@ -87,7 +87,7 @@ class BuildCliTests(unittest.TestCase):
                     patch.object(build,'build_target') as core, patch.object(sys,'argv',['build.py',*args]):
                 build.main()
                 self.assertEqual(packages.call_count,2)
-                self.assertEqual(core.call_args_list,[call(target,False,core_only=False,approved_cubes=[Path(name)],bundle_cubes=True)
+                self.assertEqual(core.call_args_list,[call(target,False,core_only=False,approved_cubes=[Path(name)],bundle_cubes=True,official_hashes={})
                     for target,name in zip(targets,['p67.cube','n67.cube'])])
 
     def test_single_target_all_cube_selector_can_add_an_explicit_package(self):
@@ -98,7 +98,7 @@ class BuildCliTests(unittest.TestCase):
                 patch.object(build,'build_target') as core, \
                 patch.object(sys,'argv',['build.py','--target',target,'--approve-cube','all','--approve-cube','third.cube']):
             build.main()
-            core.assert_called_once_with(target,False,core_only=False,approved_cubes=[Path('official.cube'),Path('third.cube')],bundle_cubes=True)
+            core.assert_called_once_with(target,False,core_only=False,approved_cubes=[Path('official.cube'),Path('third.cube')],bundle_cubes=True,official_hashes={})
 
     def test_cube_all_rejects_mixed_firmware_files_or_other_build_modes(self):
         for args in (['--all','--approve-cube','p67.cube'],
@@ -132,7 +132,7 @@ class BuildCliTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as error:
                 build.main()
             self.assertEqual(error.exception.code, 1)
-            compile_target.assert_called_once_with("n67-3.1.190", False, core_only=False,approved_cubes=[Path("keyboard.cube")],bundle_cubes=True)
+            compile_target.assert_called_once_with("n67-3.1.190", False, core_only=False,approved_cubes=[Path("keyboard.cube")],bundle_cubes=True,official_hashes={})
 
     def test_all_clean_preserves_unregistered_outputs(self):
         for core in (False, True):
@@ -155,7 +155,7 @@ class BuildCliTests(unittest.TestCase):
                 self.assertTrue(all(not output.exists() for output in outputs))
                 self.assertEqual(keep.read_text(), "preserve me")
                 self.assertEqual(compile_target.call_args_list,
-                                 [call(target, False, core_only=True,approved_cubes=[Path("keyboard.cube")],bundle_cubes=True) for target in targets] if core else [])
+                                 [call(target, False, core_only=True,approved_cubes=[Path("keyboard.cube")],bundle_cubes=True,official_hashes={}) for target in targets] if core else [])
 
     def test_clean_rejects_a_path_outside_the_selected_target(self):
         with tempfile.TemporaryDirectory() as directory:

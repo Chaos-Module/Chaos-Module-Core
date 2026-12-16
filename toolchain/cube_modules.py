@@ -128,7 +128,8 @@ def shared_icon(root: Path) -> bytes:
     return bytes(icon)
 
 
-def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list[dict], *, only: set[str] | None = None) -> list[Path]:
+def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list[dict], *,
+              only: set[str] | None = None, approved_hashes: dict[str, str] | None = None) -> list[Path]:
     target = firmware["target_id"]
     modules, skipped = discover(root, target)
     for item in skipped:
@@ -165,6 +166,8 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
             report = inspect_package(staged, firmware)
             pinned(repository, module["revision"])
             output.write_bytes(staged.read_bytes())
+            if approved_hashes is not None:
+                approved_hashes[identifier] = report["package_sha256"]
         report.update(supported_targets=module["supported_targets"], source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
                       source_repository=module["relative"], artifact=str(output.relative_to(dist / target)))
         (output.parent / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")

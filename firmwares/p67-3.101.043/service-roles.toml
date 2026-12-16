@@ -2,3 +2,5 @@
 system_appearance = 3
 # Role 5 can request only the bundled animated Chaos icon on next startup.
 system_about = 5
+# Only the application Cube built from the pinned gitlink may manage quick apps.
+application_management = 6
