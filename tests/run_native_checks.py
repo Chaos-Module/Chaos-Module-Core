@@ -64,10 +64,6 @@ def main():
         run(["rustc","--edition=2021","--test","--cfg",'feature="cube"',
              sources["chaos_module_resource_monitor"],"--extern",f"chaos_sdk={sdk}","-o",resource_cube])
         run([resource_cube])
-        health_input = out / "health_input"
-        run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", "sdk/include",
-             "modules/Chaos-Module-HealthDataEdit/tests/input.c", "-o", health_input])
-        run([health_input])
         c_browser=out/"cube_browser"
         run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
              "modules/Chaos-Module-FileManagement/cube/main.c",

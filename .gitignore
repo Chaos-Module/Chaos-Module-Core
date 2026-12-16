@@ -77,3 +77,6 @@ ROADMAP.md
 
 # Finder 会在目录里塞这个，工程目录由构建生成，不该带进来
 .DS_Store
+
+# Separately delivered paid Cube. No source, checkout URL or artifacts in Core.
+/modules/Chaos-Module-FeaturePack/

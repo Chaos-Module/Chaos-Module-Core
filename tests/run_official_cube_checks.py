@@ -83,7 +83,7 @@ def main():
     }
     if report['target_id']=='p67-3.101.043':
         expected.update({'bluetooth_name', 'quick_app_animation', 'screen_capture',
-                         'floating_dot', 'gyro_pointer', 'system_appearance', 'health_data_edit'})
+                         'floating_dot', 'gyro_pointer', 'system_appearance'})
     assert {item['id'] for item in packages} == expected
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']

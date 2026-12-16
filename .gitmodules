@@ -56,6 +56,3 @@
 [submodule "modules/Chaos-Module-SystemAppearance"]
 	path = modules/Chaos-Module-SystemAppearance
 	url = https://github.com/Chaos-Module/Chaos-Module-SystemAppearance.git
-[submodule "modules/Chaos-Module-HealthDataEdit"]
-	path = modules/Chaos-Module-HealthDataEdit
-	url = https://github.com/Chaos-Module/Chaos-Module-HealthDataEdit.git
