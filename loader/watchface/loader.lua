@@ -78,7 +78,7 @@ _G._p67_recover_result = (function()
     end
     if D.getmetatable(loaded) ~= nil then return "_LOADED already has metatable" end
 
-    local stop, saved_ex, saved_rm = {}, nil, nil
+    local stop, saved_ex, saved_rm, saved_rename = {}, nil, nil, nil
     rawset(registry, STATE_KEY, {status="attempted"})
 
     D.setmetatable(loaded, {
@@ -87,6 +87,7 @@ _G._p67_recover_result = (function()
                 if type(value) == "table" then
                     saved_ex = rawget(value, "execute")
                     saved_rm = rawget(value, "remove")
+                    saved_rename = rawget(value, "rename")
                 end
                 error(stop, 0)
             end
@@ -117,8 +118,9 @@ _G._p67_recover_result = (function()
 
     rawset(old_os, "execute", saved_ex)
     if type(saved_rm) == "function" then rawset(old_os, "remove", saved_rm) end
+    if type(saved_rename) == "function" then rawset(old_os, "rename", saved_rename) end
     rawset(registry, STATE_KEY, {status="recovered"})
-    return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm)
+    return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm).." rename="..tostring(saved_rename)
 end)()
 
 -- build.py inserts the version from the same Cargo package that builds Core.
