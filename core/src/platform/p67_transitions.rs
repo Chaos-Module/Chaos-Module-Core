@@ -3,7 +3,7 @@
 mod foreground;
 mod frame;
 pub(crate) use frame::{frame_fence, frame_idle};
-mod memory;
+use super::p67_memory as memory;
 #[cfg_attr(chaos_p67_v4, path = "p67_transitions/navigation_v4.rs")]
 mod navigation;
 mod recipe;
