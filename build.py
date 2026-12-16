@@ -707,7 +707,10 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         display_version = "".join(f"\\x{byte:02x}" for byte in metadata["version"].encode("utf-8"))
         # A bundled package ships inside the installer as an immutable asset, so
         # a fresh install can deploy and start it without a phone delivery.
-        bundled_asset = f"cube-{identifier}.cube" if bundled else None
+        # The watchface container's resource layer only materializes .bin and
+        # .lua entries on the filesystem; a .cube suffix is skipped during
+        # extraction, so bundled archives must travel as .bin files.
+        bundled_asset = f"cube-{identifier}.bin" if bundled else None
         if bundled_asset:
             bundle_assets.append((bundled_asset, contents))
         # `nul` renders the two characters `\0` into the generated literal, so

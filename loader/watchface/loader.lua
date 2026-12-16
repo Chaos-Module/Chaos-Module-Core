@@ -600,7 +600,8 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
-        -- 大负载（cube-keyboard.cube）不再嵌入脚本，统一从解包目录读取。
+        -- 大负载（cube-keyboard.bin）不再嵌入脚本，统一从解包目录读取。
+        -- 注：表盘容器只落地 .bin/.lua 文件，捆绑包以 cube-<id>.bin 命名。
         local package_dir = resolve_package_dir()
         for _, name in ipairs(CORE_ASSETS) do
           local is_embedded = EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name]
