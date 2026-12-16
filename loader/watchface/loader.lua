@@ -579,8 +579,12 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
+        -- 大负载（cube-keyboard.cube）不再嵌入脚本，统一从解包目录读取。
+        local package_dir = resolve_package_dir()
         for _, name in ipairs(CORE_ASSETS) do
-          local ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name)
+          local source = (EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name])
+              and name or (package_dir and (package_dir .. name) or (SCRIPT_PATH .. name))
+          local ok, err = stage_resource(source, ASSETS_DIR .. "/" .. name)
           if not ok then return false, err end
         end
         return true
