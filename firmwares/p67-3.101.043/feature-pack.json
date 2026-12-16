@@ -2,11 +2,11 @@
   "id": "feature_pack",
   "version": "0.0.1",
   "name": "功能扩展包",
-  "package_sha256": "e49e4f7ae43611272348dcf3d7054eaaf78645a9c46f94a41df795693dee6d90",
-  "size_bytes": 41126,
-  "module_sha256": "11bbc587a8f7e547c0e41e76e99b503360ae58c12b13827d2f03b8987a323cc0",
+  "package_sha256": "2b04d69dbd6ee8417a1dd9e5e0b7ba9a064641401fe605b26896ca76d682ee1f",
+  "size_bytes": 41218,
+  "module_sha256": "891624824d49d4a61afbbc3670dd0878a79e7f779df9d2bafbb89646fed810ad",
   "module_offset": 32787,
-  "module_bytes": 7816,
+  "module_bytes": 7908,
   "target_id": "p67-3.101.043",
   "ap_sha256": "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec"
 }
