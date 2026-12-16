@@ -12,6 +12,8 @@
 --
 -- 独立实现分块部署与驻留更新；旧版仅用于行为研究，验证状态见 ROADMAP。
 
+-- @CHAOS_EMBEDDED_RESOURCES@
+
 -- @CHAOS_PRESENTATION@
 
 -- p67-4.103.053 os.execute 恢复

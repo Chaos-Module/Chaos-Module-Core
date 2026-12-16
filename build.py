@@ -412,7 +412,7 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
     return source
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = (), resource_bytes: list[tuple[str, bytes]] | None = None) -> str:
     if source.count("false -- @CHAOS_READ_TARGET@") != 1:
         raise ValueError("missing or duplicate loader identity check")
     source = render_presentation(source, core_version, device_id, firmware_version)
@@ -431,11 +431,21 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
     assets = core_resources(legacy_home, bundled)
+
+    # Generate embedded resources table as Lua code
+    embedded_resources = "local EMBEDDED_RESOURCES = {}\n"
+    if resource_bytes:
+        for name, body in resource_bytes:
+            # Encode binary data as Lua string literal with escape sequences
+            escaped = ''.join(f'\\x{b:02x}' if b < 32 or b > 126 or b in (34, 92) else chr(b) for b in body)
+            embedded_resources += f'EMBEDDED_RESOURCES[{json.dumps(name)}] = "{escaped}"\n'
+
     replacements = {
         'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
         asset_marker: json.dumps(asset_dir),
         'false -- @CHAOS_CORE_ASSETS@': '{' + ', '.join(map(json.dumps, assets)) + '}',
         'false -- @CHAOS_PAYLOADS@': "{\n" + "\n".join(rows) + "\n}",
+        '-- @CHAOS_EMBEDDED_RESOURCES@': embedded_resources,
     }
     for token,value in replacements.items():
         if source.count(token)!=1: raise ValueError("invalid loader template marker")
@@ -915,10 +925,12 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
+    # 准备嵌入资源：只包含 CORE_ASSETS（不包含 loader resources 和 chaos_core.bin）
+    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and n != "chaos_core.bin"]
     loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
         {name:{"size":len(body),"adler32":zlib.adler32(body)}
         for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
-        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names),encoding="utf-8")
+        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names,resource_bytes=embedded_res),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.

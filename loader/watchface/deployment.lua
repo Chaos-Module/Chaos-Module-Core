@@ -84,37 +84,44 @@ local COPY_CHUNK = 65536
 local function stage_resource(res, dest, expected)
   append_log("部署 " .. dest:match("[^/]+$"))
   local temporary = dest .. ".new"
-  local ok_src, src = pcall(io.open, res, "rb")
-  if not ok_src or not src then return false, "无法读取 " .. res end
-  local ok_out, out = pcall(io.open, temporary, "wb")
-  if not ok_out or not out then src:close(); return false, "无法暂存 " .. dest end
-  local ok, wrote, why = pcall(function()
-    local copied = 0
-    while true do
-      local limit = expected and math.min(COPY_CHUNK, expected.size - copied + 1) or COPY_CHUNK
-      local chunk, err = src:read(limit)
-      if err then return false, "读取失败" end
-      if chunk == nil then break end
-      copied = copied + #chunk
-      if expected and copied > expected.size then return false, "资源超出清单大小 " .. res end
-      if #chunk == 0 or not out:write(chunk) then return false, "写入失败" end
-      cooperate()
-    end
-    return true
-  end)
-  local closed, result = pcall(out.close, out)
-  local src_closed, src_result = pcall(src.close, src)
-  if not ok or not wrote or not closed or not result or not src_closed or not src_result then
-    remove_file(temporary)
-    return false, why or "暂存失败"
+
+  -- 优先从嵌入式资源读取
+  local embedded_name = res:match("([^/]+)$")
+  local body
+  if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[embedded_name] then
+    body = EMBEDDED_RESOURCES[embedded_name]
+  else
+    -- 回退到文件系统读取
+    local ok_src, src = pcall(io.open, res, "rb")
+    if not ok_src or not src then return false, "无法读取 " .. res end
+    local ok_read, content = pcall(src.read, src, "*a")
+    local ok_close = pcall(src.close, src)
+    if not ok_read or not ok_close then return false, "读取失败" end
+    body = content
   end
+
+  if not body or #body == 0 then return false, "资源为空 " .. res end
+
+  -- 验证资源大小和校验和
   if expected then
-    local body, problem = read_all(temporary)
-    if problem or not body or #body ~= expected.size or sha256(body) ~= expected.sha256 then
-      remove_file(temporary)
-      return false, "暂存文件校验失败 " .. dest
+    if #body ~= expected.size then
+      return false, "资源大小不符 " .. res .. ": " .. #body .. " != " .. expected.size
+    end
+    if sha256(body) ~= expected.sha256 then
+      return false, "资源校验失败 " .. res
     end
   end
+
+  -- 写入目标文件
+  local ok_out, out = pcall(io.open, temporary, "wb")
+  if not ok_out or not out then return false, "无法暂存 " .. dest end
+  local ok_write, wrote = pcall(out.write, out, body)
+  local ok_close, closed, result = pcall(out.close, out)
+  if not ok_write or not wrote or not ok_close or not closed or not result then
+    remove_file(temporary)
+    return false, "写入失败"
+  end
+
   local committed, err = commit_file(temporary, dest)
   if not committed then remove_file(temporary) end
   return committed, err
