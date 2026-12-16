@@ -20,7 +20,9 @@ pub(super) fn bit(i: usize) -> u64 {
         u64::from(half) << 32
     }
 }
+pub(super) const INVALID_PREFERENCES: u32 = 512;
 pub(super) struct Snapshot {
+    pub issues: u32,
     raw: [Bytes; COUNT],
     storage: Bytes,
     pub deep: bool,
@@ -32,21 +34,51 @@ fn sources(raw: &[Bytes; COUNT]) -> [&[u8]; 2] {
 }
 impl Snapshot {
     pub fn load() -> Result<Self> {
-        let raw = journal::snapshot()?;
+        Self::parse(journal::snapshot()?, false, false)
+    }
+    pub fn listing() -> Result<Self> {
+        let (files, invalid) = journal::listing()?;
+        Self::parse(files, true, invalid)
+    }
+    fn parse(raw: [Bytes; COUNT], inspect: bool, invalid: bool) -> Result<Self> {
+        let mut issues = if invalid { INVALID_PREFERENCES } else { 0 };
         let mut hash = Sha256::new();
         for file in &raw {
             hash.update((file.len() as u32).to_le_bytes());
             hash.update(&file[..]);
         }
-        let deep = prefs::deep(&raw[4])?;
+        let deep = match prefs::deep(&raw[4]) {
+            Err(BAD) if inspect => {
+                issues |= INVALID_PREFERENCES;
+                false
+            }
+            result => result?,
+        };
         // Buffer is eight-byte aligned. Book is a plain, zero-valid collection
         // of integer arrays and bools. Its lifetime is bounded by this snapshot.
         let mut storage = Bytes::zeroed(size_of::<Book>())?;
         let book = unsafe { &mut *storage.as_mut_ptr().cast::<Book>() };
-        book.read(sources(&raw))?;
-        prefs::apply(book, &raw[2], HIDDEN)?;
-        prefs::apply(book, &raw[3], EXCLUDED)?;
+        if inspect {
+            issues |= book.inspect(sources(&raw))?;
+        } else {
+            book.read(sources(&raw))?;
+        }
+        for (index, flag) in [(2, HIDDEN), (3, EXCLUDED)] {
+            if let Err(e) = prefs::apply(book, &raw[index], flag) {
+                if !inspect || e != BAD {
+                    return Err(e);
+                }
+                // Never present a partially decoded preference file as valid.
+                issues |= INVALID_PREFERENCES;
+                for r in &mut book.rows[..book.count] {
+                    if flag == EXCLUDED || r.source == 0 {
+                        r.entry.flags &= !flag;
+                    }
+                }
+            }
+        }
         Ok(Self {
+            issues,
             raw,
             storage,
             deep,
@@ -111,7 +143,15 @@ impl Snapshot {
                 })
             })
     }
+    fn writable(&self) -> Result<()> {
+        if self.issues == 0 {
+            Ok(())
+        } else {
+            Err(-30)
+        }
+    }
     pub fn check(&self) -> Result<()> {
+        self.writable()?;
         journal::check(&self.raw)
     }
     fn encode(&self, target: usize) -> Result<Bytes> {
@@ -143,6 +183,7 @@ impl Snapshot {
     /// same transaction. A declined or interrupted request must not make a
     /// previously hidden app visible. The native hidden bit remains set.
     pub fn prepare_uninstall(&mut self, selected: u64) -> Result<()> {
+        self.writable()?;
         if !self
             .book()
             .entries()
@@ -189,6 +230,7 @@ impl Snapshot {
         mode: bool,
         removed: &[Package],
     ) -> Result<()> {
+        self.writable()?;
         let mut plan = [None, None, None, None, None];
         if visibility {
             if self.needs_migration() {

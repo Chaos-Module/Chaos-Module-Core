@@ -4,6 +4,12 @@
 use super::{json::Value, Result, BAD};
 pub(super) const LIMIT: usize = 64;
 pub(super) const MAX_JSON: usize = 65536;
+// Read-only pages can inspect a larger, bounded file. Writers retain the
+// original 64 KiB / 64 record limits, including after mode migration.
+pub(super) const MAX_VIEW: usize = 2 * MAX_JSON;
+pub(super) const TRUNCATED: u32 = 64;
+pub(super) const DUPLICATE: u32 = 128;
+pub(super) const OVERSIZE: u32 = 256;
 pub(super) const EMPTY: &[u8] = br#"{"InstalledApps":[]}"#;
 pub(super) const HIDDEN: u32 = 1;
 pub(super) const EXCLUDED: u32 = 2;
@@ -223,10 +229,21 @@ impl Book {
         self.entries().iter().position(|r| r.entry.package == *pkg)
     }
     pub fn read(&mut self, sources: [&[u8]; 2]) -> Result<()> {
+        match self.inspect(sources)? {
+            0 => Ok(()),
+            flags if flags & (TRUNCATED | OVERSIZE) != 0 => Err(-75),
+            _ => Err(BAD),
+        }
+    }
+    pub fn inspect(&mut self, sources: [&[u8]; 2]) -> Result<u32> {
         self.count = 0;
+        let mut issues = 0;
         for (source, input) in sources.into_iter().enumerate() {
-            if input.len() > MAX_JSON {
+            if input.len() > MAX_VIEW {
                 return Err(-75);
+            }
+            if input.len() > MAX_JSON {
+                issues |= OVERSIZE;
             }
             let mut array = None;
             Value::parse(input)?.object(|key, val, _| {
@@ -240,7 +257,8 @@ impl Book {
             self.ranges[source] = (start + 1, start + array.0.len() - 1);
             array.array(|obj| {
                 if self.count == LIMIT {
-                    return Err(-75);
+                    issues |= TRUNCATED;
+                    return Ok(());
                 }
                 let mut row = Row::EMPTY;
                 row.source = source;
@@ -249,14 +267,15 @@ impl Book {
                 row.end = row.start + obj.0.len();
                 decode(obj, &mut row)?;
                 if self.find(&row.entry.package).is_some() {
-                    return Err(BAD);
+                    issues |= DUPLICATE;
+                    return Ok(());
                 }
                 self.rows[self.count] = row;
                 self.count += 1;
                 Ok(())
             })?;
         }
-        Ok(())
+        Ok(issues)
     }
     /// Keep each file byte-for-byte when membership does not change. When a
     /// record crosses the boundary, adjust only the native visibility field.

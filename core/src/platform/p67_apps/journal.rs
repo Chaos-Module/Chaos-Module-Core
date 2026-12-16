@@ -4,7 +4,7 @@
 //! removal is the commit point. An interrupted writer is rolled back only if
 //! every changed file still belongs to that transaction.
 use super::{
-    catalog::MAX_JSON,
+    catalog::{MAX_JSON, MAX_VIEW},
     digest,
     prefs::{EXCL_LEN, KEEP_LEN},
     Result, BAD, STALE,
@@ -13,7 +13,7 @@ use crate::platform::{
     native_modules as fs,
     p67_storage::{self as disk, Buffer},
 };
-pub(super) type Bytes = Buffer<MAX_JSON>;
+pub(super) type Bytes = Buffer<MAX_VIEW>;
 pub(super) const COUNT: usize = 5;
 type Files = [Bytes; COUNT];
 struct Path {
@@ -51,6 +51,27 @@ fn read(i: usize) -> Result<Bytes> {
 pub(super) fn snapshot() -> Result<Files> {
     recover()?;
     Ok([read(0)?, read(1)?, read(2)?, read(3)?, read(4)?])
+}
+/// Inspection tolerates bad preference lengths and larger JSON without
+/// relaxing snapshot(), recover() or commit() for mutable callers.
+pub(super) fn listing() -> Result<(Files, bool)> {
+    recover()?;
+    let mut invalid = false;
+    let mut preference = |i| match read(i) {
+        Err(BAD) => {
+            invalid = true;
+            Bytes::zeroed(0)
+        }
+        other => other,
+    };
+    let files = [
+        disk::load(PATHS[0].live, MAX_VIEW, false)?,
+        disk::load(PATHS[1].live, MAX_VIEW, true)?,
+        preference(2)?,
+        preference(3)?,
+        preference(4)?,
+    ];
+    Ok((files, invalid))
 }
 fn clean(mask: u8) {
     for (i, path) in PATHS.iter().enumerate() {
@@ -138,6 +159,13 @@ pub(super) fn check(input: &Files) -> Result<()> {
     Ok(())
 }
 pub(super) fn commit(input: &Files, plan: &[Option<Bytes>; COUNT]) -> Result<()> {
+    if input
+        .iter()
+        .zip(&PATHS)
+        .any(|(file, path)| file.len() > path.limit)
+    {
+        return Err(-75);
+    }
     disk::matches(LOG, &[])?;
     let mut log = [0u8; LEN];
     log[..4].copy_from_slice(b"AMJ1");

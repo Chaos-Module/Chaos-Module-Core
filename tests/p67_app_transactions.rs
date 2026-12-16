@@ -239,3 +239,46 @@ fn startup_reconciles_old_hidden_intent_without_moving_protected_apps() {
     }
     assert!(!clear.watch_hidden());
 }
+
+#[test]
+fn bounded_inspection_cannot_publish_truncated_duplicate_or_invalid_data() {
+    use catalog::{DUPLICATE, MAX_JSON, OVERSIZE, TRUNCATED};
+    use snapshot::{Snapshot, INVALID_PREFERENCES};
+    let items = (0..65)
+        .map(|i| format!(r#"{{"package":"org.app{i}"}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let over_count = format!(r#"{{"InstalledApps":[{items}]}}"#);
+    let duplicate = r#"{"InstalledApps":[{"package":"org.a","label":"First"},{"package":"org.a","label":"Second"}]}"#;
+    let one = r#"{"InstalledApps":[{"package":"org.a"}]}"#;
+    let large = format!("{one}{}", " ".repeat(MAX_JSON));
+    for (doc, issue, count) in [
+        (duplicate, DUPLICATE, 1),
+        (&large, OVERSIZE, 1),
+        (&over_count, TRUNCATED, 64),
+        (one, INVALID_PREFERENCES, 1),
+    ] {
+        fs(|s| *s = Fs::default());
+        put(A, doc.as_bytes());
+        if issue == INVALID_PREFERENCES {
+            put(MODE, b"bad");
+            let mut bad = [0; prefs::KEEP_LEN];
+            bad[..9].copy_from_slice(b"KH01org.a");
+            bad[48..53].copy_from_slice(b"org.a");
+            put(b"/data/chaos/appmgr_keep.bin\0", &bad);
+        }
+        assert!(Snapshot::load().is_err());
+        let mut s = Snapshot::listing().unwrap();
+        assert_eq!(s.issues, issue);
+        assert_eq!(s.book().count, count);
+        if issue == DUPLICATE {
+            assert_eq!(catalog::name(&s.book().rows[0].entry.name), b"First");
+        }
+        assert!(!s.book().rows[0].entry.hidden());
+        assert_eq!(s.save(true, true, true), Err(-30));
+        assert_eq!(s.prepare_uninstall(1), Err(-30));
+        assert_eq!(s.finish_uninstall(&[]), Err(-30));
+        p67_storage::matches(A, doc.as_bytes()).unwrap();
+        fs(|s| assert!(s.handles.is_empty()));
+    }
+}
