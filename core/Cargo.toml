@@ -17,3 +17,8 @@ chaos-sdk = { path = "../sdk" }
 chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor", optional = true }
 chaos-ui = { path = "../modules/Chaos-UI-Components" }
 sha2 = { version = "0.10.9", default-features = false, optional = true }
+
+[[test]]
+name = "p67_app_transactions"
+path = "../tests/p67_app_transactions.rs"
+required-features = ["cube-intake"]

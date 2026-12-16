@@ -162,6 +162,9 @@ def main():
             if name in ("lvgl_events", "app_registration"):
                 run([*command, "--cfg", "chaos_p67_v4"], env=environment)
                 run([out / name])
+        run(["cargo", "test", "--locked", "--offline", "-p", "chaos_core",
+             "--features", "cube-intake", "--test", "p67_app_transactions",
+             "--target-dir", out / "storage-tests"])
         if options.native_only:
             run([sys.executable, "-m", "unittest", *(f"tests/test_{s}.py" for s in NATIVE_SUITES)])
         else:
