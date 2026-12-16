@@ -13,6 +13,114 @@
 -- 独立实现分块部署与驻留更新；旧版仅用于行为研究，验证状态见 ROADMAP。
 
 -- @CHAOS_PRESENTATION@
+
+-- p67-4.103.053 os.execute 恢复
+-- 完全按照 Canopus recover_execute.lua 逻辑实现
+-- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
+_G._p67_recover_result = (function()
+    local D = debug
+    if type(D) ~= "table" or type(D.getinfo) ~= "function" then
+        return "debug unavail"
+    end
+    local registry = D.getregistry()
+    if type(registry) ~= "table" then return "no registry" end
+    local STATE_KEY = "p67.os.recover.v4"
+    if rawget(registry, STATE_KEY) then return "already attempted" end
+
+    -- pmain 地址（从设备实测，固件 4.103.053 专用）
+    local PMAIN_ADDR = 0x0c8e89c8
+
+    local function address(fn)
+        if type(fn) ~= "function" then return nil end
+        local text = tostring(fn)
+        local hex = text:match("^function:%s*0[xX](%x+)$") or text:match("^function:%s*(%x+)$")
+        local value = hex and tonumber(hex, 16)
+        return value and value - value % 2
+    end
+
+    local old_os = os
+    if type(old_os) ~= "table" then return "no os table" end
+    -- 如果 execute 已经可用（其他固件），直接返回
+    if type(old_os.execute) == "function" then return "execute already available" end
+
+    local init, path, loop, root
+    for level = 1, 32 do
+        local info = D.getinfo(level, "fS")
+        if not info then break end
+        if info.what == "C" and address(info.func) == PMAIN_ADDR then
+            init = info.func
+            local _, v1 = D.getlocal(level, 1)
+            local _, v2 = D.getlocal(level, 2)
+            local _, v3 = D.getlocal(level, 3)
+            path, loop, root = v1, v2, v3
+            break
+        end
+    end
+    if not init then return "pmain not in stack" end
+
+    -- 关键：当 root=function 时，说明这是 pmain_error_handler（slot 3）
+    -- 真正的 root (userdata) 在 registry["luavgl_key"]
+    local cached_root = false
+    if type(path) == "string" and type(loop) == "userdata" and type(root) == "function" then
+        root = rawget(registry, "luavgl_key")
+        if type(root) ~= "userdata" then
+            return "luavgl_key not userdata: "..type(root)
+        end
+        cached_root = true
+    end
+    if type(path) ~= "string" or type(loop) ~= "userdata" or type(root) ~= "userdata" then
+        return "bad args: path="..type(path).." loop="..type(loop).." root="..type(root)
+    end
+
+    local loaded = rawget(registry, "_LOADED")
+    if type(loaded) ~= "table" or rawget(loaded, "os") ~= old_os then
+        return "unexpected _LOADED state"
+    end
+    if D.getmetatable(loaded) ~= nil then return "_LOADED already has metatable" end
+
+    local stop, saved_ex, saved_rm = {}, nil, nil
+    rawset(registry, STATE_KEY, {status="attempted"})
+
+    D.setmetatable(loaded, {
+        __newindex = function(t, key, value)
+            if key == "os" then
+                if type(value) == "table" then
+                    saved_ex = rawget(value, "execute")
+                    saved_rm = rawget(value, "remove")
+                end
+                error(stop, 0)
+            end
+            rawset(t, key, value)
+        end,
+    })
+    rawset(loaded, "os", nil)
+
+    -- 保护 dataman.meta（Canopus pmain-startup-fix，防止写坏数据管理器）
+    local old_dataman = rawget(registry, "dataman.meta")
+    if cached_root then rawset(registry, "dataman.meta", nil) end
+
+    local ok, err = pcall(init, path, loop, root)
+
+    if cached_root then rawset(registry, "dataman.meta", old_dataman) end
+    D.setmetatable(loaded, nil)
+    rawset(loaded, "os", old_os)
+    rawset(_G, "os", old_os)
+
+    if ok or err ~= stop then
+        rawset(registry, STATE_KEY, {status="failed"})
+        return "intercept failed ok="..tostring(ok).." err="..tostring(err)
+    end
+    if type(saved_ex) ~= "function" then
+        rawset(registry, STATE_KEY, {status="no_execute"})
+        return "execute not captured type="..type(saved_ex)
+    end
+
+    rawset(old_os, "execute", saved_ex)
+    if type(saved_rm) == "function" then rawset(old_os, "remove", saved_rm) end
+    rawset(registry, STATE_KEY, {status="recovered"})
+    return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm)
+end)()
+
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
