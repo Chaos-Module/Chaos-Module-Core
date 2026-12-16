@@ -520,6 +520,15 @@ def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = ()) ->
     )
 
 
+def build_image_decoder(output: Path) -> Path:
+    """Freestanding image viewer dependency, shared with the ARM Core tests."""
+    subprocess.run(["clang", "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
+                    "-mfloat-abi=soft", "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections",
+                    "-fdata-sections", "-I", str(ROOT / "core/native/freestanding"), "-c",
+                    str(ROOT / "core/native/image_decode.c"), "-o", str(output)], check=True)
+    return output
+
+
 def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Path,
                      approved: list[Path] | None = None) -> tuple[Path, dict]:
     from toolchain.business_module import MODULE_ID, build_module, official_module_ids
@@ -834,13 +843,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
     if cube_approvals is not None:
-        # The file manager's image viewer links this freestanding decoder.
-        decoder = cube_approvals.parent / "image_decode.o"
-        subprocess.run(["clang", "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
-            "-mfloat-abi=soft", "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections",
-            "-fdata-sections", "-I", str(ROOT/"core/native/freestanding"), "-c",
-            str(ROOT/"core/native/image_decode.c"), "-o", str(decoder)], check=True)
-        extra_objects.append(decoder)
+        extra_objects.append(build_image_decoder(cube_approvals.parent / "image_decode.o"))
     module_specs = probe_specs or cube_approvals
     if module_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
         relocator = module_specs.parent / "bundle.o"
