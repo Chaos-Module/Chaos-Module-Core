@@ -15,7 +15,10 @@ enum {
   CUBE_APP_HIDDEN = 1, CUBE_APP_EXCLUDED = 2, CUBE_APP_LOCKED = 4,
   CUBE_APP_NATIVE = 8, CUBE_APP_RESTART = 16
 };
-enum { CUBE_APP_READONLY=1, CUBE_APP_INCOMPLETE=2, CUBE_APP_CHANGED=4 };
+enum {
+  CUBE_APP_READONLY=1, CUBE_APP_INCOMPLETE=2, CUBE_APP_CHANGED=4,
+  CUBE_APP_REMOVING=8, CUBE_APP_REMOVAL_RESULT=16, CUBE_APP_CLEANUP_FAILED=32
+};
 enum { CUBE_APP_APPROVE_ACTION=30 };
 typedef struct {
   char package[44], name[64], version[32];
@@ -30,6 +33,9 @@ typedef struct {
  * matching single-use press. A positive result is the number of requests
  * accepted. See succeeded/failed for per-item outcomes and flags for
  * restart-required state. SIZE may report -11 while a scan is in progress.
+ * LIST reports REMOVING while awaiting native readback. On REMOVAL_RESULT,
+ * succeeded/failed refer to the ORIGINAL request's indices, never to the new
+ * catalog. Only absences verified against both registries count as removed.
  * SYSTEM takes an absolute offset for read-only native components. */
 typedef struct {
   uint32_t version, count, deep, status, revision[8];

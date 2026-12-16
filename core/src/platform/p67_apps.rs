@@ -6,6 +6,7 @@ mod journal;
 mod json;
 mod prefs;
 mod registry;
+mod removal;
 mod size;
 mod snapshot;
 
@@ -81,7 +82,7 @@ struct State {
     scan: Option<size::Scan>,
     detail: bool,
     watching: bool,
-    pending_refresh: u8,
+    removal: removal::Removal,
 }
 impl State {
     const EMPTY: Self = Self {
@@ -91,7 +92,7 @@ impl State {
         scan: None,
         detail: false,
         watching: true,
-        pending_refresh: 0,
+        removal: removal::Removal::EMPTY,
     };
 }
 static mut STATE: State = State::EMPTY;
@@ -106,6 +107,7 @@ unsafe fn read(state: &mut State, s: &Snapshot, c: &mut Catalog, system: bool) -
         c.count = count;
         c.total = total;
     } else {
+        state.removal.report(c);
         c.offset = 0;
         c.count = s.book().count as u32;
         c.total = c.count;
@@ -183,43 +185,34 @@ unsafe fn remove(state: &mut State, s: &mut Snapshot, c: &mut Catalog, bits: u64
     if !cube_pages::app_permit(state.owner, &s.revision, bits) {
         return Err(-13);
     }
-    s.check()?;
-    // A deep-hidden row must be published to the native registry before the
-    // system can own its removal. Never manipulate the app directory here.
     let mut requests = 0;
-    let mut remember = 0;
     let mut first_error = -2;
-    for i in 0..s.book().count {
+    for (i, row) in s.book().entries().iter().enumerate() {
         if bits & bit(i) == 0 {
             continue;
         }
-        let row = &s.book().rows[i];
         if let Err(e) = registry::can_uninstall(row) {
             c.set(i, false);
             first_error = e;
-            continue;
+        } else {
+            requests |= bit(i);
         }
-        requests |= bit(i);
-        if row.entry.hidden() {
-            remember |= bit(i);
-        }
-        s.book_mut().rows[i].entry.flags &= !(HIDDEN | EXCLUDED);
     }
     if requests == 0 {
         return Err(first_error);
     }
-    s.save(true, true, false)?;
+    s.prepare_uninstall(requests)?;
+    state.removal.begin(bits);
     for (i, row) in s.book().entries().iter().enumerate() {
         if requests & bit(i) == 0 {
             continue;
         }
-        let ok = registry::uninstall(row).is_ok();
-        if !ok && remember & bit(i) != 0 {
-            let _ = registry::visibility(row, false);
+        let accepted = registry::uninstall(row).is_ok();
+        if accepted {
+            state.removal.accept(i, row.entry.package);
         }
-        c.set(i, ok);
+        c.set(i, accepted);
     }
-    state.pending_refresh = 6;
     state.delay = 1;
     state.last = None;
     Ok(c.accepted())
@@ -262,6 +255,9 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     c.status = 0;
     c.succeeded = [0; 2];
     c.failed = [0; 2];
+    if state.removal.busy() && !matches!(op, LIST | SYSTEM | SIZE) {
+        return Err(-115);
+    }
     let mut s = Snapshot::load()?;
     if matches!(op, LIST | SYSTEM) {
         return read(state, &s, c, op == SYSTEM);
@@ -317,11 +313,15 @@ pub(crate) unsafe fn tick() {
     } else if state.scan.as_mut().is_some_and(|s| s.advance()) {
         cube_pages::refresh_owner(state.owner);
     }
-    if state.pending_refresh != 0 {
-        state.pending_refresh -= 1;
-        if state.pending_refresh == 0 && visible {
+    if state.removal.tick() {
+        state.last = None;
+        state.delay = 0;
+        state.watching = true;
+        if visible {
             cube_pages::refresh_owner(state.owner);
         }
+    } else if state.removal.busy() {
+        return;
     }
     if state.delay > 0 {
         state.delay -= 1;

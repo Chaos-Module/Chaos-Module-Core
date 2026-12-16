@@ -216,6 +216,17 @@ pub(super) unsafe fn uninstall(row: &Row) -> Result<()> {
     remove(row.entry.package.as_ptr(), row.fingerprint.as_ptr());
     Ok(())
 }
+/// Verify the negative result returned by the stock proxy, as well as the
+/// absence of a live launcher registration. An unavailable service is unknown.
+pub(super) unsafe fn absent(package: &Package) -> bool {
+    if !proxy_ready() || !valid_registry() || !matches!(lookup(package), Ok(None)) {
+        return false;
+    }
+    let get: unsafe extern "C" fn(*const u8, *mut u32) -> i32 = transmute(S.quickapp_info);
+    let mut info = [0u32; 11];
+    get(package.as_ptr(), info.as_mut_ptr()) == -1
+}
+
 pub(super) unsafe fn system(book: &Book, offset: u32, entries: &mut [Entry]) -> Result<(u32, u32)> {
     let mut total = 0;
     let mut count = 0;

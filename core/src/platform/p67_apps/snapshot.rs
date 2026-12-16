@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 // Keep variable shifts on native words. Core links a freestanding ARM
 // object without the compiler runtime's 64-bit shift helpers.
+#[inline(never)] // Inlining into mask loops can reintroduce __aeabi_llsl.
 pub(super) fn bit(i: usize) -> u64 {
     let half = 1u32 << (i % 32);
     if i < 32 {
