@@ -1,0 +1,72 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "app_launcher_remove"
+address = 0x0C513B2D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t app_id)"
+status = "static_recovered"
+evidence = "AP 519307...5756ec, C513B2C saves R0 and compares u16 IDs in both launcher lists. C513714 suppresses records with flag bit 0 at +60."
+
+[[symbol]]
+name = "quickapp_proxy_slot"
+address = 0x20111B90
+isa = "data"
+prototype = "installed quick app table pointer"
+status = "static_recovered"
+evidence = "AP 043, C54A79E reads literal C54A810. Must be initialized before find, launch or registration."
+
+[[symbol]]
+name = "quickapp_info"
+address = 0x0C54A79D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *package, void *info)"
+status = "static_recovered"
+evidence = "C54A79C..C54A80C looks up package via C8E70E8, fills info pointers including package +0, version +12, SHA-1 +16, returns 0 or -1. Caller C54816E."
+
+[[symbol]]
+name = "quickapp_next_id"
+address = 0x200D1CE6
+isa = "data"
+prototype = "volatile uint16_t next quick app ID"
+status = "static_recovered"
+evidence = "C5498EE / C549920 reads ID for C549678, whose success path C54978A..C549792 increments it."
+
+[[symbol]]
+name = "quickapp_register"
+address = 0x0C549679
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint16_t id, const void *info)"
+status = "static_recovered"
+evidence = "C549920..C549926 registers a missing entry using proxy info, C5483C4 copies the borrowed fields to the owned context. C549744..C54974C links extra and adds launcher icon."
+
+[[symbol]]
+name = "quickapp_context"
+address = 0x0C547951
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *package)"
+status = "static_recovered"
+evidence = "C547950 finds a registry node by name and queries its single extra by u16 ID. C547974 returns extra[1] or null. Required by the firmware uninstall path."
+
+[[symbol]]
+name = "quickapp_launch"
+address = 0x0C5481E5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *package, const uint8_t *installed_fingerprint)"
+status = "static_recovered"
+evidence = "C5481E4 calls C548160, which compares 20 bytes at info+16. C548210 submits the UI request, R0 is 0 or -1."
+
+[[symbol]]
+name = "quickapp_uninstall"
+address = 0x0C547001
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char *package, const uint8_t *installed_fingerprint)"
+status = "static_recovered"
+evidence = "C549C16..C549C24 passes package and optional fingerprint. C547008 looks up the context. +59 running sets pending +58, otherwise C546F1C owns native teardown. No reliable success return."
