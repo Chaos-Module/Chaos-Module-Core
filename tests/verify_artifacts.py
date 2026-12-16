@@ -154,8 +154,8 @@ def verify_container(target_dir: Path) -> None:
     check(blob[0x100:end] == theme and blob[end:0x148] == bytes(0x148 - end),
           "installer theme name missing from the container header")
     if target == "p67-3.101.043":
-        check(blob[0x28:0x34] == b"979820260926" and version > 0x0001020A,
-              "P67 installer cannot update the 1.2.10 transition watchface")
+        check(blob[0x28:0x34] == b"979820260926" and version > 0x00010214,
+              "P67 installer cannot update the 1.2.20 watchface")
     records = parse_container(blob)
     names = [r["name"] for r in records]
     if not probe and "stb-image.LICENSE.txt" in " ".join(names):
