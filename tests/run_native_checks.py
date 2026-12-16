@@ -6,6 +6,7 @@
 Firmware calls are mocked; module parsing, registry, components and page owner
 logic execute unchanged. ARM compilation/ELF and device checks remain separate.
 """
+import argparse
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,13 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Keep this selection explicit. Discovery also includes installer templates
+# and script runtimes which are independent of the native ABI checks.
+NATIVE_SUITES = (
+    "build_cli", "cube_modules", "cube_package", "elf_postprocess", "file_image",
+    "module_package", "settings_abi", "theme_approvals", "thumb_relocation",
+)
 
 
 def run(args, env=None):
@@ -24,6 +32,10 @@ def run(args, env=None):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-only", action="store_true",
+                        help="Run Rust, C and native build tests without installer or script suites")
+    options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="chaos-native-checks-") as directory:
         out = Path(directory)
         run(["rustc","--edition=2021","core/build.rs","-o",out/"build-info"])
@@ -153,7 +165,10 @@ def main():
             if name in ("lvgl_events", "app_registration"):
                 run([*command, "--cfg", "chaos_p67_v4"], env=environment)
                 run([out / name])
-        run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
+        if options.native_only:
+            run([sys.executable, "-m", "unittest", *(f"tests/test_{s}.py" for s in NATIVE_SUITES)])
+        else:
+            run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
 
 
 if __name__ == "__main__":
