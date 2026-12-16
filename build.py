@@ -495,6 +495,10 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
         features += ["--features", "display-432x514"]
     elif display != (336, 480):
         raise ValueError(f"Unsupported native display {display}")
+    # With rustc 1.99.0 and -Oz the v4 empty-catalog reflow reads through an
+    # uninitialized register. Keep this override local to Core. The stock
+    # dispatcher regression in tests/run_p67_v4_core_ui.py exercises that path.
+    codegen = ["-C", "opt-level=s"] if native_layout == "p67_v4" else []
     subprocess.run(
         [
             "cargo", "rustc", "-p", "chaos_core", "--release", "--locked", *features,
@@ -502,6 +506,7 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
             "--", "--emit=obj",
             "-C", "relocation-model=static",
             "-C", "force-unwind-tables=no",
+            *codegen,
         ],
         cwd=ROOT, check=True, env=environment,
     )
