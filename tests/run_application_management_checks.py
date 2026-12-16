@@ -342,7 +342,8 @@ def verify(ap, build):
     assert first.encode() in m.files[EXCL] and m.files[EXCL].startswith(b"EX02")
     m.press("批量操作->")
     m.press("全选")
-    assert "已选2 / 2" in m.texts(), m.texts()
+    assert "已选 2 / 2" in m.texts(), m.texts()
+    assert first not in m.texts() and protected not in m.texts(), m.texts()
     m.press("隐藏选中")
     assert first.encode() not in m.files[KEEP] and protected.encode() not in m.files[KEEP]
     others = {clock, notes, music} - {first}
