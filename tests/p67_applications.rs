@@ -6,3 +6,5 @@ const BAD: i32 = -74;
 mod json;
 #[path = "../core/src/platform/p67_apps/catalog.rs"]
 mod catalog;
+#[path = "../core/src/platform/p67_apps/prefs.rs"]
+mod prefs;

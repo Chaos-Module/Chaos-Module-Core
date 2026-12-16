@@ -133,6 +133,7 @@ def main():
             ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
+            ("p67_applications", "tests/p67_applications.rs", []),
             ("lvgl_events", "core/src/platform/events.rs", []),
             ("ui_images", "tests/ui_images.rs", ["chaos_ui"]),
             ("io_access", "tests/io_access.rs", []),
