@@ -265,6 +265,36 @@ def verify(ap, build):
 
     original = m.files[VISIBLE]
     clock, notes, music, protected = map(package, NAMES)
+    # Simulate a duplicate introduced by a second installer. Read-only
+    # details retain a bounded size scan but expose no mutation controls.
+    m.press("Clock")
+    damaged = json.loads(original)
+    damaged["InstalledApps"].append(damaged["InstalledApps"][0])
+    m.files[VISIBLE] = json.dumps(damaged).encode()
+    m.back()
+    assert "重复包名已合并显示" in m.texts() and m.texts().count("Clock") == 1
+    assert not m.cards("深度隐藏") and not m.cards("批量操作->")
+    m.press("Clock")
+    assert m.cards("只读模式") and not m.cards("卸载应用") and not m.cards("打开应用")
+    m.back()
+    m.files[VISIBLE] = json.dumps({"InstalledApps": [
+        {"package": f"app.extra{i}", "label": f"Item{i}"} for i in range(65)
+    ]}).encode()
+    oversized = m.files[VISIBLE]
+    m.press("刷新列表")
+    assert "仅显示前64个应用" in m.texts(), m.texts()
+    m.press("下一页")
+    assert "Item7" in m.texts() and m.files[VISIBLE] == oversized
+    m.press("上一页")
+    m.files[VISIBLE] = original
+    m.files[EXCL] = b"bad"
+    m.press("刷新列表")
+    assert "隐藏或排除配置异常" in m.texts() and m.files.pop(EXCL) == b"bad"
+    m.press("刷新列表")
+    assert not m.cards("只读模式") and m.cards("深度隐藏")
+    assert m.files[VISIBLE] == original and not m.files.keys() & STAGED
+    print("ARM applications: duplicate, 65-entry and damaged preference catalogs stayed read-only.")
+
     # A failed second rename rolls the first one back without touching icons.
     m.fault = HIDDEN
     m.press("显示中")
@@ -420,6 +450,8 @@ def verify(ap, build):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run with Python assertions enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ap", type=Path)
     parser.add_argument("build", type=Path)
