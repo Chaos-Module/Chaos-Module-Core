@@ -6,6 +6,45 @@ from unicorn.arm_const import UC_ARM_REG_R4, UC_ARM_REG_R5
 from p67_v4_firmware import Firmware
 
 
+def registry_model(m, node, pointers, lookup, record=None):
+    """Model allocation, string, dictionary and notification leaves for eight pages."""
+    trace = []
+    allocations = []
+
+    def allocate(size, *_):
+        allocations.append(size)
+        return {84: node, 40: pointers}[size]
+
+    def fill(dest, byte, size, _):
+        assert (dest, byte, size) in ((node, 0, 84), (pointers, 0, 40))
+        m.cpu.mem_write(dest, bytes(size))
+        return dest
+
+    def copy(dest, source, size, _):
+        assert (dest, size) == (node, 84)
+        if record is not None:
+            assert source == record
+        m.cpu.mem_write(dest, m.read(source, size))
+        return dest
+
+    def duplicate(src, *_):
+        assert src and src in (m.word(node + 12), m.word(node + 16))
+        return src
+
+    # Only the allocator, string, dictionary and notification leaves are
+    # modeled. The AP links the app and all eight page records itself.
+    m.model(0x0C596660, allocate)
+    m.model(0x0CA57FD4, allocate)
+    m.model(0x0C595E00, fill)
+    m.model(0x0C596E18, fill)
+    m.model(0x0C595E30, copy)
+    m.model(0x0CA4E878, duplicate)
+    m.model(0x0C913344, lambda capacity, *_: lookup if capacity == 10 else 0)
+    m.model(0x0C9133C4, lambda table, key, value, _: trace.append((table, key, value)))
+    m.model(0x0C8F7474, lambda event, key, *_: trace.append((event, key)))
+    return allocations, trace
+
+
 def verify(ap):
     m = Firmware(ap)
     registry = 0x200EB200
@@ -28,34 +67,7 @@ def verify(ap):
         m.cpu.mem_write(label, f"page{i}\0".encode())
         m.put(page + 16, label, identifier << 16 | i)
         m.put(page + 168, 0xCE11)
-    trace = []
-    allocations = []
-
-    def allocate(size, *_):
-        allocations.append(size)
-        return {84: node, 40: pointers}[size]
-
-    def fill(dest, byte, size, _):
-        assert (dest, byte, size) in ((node, 0, 84), (pointers, 0, 40))
-        m.cpu.mem_write(dest, bytes(size))
-        return dest
-
-    def copy(dest, source, size, _):
-        assert (dest, source, size) == (node, record, 84)
-        m.cpu.mem_write(dest, m.read(source, size))
-        return dest
-
-    # Only the allocator, string, dictionary and notification leaves are
-    # modeled. The AP links the app and all eight page records itself.
-    m.model(0x0C596660, allocate)
-    m.model(0x0CA57FD4, allocate)
-    m.model(0x0C595E00, fill)
-    m.model(0x0C596E18, fill)
-    m.model(0x0C595E30, copy)
-    m.model(0x0CA4E878, lambda src, *_: {name: name, icon: icon}[src])
-    m.model(0x0C913344, lambda capacity, *_: lookup if capacity == 10 else 0)
-    m.model(0x0C9133C4, lambda table, key, value, _: trace.append((table, key, value)))
-    m.model(0x0C8F7474, lambda event, key, *_: trace.append((event, key)))
+    allocations, trace = registry_model(m, node, pointers, lookup, record)
     assert m.call("app_lookup", identifier) == 0
     m.call("app_install", record, array, len(pages))
     assert m.call("app_lookup", identifier) == node
