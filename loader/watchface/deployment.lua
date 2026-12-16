@@ -89,35 +89,31 @@ local function stage_resource(res, dest, expected)
   local embedded_name = res:match("([^/]+)$")
   local body
 
-  -- 调试：显示嵌入资源表状态
-  if not EMBEDDED_RESOURCES then
-    append_log("[调试] EMBEDDED_RESOURCES 未定义")
-  else
-    append_log("[调试] EMBEDDED_RESOURCES 已定义，键数: " .. tostring(#(next(EMBEDDED_RESOURCES, nil) and EMBEDDED_RESOURCES or {})))
-  end
-
-  append_log("[调试] 寻找: " .. embedded_name)
-
+  -- 按名称懒加载的代理表没有数组长度，不能用 # 判断包内资源数量。
   if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[embedded_name] then
     body = EMBEDDED_RESOURCES[embedded_name]
     append_log("[调试] ✓ 从嵌入资源读取: " .. #body .. " 字节")
   else
-    -- 回退到文件系统读取
-    append_log("[调试] 嵌入资源不可用，尝试文件系统: " .. res)
-    local ok_src, src = pcall(io.open, res, "rb")
-    if not ok_src or not src then
-      append_log("[调试] io.open 失败")
-      return false, "无法读取 " .. res
+    -- 大文件本来就单独存放。打开失败不能证明打包时遗漏了资源。
+    append_log("[资源] 包内文件 " .. embedded_name)
+    if type(io) ~= "table" or type(io.open) ~= "function" then
+      return false, "文件接口不可用 " .. embedded_name
+    end
+    local ok_src, src, _, code = pcall(io.open, res, "rb")
+    if not ok_src then return false, "打开文件时发生异常 " .. embedded_name end
+    if not src then
+      if code == 2 then return false, "当前路径找不到 " .. embedded_name end
+      if code == 13 then return false, "没有读取权限 " .. embedded_name end
+      local reason = type(code) == "number" and (" (" .. tostring(code) .. ")") or ""
+      return false, "无法打开 " .. embedded_name .. reason
     end
     local ok_read, content = pcall(src.read, src, "*a")
-    local ok_close = pcall(src.close, src)
-    if not ok_read then
-      append_log("[调试] 文件读取失败")
-      return false, "读取失败"
+    local ok_close, closed, close_err = pcall(src.close, src)
+    if not ok_read or type(content) ~= "string" then
+      return false, "读取失败 " .. embedded_name
     end
-    if not ok_close then
-      append_log("[调试] 文件关闭失败")
-      return false, "关闭失败"
+    if not ok_close or closed == false or (closed == nil and close_err ~= nil) then
+      return false, "关闭失败 " .. embedded_name
     end
     body = content
     append_log("[调试] ✓ 从文件系统读取: " .. #body .. " 字节")
