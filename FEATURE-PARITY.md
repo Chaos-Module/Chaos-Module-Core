@@ -18,13 +18,13 @@
 | CH-INFO-001 | 主页 0 | CPU、存储、内存统计，缺数据/息屏/返回时刷新处理 | procfs 与运行态统计 | P67/N67 系统计数和文件系统 | ResourceMonitor Cube / 模块注册主页卡片、只读资源接口、共享 UI | 主机与 ARM 模拟通过，P67 Mirage 启停通过 | `tests/run_p67_cube_intake_checks.py --resource-monitor` · `tests/run_n67_memory_checks.py` | 数值准确性和长期采样开销待真机 |
 | CH-INFO-002 | 主页 0 统计下方 | 显示系统上次充电日期及完整天数；无记录/未来时间分别提示 | `persist.charge_timestamp`，只读 | 043 属性、localtime/时钟 | DeviceInformation / 属性读取、日历时间 | S/N0/V0 | `supervisor/src/page/home.rs:14`；`docs/LAST-CHARGE.md` | 不是模块自行记录插线时间；无真机读数 |
 | CH-INFO-003 | 关于 18、许可 20/21 | 版本、构建时间、运行固件、作者与第三方许可分页 | 编译元数据、许可文本 | 原生 UI | About / 构建信息、许可展示、UI | S/N0/V0 | `supervisor/src/page/about.rs:111` | 新版必须显示自己的 Apache 及实际第三方声明，不复制旧许可资源 |
-| CH-APP-001 | 应用 1 → 详情 29 | 原生/快应用列表、名称/包名/占用详情、启动；条目变化时更新 | 固件注册表、安装目录，详情分拍扫描 | 043 launcher/quickapp/VFS | ApplicationManagement / 枚举、详情、启动、UI | S/N0/V0 | `supervisor/src/page/appmgr.rs:255`、`:428`；`supervisor/src/appmgr/detail.rs`；`tests/run_native_app_registry_checks.py` | 两目标原厂查询通过 ARM 验证。P67 Mirage 已核对实时注册表和磁盘安装记录的差异，Cube 枚举接口及业务页面待实现 |
-| CH-APP-002 | 列表/详情隐藏与显示 | 普通隐藏保留注册记录，维护隐藏位/桌面图标 | `/data/chaos/appmgr_keep.bin`、apps.json | 043 注册链与持久化 | ApplicationManagement / 可见性、事务存储 | S/N0/V0 | `supervisor/src/appmgr/mode.rs`；`docs/APP-MANAGER.md` | 开机可能短暂可见；重新注册后的恢复待验证 |
-| CH-APP-003 | 页 1 深度隐藏 | 已隐藏条目移出活动注册清单；切模式迁移；显示失败可要求重启 | `/data/apps.json_hide`、`appmgr_apply.cfg` | 043 注册/quickapp 补建 | ApplicationManagement / 模式迁移、错误与重启状态 | S/N0/V0 | `supervisor/src/appmgr/rewrite.rs`、`registry.rs`；`docs/APP-MANAGER.md` | 不直接沿用旧 JSON 改写代码；验证中断恢复 |
-| CH-APP-004 | 批量页 30 | 全选/取消、隐藏/显示选中、确认删除选中，显示选中计数 | 当次选择集合 | 043 应用操作 | ApplicationManagement / 批量操作、确认、进度 | S/N0/V0 | `supervisor/src/page/appmgr.rs:560`；`supervisor/src/appmgr/ops.rs` | 批量失败、保护项、异步完成须逐项验收 |
-| CH-APP-005 | 列表/详情排除项 | 切换是否参加批量操作，保存排除名单 | `/data/chaos/appmgr_excl.bin` | 应用稳定包名 | ApplicationManagement / 配置、稳定标识 | S/N0/V0 | `supervisor/src/appmgr/excl.rs`；`supervisor/src/page/appmgr.rs:469` | 排除不等于卸载授权；保护行为待真机 |
-| CH-APP-006 | 详情卸载 / 批量删除 | 原生确认框后排队卸载，反馈状态；应用消失可返回 | 安装记录及应用文件 | 043 卸载链/VFS | ApplicationManagement / 卸载、确认、错误返回 | S/N0/V0 | `supervisor/src/page/appmgr.rs:474`、`:495`；`supervisor/src/appmgr/ops.rs` | 真实系统副作用、失败回退待验证 |
-| CH-APP-007 | 页 1 重新应用隐藏 / 进页自动比对 | 原生应用安装/卸载后重新施加隐藏名单，报告数量 | 隐藏名单与注册表快照 | 043 注册表变动 | ApplicationManagement / 应用变化事件、重应用 | S/N0/V0 | `supervisor/src/page/appmgr.rs:285`；`docs/USAGE.md` | 不影响可见应用的条件须独立确认 |
+| CH-APP-001 | 应用 1 → 详情 29 | 原生/快应用列表、名称/包名/占用详情、启动；条目变化时更新 | 固件注册表、安装目录，详情分拍扫描 | 043 launcher/quickapp/VFS | ApplicationManagement / 枚举、详情、启动、UI | S/N1/V1 | `supervisor/src/page/appmgr.rs:255`、`:428`；`supervisor/src/appmgr/detail.rs`；`tests/run_native_app_registry_checks.py` | P67 Mirage 已验证快应用详情、大小与启动，系统项仅显示注册信息。见[核验记录](firmwares/p67-3.101.043/abi/applications.md) |
+| CH-APP-002 | 列表/详情隐藏与显示 | 普通隐藏保留注册记录，维护隐藏位/桌面图标 | `/data/chaos/appmgr_keep.bin`、apps.json | 043 注册链与持久化 | ApplicationManagement / 可见性、事务存储 | S/N1/V1 | `supervisor/src/appmgr/mode.rs`；`docs/APP-MANAGER.md` | 普通隐藏、显示、桌面图标已在 Mirage 验证。开机初段可能短暂可见 |
+| CH-APP-003 | 页 1 深度隐藏 | 已隐藏条目移出活动注册清单；切模式迁移；显示失败可要求重启 | `/data/apps.json_hide`、`appmgr_apply.cfg` | 043 注册/quickapp 补建 | ApplicationManagement / 模式迁移、错误与重启状态 | S/N1/V1 | `supervisor/src/appmgr/rewrite.rs`、`registry.rs`；`docs/APP-MANAGER.md` | 已验证双模式迁移和事务回滚。Mirage 冷启动隐藏有效，代理缺记录时恢复显示需重启 |
+| CH-APP-004 | 批量页 30 | 全选/取消、隐藏/显示选中、确认删除选中，显示选中计数 | 当次选择集合 | 043 应用操作 | ApplicationManagement / 批量操作、确认、进度 | S/N1/V1 | `supervisor/src/page/appmgr.rs:560`；`supervisor/src/appmgr/ops.rs` | 跨页保留原索引，清单变化清空选择。Mirage 已验证两项批量隐藏、恢复和卸载 |
+| CH-APP-005 | 列表/详情排除项 | 切换是否参加批量操作，保存排除名单 | `/data/chaos/appmgr_excl.bin` | 应用稳定包名 | ApplicationManagement / 配置、稳定标识 | S/N1/V1 | `supervisor/src/appmgr/excl.rs`；`supervisor/src/page/appmgr.rs:469` | 新设计在主列表保留排除项供单项操作，批量页过滤排除项及保护项。Mirage 已验证 |
+| CH-APP-006 | 详情卸载 / 批量删除 | 原生确认框后排队卸载，反馈状态；应用消失可返回 | 安装记录及应用文件 | 043 卸载链/VFS | ApplicationManagement / 卸载、确认、错误返回 | S/N1/V1 | `supervisor/src/page/appmgr.rs:474`、`:495`；`supervisor/src/appmgr/ops.rs` | Mirage 只用合成应用验证单项、隐藏项及批量卸载。三方回读后才确认，原厂可保留 quickapp/system 目录 |
+| CH-APP-007 | 页 1 重新应用隐藏 / 进页自动比对 | 原生应用安装/卸载后重新施加隐藏名单，报告数量 | 隐藏名单与注册表快照 | 043 注册表变动 | ApplicationManagement / 应用变化事件、重应用 | S/N1/V1 | `supervisor/src/page/appmgr.rs:285`；`docs/USAGE.md` | ARM 已验注册表更新、延迟上下文、手动重放和停用。手机重新绑定待实机验证 |
 | CH-WF-001 | 表盘管理 10 → 切换 8 | 枚举内置/市场表盘，显示名称/ID、当前勾选、8项翻页及内置筛选，调用切换和刷新 | 固件表盘目录/节点；运行态筛选 | 043 表盘 API | WatchfaceManagement / 枚举、切换、UI | S/N0/V0 | `supervisor/src/page/watchface.rs:22`、`:61`；`supervisor/src/watchface.rs:163` | 不能把返回0单独当作显示生效 |
 | CH-WF-002 | 页 10 摇一摇 → 9 | 启停摇动轮换，选择参与表盘、是否包含内置项 | `/data/chaos/shake.cfg`、`shake-wfaces.cfg` | 043 手势订阅、表盘生命周期 | WatchfaceManagement / 手势、配置、表盘切换 | S/N0/V0 | `supervisor/src/page/watchface.rs:84`；`supervisor/src/watchface.rs:665` | 节点变化/重启参与表保存、资源撤销待验证 |
 | CH-WF-003 | USAGE 表盘管理描述 | 文档称可看占用和删除；页10实际只有摇动开关和两个列表入口，切换分支未见删除 | 表盘文件与登记 | 043 删除 API 未确认 | WatchfaceManagement / 待确认枚举与删除能力 | U/N0/V0 | `docs/USAGE.md`；`supervisor/src/page/watchface.rs:128` | 保留需求，不能标成旧版已可删除；RW6 明确删除未接通 |
@@ -419,6 +419,12 @@ CH-LAUNCH-001/002/003 的 Cube 宿主联调使用官方 `launcher-layout` 示例
 本次卡片编辑和本机健康修改在旧版台账中没有独立旧 ID。按新功能登记，不计入旧版覆盖率。
 
 - **更多与主页卡片**由 Core 的卡片目录和共享编辑控件提供。支持长按排序、拖入隐藏区、恢复、添加到主页、移除快捷入口及独立的主页顺序。ARM 验证失败回滚、跨启动恢复和禁用后再启用，隔离 Mirage 验证触摸与重启效果。
-- **健康数据修改**由 HealthDataEdit 0.2.0 和 P67 本地健康服务提供。隔离 Mirage 原生活力显示 4321 步，睡眠显示 8 小时，其中浅睡 6 小时、深睡 2 小时。只修改当天本机视图，未验证实体手环和云端。
+- **健康数据修改**在 12 月 15 日由 HealthDataEdit 0.2.0 和 P67 本地健康服务提供。隔离 Mirage 原生活力显示 4321 步，睡眠显示 8 小时，其中浅睡 6 小时、深睡 2 小时。只修改当天本机视图，未验证实体手环和云端。
 
 复现命令、目标适配及边界见 [P67 迁移记录](plugin-docs/p67-ports.md) 和 [主题投递](plugin-docs/theme.md)。
+
+## 2026-12-16 P67 应用管理与外置功能扩展包
+
+CH-APP-001 至 007 已接入 ApplicationManagement 0.1.0。应用管理默认在工具分组内，「更多」固定在工具末位。主列表支持单独管理排除项，批量选择始终跳过它们。隔离模拟与 ARM 范围见[应用管理记录](firmwares/p67-3.101.043/abi/applications.md)，实体手环待验收。
+
+健康数据修改已迁入仅支持 `p67-3.101.043` 的独立功能扩展包。原健康子模块不再登记或随标准安装器发布。标准主页单设扩展分组，未安装时保留不响应点击的「购买扩展包」卡片。单独投递、启停、更新和删除不改变工具顺序。该功能没有旧版 ID。
