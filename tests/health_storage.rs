@@ -72,7 +72,10 @@ mod generated_symbols {
         nuttx_fsync: sync,
     };
 }
+#[path = "../core/src/platform/p67_storage.rs"]
+mod p67_storage;
 mod platform {
+    pub(crate) use crate::p67_storage;
     use super::*;
     pub const O_RDONLY: i32 = 1;
     pub const O_WRONLY: i32 = 2;

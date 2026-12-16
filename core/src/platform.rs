@@ -13,6 +13,8 @@ use crate::generated_symbols::*;
 pub(crate) mod p67_display;
 #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) mod p67_health;
+#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+pub(crate) mod p67_storage;
 pub mod identity;
 mod events;
 #[cfg(feature = "cube-intake")]
