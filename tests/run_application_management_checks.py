@@ -46,6 +46,7 @@ class Watch(ToolsProbe):
     def start(self, build, packages):
         self.worker_instruction_budget = 300_000_000
         self.commands = []
+        self.pending_context = None
         self.fault = None
         self.entries = {}
         self.native = {}
@@ -122,6 +123,8 @@ class Watch(ToolsProbe):
 
     def context(self, name):
         assert self.ui_phase
+        if self.pending_context == self.name(name):
+            return 0
         return self.entries[self.name(name)][1]
 
     def register(self, ident, info):
@@ -288,6 +291,11 @@ def verify(ap, build):
     # Force a same-address launcher refresh while the Cube stays active.
     ident = m.commands[-1][1]
     m.put(m.native[ident]+60, 0xA4)
+    m.pending_context = first.encode()
+    for _ in range(21):
+        m.tick(150)
+    assert m.words(m.native[ident]+60)[0] == 0xA4
+    m.pending_context = None
     for _ in range(21):
         m.tick(150)
     assert m.words(m.native[ident]+60)[0] == 0xA5
@@ -385,6 +393,29 @@ def verify(ap, build):
     assert not (JOURNAL in m.files or STAGED.intersection(m.files))
     assert not any(path in FILES for path, _ in m.handles.values())
     print("ARM applications: preferences released only after both registries and the catalog agreed.")
+
+    # The owner may be deactivated while the native operation is outstanding.
+    # A stale timer must never mutate the catalog or enter the retired Cube.
+    title, = [title for title in NAMES if package(title) == retained]
+    m.press(title)
+    m.press("隐藏应用")
+    m.press("卸载应用")
+    m.confirm()
+    assert retained in apps(m.files[VISIBLE]) and retained.encode() in m.files[KEEP]
+    m.request(MOD, "disable_request")
+    count = len(m.commands)
+    m.wait_removal()
+    assert len(m.commands) == count and retained in apps(m.files[VISIBLE])
+    assert not any(path in FILES for path, _ in m.handles.values())
+    pkg = m.catalog[MOD]
+    m.files[pkg["inbox"].encode()] = (build/pkg["artifact"]).read_bytes()
+    assert m.advance() == 1_000_000
+    m.request(MOD)
+    for _ in range(4):
+        m.tick(150)
+    assert apps(m.files[HIDDEN]) == [retained] and retained not in apps(m.files[VISIBLE])
+    assert retained.encode() not in m.files[KEEP] and len(m.commands) == count
+    print("ARM applications: late native context, owner teardown and interrupted removal recovery passed.")
 
 
 
