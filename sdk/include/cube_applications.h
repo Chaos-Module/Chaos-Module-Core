@@ -17,7 +17,9 @@ enum {
 };
 enum {
   CUBE_APP_READONLY=1, CUBE_APP_INCOMPLETE=2, CUBE_APP_CHANGED=4,
-  CUBE_APP_REMOVING=8, CUBE_APP_REMOVAL_RESULT=16, CUBE_APP_CLEANUP_FAILED=32
+  CUBE_APP_REMOVING=8, CUBE_APP_REMOVAL_RESULT=16, CUBE_APP_CLEANUP_FAILED=32,
+  CUBE_APP_TRUNCATED=64, CUBE_APP_DUPLICATE=128, CUBE_APP_OVERSIZE=256,
+  CUBE_APP_INVALID_PREFS=512
 };
 enum { CUBE_APP_APPROVE_ACTION=30 };
 typedef struct {
@@ -36,6 +38,9 @@ typedef struct {
  * LIST reports REMOVING while awaiting native readback. On REMOVAL_RESULT,
  * succeeded/failed refer to the ORIGINAL request's indices, never to the new
  * catalog. Only absences verified against both registries count as removed.
+ * A READONLY view retains the first 64 unique records for inspection.
+ * Its reason is TRUNCATED, DUPLICATE, OVERSIZE and/or INVALID_PREFS.
+ * A bounded SIZE lookup is still permitted. Never edit a partial view.
  * SYSTEM takes an absolute offset for read-only native components. */
 typedef struct {
   uint32_t version, count, deep, status, revision[8];

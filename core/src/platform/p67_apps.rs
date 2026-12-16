@@ -18,6 +18,7 @@ use snapshot::{bit, Snapshot};
 type Result<T> = core::result::Result<T, i32>;
 const BAD: i32 = -74;
 const STALE: i32 = -116;
+const READONLY: u32 = 1;
 const INCOMPLETE: u32 = 2;
 const ROLE: u8 = 6;
 const LIST: u32 = 1;
@@ -83,6 +84,7 @@ struct State {
     detail: bool,
     watching: bool,
     retries: u8,
+    suspended: bool,
     removal: removal::Removal,
 }
 impl State {
@@ -94,6 +96,7 @@ impl State {
         detail: false,
         watching: true,
         retries: 0,
+        suspended: false,
         removal: removal::Removal::EMPTY,
     };
 }
@@ -104,6 +107,14 @@ unsafe fn read(state: &mut State, s: &Snapshot, c: &mut Catalog, system: bool) -
     c.deep = s.deep as u32;
     c.revision = s.revision;
     c.selected = [0; 2];
+    if s.issues != 0 {
+        c.status |= READONLY | s.issues;
+    } else if state.suspended {
+        state.suspended = false;
+        state.watching = true;
+        state.last = None;
+        state.delay = 0;
+    }
     if system {
         let (count, total) = registry::system(s.book(), c.offset, &mut c.entries)?;
         c.count = count;
@@ -115,6 +126,9 @@ unsafe fn read(state: &mut State, s: &Snapshot, c: &mut Catalog, system: bool) -
         c.total = c.count;
         for (entry, row) in c.entries.iter_mut().zip(s.book().entries()) {
             *entry = row.entry;
+            if s.issues != 0 {
+                entry.flags |= catalog::LOCKED;
+            }
         }
     }
     Ok(c.count as i32)
@@ -264,7 +278,11 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     if state.removal.busy() && !matches!(op, LIST | SYSTEM | SIZE) {
         return Err(-115);
     }
-    let mut s = Snapshot::load()?;
+    let mut s = if matches!(op, LIST | SYSTEM | SIZE) {
+        Snapshot::listing()?
+    } else {
+        Snapshot::load()?
+    };
     if matches!(op, LIST | SYSTEM) {
         return read(state, &s, c, op == SYSTEM);
     }
@@ -343,9 +361,18 @@ pub(crate) unsafe fn tick() {
     if state.last == Some(signature) {
         return;
     }
-    let Ok(s) = Snapshot::load() else {
-        return;
+    let s = match Snapshot::load() {
+        Ok(s) => s,
+        Err(BAD | -75 | -117) => {
+            // A damaged/oversized catalog needs a new registration or a
+            // successful foreground read, not another disk scan every 3 s.
+            state.suspended = true;
+            state.last = Some(signature);
+            return;
+        }
+        Err(_) => return,
     };
+    state.suspended = false;
     state.watching = s.watch_hidden();
     let migrate = s.needs_migration();
     let mut pending = migrate && s.save(true, false, false).is_err();
