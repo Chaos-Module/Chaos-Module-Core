@@ -158,6 +158,12 @@ def verify_container(target_dir: Path) -> None:
               "P67 installer cannot update the 1.2.20 watchface")
     records = parse_container(blob)
     names = [r["name"] for r in records]
+    if cube_intake:
+        expected_cubes = sorted("_lua/_Lua/" + p["bundled_asset"] for p in packages
+                                if p.get("bundled_asset"))
+        installed_cubes = sorted(name for name in names if name.startswith("_lua/_Lua/cube-"))
+        check(installed_cubes == expected_cubes, "watchface contains an unexpected or duplicate Cube")
+        check("_lua/_Lua/pack.bin" not in names, "detached delivery asset in standard watchface")
     if not probe and "stb-image.LICENSE.txt" in " ".join(names):
         notice=next((r for r in records if r["name"]=="_lua/_Lua/stb-image.LICENSE.txt"),None)
         check(notice is not None and notice["payload"]==(ROOT/"third_party/stb/LICENSE").read_bytes(),

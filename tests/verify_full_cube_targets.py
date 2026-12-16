@@ -7,6 +7,22 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from toolchain.cube_modules import discover
+from toolchain.detached_cube import RESERVED
+
+
+def verify_separate_delivery(target, intake, catalog):
+    """Validate a full public build using only the public approval."""
+    assert not RESERVED.intersection(p['id'] for p in catalog['packages'])
+    detached = catalog['detached']
+    if target != 'p67-3.101.043':
+        assert not detached, (target, 'unexpected external approval')
+        return
+    item, = detached
+    pin = json.loads((ROOT / 'firmwares' / target / 'feature-pack.json').read_text())
+    assert {key: item[key] for key in pin} == pin and pin['id'] == 'feature_pack'
+    assert item['bundled_asset'] is None and item['default_enabled'] is False
+    assert 'artifact' not in item and not item['resources']
+    assert not any((intake / (identifier + '.cube')).exists() for identifier in RESERVED)
 
 
 def verify(target):
@@ -19,6 +35,7 @@ def verify(target):
     assert compiled['target_id'] == report['target_id'] == target
     assert compiled['skipped'] == skipped
     packages = report['cube_intake']['packages']
+    verify_separate_delivery(target, intake, report['cube_intake'])
     for collection in (compiled['modules'], packages):
         assert sorted(p['id'] for p in collection) == sorted(allowed)
     # An older build can leave separately installable, retired Cubes next
