@@ -148,9 +148,8 @@ class BusinessHost:
             else:
                 assert a in (3, 7, 9, 11), (self.phase, a, b, c)
             return 0
-        if name == "health":
-            assert self.identifier == "feature_pack" and b == 20261215 and c == 0
-            return {1: 3456, 2: 28800}[a]
+        if name in ("health", "health_record"):
+            raise AssertionError(f"{self.identifier} has no approved local health role on this build")
         if name == "read_directory":
             assert self.identifier in ("screen_capture", "file_management")
             path = m.read(a, b) if b else b""

@@ -39,14 +39,22 @@ def inventory():
     new, skipped = discover(ROOT, FW.name)
     left = {m["metadata"]["id"]: m["revision"] for m in old}
     right = {m["metadata"]["id"]: m["revision"] for m in new}
+    # Only 3.101.043 has the verified local application service. Keep strict
+    # parity for every other gitlink, including the exact source revision.
+    assert left.pop("application_management")
     assert left and left == right, (left.keys() - right.keys(), right.keys() - left.keys())
-    assert not [item for item in skipped if "id" in item], skipped
+    excluded, = [item for item in skipped if "id" in item]
+    assert excluded["id"] == "application_management" and excluded["supported_targets"] == [BASELINE]
+    assert not {"health_data_edit", "feature_pack"}.intersection(right)
+    assert not (FW / "feature-pack.json").exists()
     for name in ("service-roles.toml", "legacy-settings.toml", "capabilities.toml"):
         def read(folder):
             data = tomllib.loads((folder / name).read_text())
             if name == "capabilities.toml":
                 assert data.pop("target_id") == folder.name
             else:
+                if name == "service-roles.toml" and folder.name == BASELINE:
+                    assert data.pop("application_management") == 6
                 assert data.keys() <= right.keys()
             return data
         assert read(FW) == read(FW.parent / BASELINE), name
