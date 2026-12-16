@@ -950,21 +950,24 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
-    # 准备嵌入资源：只包含 CORE_ASSETS（不包含 loader resources 和 chaos_core.bin）
-    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and n != "chaos_core.bin"]
+    core_body = ko_out.read_bytes()
+    # 准备嵌入资源：包含 CORE_ASSETS 和 chaos_core.bin（watchface 运行时注入的
+    # SCRIPT_PATH 在部分固件上不可靠，所有部署载荷一律嵌入脚本内按需读取）。
+    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
+    embedded_res.append(("chaos_core.bin", core_body))
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
         print(f"  - {name} ({len(body)} bytes)")
     loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
         {name:{"size":len(body),"adler32":zlib.adler32(body)}
-        for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",ko_out.read_bytes())]},
+        for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",core_body)]},
         device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names,resource_bytes=embedded_res),encoding="utf-8")
 
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.
     package_resources = [(n, b) for n, b in resource_bytes if n in LOADER_RESOURCES]
     package_resources += [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
-    package_resources.append(("chaos_core.bin", ko_out.read_bytes()))
+    package_resources.append(("chaos_core.bin", core_body))
     if cube_approvals is not None:
         # The linked image decoder ships under its own MIT notice.
         package_resources.append(("stb-image.LICENSE.txt", (ROOT/"third_party/stb/LICENSE").read_bytes()))
