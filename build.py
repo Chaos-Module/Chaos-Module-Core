@@ -951,10 +951,11 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     core_body = ko_out.read_bytes()
-    # 所有 CORE_ASSETS 和 chaos_core.bin 全部嵌入。stage_resource 改为分块写入，
-    # 避免一次性持有完整字符串造成内存峰值。
-    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
-    embedded_res.append(("chaos_core.bin", core_body))
+    # 嵌入只保留 <=64KB 的小资源。大文件（cube-keyboard.cube 802KB、
+    # chaos_core.bin ~500KB）嵌入后字节码达 6.9MB，miwear 加载时 OOM。
+    # 大文件作为包内普通文件分发，运行时从解包目录读取。
+    embedded_res = [(n, b) for n, b in resource_bytes
+                    if n not in LOADER_RESOURCES and n != "chaos_core.bin" and len(b) <= 65536]
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
         print(f"  - {name} ({len(body)} bytes)")

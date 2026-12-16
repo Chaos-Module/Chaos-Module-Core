@@ -537,32 +537,38 @@ end
 local function resolve_package_dir()
   append_log("[调试] SCRIPT_PATH=" .. tostring(SCRIPT_PATH))
   if type(SCRIPT_PATH) == "string" then
-    local candidate = SCRIPT_PATH .. "chaos_core.bin"
-    if path_readable(candidate) then
+    if path_readable(SCRIPT_PATH .. "chaos_core.bin") then
       append_log("[调试] 包目录: SCRIPT_PATH")
       return SCRIPT_PATH
     end
-    append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin: " .. candidate)
+    append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin")
   end
-  -- ls market 目录，逐 id 子目录探测
-  exec("mkdir " .. CHAOS_DIR)
+  -- nsh 不支持 > 重定向，改用 find 写文件
   local listing_path = CHAOS_DIR .. "/market.lst"
   pcall(os.remove, listing_path)
-  os.execute("ls " .. MARKET_ROOT .. " > " .. listing_path)
+  os.execute("find " .. MARKET_ROOT .. " -maxdepth 1 -type d > " .. listing_path)
   local listing = read_all(listing_path, "r")
-  append_log("[调试] market 列表: " .. tostring(listing))
+  append_log("[调试] find 结果: " .. tostring(listing))
   if type(listing) == "string" then
-    for id in listing:gmatch("[^\r\n]+") do
-      id = id:match("^%s*(.-)%s*$")  -- trim
-      if id ~= "" then
-        local dir = MARKET_ROOT .. "/" .. id .. "/"
-        local candidate = dir .. "chaos_core.bin"
+    for dir in listing:gmatch("[^\r\n]+") do
+      dir = dir:match("^%s*(.-)%s*$")
+      -- find 会包含根目录本身，跳过
+      if dir ~= "" and dir ~= MARKET_ROOT then
+        local candidate = dir .. "/chaos_core.bin"
         append_log("[调试] 探测: " .. candidate)
         if path_readable(candidate) then
-          append_log("[调试] 包目录: " .. dir)
-          return dir
+          append_log("[调试] 包目录: " .. dir .. "/")
+          return dir .. "/"
         end
       end
+    end
+  end
+  -- find 也不可用时，直接探测已知的包 id（从上次崩溃栈帧解出来的）
+  for _, id in ipairs({"979820260926", "926029268329296"}) do
+    local dir = MARKET_ROOT .. "/" .. id .. "/"
+    if path_readable(dir .. "chaos_core.bin") then
+      append_log("[调试] 包目录(hardcoded): " .. dir)
+      return dir
     end
   end
   return nil
