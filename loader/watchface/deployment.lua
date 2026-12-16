@@ -115,9 +115,9 @@ local function stage_resource(res, dest, expected)
   -- 写入目标文件
   local ok_out, out = pcall(io.open, temporary, "wb")
   if not ok_out or not out then return false, "无法暂存 " .. dest end
-  local ok_write, wrote = pcall(out.write, out, body)
-  local ok_close, closed, result = pcall(out.close, out)
-  if not ok_write or not wrote or not ok_close or not closed or not result then
+  local ok_write, write_result = pcall(function() return out:write(body) end)
+  local ok_close, close_result = pcall(function() return out:close() end)
+  if not ok_write or not write_result or not ok_close or not close_result then
     remove_file(temporary)
     return false, "写入失败"
   end
