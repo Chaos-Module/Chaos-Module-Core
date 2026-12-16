@@ -31,7 +31,10 @@ unsafe fn rebuild() {
     #[cfg(chaos_target_generated)]
     let y=shortcuts::mount_tools(CONTENT,y);
     chaos_ui::action_card(&b,CONTENT,y,"更多\0".as_bytes(),Some(crate::core_pages::open_tools));
-    chaos_ui::list_spacer(&b,CONTENT,y+106,20);
+    let bottom=y+106;
+    #[cfg(chaos_target_generated)]
+    let bottom=crate::cube_pages::extension::home(CONTENT,bottom);
+    chaos_ui::list_spacer(&b,CONTENT,bottom,20);
     DIRTY=false;
 }
 pub(crate) unsafe fn repaint() {

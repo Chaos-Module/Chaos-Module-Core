@@ -44,7 +44,7 @@ unsafe fn resolve(slot: usize, entry: Entry) -> Option<Item> {
     let source = if let Some(key) = entry.key.readout {
         Source::Readout(readout(index, key)? as u8)
     } else {
-        if cube_input::managed_only(index) || !cube_pages::has_tool(index) {
+        if cube_intake::extension_slot() == Some(index) || cube_input::managed_only(index) || !cube_pages::has_tool(index) {
             return None;
         }
         Source::Tool(index as u8)
@@ -84,7 +84,7 @@ pub(crate) unsafe fn sync() {
     // Reserve the approved tool order before activation finishes. The view
     // still requires actual pages and excludes manager-only input providers.
     for i in 0..cube_intake::COUNT {
-        ensure(current, i, None);
+        if cube_intake::extension_slot() != Some(i) { ensure(current, i, None); }
     }
     for n in 0..cube_readouts::LIMIT {
         if let Some((index, spec)) = cube_readouts::registered(n) {

@@ -14,6 +14,8 @@ mod keyboard_motion;
 mod transition;
 
 mod cards;
+#[cfg(chaos_target_generated)]
+pub(crate) mod extension;
 const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
 #[cfg(chaos_target_generated)]
@@ -352,12 +354,21 @@ pub(crate) unsafe fn refresh_owner(owner: u32) {
 pub(crate) unsafe fn mark_changed(index: usize) {
     crate::homepage::changed();
     if SELECTED == Some(index) && cube_runtime::active(index).is_none() {
+        #[cfg(chaos_target_generated)]
+        if extension::selected() {
+            DEPTH = 0;
+            STACK[0] = 0;
+            DIRTY = true;
+            return;
+        }
         SELECTED = None;
     }
     DIRTY = true;
 }
 
 pub(crate) unsafe fn clock() {
+    #[cfg(chaos_target_generated)]
+    extension::refresh();
     if !CLOCK.is_null() {
         let mut text = *b"--:--\0";
         ui::format_clock(&mut text);
@@ -465,6 +476,8 @@ pub(crate) unsafe fn repaint() {
     let title = match page {
         Some((resident, _)) => text((resident.title)(number), 128).unwrap_or("功能\0".as_bytes()),
         #[cfg(chaos_target_generated)]
+        None if extension::selected() => extension::title(),
+        #[cfg(chaos_target_generated)]
         None => editor::title(),
         #[cfg(not(chaos_target_generated))]
         None => "更多\0".as_bytes(),
@@ -541,7 +554,11 @@ pub(crate) unsafe fn repaint() {
         if status == 0 { (frame.list, frame.list_navigation) } else { (None, None) }
     } else {
         #[cfg(chaos_target_generated)]
-        editor::render(&b, content, top);
+        if extension::selected() {
+            extension::fallback(&b,content,top+6);
+        } else {
+            editor::render(&b, content, top);
+        }
         #[cfg(not(chaos_target_generated))]
         {
             chaos_ui::section_heading(&b, content, top + 6, "工具\0".as_bytes());
