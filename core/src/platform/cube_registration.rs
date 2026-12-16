@@ -71,7 +71,15 @@ pub(crate) fn load_verified(path: &[u8], name: &[u8], id: &[u8]) -> Registration
     unsafe {
         let start = handle.add(RESIDENT_TEXT_ADDRESS_OFFSET).cast::<u32>().read() as usize;
         let size = handle.add(RESIDENT_TEXT_SIZE_OFFSET).cast::<u32>().read() as usize;
-        read_descriptor(start, size, descriptor, id)
+        let resident = read_descriptor(start, size, descriptor, id);
+        #[cfg(not(chaos_p67_v4))]
+        let resident = resident.and_then(|image| {
+            use crate::generated_identity::{RESIDENT_DATA_ADDRESS_OFFSET, RESIDENT_DATA_SIZE_OFFSET};
+            let data = handle.add(RESIDENT_DATA_ADDRESS_OFFSET).cast::<u32>().read() as usize;
+            let len = handle.add(RESIDENT_DATA_SIZE_OFFSET).cast::<u32>().read() as usize;
+            image.with_writable(data, len)
+        });
+        resident
     }
     .map_or(Registration::Rejected, Registration::Accepted)
 }

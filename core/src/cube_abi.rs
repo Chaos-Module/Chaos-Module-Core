@@ -27,6 +27,7 @@ pub(crate) struct Resident {
     pub resource_sampler: bool,
     start: usize,
     end: usize,
+    writable: (usize, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -41,6 +42,23 @@ pub(crate) struct Pages {
 impl Resident {
     pub fn contains_data(self,address:usize,length:usize)->bool {
         address>=self.start && address<=self.end && length<=self.end-address
+    }
+
+    /// The loader owns two disjoint allocations. Executable addresses and
+    /// immutable registration records never gain write access.
+    pub(crate) fn with_writable(mut self, base: usize, length: usize) -> Option<Self> {
+        if length == 0 { return Some(self); }
+        let limit = base.checked_add(length)?;
+        if base == 0 || base % 4 != 0 || (base < self.end && limit > self.start) {
+            return None;
+        }
+        self.writable = (base, limit);
+        Some(self)
+    }
+
+    pub(crate) fn contains_writable(self, address: usize, length: usize) -> bool {
+        let (start, end) = self.writable;
+        start != 0 && length != 0 && address >= start && address < end && length <= end - address
     }
 
     pub fn contains_callback(self, address: usize) -> bool {
@@ -100,5 +118,6 @@ pub(crate) unsafe fn read_descriptor(
         resource_sampler,
         start,
         end,
+        writable: (0, 0),
     })
 }

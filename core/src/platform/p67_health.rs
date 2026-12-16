@@ -95,7 +95,7 @@ unsafe fn run_record(owner: u32, op: u32, edit: *mut Edit, size: u32) -> Result<
     }
     if size as usize != core::mem::size_of::<Edit>()
         || !edit.is_aligned()
-        || !image.contains_data(edit as usize, size as usize)
+        || !image.contains_writable(edit as usize, size as usize)
     {
         return Err(-22);
     }

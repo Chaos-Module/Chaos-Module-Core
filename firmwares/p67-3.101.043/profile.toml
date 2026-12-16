@@ -59,3 +59,6 @@ build_address = 0x0C0C0850
 [loader.resident_image]
 text_address_offset = 0x74
 text_size_offset = 0x80
+# Verified by the stock loader harness, handle words 1 and 4 at +0x74.
+data_address_offset = 0x78
+data_size_offset = 0x84

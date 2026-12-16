@@ -300,7 +300,12 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
             raise ValueError("invalid read-only boot identity cell")
         lines.append(f"pub const BOOT_{key.upper()}: usize = 0x{address:08X};")
     if resident := firmware["loader"].get("resident_image"):
-        for key in ("text_address_offset", "text_size_offset"):
+        fields = ["text_address_offset", "text_size_offset"]
+        if "data_address_offset" in resident or "data_size_offset" in resident:
+            fields += ["data_address_offset", "data_size_offset"]
+        if any(key not in resident for key in fields) or len({resident[key] for key in fields}) != len(fields):
+            raise ValueError("missing or overlapping resident image fields")
+        for key in fields:
             offset = resident[key]
             if type(offset) is not int or not 0 < offset <= 252 or offset % 4:
                 raise ValueError("invalid resident image word offset")
