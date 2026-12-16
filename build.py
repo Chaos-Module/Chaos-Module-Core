@@ -951,12 +951,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     core_body = ko_out.read_bytes()
-    # 嵌入只保留小体积资源（<=64KB）。大负载（cube-keyboard.cube 802KB、
-    # chaos_core.bin ~500KB）以数值常量展开会显著抬高字节码与部署期内存峰值，
-    # 在堆吃紧的 miwear 进程里直接触发 mm_malloc.c:420 OOM panic。
-    # 大负载继续作为独立包文件分发，运行时从解包目录读取。
-    embedded_res = [(n, b) for n, b in resource_bytes
-                    if n not in LOADER_RESOURCES and n != "chaos_core.bin" and len(b) <= 65536]
+    # 所有 CORE_ASSETS 和 chaos_core.bin 全部嵌入。stage_resource 改为分块写入，
+    # 避免一次性持有完整字符串造成内存峰值。
+    embedded_res = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
+    embedded_res.append(("chaos_core.bin", core_body))
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
         print(f"  - {name} ({len(body)} bytes)")

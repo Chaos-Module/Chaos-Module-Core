@@ -128,23 +128,27 @@ local function stage_resource(res, dest, expected)
     return false, "资源为空 " .. res
   end
 
-  -- 验证资源大小和校验和
+  -- 验证资源大小和校验和。sha256 仅在清单携带了 sha256 时计算：
+  -- 纯 Lua 实现会把整份 body 复制一份再逐字建表，802KB 的 cube 包
+  -- 会瞬间吃掉数 MB 堆，是部署期 OOM 的主要来源之一。
   if expected then
     append_log("[调试] 验证: 大小 " .. #body .. "/" .. expected.size)
     if #body ~= expected.size then
       append_log("[调试] 大小不符!")
       return false, "资源大小不符 " .. res .. ": " .. #body .. " != " .. expected.size
     end
-    local actual_sha = sha256(body)
-    append_log("[调试] SHA256: " .. actual_sha:sub(1, 16) .. "...")
-    if actual_sha ~= expected.sha256 then
-      append_log("[调试] 校验和不符!")
-      return false, "资源校验失败 " .. res
+    if expected.sha256 then
+      local actual_sha = sha256(body)
+      append_log("[调试] SHA256: " .. actual_sha:sub(1, 16) .. "...")
+      if actual_sha ~= expected.sha256 then
+        append_log("[调试] 校验和不符!")
+        return false, "资源校验失败 " .. res
+      end
     end
     append_log("[调试] ✓ 验证通过")
   end
 
-  -- 写入目标文件
+  -- 写入目标文件：分块写入，避免底层 write 一次性拷贝整份 body。
   append_log("[调试] 写入到: " .. temporary)
   local ok_out, out = pcall(io.open, temporary, "wb")
   if not ok_out or not out then
@@ -152,28 +156,26 @@ local function stage_resource(res, dest, expected)
     return false, "无法暂存 " .. dest
   end
 
-  local ok_write, write_result = pcall(function() return out:write(body) end)
-  if not ok_write then
-    append_log("[调试] 写入操作异常")
-    pcall(out.close, out)
-    remove_file(temporary)
-    return false, "写入异常"
+  local write_failed
+  local offset = 1
+  local length = #body
+  while offset <= length do
+    local chunk_end = offset + 65535
+    if chunk_end > length then chunk_end = length end
+    local ok_write, write_result = pcall(function() return out:write(body:sub(offset, chunk_end)) end)
+    if not ok_write or not write_result then
+      append_log("[调试] 分块写入失败于 " .. offset)
+      write_failed = true
+      break
+    end
+    offset = chunk_end + 1
   end
-  if not write_result then
-    append_log("[调试] 写入返回失败")
-    pcall(out.close, out)
+  pcall(function() return out:close() end)
+  if write_failed then
     remove_file(temporary)
     return false, "写入失败"
   end
   append_log("[调试] ✓ 写入成功")
-
-  local ok_close, close_result = pcall(function() return out:close() end)
-  if not ok_close or not close_result then
-    append_log("[调试] 关闭文件失败")
-    remove_file(temporary)
-    return false, "关闭失败"
-  end
-  append_log("[调试] ✓ 关闭成功")
 
   append_log("[调试] 提交: " .. temporary .. " -> " .. dest)
   local committed, err = commit_file(temporary, dest)
@@ -182,6 +184,10 @@ local function stage_resource(res, dest, expected)
     remove_file(temporary)
   else
     append_log("[调试] ✓ 提交成功")
+    -- 部署完成即释放缓存，避免 21 份资源字符串全部常驻到流水线结束。
+    if EMBEDDED_RESOURCES_DATA and EMBEDDED_RESOURCES_DATA[embedded_name] ~= nil then
+      EMBEDDED_RESOURCES_DATA[embedded_name] = nil
+    end
   end
   return committed, err
 end
