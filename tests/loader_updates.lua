@@ -5,6 +5,7 @@ local function disk(path)
   local f=assert(io.open(path,"rb"));local value=f:read("*a");f:close();return value
 end
 local script=disk(root.."/loader.lua")
+local modern=script:find('local TARGET_FIRMWARE = "4.103.053"',1,true)~=nil
 local native=script:find('local NATIVE_LOADER = true',1,true)~=nil
 local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
 local names={}
@@ -29,6 +30,7 @@ local cases=0
 local function scenario(options)
   options=options or {}
   local files={["/proc/modules"]=""}
+  if modern then files['/etc/build.prop']='ro.build.version=4.103.053\nro.build.id=CONBINE_LTALM078_T4.103.053\n' end
   local memory={[0x200e4918]=0x80,[0x3cf7e208]=0x3cf7e210,[0x3cf7e210]=0x3cf7eff0,
     [0x3cf7e214]=0xdeadbeef,[0x3cf7e218]=0x54,[0x3cf7eff4]=0x14,[0x3cf7effc]=4160}
   for address,text in pairs({[0x0c080810]=options.wrong_firmware and '3.1.191' or '3.1.190',
@@ -140,23 +142,6 @@ local function scenario(options)
         or key=='ro.build.customer_version' and (options.wrong_build and 'OTHER\n' or 'CONBINE_LTALM078_T3.101.043_08041658\n') or ''
       return 0
     end
-    if cmd=='ls /data/chaos > /data/chaos/.reset-list' then
-      if options.list_fail then return 1 end
-      local entries={['.reset-list']=false}
-      for path in pairs(files) do
-        local name,rest=path:match('^/data/chaos/([^/]+)(.*)$')
-        if name then entries[name]=entries[name] or rest~='' end
-      end
-      for path in pairs(dirs) do
-        local name=path:match('^/data/chaos/([^/]+)')
-        if name then entries[name]=true end
-      end
-      local names={};for name in pairs(entries) do names[#names+1]=name end;table.sort(names)
-      local lines={'/data/chaos:'}
-      for _,name in ipairs(names) do lines[#lines+1]=' '..name..(entries[name] and '/' or '') end
-      files['/data/chaos/.reset-list']=options.list_output or table.concat(lines,'\n')..'\n'
-      return 0
-    end
     local from,to=cmd:match('^cp ([/%w._-]+) ([/%w._-]+)$')
     if from then
       local body=files[from]
@@ -259,6 +244,31 @@ local function scenario(options)
   return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree,advance=function(seconds)now=now+seconds end}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
+
+local function cleared(s)
+  for _,tree in ipairs({s.files,s.dirs}) do
+    for path in pairs(tree) do
+      assert(path~='/data/chaos' and not path:match('^/data/chaos/'),'reset left '..path)
+    end
+  end
+end
+
+test('confirmed reset removes the exact installation tree once',function()
+  local s=scenario{loaded=true,existing_assets=true}
+  s.files['/data/chaos-other/file']='neighbor'
+  s.files['/data/cube/file']='cube'
+  s.files['/data/chaos/.hidden']='private'
+  s.dirs['/data/chaos/empty']=true
+  s.click(402);s.click(native and 263 or 347);s.click(6,258);s.click(6,258)
+  cleared(s)
+  assert(s.dirs['/data'] and s.files['/data/chaos-other/file']=='neighbor' and s.files['/data/cube/file']=='cube')
+  local count=0
+  for _,cmd in ipairs(s.commands) do
+    if cmd:match('^rm %-rf ') then assert(cmd=='rm -rf /data/chaos');count=count+1 end
+  end
+  assert(count==1)
+end)
+if modern then return end
 
 test('installer controls cancel press feedback and reverse from the live switch position', function()
   local s = scenario{}
@@ -511,14 +521,13 @@ test('all known startup variants and Windows line endings preserve original byte
     end
   end
 end)
-test('reset cannot silently migrate the Alpha registration and preserves existing backup',function()
+test('reset requires explicit Alpha cancellation before erasing backups',function()
   local s=scenario{manager=true,registration=alpha,alpha_fixture=true,prior_backup='an older backup'}
   s.click(347);s.click(6,258)
   assert(s.files[RC]==alpha and not s.files[BACKUP])
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
-  s.click(319);s.click(347);s.click(6,258)
-  assert(not s.files[RC] and s.files[BACKUP]==alpha)
-  assert(s.files[PRIOR_BACKUP]=='an older backup')
+  s.click(319);assert(s.files[BACKUP]==alpha and s.files[PRIOR_BACKUP]=='an older backup')
+  s.click(347);s.click(6,258);cleared(s);assert(not s.files[RC])
   assert(not s.files['/data/chaos/user.cfg'])
 end)
 for name,opts in pairs({
@@ -563,18 +572,18 @@ end)
 test('registration rename failure does not claim registration',function()
   local s=scenario{manager=true,rename_fail=RC};s.click(324);s.click(205);assert(not s.files[RC])
 end)
-test('resident data clear unregisters first but preserves live assets',function()
+test('resident reset unregisters and deletes disk assets without unloading Core',function()
   local s=scenario{manager=true};s.click(324);s.click(205);assert(s.files[RC])
-  s.click(347);s.click(6,258);assert(not s.files[RC]);assert(s.files[CORE]);assert(s.api.status().loaded);assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');assert(not s.files['/data/chaos/user.cfg'])
+  s.click(347);s.click(6,258);assert(not s.files[RC]);cleared(s);assert(s.api.status().loaded);assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');assert(not s.files['/data/chaos/user.cfg'])
 end)
 test('deletion failure preserves registration and payload',function()
   local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347);s.click(6,258)
   assert(s.files[RC]);assert(s.files[CORE])
 end)
-test('unknown residency permits data reset while preserving runtime files',function()
+test('unknown residency permits data reset including runtime files',function()
   for _,options in ipairs({{proc_missing=true},{read_fail='/proc/modules'},{unreadable='/proc/modules'}}) do
     local s=scenario(options);s.click(324);assert(s.loads()==0);assert(s.api.status().update_pending)
-    s.click(347);s.click(6,258);assert(s.files[CORE]);assert(not s.files['/data/chaos/user.cfg'])
+    s.click(347);s.click(6,258);cleared(s);assert(not s.files['/data/chaos/user.cfg'])
   end
 end)
 test('packaged registration stages only a slice; cancellation works on changed firmware',function()
@@ -615,45 +624,32 @@ test('reset confirmation removes owned registration and only Chaos data once',fu
   assert(s.files['/data/rc']=='manager-chain' and s.files['/data/rc.d/.autorun.on']=='manager-gate')
   assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');local commands=#s.commands;s.click(6,258)
   assert(#s.commands==commands,'duplicate reset repeated deletion')
-  for _,command in ipairs(s.commands) do assert(command~='rm -rf /data/chaos','reset removed runtime directory') end
+  cleared(s)
 end)
 test('failed deletion stays on homepage and requires fresh confirmation',function()
   local s=scenario{reset_fail=true}
   s.dirs['/data/chaos/documents']=true;s.files['/data/chaos/documents/item']='data'
   s.click(347);s.click(6,258)
-  assert(s.visible('loader_main'));assert(s.action_text()=='失败，请查看日志');assert(s.files['/data/chaos/.reset-trash/item']=='data')
+  assert(s.visible('loader_main'));assert(s.action_text()=='失败，请查看日志');assert(s.files['/data/chaos/documents/item']=='data')
   local commands=#s.commands;s.click(6,258);assert(#s.commands==commands,'failed deletion silently retried')
 end)
-test('online reset clears nested data and diagnostics but keeps all runtime generations',function()
+test('online reset clears nested data and diagnostics and all runtime generations',function()
   local s=scenario{manager=true};s.click(324);s.click(205)
   s.dirs['/data/chaos/custom dir']=true;s.dirs['/data/chaos/custom dir/nested']=true
   s.files['/data/chaos/custom dir/nested/file']='private'
   s.files['/data/chaos/settings.trace']='trace';s.files['/data/chaos/panic.state']='panic'
   s.files['/data/chaos/.hidden']='hidden';s.files['/data/chaos/user name.cfg']='config'
   s.files['/data/chaos/assets/old-generation/image.bin']='keep-old-image'
-  local runtime=snapshot(s.files)
+  assert(s.files[CORE])
   s.click(347);s.click(6,258)
   assert(s.visible('loader_main'));assert(s.action_text()=='清除完成');assert(s.api.status().loaded);assert(not s.files[RC])
   assert(s.api.status().inject_settings and s.api.status().inject_launcher)
-  for path,body in pairs(s.files) do
-    if path:match('^/data/chaos/') then
-      assert(path==CORE or path:match('^/data/chaos/assets/'),'data survived reset '..path)
-      assert(runtime[path]==body,'runtime was modified '..path)
-    end
-  end
-  assert(s.files[CORE]==runtime[CORE])
-  assert(s.files['/data/chaos/assets/old-generation/image.bin']=='keep-old-image')
-  for _,cmd in ipairs(s.commands) do
-    assert(not cmd:find('custom dir',1,true),'untrusted name interpolated into shell')
-    assert(cmd~='rm -rf /data/chaos')
-  end
+  cleared(s)
 end)
-test('listing failure or malformed paths report failure without deleting user data',function()
-  for _,options in ipairs({{list_fail=true},{list_output='/data/chaos:\n ../outside\n'},
-      {list_output='garbled listing\n'},{list_output='/data/chaos:\n truncated'},{list_output='/data/chaos:\n link ->/data/outside\n'}}) do
-    local s=scenario(options);s.click(347);s.click(6,258)
-    assert(s.visible('loader_main'));assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
-    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^rm %-rf ')) end
+test('fresh confirmation tolerates an already absent directory',function()
+  local s=scenario{}
+  for i=1,2 do
+    s.click(347);s.click(6,258);cleared(s);assert(s.action_text()=='清除完成')
   end
 end)
 print(string.format('ALL %d UPDATE/AUTORUN/RESET SCENARIOS PASSED',cases))

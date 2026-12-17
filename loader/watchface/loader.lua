@@ -331,76 +331,6 @@ local function register_autostart()
   return true
 end
 
--- Reset user data without uninstalling code or invalidating image paths held
--- by the resident Core. Keep all asset generations, including legacy paths.
-local RESET_LIST = CHAOS_DIR .. "/.reset-list"
-local RESET_TRASH = CHAOS_DIR .. "/.reset-trash"
-local function reset_entries()
-  if not exec("ls " .. CHAOS_DIR .. " > " .. RESET_LIST) then
-    remove_file(RESET_LIST)
-    return nil, "无法读取清理目录"
-  end
-  local ok, f = pcall(io.open, RESET_LIST, "rb")
-  if not ok or not f then return nil, "无法读取清理列表" end
-  local ok_read, raw, read_error = pcall(f.read, f, 65537)
-  local ok_close, closed = pcall(f.close, f)
-  local removed = remove_file(RESET_LIST)
-  if not ok_read or read_error or not ok_close or not closed or not removed or type(raw) ~= "string" or #raw > 65536 then
-    return nil, "清理列表读取失败"
-  end
-  raw = raw:gsub("\r\n", "\n")
-  -- Exact target NSH emits '<directory>:\n', then ' <name>[/]\n'.
-  local header = CHAOS_DIR .. ":\n"
-  if raw:sub(1, #header) ~= header or raw:sub(-1) ~= "\n" then return nil, "清理目录格式异常" end
-  local entries = {}
-  for line in raw:sub(#header + 1):gmatch("[^\n]+") do
-    local name = line:match("^ (.+)$")
-    if not name then return nil, "清理目录项异常" end
-    local directory = name:sub(-1) == "/"
-    if directory then name = name:sub(1, -2) end
-    if name ~= "." and name ~= ".." and name ~= ".reset-list" then
-      if name == "" or name:find("/", 1, true) or name:find("%c") or name:find(" ->", 1, true) then
-        return nil, "清理目录项不支持"
-      end
-      local registration_backup = name == LEGACY_RC_BACKUP_NAME or name == RC_BACKUP_NAME
-          or name:match("^%.autorun%-chaos%.sh%.bak%.%d+$")
-      if name ~= "assets" and name ~= "chaos_core.ko" and not registration_backup then
-        entries[#entries + 1] = {name = name, directory = directory}
-      end
-    end
-  end
-  return entries
-end
-
-local function clear_user_data()
-  local entries, err = reset_entries()
-  if not entries then return false, err end
-  -- All shell paths are fixed. Move arbitrary directory names using the Lua
-  -- file API before removing the fixed trash path; never interpolate names.
-  for _, entry in ipairs(entries) do
-    if entry.name == ".reset-trash" then
-      if not exec("rm -rf " .. RESET_TRASH) then return false, "残留数据清除失败" end
-    end
-  end
-  for _, entry in ipairs(entries) do
-    if entry.name ~= ".reset-trash" then
-      local path = CHAOS_DIR .. "/" .. entry.name
-      if entry.directory then
-        local ok, result = pcall(os.rename, path, RESET_TRASH)
-        if not ok or not result then return false, "数据目录清理失败" end
-        if not exec("rm -rf " .. RESET_TRASH) then return false, "数据目录删除失败" end
-      elseif not remove_file(path) then
-        return false, "数据文件清理失败"
-      end
-      cooperate()
-    end
-  end
-  local remaining, why = reset_entries()
-  if not remaining then return false, why end
-  if #remaining > 0 then return false, "部分数据未清除" end
-  return true
-end
-
 -- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
 local LANG_OUTPUT = "/data/chaos/lang.txt"
 local lang_zh, lang_seen = false, false
@@ -764,14 +694,13 @@ local function reset_data(apply_settings_switch, apply_launcher_switch)
     if not ready then return false, reason end
     local unregistered, why = unregister_autostart()
     if not unregistered then return false, why end
-    local cleared, problem = clear_user_data()
-    if not cleared then return false, problem end
+    if not exec("rm -rf " .. CHAOS_DIR) then return false, "安装目录删除失败" end
     state.inject_settings, state.inject_launcher = true, true
     settings_dirty = true
     apply_settings_switch(true)
     apply_launcher_switch(true)
     log_lines = {}
-    append_log("配置和数据已清除；运行文件保留")
+    append_log("安装目录已删除，请重启设备")
     if AUTOSTART_SUPPORTED then append_log("自启动已撤销，请到管理器应用/重建") end
     return true
   end } }, "清除完成")
