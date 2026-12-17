@@ -35,6 +35,16 @@ fn visible() -> bool {
     !SUPPRESSED.load(Ordering::Acquire)
 }
 
+#[cfg(not(chaos_p67_v4))]
+fn valid_list(list: u32) -> bool {
+    // The stock .043 settings list also lives in PSRAM while covered by
+    // About. Require the entire adapter to lie in one known data region.
+    #[cfg(all(feature = "cube-intake", chaos_application_service))]
+    return platform::live_record(list, SETTINGS_LIVE_VTABLE_OFFSET + 40);
+    #[cfg(not(all(feature = "cube-intake", chaos_application_service)))]
+    return list & 3 == 0 && (SETTINGS_RAM_START..=SETTINGS_RAM_END).contains(&list);
+}
+
 #[cfg(all(feature = "cube-intake", chaos_application_service))]
 pub(crate) unsafe fn suppress(hide: bool) {
     if SUPPRESSED.swap(hide, Ordering::AcqRel) == hide || !INSTALLED.load(Ordering::Acquire) {
@@ -42,7 +52,7 @@ pub(crate) unsafe fn suppress(hide: bool) {
     }
     let list = read_volatile(SYMBOLS.settings_list_head as *const u32);
     if list == 0 || list != read_volatile(SYMBOLS.settings_list_shadow as *const u32)
-        || list & 3 != 0 || !(SETTINGS_RAM_START..=SETTINGS_RAM_END).contains(&list)
+        || !valid_list(list)
         || read_table(SYMBOLS.settings_vtable) != replacement_table()
         || read_table((list + SETTINGS_LIVE_VTABLE_OFFSET) as usize) != replacement_table()
     {
@@ -261,7 +271,7 @@ pub unsafe fn install() -> i32 {
     let live = if list == 0 {
         None
     } else {
-        if list & 3 != 0 || list < SETTINGS_RAM_START || list > SETTINGS_RAM_END {
+        if !valid_list(list) {
             return -303;
         }
         Some(read_table((list + SETTINGS_LIVE_VTABLE_OFFSET) as usize))

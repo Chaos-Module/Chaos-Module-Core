@@ -102,6 +102,11 @@ pub(crate) fn live_record(p: u32, size: u32) -> bool {
     })
 }
 
+#[cfg(all(feature = "cube-intake", chaos_application_service))]
+pub(crate) fn live_record(p: u32, size: u32) -> bool {
+    p & 3 == 0 && p67_memory::ram(p, size)
+}
+
 // ---- app registry -------------------------------------------------------
 
 pub type AppInstallFn = unsafe extern "C" fn(
