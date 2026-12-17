@@ -145,6 +145,8 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         _ => b"registration_rejected\n",
     });
     if result == 0 {
+        #[cfg(all(feature = "cube-intake", chaos_application_service))]
+        unsafe { platform::about::install_shortcut(); }
         unsafe { schedule_settings_entry() };
         #[cfg(not(chaos_lvgl8))]
         touch_palm::restore();

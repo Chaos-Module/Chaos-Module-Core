@@ -5,6 +5,11 @@ use core::ffi::c_void;
 static mut OWNER: Option<u32> = None;
 static mut VALUES: [[u8; 64]; 4] = [[0; 64]; 4];
 static mut INSTALLED: bool = false;
+#[cfg(chaos_application_service)]
+#[path = "about/shortcut.rs"]
+mod shortcut;
+#[cfg(chaos_application_service)]
+pub(crate) use shortcut::install as install_shortcut;
 // The v4 callbacks can return directly without setting a result register.
 #[cfg(chaos_p67_v4)]
 type CallbackResult = ();
@@ -47,6 +52,9 @@ unsafe fn owns_callbacks() -> bool {
         && signal_slot().read_volatile() == signal as *const () as u32 | 1
 }
 unsafe fn apply() {
+    if matches!(OWNER, None) {
+        return;
+    }
     let fields = [
         SYMBOLS.native_about_name_slot,
         SYMBOLS.native_about_model_slot,
@@ -136,6 +144,8 @@ unsafe extern "C" fn create(
     if root.is_null() || !owns_callbacks() {
         return result;
     }
+    #[cfg(chaos_application_service)]
+    shortcut::attach();
     apply();
     #[cfg(chaos_lvgl8)]
     {
@@ -176,10 +186,19 @@ pub unsafe fn set(owner: u32, field: u32, bytes: &[u8]) -> i32 {
     if OWNER.is_some_and(|id| id != owner) {
         return -16;
     }
+    if let Err(error) = ensure_installed() {
+        return error;
+    }
+    OWNER = Some(owner);
+    VALUES[field as usize].fill(0);
+    VALUES[field as usize][..bytes.len()].copy_from_slice(bytes);
+    0
+}
+unsafe fn ensure_installed() -> Result<(), i32> {
     let descriptor = SYMBOLS.native_about_descriptor as *const crate::app::FirmwarePageDescriptor;
     if (*descriptor).page_id != SYMBOLS.native_about_page_id as u16 || (*descriptor).app_id != 0x16
     {
-        return -19;
+        return Err(-19);
     }
     let current = slot().read_volatile();
     let replacement = create as *const () as u32 | 1;
@@ -187,21 +206,24 @@ pub unsafe fn set(owner: u32, field: u32, bytes: &[u8]) -> i32 {
         if current != SYMBOLS.native_about_create as u32
             || signal_slot().read_volatile() != SYMBOLS.native_about_signal as u32
         {
-            return -16;
+            return Err(-16);
         }
         signal_slot().write_volatile(signal as *const () as u32 | 1);
         slot().write_volatile(replacement);
         INSTALLED = true;
     } else if !owns_callbacks() {
-        return -16;
+        return Err(-16);
     }
-    OWNER = Some(owner);
-    VALUES[field as usize].fill(0);
-    VALUES[field as usize][..bytes.len()].copy_from_slice(bytes);
-    0
+    Ok(())
 }
 pub unsafe fn remove(owner: u32) {
     if OWNER != Some(owner) {
+        return;
+    }
+    VALUES = [[0; 64]; 4];
+    OWNER = None;
+    #[cfg(chaos_application_service)]
+    if shortcut::registered() {
         return;
     }
     if INSTALLED && slot().read_volatile() == create as *const () as u32 | 1 {
@@ -210,7 +232,5 @@ pub unsafe fn remove(owner: u32) {
     if INSTALLED && signal_slot().read_volatile() == signal as *const () as u32 | 1 {
         signal_slot().write_volatile(SYMBOLS.native_about_signal as u32);
     }
-    VALUES = [[0; 64]; 4];
-    OWNER = None;
     INSTALLED = false;
 }
