@@ -345,7 +345,7 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
                 return Err(-13);
             }
             s.check()?;
-            access::launch(row, reader)?;
+            access::launch(row, s.receipt(row), reader)?;
             Ok(1)
         }
         HIDE..=REAPPLY => edit(state, &mut s, c, op, bits),

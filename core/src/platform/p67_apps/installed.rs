@@ -191,3 +191,122 @@ pub(super) unsafe fn capture(owner: u32, row: &Row) -> Result<Option<Bytes>> {
     tag.copy_from_slice(&cube_runtime::installation_tag(owner, &hash, value, None)?);
     Ok(Some(receipt))
 }
+
+// Keep the manager's native ownership model: records, names and (when
+// necessary) the pointer array come from the same user heap as the stock
+// scanner. No Rust allocation or borrowed receipt crosses this boundary.
+unsafe fn append(
+    manager: &Manager,
+    row: &Row,
+    record: &mut Bytes,
+    names: &mut Bytes,
+    slots: &mut Bytes,
+) -> Result<(bool, u32)> {
+    let p = manager.0;
+    let start = word(p, 0x68);
+    let end = word(p, 0x6c);
+    let cap = word(p, 0x70);
+    let size = end.checked_sub(start).ok_or(BAD)?;
+    let capacity = cap.checked_sub(start).ok_or(BAD)?;
+    if size > capacity
+        || capacity > 256 * 4
+        || size >= super::catalog::LIMIT as u32 * 4
+        || (start | end | cap) & 3 != 0
+        || (start == 0 && cap != 0)
+        || (start != 0 && !ram(start, capacity.max(4)))
+    {
+        return Err(BAD);
+    }
+    // Recheck absence and the complete array immediately before publication.
+    // Do not touch native records, even when another installer reused a name.
+    for i in 0..size / 4 {
+        let item = word(start, i * 4);
+        if item & 3 != 0 || !ram(item, 312) {
+            return Err(BAD);
+        }
+        let mut same = true;
+        for (j, &expected) in row.entry.package.iter().enumerate() {
+            if ptr::read_volatile((item as *const u8).add(j)) != expected {
+                same = false;
+                break;
+            }
+            if expected == 0 {
+                break;
+            }
+        }
+        if same {
+            return Err(STALE);
+        }
+    }
+    let np = names.as_mut_ptr() as u32;
+    record[PREFIX..].copy_from_slice(&np.to_le_bytes());
+    let rp = record.as_mut_ptr() as u32;
+    let mut retired = 0;
+    let next = if end == cap {
+        if (slots.len() as u32) < size + 4 {
+            return Err(-28);
+        }
+        if size != 0 {
+            ptr::copy_nonoverlapping(start as *const u8, slots.as_mut_ptr(), size as usize);
+        }
+        retired = start;
+        slots.as_mut_ptr() as u32
+    } else {
+        start
+    };
+    // The original package lookup also runs without the writer mutex.
+    // This single-core target must not switch tasks between pointer stores.
+    let lock: unsafe extern "C" fn() -> i32 = transmute(S.nuttx_sched_lock);
+    let unlock: unsafe extern "C" fn() -> i32 = transmute(S.nuttx_sched_unlock);
+    if lock() != 0 {
+        return Err(-16);
+    }
+    let unchanged = word(p, 0x68) == start
+        && word(p, 0x6c) == end
+        && word(p, 0x70) == cap
+        && ptr::read_volatile((p + 0x2c) as *const u8) != 2;
+    if unchanged {
+        ((next + size) as *mut u32).write_volatile(rp);
+        if next != start {
+            ((p + 0x68) as *mut u32).write_volatile(next);
+            ((p + 0x70) as *mut u32).write_volatile(next + slots.len() as u32);
+        }
+        ((p + 0x6c) as *mut u32).write_volatile(next + size + 4);
+    }
+    unlock();
+    if !unchanged {
+        return Err(STALE);
+    }
+    Ok((next != start, retired))
+}
+
+#[inline(never)]
+pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8]) -> Result<()> {
+    if receipt.len() < TAG + PREFIX || row.entry.locked() || !row.signed {
+        return Err(-2);
+    }
+    let (tag, value) = receipt.split_at(TAG);
+    check(row, value)?;
+    let hash = manifest(row)?;
+    cube_runtime::installation_tag(owner, &hash, value, Some(tag))?;
+    let mut record = Bytes::zeroed(312)?;
+    let mut names = Bytes::zeroed(value.len() - PREFIX)?;
+    let mut slots = Bytes::zeroed(super::catalog::LIMIT * 4)?;
+    record[..PREFIX].copy_from_slice(&value[..PREFIX]);
+    names.copy_from_slice(&value[PREFIX..]);
+    let manager = Manager::acquire()?;
+    let (replace, retired) = append(&manager, row, &mut record, &mut names, &mut slots)?;
+    core::mem::forget(record);
+    core::mem::forget(names);
+    if replace {
+        core::mem::forget(slots);
+    }
+    drop(manager);
+    if retired != 0 {
+        let free: unsafe extern "C" fn(u32) = transmute(S.user_free);
+        free(retired);
+    }
+    // Re-resolve through the original PM, including the native fingerprint.
+    registry::installed(row)?;
+    Ok(())
+}

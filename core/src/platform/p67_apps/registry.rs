@@ -188,6 +188,26 @@ pub(super) unsafe fn visibility(row: &Row, force: bool) -> Result<()> {
     node.set(hidden, force && hidden);
     Ok(())
 }
+/// Only explicit admission or authenticated removal of the last protection
+/// can request a missing registration. Existing owners are left untouched.
+pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8], hide: bool) -> Result<bool> {
+    if row.entry.locked() {
+        return Err(-13);
+    }
+    if lookup(&row.entry.package)?.is_some() {
+        return Ok(false);
+    }
+    match installed(row) {
+        Err(-2) => super::installed::resume(owner, row, receipt)?,
+        Err(e) => return Err(e),
+        Ok(_) => {}
+    }
+    let node = restore(row)?;
+    if hide {
+        node.set(true, true);
+    }
+    Ok(true)
+}
 pub(super) unsafe fn launch(row: &Row) -> Result<()> {
     installed(row)?;
     let launch: unsafe extern "C" fn(*const u8, *const u8) -> i32 = transmute(S.quickapp_launch);

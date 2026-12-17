@@ -195,6 +195,14 @@ pub(crate) unsafe fn commit(owner: u32, old: &[u8], new: &[u8]) -> Result<bool> 
     s.scope_with(|pkg| requested(b, pkg), Some((old, new)), &mut |row| {
         super::installed::capture(owner, row)
     })?;
+    // The transaction is already durable. On a cold device use the previous
+    // checked receipt once, before dropping this snapshot. A missing receipt
+    // leaves restoration to the next stock scan after reboot.
+    for row in s.book().entries() {
+        if !row.scoped && !row.entry.hidden() && !s.receipt(row).is_empty() {
+            let _ = registry::resume(owner, row, s.receipt(row), false);
+        }
+    }
     NEED_SYNC = true;
     DELAY = 0;
     Ok(true)
@@ -205,7 +213,7 @@ pub(super) unsafe fn inventory_changed() {
     DELAY = 0;
 }
 
-unsafe fn overlay(row: &Row, release: bool) -> Result<()> {
+unsafe fn overlay(row: &Row, receipt: &[u8], release: bool) -> Result<()> {
     let pkg = &row.entry.package;
     let slots = &mut *ptr::addr_of_mut!(HIDDEN);
     let active = slots.iter().position(|p| p == pkg);
@@ -221,6 +229,9 @@ unsafe fn overlay(row: &Row, release: bool) -> Result<()> {
                 _ => row.scoped,
             }
         };
+    if !release && row.scoped && !hide && !row.entry.hidden() {
+        registry::resume(current().ok_or(-13)?.owner, row, receipt, false)?;
+    }
     if active.is_none() && !hide {
         return Ok(());
     }
@@ -257,8 +268,12 @@ unsafe fn reconcile(release: bool) -> Result<()> {
     }
     let mut error = Ok(());
     for row in s.book().entries() {
-        if let Err(e) = overlay(row, release) {
-            error = Err(e);
+        if let Err(e) = overlay(row, s.receipt(row), release) {
+            // Invalid or absent installation data cannot improve by polling.
+            // Retry transient service errors and reconsider on the next change.
+            if !matches!(e, -2 | -13 | -74 | -116) {
+                error = Err(e);
+            }
         }
     }
     LAST = registry::signature().ok();
@@ -320,7 +335,7 @@ pub(crate) unsafe fn intercept(id: u32) -> bool {
     }
     request(&pkg)
 }
-pub(super) unsafe fn launch(row: &Row, reader: bool) -> Result<()> {
+pub(super) unsafe fn launch(row: &Row, receipt: &[u8], reader: bool) -> Result<()> {
     if !reader {
         if !row.entry.locked() && request(&row.entry.package) {
             return Err(-13);
@@ -329,6 +344,17 @@ pub(super) unsafe fn launch(row: &Row, reader: bool) -> Result<()> {
     }
     if matches!(LAUNCH, Some(_)) {
         return Err(-115);
+    }
+    if row.scoped {
+        let owner = current().filter(|b| b.flags & SCOPE != 0).ok_or(-13)?.owner;
+        let hide = row.entry.hidden() || notify(QUERY, Some(&row.entry.package)) != 0;
+        if registry::resume(owner, row, receipt, hide)? && hide && !row.entry.hidden() {
+            let slots = &mut *ptr::addr_of_mut!(HIDDEN);
+            if !slots.contains(&row.entry.package) {
+                let slot = slots.iter_mut().find(|p| p[0] == 0).ok_or(-28)?;
+                *slot = row.entry.package;
+            }
+        }
     }
     if REVOKED.is_some_and(|l| l.pkg == row.entry.package) {
         REVOKED = None;
