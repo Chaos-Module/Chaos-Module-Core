@@ -16,6 +16,8 @@ use core::{
     sync::atomic::{AtomicU32, Ordering},
 };
 pub(crate) use foreground::{cursor_page, foreground_resource_root};
+#[cfg(chaos_application_service)]
+pub(crate) use foreground::activity_instance;
 use foreground::{page_view, top_id, top_page};
 use memory::{half, put, ram, readable, word};
 use navigation::{record, CREATE, DESTROY, FOREGROUND, HIDE, OFFSETS, PAGE_BYTES};

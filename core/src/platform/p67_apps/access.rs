@@ -228,7 +228,11 @@ pub(super) unsafe fn launch(row: &Row, reader: bool) -> Result<()> {
         ttl: 34,
         admitted: false,
     });
+    if let Some(b) = current() {
+        cube_pages::provider_route::handoff(b.owner);
+    }
     if let Err(e) = registry::launch(row) {
+        cube_pages::provider_route::rejected();
         LAUNCH = None;
         return Err(e);
     }

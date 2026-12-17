@@ -22,6 +22,55 @@ impl Request {
 static mut PENDING: Option<(Request, u8)> = None;
 static mut RETURN: Option<(Request, InputReturn)> = None;
 static mut CLOSING: Option<Request> = None;
+static mut HANDOFF: Option<(Request, [u32; 3])> = None;
+
+unsafe fn tools_instance() -> Option<[u32; 3]> {
+    let key = (u32::from(crate::app::app_id()) << 16) | u32::from(crate::core_pages::TOOLS_ID);
+    platform::p67_transitions::activity_instance(key)
+}
+
+/// A successful external open can destroy this native view while retaining
+/// its activity on the stock stack. Keep no view pointer or authorization.
+pub(crate) unsafe fn handoff(owner: u32) {
+    HANDOFF = None;
+    if DEPTH != 0 || !FROM_MANAGER || matches!(RETURN, Some(_)) {
+        return;
+    }
+    let Some(index) = SELECTED else {
+        return;
+    };
+    let req = Request {
+        index,
+        owner,
+        page: STACK[0],
+    };
+    if req.current() {
+        HANDOFF = tools_instance().map(|instance| (req, instance));
+    }
+}
+pub(crate) unsafe fn rejected() {
+    HANDOFF = None;
+}
+pub(super) unsafe fn recreated() -> bool {
+    let Some((req, instance)) = ptr::replace(ptr::addr_of_mut!(HANDOFF), None) else {
+        return false;
+    };
+    if matches!(SELECTED, Some(_))
+        || !VISIBLE
+        || tools_instance() != Some(instance)
+        || !active_pages(req.index)
+            .is_some_and(|(p, owner)| owner == req.owner && req.page < p.count)
+    {
+        return false;
+    }
+    SELECTED = Some(req.index);
+    FROM_MANAGER = true;
+    STACK[0] = req.page;
+    DEPTH = 0;
+    DIRTY = false;
+    CLOSING = Some(req);
+    true
+}
 
 pub(crate) unsafe fn open(index: usize, owner: u32, page: u32) -> bool {
     if !active_pages(index).is_some_and(|(p, o)| o == owner && page < p.count)
@@ -36,6 +85,7 @@ pub(crate) unsafe fn open(index: usize, owner: u32, page: u32) -> bool {
     {
         return false;
     }
+    HANDOFF = None;
     let request = Request { index, owner, page };
     if VISIBLE && !ROOT.is_null() {
         // Tools is a singleton. Reopening a stacked activity silently does
@@ -131,6 +181,9 @@ pub(crate) unsafe fn tick() -> bool {
 }
 
 pub(crate) unsafe fn abandon(owner: u32) {
+    if HANDOFF.is_some_and(|(req, _)| req.owner == owner) {
+        HANDOFF = None;
+    }
     if let Some((req, _)) = PENDING.filter(|(req, _)| req.owner == owner) {
         if ENTRY_PAGE == Some((req.index, req.page)) {
             ENTRY_PAGE = None;

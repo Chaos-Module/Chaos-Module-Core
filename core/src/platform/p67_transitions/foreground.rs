@@ -6,8 +6,30 @@ use crate::generated_symbols::SYMBOLS as S;
 use core::mem::transmute;
 
 #[cfg(not(chaos_p67_v4))]
+const MANAGER: u32 = 0x2013ede4;
+
+/// The original .043 activity may discard its LVGL tree on pause. Match
+/// both tail nodes and their stamp, never dereference a stored address.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn activity_instance(ids: u32) -> Option<[u32; 3]> {
+    let page = top_page();
+    if page == 0 || word(page, 0x14) != ids || word(MANAGER, 4) != 48 {
+        return None;
+    }
+    let group = word(MANAGER, 12);
+    if group & 3 != 0 || !ram(group, 56) || word(group, 8) != MANAGER || word(group, 52) != 0 {
+        return None;
+    }
+    let child = word(group, 20);
+    if child & 3 != 0 || !ram(child, 4) || word(child, 0) != page {
+        return None;
+    }
+    Some([group, child, word(group, 32)])
+}
+
+#[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn top_page() -> u32 {
-    let manager = 0x2013ede4;
+    let manager = MANAGER;
     // AP .043 app_list_get_page validates against the *total pages* at
     // +2. The first halfword counts activities. A nested Settings stack
     // can have three activities but five pages, including About and VELA.

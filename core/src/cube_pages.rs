@@ -312,6 +312,8 @@ pub(crate) unsafe fn resume() {
         DIRTY = true;
     }
     VISIBLE = true;
+    #[cfg(chaos_application_service)]
+    if provider_route::recreated() { return; }
     repaint();
 }
 
