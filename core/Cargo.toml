@@ -10,13 +10,17 @@ crate-type = ["staticlib"]
 [features]
 display-432x514 = ["chaos-ui/display-432x514"]
 p2-probe = ["dep:sha2", "dep:chaos-module-resource-monitor"]
-cube-intake = ["dep:sha2"]
+cube-intake = ["dep:sha2", "dep:hmac", "dep:pbkdf2", "dep:zeroize"]
 
 [dependencies]
 chaos-sdk = { path = "../sdk" }
 chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor", optional = true }
 chaos-ui = { path = "../modules/Chaos-UI-Components" }
 sha2 = { version = "0.10.9", default-features = false, optional = true }
+
+hmac = { version = "=0.12.1", default-features = false, optional = true }
+pbkdf2 = { version = "=0.12.2", default-features = false, features = ["hmac"], optional = true }
+zeroize = { version = "=1.8.2", default-features = false, optional = true }
 
 [[test]]
 name = "p67_app_transactions"
