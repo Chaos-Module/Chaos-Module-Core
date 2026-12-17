@@ -56,6 +56,48 @@ pub(super) struct Row {
     end: usize,
 }
 impl Row {
+    // A stock rewrite formats fingerprints as uppercase hex, changes field
+    // order and can reset installedTimestamp. Never merge those values into
+    // the original hidden record. Require the same non-empty release identity.
+    pub fn mirrors(&self, other: &Self, sources: [&[u8]; 2]) -> Result<bool> {
+        if self.source != 0
+            || other.source != 1
+            || self.entry.locked()
+            || other.entry.locked()
+            || self.entry.package != other.entry.package
+            || !self.signed
+            || !other.signed
+            || self.fingerprint != other.fingerprint
+            || self.entry.version[0] == 0
+            || self.entry.version != other.entry.version
+        {
+            return Ok(false);
+        }
+        fn code<'a>(row: &Row, input: &'a [u8]) -> Result<&'a [u8]> {
+            let mut version = None;
+            let mut hidden = false;
+            Value(&input[row.start..row.end]).object(|key, value, _| {
+                match key {
+                    b"versionCode" => {
+                        if version.replace(value.0).is_some()
+                            || value.0.len() > 10
+                            || !value.0.iter().all(u8::is_ascii_digit)
+                        {
+                            return Err(BAD);
+                        }
+                    }
+                    b"hideFlag" => hidden = value.boolean()?,
+                    _ => {}
+                }
+                Ok(())
+            })?;
+            if hidden != (row.source == 1) {
+                return Err(BAD);
+            }
+            version.ok_or(BAD)
+        }
+        Ok(code(self, sources[0])? == code(other, sources[1])?)
+    }
     // Mode changes and automatic reconciliation never move protected rows.
     pub fn destination(&self, deep: bool) -> usize {
         if self.entry.locked() {

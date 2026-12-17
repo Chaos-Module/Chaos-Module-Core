@@ -165,6 +165,52 @@ impl Snapshot {
     pub fn load() -> Result<Self> {
         Self::parse(journal::snapshot()?, false, false)
     }
+    // P67 serializes its entire live PM vector when another app is removed
+    // or installed. A temporarily registered app can then appear twice. Only
+    // the approved owner can attest that both entries still describe the same
+    // installation. All ordinary listings and writes remain strict.
+    pub fn load_verified(mut attest: impl FnMut(&Row, &[u8]) -> Result<()>) -> Result<Self> {
+        let mut s = Self::parse(journal::snapshot()?, true, false)?;
+        if s.issues == 0 {
+            return Ok(s);
+        }
+        if s.issues != super::catalog::DUPLICATE || !s.raw[5].starts_with(b"AP02") {
+            return Err(BAD);
+        }
+        // Read the two sources independently. A duplicate within either file
+        // is never a PM republication. Never publish a partial repair.
+        let src = sources(&s.raw);
+        let mut storage = Bytes::zeroed(size_of::<Book>())?;
+        let hidden = unsafe { &mut *storage.as_mut_ptr().cast::<Book>() };
+        hidden.read([EMPTY, src[1]])?;
+        let active = unsafe { &mut *s.storage.as_mut_ptr().cast::<Book>() };
+        active.read([src[0], EMPTY])?;
+        read_scope(active, &s.raw[5])?;
+        let mut count = 0;
+        for row in &mut active.rows[..active.count] {
+            let Some(i) = hidden.find(&row.entry.package) else {
+                // This pass removes copies only. The normal reconciliation
+                // pass handles all unrelated manual and provider selections.
+                row.scoped = false;
+                continue;
+            };
+            let proof = receipt(&s.raw[5], row);
+            if !row.scoped || proof.is_empty() || !row.mirrors(&hidden.rows[i], src)? {
+                return Err(BAD);
+            }
+            attest(row, proof)?;
+            count += 1;
+        }
+        if count == 0 {
+            return Err(BAD);
+        }
+        s.deep = false;
+        let mut plan = [const { None }; COUNT];
+        plan[0] = Some(s.encode(0)?);
+        journal::commit(&s.raw, &plan)?;
+        drop(s);
+        Self::load()
+    }
     pub fn listing() -> Result<Self> {
         let (files, invalid) = journal::listing()?;
         Self::parse(files, true, invalid)

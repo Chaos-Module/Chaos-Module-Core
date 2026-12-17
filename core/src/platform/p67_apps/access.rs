@@ -164,6 +164,21 @@ pub(crate) unsafe fn querying() -> bool {
     QUERYING
 }
 
+pub(super) unsafe fn snapshot() -> Result<Snapshot> {
+    let Some(b) = current().filter(|b| b.flags & SCOPE != 0) else {
+        return Snapshot::load();
+    };
+    Snapshot::load_verified(|row, receipt| {
+        // capture rechecks the live PM under its mutex, the local manifest
+        // and the installation key. A matching JSON name alone is insufficient.
+        if super::installed::capture(b.owner, row)?.as_deref() == Some(receipt) {
+            Ok(())
+        } else {
+            Err(super::STALE)
+        }
+    })
+}
+
 // During PRESENTED, the provider may need to commit its new remaining-use
 // count and visibility atomically. Allow only this read-only nested query.
 // Do not retain the caller's record buffer or accept an app path from a Cube.
@@ -187,7 +202,7 @@ pub(crate) unsafe fn commit(owner: u32, old: &[u8], new: &[u8]) -> Result<bool> 
     if QUERYING || (*ptr::addr_of!(super::STATE)).removal.busy() {
         return Err(-16);
     }
-    let mut s = match Snapshot::load() {
+    let mut s = match snapshot() {
         // A new watch can have no application catalog at all. Do not invent
         // one, or assume that a missing active file means no hidden records.
         Err(-2) if super::journal::empty_catalog() => return Ok(false),
@@ -257,7 +272,7 @@ unsafe fn reconcile(release: bool) -> Result<()> {
     if (*ptr::addr_of!(super::STATE)).removal.busy() {
         return Err(-16);
     }
-    let mut s = Snapshot::load()?;
+    let mut s = snapshot()?;
     if !release {
         if let Some(b) = current().filter(|b| b.flags & SCOPE != 0) {
             s.scope_with(|pkg| requested(b, pkg), None, &mut |row| {
