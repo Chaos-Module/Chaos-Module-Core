@@ -70,3 +70,21 @@ calling_convention = "arm-aapcs"
 prototype = "void(const char *package, const uint8_t *installed_fingerprint)"
 status = "static_recovered"
 evidence = "C549C16..C549C24 passes package and optional fingerprint. C547008 looks up the context. +59 running sets pending +58, otherwise C546F1C owns native teardown. No reliable success return."
+
+[[symbol]]
+name = "quickapp_mutex_trylock"
+address = 0x0C204EB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(pthread_mutex_t *)"
+status = "static_recovered"
+evidence = "AP 043, C204EB0..F06 calls C2053A8; pthread_mutextrylock.c literal C204F04. Nonblocking zero success only. Native owner C8F14C0 locks PackageManager +0x3C via C21CB9C."
+
+[[symbol]]
+name = "quickapp_mutex_unlock"
+address = 0x0C204F09
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(pthread_mutex_t *)"
+status = "static_recovered"
+evidence = "AP 043, C8F150A/151A/154E releases the same mutex through C21CBB4 calling C204F08. Use only after successful acquisition."

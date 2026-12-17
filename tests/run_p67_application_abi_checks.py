@@ -17,6 +17,7 @@ BASE = 0x0C0C0000
 RAM = 0x20000000
 RETURN = RAM + 0x1000
 PREFIXES = {
+    "quickapp_mutex_trylock": "695efdb7a942303987b5", "quickapp_mutex_unlock": "c161391048113ce33433",
     "face_picker_create": "ba3fa2db031c73763b2c", "face_preview_create": "dd02b6cc71ede73cd881",
     "face_options_create": "2f4d70330472c2a8e367", "tile_goto_page_id": "0d6a14a478df9398d94d",
     "wear_current": "e4e8da67ccf38eb1b988", "wear_open": "660adcae9b095151d65b",
@@ -133,12 +134,18 @@ def verify(ap):
     for normalized in range(3):
         cpu.mem_write(0x2013DBF0, bytes([normalized]))
         assert call("wear_current", 0) == normalized
+    # Replay the stock P67 package lookup instead of replacing it with a
+    # name-based fixture. Verify both the occupied and empty vector bounds.
+    for addr, digest in ((0xC8F1080, "86319abf6afb76f97290"), (0xC8F14C0, "39a6b5e54fbaf7000c76"),
+                         (0xC8F3470, "73a0659e89820750a8d8"), (0xC8F3DB8, "1568736e1f1935fd9840"),
+                         (0xC8F3E48, "e63c9a806a410156d7c2")):
+        assert hashlib.sha256(ap[addr-BASE:addr-BASE+48]).hexdigest()[:20] == digest
     exists = True
     def intercept(uc, address, _size, _data):
         r0, r1, r2 = (uc.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
-        if address == 0xC8E70E8:
-            assert (r0, r1) == (proxy, pkg)
-            value = record if exists else 0
+        if address == 0xC589518:  # strcmp veneer into relocated SRAM
+            assert r0 in (record, record+0x200) and r1 == pkg
+            value = int(uc.mem_read(r0, 44).split(b"\0")[0] != uc.mem_read(r1, 44).split(b"\0")[0])
         elif address == 0xC54A584:
             assert (r0, r1) == (0, info)
             value = record+0x80
@@ -161,11 +168,22 @@ def verify(ap):
     put(node+16, 0x1a3)
     put(extra+4, context)
     cpu.mem_write(pkg, b"com.example.test\0")
+    cpu.mem_write(record, b"com.example.test\0")
+    cpu.mem_write(record+0x200, b"com.example.other\0")
+    entries = proxy+0x200
+    put(proxy+0x68, entries)
+    put(proxy+0x6C, entries+4)
+    put(proxy+0x70, entries+8)
+    put(entries, record+0x200)
+    put(entries+4, record)
+    assert call("quickapp_info", pkg, info) == 0xffffffff
+    put(proxy+0x6C, entries+8)
     assert call("quickapp_info", pkg, info) == 0
     assert [word(info+i) for i in (0, 4, 8, 12, 16, 32)] == [
         record, record+128, record+128, record+192, record+268, record]
     assert call("quickapp_context", pkg) == context
     exists = False
+    put(proxy+0x6C, entries)
     assert call("quickapp_info", pkg, info) == 0xffffffff
     assert call("quickapp_context", pkg) == 0
     print("P67 3.101.043 application ABI: wear topic, state, context, proxy fields and missing records passed")
