@@ -303,8 +303,10 @@ impl Book {
             let array = array.ok_or(BAD)?;
             let start = array.offset(input);
             self.ranges[source] = (start + 1, start + array.0.len() - 1);
+            let mut seen = 0;
             array.array(|obj| {
-                if self.count == LIMIT {
+                seen += 1;
+                if seen > LIMIT {
                     issues |= TRUNCATED;
                     return Ok(());
                 }
@@ -316,6 +318,12 @@ impl Book {
                 decode(obj, &mut row)?;
                 if self.find(&row.entry.package).is_some() {
                     issues |= DUPLICATE;
+                    return Ok(());
+                }
+                // A stock republication can mirror a hidden item after all
+                // 64 distinct positions are occupied. Only new IDs overflow.
+                if self.count == LIMIT {
+                    issues |= TRUNCATED;
                     return Ok(());
                 }
                 self.rows[self.count] = row;

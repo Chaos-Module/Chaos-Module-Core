@@ -530,3 +530,23 @@ fn native_republication_removes_only_the_attested_visible_copy() {
     assert_eq!(contents(B), hidden);
     fs(|s| assert!(s.handles.is_empty()));
 }
+
+#[test]
+fn full_catalog_distinguishes_a_stock_mirror_from_a_65th_application() {
+    use catalog::{Book, DUPLICATE, TRUNCATED};
+    let items = (0..64)
+        .map(|i| format!(r#"{{"package":"org.test{i}"}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let active = format!(r#"{{"InstalledApps":[{items}]}}"#);
+    let mut book = Book::empty();
+    for (index, issue) in [(63, DUPLICATE), (64, TRUNCATED)] {
+        let hidden = format!(r#"{{"InstalledApps":[{{"package":"org.test{index}"}}]}}"#);
+        assert_eq!(
+            book.inspect([active.as_bytes(), hidden.as_bytes()]),
+            Ok(issue)
+        );
+        assert_eq!(book.count, 64);
+        assert!(book.read([active.as_bytes(), hidden.as_bytes()]).is_err());
+    }
+}
