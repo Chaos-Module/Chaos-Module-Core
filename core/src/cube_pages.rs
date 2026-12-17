@@ -17,6 +17,8 @@ mod cards;
 #[cfg(chaos_application_service)]
 mod app_confirm;
 #[cfg(chaos_application_service)]
+pub(crate) mod provider_route;
+#[cfg(chaos_application_service)]
 pub(crate) use app_confirm::{app_permit,app_prompt};
 #[cfg(chaos_target_generated)]
 pub(crate) mod extension;
@@ -328,6 +330,8 @@ pub(crate) unsafe fn pause() {
 }
 
 pub(crate) unsafe fn destroy() {
+    #[cfg(chaos_application_service)]
+    provider_route::destroy();
     cards::cancel_masked();
     #[cfg(chaos_application_service)]
     platform::p67_apps::access::suspend();
@@ -546,10 +550,14 @@ pub(crate) unsafe fn repaint() {
         let api = file_ui(owner, content);
         DELETE_PERMIT = file_permit;
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
+        #[cfg(chaos_application_service)]
+        if status == 0 { provider_route::rendered(); }
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
         if let Some(mode)=NAVIGATE {
             if mode==3 {
+                #[cfg(chaos_application_service)]
+                if provider_route::close() {return;}
                 SELECTED=None;
                 if FROM_MANAGER {FROM_MANAGER=false;platform::activity_page_back();return;}
             } else if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
@@ -715,6 +723,8 @@ pub(crate) unsafe fn back_within_tools() -> bool {
         }
     }
     cards::cancel_masked();
+    #[cfg(chaos_application_service)]
+    if provider_route::restore() {return true;}
     if DEPTH == 0 {
         // A provider's folder hierarchy lives inside page zero. Only leave
         // for the manager after the provider has no local Back action.

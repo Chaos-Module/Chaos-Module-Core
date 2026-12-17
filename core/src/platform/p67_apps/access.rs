@@ -25,6 +25,7 @@ const UNCONFIRMED: u32 = 5;
 const ABOUT_OPEN: u32 = 6;
 const SUSPEND: u32 = 7;
 const FACE: u32 = 8;
+const ROUTE_FAILED: u32 = 9;
 type Listener = unsafe extern "C" fn(u32, *const u8) -> i32;
 #[derive(Clone, Copy)]
 struct Binding {
@@ -172,6 +173,7 @@ pub(crate) unsafe fn release(owner: u32) {
     PAGE = None;
     LAUNCH = None;
     super::faces::release();
+    cube_pages::provider_route::abandon(owner);
     if (&*ptr::addr_of!(HIDDEN)).iter().any(|p| p[0] != 0) {
         let _ = reconcile(true);
     }
@@ -251,6 +253,9 @@ pub(super) unsafe fn tick() {
     let Some(b) = current() else {
         return;
     };
+    if !cube_pages::provider_route::tick() {
+        notify(ROUTE_FAILED, None);
+    }
     if (&*ptr::addr_of!(WATCH))
         .as_ref()
         .is_some_and(|w| !w.drain(false))
@@ -285,7 +290,9 @@ pub(super) unsafe fn tick() {
         }
     }
     if let Some(page) = ptr::replace(ptr::addr_of_mut!(PAGE), None) {
-        cube_pages::open_app_icon(b.index, page);
+        if !cube_pages::provider_route::open(b.index, b.owner, page) {
+            notify(ROUTE_FAILED, None);
+        }
     }
     if b.flags & APPS == 0 && !NEED_SYNC {
         return;
