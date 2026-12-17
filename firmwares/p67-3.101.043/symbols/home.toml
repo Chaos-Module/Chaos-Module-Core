@@ -139,3 +139,11 @@ calling_convention = "arm-aapcs"
 prototype = "int32_t(uint32_t,void*,uint32_t)"
 status = "static_recovered"
 evidence = "Chaos b2dcd6b9 P67 .043 supervisor/src/fw_api/capture.rs s541_clean_pixels."
+
+[[symbol]]
+name = "home_widget_list_class"
+address = 0x2CDBA28C
+isa = "data"
+prototype = "widget xlist class"
+status = "static_recovered"
+evidence = "P67 .043 AP class base xwin at +0, xlist name pointer 0x2CCAB2A0 at +20. Mirage half swipe: direct widget child spanning y=43..479."

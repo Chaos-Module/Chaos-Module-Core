@@ -49,6 +49,10 @@ pub(crate) unsafe fn button(p: u32) -> bool {
 pub(crate) unsafe fn object(p: u32) -> bool {
     valid(p) && word(p, 0) == S.home_page_class as u32
 }
+#[cfg(not(chaos_p67_v4))]
+pub(crate) unsafe fn widget_list(p: u32) -> bool {
+    valid(p) && word(p, 0) == S.home_widget_list_class as u32
+}
 pub(crate) unsafe fn dial_id() -> u32 {
     word(S.home_dial_id as u32, 0)
 }
@@ -193,9 +197,9 @@ pub(crate) unsafe fn stable() -> bool {
 #[cfg(chaos_p67_v4)]
 pub(crate) use panels::refresh;
 #[cfg(not(chaos_p67_v4))]
-pub(crate) unsafe fn refresh(i: usize, root: u32) {
+pub(crate) unsafe fn preview(i: usize, root: u32) -> Option<(u32, u32)> {
     if root == 0 || !(1..=3).contains(&i) {
-        return;
+        return None;
     }
     let slot = [
         S.home_cc_preview,
@@ -204,7 +208,7 @@ pub(crate) unsafe fn refresh(i: usize, root: u32) {
     ][i - 1];
     let image = word(slot as u32, 0);
     if !contains(word(root, 4), image) || word(image, 0) != S.home_img_class as u32 {
-        return;
+        return None;
     }
     let buffer = word(image, 0x34);
     if !data_range(buffer as usize, 28)
@@ -214,11 +218,21 @@ pub(crate) unsafe fn refresh(i: usize, root: u32) {
         || !(483840..=1048576).contains(&word(buffer, 12))
         || !data_range(word(buffer, 16) as usize, 483840)
     {
-        return;
+        return None;
     }
     if i < 3 && word(slot as u32, 4) != buffer {
-        return;
+        return None;
     }
+    Some((image, buffer))
+}
+#[cfg(chaos_p67_v4)]
+pub(crate) unsafe fn preview(i: usize, root: u32) -> Option<(u32, u32)> {
+    if i != 3 || root == 0 { return None; }
+    panels::preview(root)
+}
+#[cfg(not(chaos_p67_v4))]
+pub(crate) unsafe fn refresh(i: usize, root: u32) {
+    let Some((image, buffer)) = preview(i, root) else { return };
     let capture: unsafe extern "C" fn(u32, u32, u32) -> u32 = transmute(S.home_redraw);
     if capture(root, 15, buffer) == 1 {
         drop_image(buffer);

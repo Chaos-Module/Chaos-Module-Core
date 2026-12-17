@@ -173,7 +173,7 @@ pub(crate) unsafe fn launcher_still() -> bool {
 // The notification app owns its borrowed image until the delete callback.
 // Render only a live full-size xwin into that same active slot. Horizontal
 // tiles are live views on this firmware and have no private preview slots.
-unsafe fn preview(root: u32) -> Option<(u32, u32)> {
+pub(super) unsafe fn preview(root: u32) -> Option<(u32, u32)> {
     let ctx = word(S.home_notice_context as u32, 0);
     if !data_range(ctx as usize, 68) || word(ctx, 8) != root {
         return None;
