@@ -17,6 +17,19 @@
 
 卸载确认由宿主使用组件库的 `named_delete_confirmation` 渲染。滚动位置由 `identify_list` 标识，普通勾选沿用当前列表，翻页和新增错误提示切换到新位置。投递表盘及其选择器预览共用组件库 `lua/delivery.lua` 的文案和排版。设计来源和尺寸见[组件登记表](../modules/Chaos-UI-Components/README.md)。
 
+## 长标题和遮蔽输入
+
+[cube_keypad.h](../sdk/include/cube_keypad.h) 在卡片表后增加可选尾项。ARM32 的 UI 表至少为 108 字节。先用 `cube_keypad(ui)` 检查版本、长度及函数指针，旧宿主不支持时返回明确错误。
+
+| 组件 | 页面组合方式 |
+|---|---|
+| 短菜单 | `CUBE_ROW_MENU \| CUBE_ROW_LINK` 调用共享单行菜单卡。336 宽屏使用 324×106 卡面，可容纳九个汉字。 |
+| 应用和表盘名称 | `CUBE_ROW_SWITCH \| CUBE_ROW_WRAP` 为开关保留固定宽度。长名称自动换行，整卡仍是一个点击区域。 |
+| 单选项 | `CUBE_ROW_RADIO` 按实际行数排版，选中项再加 `CUBE_ROW_CHECKED`。P67 单行高 106，双行高 149，标记直径 36。 |
+| 独立数字输入 | `masked_keypad(owner, filled, base)` 作为页眉下唯一控件。仅传入 0 到 6 的已输入位数，组件不接收输入内容。 |
+
+数字事件为 `base` 至 `base + 9`，删除为 `base + 10`。离开或暂停时宿主发送 `base + 11` 取消事件，不提供写入权限。调用方负责清除自己的输入、拒绝迟到事件，并在标题中指明用途。这个控件不提供设备解锁、系统认证或通用输入法的预览与历史功能。
+
 ## 获得绘制表
 
 ```rust
