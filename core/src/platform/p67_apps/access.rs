@@ -22,6 +22,7 @@ const OFF_BODY: u32 = 3;
 const PRESENTED: u32 = 4;
 const UNCONFIRMED: u32 = 5;
 const ABOUT_OPEN: u32 = 6;
+const SUSPEND: u32 = 7;
 type Listener = unsafe extern "C" fn(u32, *const u8) -> i32;
 #[derive(Clone, Copy)]
 struct Binding {
@@ -71,6 +72,12 @@ unsafe fn notify(kind: u32, package: Option<&Package>) -> i32 {
     DELIVERING = 0;
     BUSY = false;
     r
+}
+
+/// No write permit. A provider may invalidate page-local authorizations
+/// even when the covered view has handed off to a numeric input provider.
+pub(crate) unsafe fn suspend() -> bool {
+    current().is_some() && notify(SUSPEND, None) > 0
 }
 
 pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32) -> Result<i32> {

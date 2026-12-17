@@ -315,6 +315,8 @@ pub(crate) unsafe fn resume() {
 
 pub(crate) unsafe fn pause() {
     cards::cancel_masked();
+    #[cfg(chaos_application_service)]
+    { DIRTY |= platform::p67_apps::access::suspend(); }
     #[cfg(chaos_target_generated)]
     editor::cancel();
     cancel_repaint();
@@ -327,6 +329,8 @@ pub(crate) unsafe fn pause() {
 
 pub(crate) unsafe fn destroy() {
     cards::cancel_masked();
+    #[cfg(chaos_application_service)]
+    platform::p67_apps::access::suspend();
     #[cfg(chaos_target_generated)]
     editor::reset();
     cancel_repaint();

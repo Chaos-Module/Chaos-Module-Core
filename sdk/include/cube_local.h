@@ -25,11 +25,14 @@ enum {
  * PRESENTED means the selected app has a live engine in the foreground.
  * UNCONFIRMED does not prove the request failed. Only the two completion
  * callbacks may also replace the authenticated record.
+ * SUSPEND is a read-only page lifecycle notice. Return positive to
+ * request a fresh render before the tools surface becomes visible again.
  * WEAR_BEGIN and WEAR_END are event-only with NULL,0. Beginning requires a
  * fresh on-body observation. Rewear never restarts a stopped observation. */
 enum {
   CUBE_NOTICE_QUERY=1, CUBE_NOTICE_REQUEST, CUBE_NOTICE_OFF_BODY,
-  CUBE_NOTICE_PRESENTED, CUBE_NOTICE_UNCONFIRMED, CUBE_NOTICE_ABOUT
+  CUBE_NOTICE_PRESENTED, CUBE_NOTICE_UNCONFIRMED, CUBE_NOTICE_ABOUT,
+  CUBE_NOTICE_SUSPEND
 };
 enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2 };
 typedef int32_t (*cube_local_listener)(uint32_t event,const char *package);
