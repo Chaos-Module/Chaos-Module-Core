@@ -41,6 +41,7 @@ impl Screen {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct View {
+    update_revision: u32,
     screen: Screen,
     indices: [Option<usize>; ROWS],
     states: [Option<ModuleState>; ROWS],
@@ -468,6 +469,7 @@ unsafe fn refresh(page: &mut Page) {
         }
     };
     let view = View {
+        update_revision: cube_intake::update_revision(),
         screen: page.screen,
         indices,
         states,
@@ -498,7 +500,7 @@ unsafe fn refresh(page: &mut Page) {
                 if let Some(switch) = view.switch {
                     details.set_switch(switch);
                 }
-                if page.view.is_some_and(|old| old.states != view.states) {
+                if page.view.is_some_and(|old| old.states != view.states || old.update_revision != view.update_revision) {
                     render_detail_cards(&components::backend(), details, index, name, state);
                 }
                 page.view = Some(view);
@@ -866,12 +868,16 @@ unsafe fn render_detail_cards(
 }
 
 fn detail_status<'a>(index:usize,state:ModuleState,out:&'a mut [u8;128])->&'a [u8] {
+    if cube_intake::update_waiting(index) {
+        return "更新已就绪，重启后生效\0".as_bytes();
+    }
     let label=match state {
         ModuleState::Active=>"启用\0".as_bytes(),
         ModuleState::Installed=>"未启用\0".as_bytes(),
         _=>status(state),
     };
-    let version=cube_intake::module_version(index).unwrap_or(b"?\0");
+    let version=cube_intake::module_version(index);
+    let version=version.as_ref().map_or(b"?\0".as_slice(), |v| &v[..]);
     let mut offset=0;
     for part in [label," 版本号: ".as_bytes(),version] {
         let length=part.iter().position(|&b|b==0).unwrap_or(part.len());

@@ -108,9 +108,42 @@ pub(crate) fn module_id(index: usize) -> Option<&'static [u8]> {
     APPROVED_PACKAGES.get(index).map(|p| p.id)
 }
 
-/// Display version from the same verified package manifest as this catalog.
-pub(crate) fn module_version(index:usize)->Option<&'static [u8]> {
-    APPROVED_PACKAGES.get(index).map(|p|p.version)
+pub(crate) fn update_revision() -> u32 {
+    #[cfg(feature = "signed-updates")]
+    { updates::revision() }
+    #[cfg(not(feature = "signed-updates"))]
+    { 0 }
+}
+
+pub(crate) fn update_waiting(index: usize) -> bool {
+    #[cfg(feature = "signed-updates")]
+    { extension_slot() == Some(index) && updates::display().is_some_and(|v| v[32] != 0) }
+    #[cfg(not(feature = "signed-updates"))]
+    { let _ = index; false }
+}
+
+/// Only the selected image's signed routes are exposed to the active page owner.
+#[cfg(chaos_target_generated)]
+pub(crate) fn extension_pages() -> [u8; 16] {
+    #[cfg(feature = "signed-updates")]
+    {
+        let Some(view) = updates::display() else { return [0; 16] };
+        if view[0] != 0 { return view[16..32].try_into().unwrap(); }
+    }
+    core::array::from_fn(|i| EXTENSION_PAGES.get(i).copied().unwrap_or(0) as u8)
+}
+
+/// Copy the version. No pointer into mutable worker storage crosses the UI boundary.
+pub(crate) fn module_version(index: usize) -> Option<[u8; 16]> {
+    let package = APPROVED_PACKAGES.get(index)?;
+    #[cfg(feature = "signed-updates")]
+    if package.detached() {
+        let view = updates::display()?;
+        if view[0] != 0 { return Some(view[..16].try_into().unwrap()); }
+    }
+    let mut bytes = [0; 16];
+    bytes.get_mut(..package.version.len())?.copy_from_slice(package.version);
+    Some(bytes)
 }
 
 /// Prepare only this approved module's private settings directory.

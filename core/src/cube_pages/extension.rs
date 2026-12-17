@@ -8,19 +8,19 @@ pub(crate) fn slot() -> Option<usize> {
     cube_intake::extension_slot()
 }
 
-const ROUTES: &[u32] = cube_intake::EXTENSION_PAGES;
-static mut LINKS: [*mut c_void; ROUTES.len()] = [ptr::null_mut(); ROUTES.len()];
-static mut HOME_STATE: Option<ModuleState> = None;
+const EMPTY: [(*mut c_void, u32); 16] = [(ptr::null_mut(), 0); 16];
+static mut LINKS: [(*mut c_void, u32); 16] = EMPTY;
+static mut HOME_STATE: Option<(ModuleState, u32)> = None;
 
 pub(crate) unsafe fn home_changed() -> bool {
-    slot().is_some() && HOME_STATE != Some(status())
+    slot().is_some() && HOME_STATE != Some((status(), cube_intake::update_revision()))
 }
 
 pub(crate) unsafe fn home(parent: *mut c_void, y: i32) -> i32 {
-    LINKS = [ptr::null_mut(); ROUTES.len()];
+    LINKS = EMPTY;
     let Some(index) = slot() else { return y };
     let state = status();
-    HOME_STATE = Some(state);
+    HOME_STATE = Some((state, cube_intake::update_revision()));
     let b = components::backend();
     if state == ModuleState::Disabled {
         chaos_ui::section_heading(&b, parent, y + 15, "扩展\0".as_bytes());
@@ -31,8 +31,9 @@ pub(crate) unsafe fn home(parent: *mut c_void, y: i32) -> i32 {
         return y;
     };
     let mut bottom = y;
-    for (n, &page) in ROUTES.iter().enumerate() {
-        if page >= pages.count {
+    for (n, id) in cube_intake::extension_pages().into_iter().enumerate() {
+        let page = u32::from(id);
+        if page == 0 || page >= pages.count {
             continue;
         }
         let Some(title) = text((pages.title)(page), 128) else {
@@ -45,7 +46,7 @@ pub(crate) unsafe fn home(parent: *mut c_void, y: i32) -> i32 {
             bottom += chaos_ui::EDIT_GAP;
         }
         let (object, h) = chaos_ui::wrapping_action_card(&b, parent, bottom, title, Some(shortcut));
-        LINKS[n] = object;
+        LINKS[n] = (object, page);
         bottom += h;
     }
     bottom
@@ -59,14 +60,13 @@ unsafe extern "C" fn shortcut(event: *mut c_void) {
     if object.is_null() {
         return;
     }
-    let Some(n) = (&*ptr::addr_of!(LINKS))
+    let Some(&(_, page)) = (&*ptr::addr_of!(LINKS))
         .iter()
-        .position(|&link| link == object)
+        .find(|&&(link, _)| link == object)
     else {
         return;
     };
     let Some(index) = slot() else { return };
-    let page = ROUTES[n];
     if active_pages(index).is_some_and(|(pages, _)| page < pages.count) {
         ENTRY_PAGE = Some((index, page));
         open_module(index);
