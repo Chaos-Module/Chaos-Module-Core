@@ -16,11 +16,12 @@ LIVE = """
 #[no_mangle]
 pub unsafe extern "C" fn live(op: u32, root: u32, owner: u32, texture: u32) -> u32 {
     use display::grid::live;
-    match op {
-        0 => live::bind(root, owner, texture) as u32,
-        1 => live::sampling(root) as u32,
-        2 => { live::present(root, texture); 0 },
-        _ => { live::detach(root, op == 4); 0 }
+    let i = (op >> 8) as usize;
+    match op & 255 {
+        0 => live::bind(i, root, owner, texture) as u32,
+        1 => live::sampling(i, root) as u32,
+        2 => { live::present(i, root, texture); 0 },
+        _ => { live::detach(i, root, op & 255 == 4); 0 }
     }
 }
 """
@@ -113,6 +114,22 @@ def verify(ap):
     draw()
     assert not queue and len(removed) == 1 and len(invalidated) == 4
     assert len(events) == 2 and events[0] == events[1]
+    # The non-launcher bindings must also work with the grid torn down.
+    m.put(s["launcher_grid_slot"], 0)
+    m.put(root + 44, 0)
+    for index, x, y, expected in (
+        (1, -168, 0, (0, 0, 167, 479)),
+        (2, 168, 0, (168, 0, 335, 479)),
+        (3, 0, -240, (0, 0, 335, 239)),
+        (4, 0, 240, (0, 240, 335, 479)),
+    ):
+        rect(root + 28, (x, y, x + 335, y + 479))
+        assert operation(index << 8) and operation((index << 8) | 1)
+        draw()
+        assert queue.pop() == (TEXTURE, expected)
+        operation((index << 8) | 3)
+        draw()
+        assert not queue
     print("P67 v4 live launcher passed stock scroll, screen clipping, texture swap and delete-safe detach")
 
 

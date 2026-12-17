@@ -315,6 +315,7 @@ def check(ap, build, identifier="system_appearance"):
     control = panel(20, "home_control_root")
     widget = panel(0, "home_widget_root")
     notice = panel(60, "home_notice_root")
+    widget_list = native(widget, "home_widget_list_class", 0, 43, 336, 437)
     widget_card = native(widget, "home_page_class")
     widget_detail = native(widget_card, "home_page_class")
     notice_card = native(notice, "home_page_class")
@@ -507,7 +508,29 @@ def check(ap, build, identifier="system_appearance"):
     stub("dial_snapshot", lambda: borrowed.append(image) or image)
     stub("dial_snapshot_return", lambda p: returned.append(p) or 1)
 
+    layer = m.alloc(128)
+    draws = []
+    def submit(dst, desc, area):
+        assert dst == layer and m.words(area, 4) == (0, 0, 335, 479)
+        draws.append((m.words(desc+28)[0], m.words(layer+24,4)))
+        return 0
+    stub("surface_invalidate", lambda p: 0)
+    stub("surface_image_init", lambda p: 0)
+    stub("surface_draw_image", submit)
+
+    def draw_panel(parent):
+        clip = (6, 10, 328, 468)
+        m.cpu.mem_write(layer+24,struct.pack("<4I",*clip))
+        draws.clear()
+        before = len(borrowed)
+        m.event(parent,25,layer)
+        assert m.words(layer+24,4) == clip and len(borrowed) == before
+        assert len(draws)==1, draws
+        return draws[0]
+
     def texture(parent):
+        if any(code == 25 for _,code,_ in events(parent)):
+            return [draw_panel(parent)[0]]
         return [
             m.nodes[p]["descriptor"]
             for p in children(parent)
@@ -540,6 +563,22 @@ def check(ap, build, identifier="system_appearance"):
         and m.nodes[widget_detail]["style"][29] == 0
     )
     assert m.nodes[notice_card]["style"][29] == 255
+    assert m.nodes[widget_list]["style"][29] == 0
+    for panel_root, x, clip in ((control,-168,(6,10,167,468)), (widget,168,(168,10,328,468))):
+        def move(dx):
+            m.cpu.mem_write(panel_root+28,struct.pack("<4i",dx,0,dx+335,479))
+        move(x)
+        old = draw_panel(panel_root)
+        assert old[1] == clip
+        color((0,0,200))
+        wait(1500)
+        changed = draw_panel(panel_root)
+        assert changed[1] == clip and changed[0] != old[0]
+        assert sample(panel_root) == bytes([0,0,140,255])
+        move(0)
+        color((100,0,0))
+        wait(1500)
+        assert sample(panel_root) == bytes([70,0,0,255])
     m.nodes[widget_card]["style"][29] = 67
     m.event(widget_detail, 36)
     del m.nodes[widget_detail]
@@ -586,6 +625,7 @@ def check(ap, build, identifier="system_appearance"):
     assert sample(launcher) == bytes([0, 140, 0, 255])
     tap("静态背景")
     wait()
+    assert m.nodes[widget_list]["style"][29] == 255
     assert m.nodes[widget_card]["style"][29] == 67
     assert texture(button) and m.nodes[button]["style"][29] == 97
     n = len(borrowed)
