@@ -1,0 +1,55 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "wear_current"
+address = 0x0CA41289
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "AP 51930767, getter reads the normalized byte set by wrist_wear_status_init. 0 unknown, 1 off body, 2 on body."
+
+[[symbol]]
+name = "wear_topic"
+address = 0x2CCDB8C8
+isa = "data"
+prototype = "const struct orb_metadata *"
+status = "static_recovered"
+evidence = "Literal at CA4115C resolves to algo_off_body metadata. Record size 16, byte 8 is 0 off, 1 on."
+
+[[symbol]]
+name = "wear_open"
+address = 0x0C2E97AD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const void *topic, int flags)"
+status = "static_recovered"
+evidence = "CA41172 subscribes with topic and zero flags. Negative result bypasses read and close."
+
+[[symbol]]
+name = "wear_check"
+address = 0x0C2E981D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, uint8_t *updated)"
+status = "static_recovered"
+evidence = "CA41180 checks a one-byte update flag. C2E9822 uses request A91."
+
+[[symbol]]
+name = "wear_read"
+address = 0x0C2E97C5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, void *record, uint32_t size)"
+status = "static_recovered"
+evidence = "CA4122E accepts only a full record. CA41236 reads offset 8, CA41238 adds one to normalize."
+
+[[symbol]]
+name = "wear_close"
+address = 0x0C2E9651
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "CA4119C closes the subscriber once on all paths after successful open. C2E9654 calls the file close service."

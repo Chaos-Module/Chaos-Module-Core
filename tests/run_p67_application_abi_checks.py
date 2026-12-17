@@ -17,6 +17,9 @@ BASE = 0x0C0C0000
 RAM = 0x20000000
 RETURN = RAM + 0x1000
 PREFIXES = {
+    "wear_current": "e4e8da67ccf38eb1b988", "wear_open": "660adcae9b095151d65b",
+    "wear_check": "7401dc139848aea17f2b", "wear_read": "1f3fbdd917a398fa8b9f",
+    "wear_close": "53b84085bb6b13bfd5bd",
     "app_launcher_remove": "8bdeba67a03eaaee7978", "quickapp_info": "ae1fcf5be555cf89c282",
     "quickapp_register": "f015bfa44a2cb8c09f34", "quickapp_context": "f84b2e3cb28ba70bf54f",
     "quickapp_launch": "6a624ce0a89ef7174cf5", "quickapp_uninstall": "612188bfdb29c766db7d",
@@ -26,7 +29,7 @@ PREFIXES = {
 def verify(ap):
     profile = tomllib.loads((FW / "profile.toml").read_text())
     assert hashlib.sha256(ap).hexdigest() == profile["ap_sha256"]
-    symbols = {s["name"]: s["address"] for name in ("theme", "applications")
+    symbols = {s["name"]: s["address"] for name in ("theme", "applications", "wear")
                for s in tomllib.loads((FW / "symbols" / (name + ".toml")).read_text())["symbol"]}
     for fn, check in PREFIXES.items():
         pos = symbols[fn] - BASE - 1
@@ -50,6 +53,12 @@ def verify(ap):
         cpu.emu_start(symbols[key], RETURN, count=500)
         assert cpu.reg_read(UC_ARM_REG_PC) == RETURN
         return cpu.reg_read(UC_ARM_REG_R0)
+    topic = symbols["wear_topic"] - 0x20000000 - BASE
+    name, size = struct.unpack_from("<IH", ap, topic)
+    assert size == 16 and ap[name-0x20000000-BASE:].startswith(b"algo_off_body\0")
+    for normalized in range(3):
+        cpu.mem_write(0x2013DBF0, bytes([normalized]))
+        assert call("wear_current", 0) == normalized
     exists = True
     def intercept(uc, address, _size, _data):
         r0, r1, r2 = (uc.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
@@ -85,7 +94,7 @@ def verify(ap):
     exists = False
     assert call("quickapp_info", pkg, info) == 0xffffffff
     assert call("quickapp_context", pkg) == 0
-    print("P67 3.101.043 application ABI: symbols, context, proxy fields and missing records passed")
+    print("P67 3.101.043 application ABI: wear topic, state, context, proxy fields and missing records passed")
 
 
 if __name__ == "__main__":
