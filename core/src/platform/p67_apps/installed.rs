@@ -169,19 +169,25 @@ unsafe fn capture_value(row: &Row, value: &mut [u8]) -> Result<()> {
 /// Missing stock metadata does not block hiding. It is never sufficient
 /// evidence to reconstruct an installation after a cold start.
 pub(super) unsafe fn capture(owner: u32, row: &Row) -> Result<Option<Bytes>> {
-    let Ok(info) = registry::installed(row) else {
-        return Ok(None);
-    };
-    if !ram(info[8], 312) {
-        return Ok(None);
-    }
-    let count = word(info[8], 304) as usize;
-    if !(1..=MAX_NAMES).contains(&count) {
-        return Ok(None);
-    }
     let Ok(hash) = manifest(row) else {
         return Ok(None);
     };
+    // Never dereference a borrowed installed record outside the PM mutex.
+    // Only retain a scalar size across allocation. capture_value obtains a
+    // fresh record and checks its identity and length again under the lock.
+    let count = {
+        let _guard = Manager::acquire()?;
+        let Ok(info) = registry::installed(row) else {
+            return Ok(None);
+        };
+        if !ram(info[8], 312) {
+            return Ok(None);
+        }
+        word(info[8], 304) as usize
+    };
+    if !(1..=MAX_NAMES).contains(&count) {
+        return Ok(None);
+    }
     let mut receipt = Bytes::zeroed(TAG + PREFIX + count * NAME)?;
     let (tag, value) = receipt.split_at_mut(TAG);
     capture_value(row, value)?;
