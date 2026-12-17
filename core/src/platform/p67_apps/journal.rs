@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Five small, fixed-name files form one application snapshot. Before the
+//! Six catalog files and an optional, host-selected local record. Before the
 //! first replacement, publish a journal of old and new SHA-256 digests. Its
 //! removal is the commit point. An interrupted writer is rolled back only if
 //! every changed file still belongs to that transaction.
@@ -14,7 +14,10 @@ use crate::platform::{
     p67_storage::{self as disk, Buffer},
 };
 pub(super) type Bytes = Buffer<MAX_VIEW>;
-pub(super) const COUNT: usize = 5;
+pub(super) const COUNT: usize = 6;
+// Never read another module's local record for ordinary inventory operations.
+// Only the controlled writer includes this seventh participant.
+const PARTICIPANTS: usize = COUNT + 1;
 type Files = [Bytes; COUNT];
 struct Path {
     live: &'static [u8],
@@ -32,16 +35,23 @@ macro_rules! file {
         }
     };
 }
-const PATHS: [Path; COUNT] = [
+const PATHS: [Path; PARTICIPANTS] = [
     file!("apps.json", "visible", MAX_JSON),
     file!("apps.json_hide", "hidden", MAX_JSON),
     file!("chaos/appmgr_keep.bin", "keep", KEEP_LEN),
     file!("chaos/appmgr_excl.bin", "exclude", EXCL_LEN),
     file!("chaos/appmgr_apply.cfg", "mode", 2),
+    file!("chaos/appmgr_scope.bin", "scope", super::prefs::SCOPE_LEN),
+    Path {
+        live: super::EXTENSION_RECORD,
+        next: b"/data/chaos/apps-record.next\0",
+        backup: b"/data/chaos/apps-record.before\0",
+        limit: 12288 + 32,
+    },
 ];
 const LOG: &[u8] = b"/data/chaos/apps.commit\0";
 const TEMP: &[u8] = b"/data/chaos/apps.prepare\0";
-const BODY: usize = 8 + 64 * COUNT;
+const BODY: usize = 8 + 64 * PARTICIPANTS;
 const LEN: usize = BODY + 32;
 const IO: i32 = -5;
 const NEEDS_RECOVERY: i32 = -117;
@@ -50,7 +60,7 @@ fn read(i: usize) -> Result<Bytes> {
 }
 pub(super) fn snapshot() -> Result<Files> {
     recover()?;
-    Ok([read(0)?, read(1)?, read(2)?, read(3)?, read(4)?])
+    Ok([read(0)?, read(1)?, read(2)?, read(3)?, read(4)?, read(5)?])
 }
 /// Inspection tolerates bad preference lengths and larger JSON without
 /// relaxing snapshot(), recover() or commit() for mutable callers.
@@ -70,6 +80,7 @@ pub(super) fn listing() -> Result<(Files, bool)> {
         preference(2)?,
         preference(3)?,
         preference(4)?,
+        preference(5)?,
     ];
     Ok((files, invalid))
 }
@@ -95,16 +106,24 @@ fn replace(from: &[u8], to: &[u8]) -> Result<()> {
         Err(IO)
     }
 }
-fn recover() -> Result<()> {
+pub(super) fn recover() -> Result<()> {
     let log: Bytes = disk::load(LOG, LEN, true)?;
     if log.is_empty() {
         return Ok(());
     }
-    if log.len() != LEN
-        || &log[..4] != b"AMJ1"
+    // AMJ1 can have been left behind by the previous five-file writer.
+    let count = match log.get(..4) {
+        Some(b"AMJ1") => 5,
+        Some(b"AMJ2") => PARTICIPANTS,
+        _ => return Err(BAD),
+    };
+    let body = 8 + 64 * count;
+    if log.len() != body + 32
         || log[4] == 0
-        || log[4] >> COUNT != 0
-        || digest(&log[..BODY]) != log[BODY..]
+        || log[4] >> count != 0
+        || log[5] & !log[4] != 0
+        || digest(&log[..body]) != log[body..]
+        || log[4] & (1 << COUNT) != 0 && super::EXTENSION_RECORD.len() < 2
     {
         return Err(BAD);
     }
@@ -159,16 +178,47 @@ pub(super) fn check(input: &Files) -> Result<()> {
     Ok(())
 }
 pub(super) fn commit(input: &Files, plan: &[Option<Bytes>; COUNT]) -> Result<()> {
-    if input
-        .iter()
-        .zip(&PATHS)
-        .any(|(file, path)| file.len() > path.limit)
-    {
+    commit_with_record(input, plan, None)
+}
+
+pub(super) fn commit_with_record(
+    files: &Files,
+    changes: &[Option<Bytes>; COUNT],
+    record: Option<(&[u8], &[u8])>,
+) -> Result<()> {
+    if record.is_some() && super::EXTENSION_RECORD.len() < 2 {
+        return Err(-13);
+    }
+    let input: [&[u8]; PARTICIPANTS] = core::array::from_fn(|i| {
+        if i == COUNT {
+            record.map_or(&[][..], |v| v.0)
+        } else {
+            &files[i]
+        }
+    });
+    let plan: [Option<&[u8]>; PARTICIPANTS] = core::array::from_fn(|i| {
+        if i == COUNT {
+            record.map(|v| v.1)
+        } else {
+            changes[i].as_deref()
+        }
+    });
+    let paths = &PATHS[..COUNT + usize::from(record.is_some())];
+    let check_all = || {
+        for (p, bytes) in paths.iter().zip(input) {
+            if bytes.len() > p.limit {
+                return Err(-75);
+            }
+            disk::matches(p.live, bytes)?;
+        }
+        Ok(())
+    };
+    disk::matches(LOG, &[])?;
+    if input.iter().zip(paths).any(|(b, p)| b.len() > p.limit) {
         return Err(-75);
     }
-    disk::matches(LOG, &[])?;
     let mut log = [0u8; LEN];
-    log[..4].copy_from_slice(b"AMJ1");
+    log[..4].copy_from_slice(b"AMJ2");
     for (i, change) in plan.iter().enumerate() {
         let Some(next) = change else {
             continue;
@@ -184,27 +234,27 @@ pub(super) fn commit(input: &Files, plan: &[Option<Bytes>; COUNT]) -> Result<()>
             log[5] |= 1 << i;
         }
         let pos = 8 + 64 * i;
-        log[pos..pos + 32].copy_from_slice(&digest(&input[i]));
+        log[pos..pos + 32].copy_from_slice(&digest(input[i]));
         log[pos + 32..pos + 64].copy_from_slice(&digest(next));
     }
     let mask = log[4];
     if mask == 0 {
-        return check(input);
+        return check_all();
     }
     let checksum = digest(&log[..BODY]);
     log[BODY..].copy_from_slice(&checksum);
     let prepare = (|| {
-        for (i, p) in PATHS.iter().enumerate() {
+        for (i, p) in paths.iter().enumerate() {
             if mask & (1 << i) == 0 {
                 continue;
             }
             if !input[i].is_empty() {
-                disk::stage(p.backup, &input[i])?;
+                disk::stage(p.backup, input[i])?;
             }
-            disk::stage(p.next, plan[i].as_deref().ok_or(BAD)?)?;
+            disk::stage(p.next, plan[i].ok_or(BAD)?)?;
         }
         disk::stage(TEMP, &log)?;
-        check(input)?;
+        check_all()?;
         disk::matches(LOG, &[])?;
         replace(TEMP, LOG)
     })();
@@ -216,16 +266,16 @@ pub(super) fn commit(input: &Files, plan: &[Option<Bytes>; COUNT]) -> Result<()>
     }
     let publish = (|| {
         disk::matches(LOG, &log)?;
-        for (i, p) in PATHS.iter().enumerate() {
+        for (i, p) in paths.iter().enumerate() {
             if mask & (1 << i) != 0 {
-                let next = plan[i].as_deref().ok_or(BAD)?;
+                let next = plan[i].ok_or(BAD)?;
                 disk::matches(p.next, next)?;
-                disk::matches(p.live, &input[i])?;
+                disk::matches(p.live, input[i])?;
                 replace(p.next, p.live)?;
             }
         }
-        for (i, p) in PATHS.iter().enumerate() {
-            disk::matches(p.live, plan[i].as_deref().unwrap_or(&input[i]))?;
+        for (i, p) in paths.iter().enumerate() {
+            disk::matches(p.live, plan[i].unwrap_or(input[i]))?;
         }
         remove(LOG)
     })();

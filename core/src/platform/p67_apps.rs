@@ -14,6 +14,7 @@ mod size;
 mod snapshot;
 
 use crate::{cube_intake, cube_pages, cube_runtime};
+use cube_intake::EXTENSION_RECORD;
 use catalog::{name, Entry, EXCLUDED, HIDDEN, LIMIT, RESTART};
 use core::{mem, ptr};
 use sha2::{Digest, Sha256};

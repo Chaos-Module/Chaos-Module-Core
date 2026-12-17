@@ -798,10 +798,12 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     default_tools = [key for key in home if key in home_slots]
     initial = ", ".join(str(home_slots[key]) for key in default_tools)
     routes = detached[0]["home_pages"] if detached else []
+    record = detached[0]["settings_directory"] + "/local.bin" if detached else ""
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
                      + update_spec
+                     + f'#[cfg(chaos_application_service)] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
                      + f"pub(crate) const EXTENSION_PAGES: &[u32] = &{routes};\n"
                      + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,

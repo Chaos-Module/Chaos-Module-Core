@@ -16,6 +16,7 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).into()
 }
+const EXTENSION_RECORD: &[u8] = b"/data/cube/fixture/settings/local.bin\0";
 const A: &[u8] = b"/data/apps.json\0";
 const B: &[u8] = b"/data/apps.json_hide\0";
 const MODE: &[u8] = b"/data/chaos/appmgr_apply.cfg\0";
@@ -24,13 +25,14 @@ fn bytes(data: &[u8]) -> journal::Bytes {
     out.copy_from_slice(data);
     out
 }
-fn update() -> [Option<journal::Bytes>; 5] {
+fn update() -> [Option<journal::Bytes>; journal::COUNT] {
     [
         Some(bytes(b"all")),
         Some(bytes(b"none")),
         None,
         None,
         Some(bytes(b"21")),
+        None,
     ]
 }
 fn setup() {
@@ -281,4 +283,52 @@ fn bounded_inspection_cannot_publish_truncated_duplicate_or_invalid_data() {
         p67_storage::matches(A, doc.as_bytes()).unwrap();
         fs(|s| assert!(s.handles.is_empty()));
     }
+}
+
+#[test]
+fn sealed_record_and_visibility_commit_recover_as_one_unit() {
+    let scope = b"/data/chaos/appmgr_scope.bin\0";
+    for name in [A, B, scope, EXTENSION_RECORD] {
+        setup();
+        put(EXTENSION_RECORD, b"old record");
+        let old = journal::snapshot().unwrap();
+        let mut plan = update();
+        plan[5] = Some(bytes(b"managed"));
+        fs(|s| s.interrupt_on = Some(name.to_vec()));
+        assert!(std::panic::catch_unwind(|| journal::commit_with_record(
+            &old,
+            &plan,
+            Some((b"old record", b"new record"))
+        ))
+        .is_err());
+        journal::recover().unwrap();
+        p67_storage::matches(A, b"active").unwrap();
+        p67_storage::matches(B, b"hidden").unwrap();
+        p67_storage::matches(scope, b"").unwrap();
+        p67_storage::matches(EXTENSION_RECORD, b"old record").unwrap();
+        assert_eq!(
+            journal::commit_with_record(&old, &plan, Some((b"wrong", b"new record"))),
+            Err(STALE)
+        );
+        journal::commit_with_record(&old, &plan, Some((b"old record", b"new record"))).unwrap();
+        p67_storage::matches(scope, b"managed").unwrap();
+        p67_storage::matches(EXTENSION_RECORD, b"new record").unwrap();
+        fs(|s| assert!(s.handles.is_empty()));
+    }
+}
+
+#[test]
+fn previous_five_file_journal_still_recovers() {
+    setup();
+    let mut log = [0u8; 8 + 5 * 64 + 32];
+    log[..6].copy_from_slice(b"AMJ1\x01\x01");
+    log[8..40].copy_from_slice(&digest(b"before"));
+    log[40..72].copy_from_slice(&digest(b"active"));
+    let checksum = digest(&log[..328]);
+    log[328..].copy_from_slice(&checksum);
+    put(b"/data/chaos/apps-visible.before\0", b"before");
+    put(b"/data/chaos/apps.commit\0", &log);
+    journal::recover().unwrap();
+    p67_storage::matches(A, b"before").unwrap();
+    fs(|s| assert_eq!(s.files.len(), 2));
 }

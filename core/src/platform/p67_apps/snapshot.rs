@@ -206,6 +206,7 @@ impl Snapshot {
             Some(keep),
             None,
             None,
+            None,
         ];
         journal::commit(&self.raw, &plan)
     }
@@ -231,7 +232,7 @@ impl Snapshot {
         removed: &[Package],
     ) -> Result<()> {
         self.writable()?;
-        let mut plan = [None, None, None, None, None];
+        let mut plan = [const { None }; COUNT];
         if visibility {
             if self.needs_migration() {
                 plan[0] = Some(self.encode(0)?);
