@@ -21,8 +21,9 @@ CHAOS = b"/data/chaos/"
 KEEP, EXCL, MODE = (CHAOS + b"appmgr_" + suffix for suffix in (b"keep.bin", b"excl.bin", b"apply.cfg"))
 JOURNAL = CHAOS + b"apps.commit"
 PREPARE = CHAOS + b"apps.prepare"
-LIVE = {VISIBLE, HIDDEN, KEEP, EXCL, MODE}
-STAGED = {CHAOS + b"apps-" + key + suffix for key in (b"visible", b"hidden", b"keep", b"exclude", b"mode")
+SCOPE = CHAOS + b"appmgr_scope.bin"
+LIVE = {VISIBLE, HIDDEN, KEEP, EXCL, MODE, SCOPE}
+STAGED = {CHAOS + b"apps-" + key + suffix for key in (b"visible", b"hidden", b"keep", b"exclude", b"mode", b"scope")
           for suffix in (b".next", b".before")} | {PREPARE}
 FILES = LIVE | STAGED | {JOURNAL}
 DEMO = b"/data/app/com.example.clock"
