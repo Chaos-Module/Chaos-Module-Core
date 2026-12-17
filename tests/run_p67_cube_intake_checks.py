@@ -460,6 +460,33 @@ def verify_connect_pages(ap, package, build):
     print("P67 ChaosConnect settings, task opt-in, session-bound approval and navigation passed.")
 
 
+def check_more(probe, root, *, file_active):
+    # Home can stay mounted underneath More and has its own management
+    # entry. Count only the controls belonging to this active page.
+    def within(handle):
+        while handle in probe.nodes:
+            if probe.nodes[handle]["flags"] & 1:
+                return False
+            if handle == root:
+                return True
+            handle = probe.nodes[handle]["parent"]
+        return False
+
+    visible = [node for h, node in probe.nodes.items() if node["text"] and within(h)]
+    labels = [n["text"].replace("\n", "") for n in visible]
+    has_extension = any(p["id"] == "feature_pack" for p in PACKAGES)
+    assert all(labels.count(title) == 1 for title in ("更多", "工具", "编辑")), labels
+    assert labels.count("文件管理") == int(file_active)
+    assert labels.count("功能扩展包") == int(has_extension)
+    assert labels.count("暂无已启用功能") == int(not file_active and not has_extension)
+    if has_extension:
+        entry = probe.nodes[visible[labels.index("功能扩展包")]["parent"]]
+        assert any(code == 7 for _, code, _ in entry["events"])
+        if file_active:
+            tool = probe.nodes[visible[labels.index("文件管理")]["parent"]]
+            assert tool["style"][8] < entry["style"][8]
+
+
 def verify_tools(ap, package, core, contents):
     # A push keeps the outgoing tree mounted for the duration of the spring.
     # Advance the mock clock before checking which labels remain on screen.
@@ -484,11 +511,12 @@ def verify_tools(ap, package, core, contents):
     )
     probe.files[b"/data/photos"] = struct.pack("<B97s", 8, PREVIEW_NAME.encode())
     probe.files[BROWSED_FILE] = b"Chaos preview"
-    probe.mount(3)
-    assert probe.visible("工具", "暂无已启用功能") and not probe.visible("文件管理")
+
+    root = probe.mount(3)
+    check_more(probe, root, file_active=False)
     probe.transfer(contents)
     probe.request_lifecycle(b"active\n")
-    assert probe.visible("文件管理") and not probe.visible("暂无已启用功能")
+    check_more(probe, root, file_active=True)
     probe.select("文件管理")
     assert probe.visible("文件管理", "当前路径", "/data", "photos", "目录")
     assert probe.visible("root8", "photos")
@@ -531,8 +559,8 @@ def verify_tools(ap, package, core, contents):
     assert probe.visible("读取文件失败")
     assert all(path != BROWSED_FILE for path, _ in probe.opened[opens:])
     probe.request_lifecycle(b"disabled\n", request="disable_request")
-    assert probe.visible("工具", "暂无已启用功能")
-    assert not probe.visible("文件管理") and not probe.visible("文件预览")
+    check_more(probe, root, file_active=False)
+    assert not probe.visible("文件预览")
     assert not probe.handles
 
 
@@ -728,8 +756,7 @@ def verify_resource_monitor(ap, package, core, contents):
     probe.tick(1000)
     assert probe.visible("67.5%") and len(probe.registrations) == 1
     check_tools(413)
-    probe.mount(3)
-    assert probe.visible("暂无已启用功能")
+    check_more(probe, probe.mount(3), file_active=False)
     print("P67 Cube resource monitor passed: native load, home readouts, invalid data, stop and retransmission")
 
 
