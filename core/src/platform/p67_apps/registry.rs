@@ -298,7 +298,9 @@ pub(super) unsafe fn overlay(row: &Row, hide: bool, owned: bool) -> Result<bool>
         return Ok(false);
     }
     let Some(node) = lookup(&row.entry.package)? else {
-        return Err(-11);
+        // A cold boot omits deep-hidden apps. Nothing needs changing until
+        // the registry signature changes or a new selection is submitted.
+        return if hide { Ok(false) } else { Err(-11) };
     };
     context(row)?;
     if !owned && node.hidden() {

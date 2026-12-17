@@ -203,7 +203,13 @@ unsafe fn overlay(row: &Row, release: bool) -> Result<()> {
         && if release {
             row.scoped
         } else {
-            notify(QUERY, Some(pkg)) != 0
+            // On a provider error keep the last durable selection. A
+            // damaged record must not take over unrelated launcher items.
+            match notify(QUERY, Some(pkg)) {
+                0 => false,
+                1 => true,
+                _ => row.scoped,
+            }
         };
     if active.is_none() && !hide {
         return Ok(());
