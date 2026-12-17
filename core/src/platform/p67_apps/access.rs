@@ -16,6 +16,7 @@ use core::{mem::transmute, ptr};
 
 const APPS: u32 = 1;
 const ABOUT: u32 = 2;
+const FACES: u32 = 4;
 const QUERY: u32 = 1;
 const REQUEST: u32 = 2;
 const OFF_BODY: u32 = 3;
@@ -23,6 +24,7 @@ const PRESENTED: u32 = 4;
 const UNCONFIRMED: u32 = 5;
 const ABOUT_OPEN: u32 = 6;
 const SUSPEND: u32 = 7;
+const FACE: u32 = 8;
 type Listener = unsafe extern "C" fn(u32, *const u8) -> i32;
 #[derive(Clone, Copy)]
 struct Binding {
@@ -57,7 +59,7 @@ unsafe fn current() -> Option<Binding> {
 pub(crate) unsafe fn delivering(owner: u32) -> bool {
     owner != 0 && DELIVERING == owner
 }
-unsafe fn notify(kind: u32, package: Option<&Package>) -> i32 {
+unsafe fn notify(kind: u32, package: Option<&[u8]>) -> i32 {
     if BUSY {
         return -16;
     }
@@ -74,6 +76,10 @@ unsafe fn notify(kind: u32, package: Option<&Package>) -> i32 {
     r
 }
 
+pub(super) unsafe fn face_query(id: &[u8; 32]) -> bool {
+    POLICY.is_some_and(|b| b.flags & FACES != 0) && notify(FACE, Some(id)) == 1
+}
+
 /// No write permit. A provider may invalidate page-local authorizations
 /// even when the covered view has handed off to a numeric input provider.
 pub(crate) unsafe fn suspend() -> bool {
@@ -81,7 +87,7 @@ pub(crate) unsafe fn suspend() -> bool {
 }
 
 pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32) -> Result<i32> {
-    if flags & !(APPS | ABOUT) != 0
+    if flags & !(APPS | ABOUT | FACES) != 0
         || !cube_runtime::valid_handler(owner, listener)
         || POLICY.is_some_and(|b| b.owner != owner || b.listener as usize != listener)
     {
@@ -93,6 +99,9 @@ pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32)
         if rc != 0 {
             return Err(rc);
         }
+    }
+    if previous & FACES != 0 && flags & FACES == 0 {
+        super::faces::release();
     }
     POLICY = Some(Binding {
         owner,
@@ -162,6 +171,7 @@ pub(crate) unsafe fn release(owner: u32) {
     WATCH = None;
     PAGE = None;
     LAUNCH = None;
+    super::faces::release();
     if (&*ptr::addr_of!(HIDDEN)).iter().any(|p| p[0] != 0) {
         let _ = reconcile(true);
     }
@@ -247,6 +257,9 @@ pub(super) unsafe fn tick() {
     {
         revoke();
         cube_pages::refresh_owner(b.owner);
+    }
+    if b.flags & FACES != 0 {
+        super::faces::poll();
     }
     if b.flags & ABOUT != 0 || matches!(LAUNCH, Some(_)) {
         let ids = routes::current_ids();
