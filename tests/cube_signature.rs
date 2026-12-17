@@ -133,3 +133,56 @@ fn signing_does_not_override_abi_target_or_route_checks() {
     weak.key = [0; 32];
     assert!(read(&weak, &data, 512, 252).is_err());
 }
+
+#[path = "../core/src/cube_update_state.rs"]
+mod update_state;
+
+#[test]
+fn publish_trial_confirm_rollback_and_remove() {
+    use update_state::{Bank, State, BYTES};
+    let id = |code: u32| Identity {
+        code,
+        hash: [code as u8; 32],
+    };
+    let baseline = id(2);
+    for legacy in [false, true] {
+        let mut state = State::new(legacy, baseline);
+        for code in 3..9 {
+            let (pending, slot) = state.offer(id(code)).unwrap();
+            assert!(matches!(slot, Bank::A | Bank::B) && slot != state.live);
+            assert!(pending.offer(id(code - 1)).is_none());
+            assert!(pending
+                .offer(Identity {
+                    code,
+                    hash: [0x5a; 32]
+                })
+                .is_none());
+            assert!(pending.offer(id(code)).unwrap().0 == pending);
+            assert!(pending.offer(id(code + 1)).unwrap().1 == slot);
+            assert!(pending.confirm().is_none());
+            let trying = pending.begin().unwrap();
+            assert!(trying.begin().is_none() && trying.offer(id(code + 1)).is_none());
+            assert!(trying.rollback() == state);
+            let ok = trying.confirm().unwrap();
+            assert!(ok.offer(id(code)).unwrap().0 == ok);
+            assert!(ok.removed().offer(id(code - 1)).is_none());
+            assert!(ok.removed().offer(id(code)).unwrap().0.begin().is_some());
+            for j in [state, pending, trying, ok, ok.removed()] {
+                let bytes = j.encode();
+                assert!(State::decode(&bytes, baseline) == Some(j));
+                for i in 0..BYTES {
+                    let mut damaged = bytes;
+                    damaged[i] ^= 1;
+                    assert!(State::decode(&damaged, baseline).is_none());
+                }
+            }
+            let invalid = State {
+                waiting: slot,
+                next: id(code + 1),
+                ..ok
+            };
+            assert!(State::decode(&invalid.encode(), baseline).is_none());
+            state = ok;
+        }
+    }
+}
