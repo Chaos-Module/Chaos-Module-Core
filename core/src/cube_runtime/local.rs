@@ -30,6 +30,14 @@ fn random(bytes: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
+// config_path returns fixed-capacity storage. The checked filesystem API
+// accepts one C string, including exactly one trailing terminator.
+fn filename(buf: &[u8; 160]) -> Result<&[u8]> {
+    core::ffi::CStr::from_bytes_until_nul(buf)
+        .map(|s| s.to_bytes_with_nul())
+        .map_err(|_| -22)
+}
+
 fn replace(path: &[u8], stage: &[u8], bytes: &[u8]) -> Result<()> {
     disk::stage(stage, bytes)?;
     if !fs::rename_path(stage, path) {
@@ -39,9 +47,10 @@ fn replace(path: &[u8], stage: &[u8], bytes: &[u8]) -> Result<()> {
 }
 
 unsafe fn key(owner: u32, create: bool) -> Result<Zeroizing<[u8; 32]>> {
-    let path = config_path(owner, b"/local.key").ok_or(-13)?;
+    let path_buf = config_path(owner, b"/local.key").ok_or(-13)?;
+    let path = filename(&path_buf)?;
     let mut key = Zeroizing::new([0; 32]);
-    match disk::File::open(&path, platform::O_RDONLY) {
+    match disk::File::open(path, platform::O_RDONLY) {
         Ok(file) => {
             if file.seek(0, 2)? != 32 {
                 return Err(-74);
@@ -50,9 +59,10 @@ unsafe fn key(owner: u32, create: bool) -> Result<Zeroizing<[u8; 32]>> {
             file.read(&mut *key)?;
         }
         Err(-2) if create => {
-            let stage = config_path(owner, b"/local-key.new").ok_or(-13)?;
+            let stage_buf = config_path(owner, b"/local-key.new").ok_or(-13)?;
+            let stage = filename(&stage_buf)?;
             random(&mut *key)?;
-            replace(&path, &stage, &*key)?;
+            replace(path, stage, &*key)?;
         }
         Err(-2) => return Err(-117),
         Err(e) => return Err(e),
@@ -61,8 +71,9 @@ unsafe fn key(owner: u32, create: bool) -> Result<Zeroizing<[u8; 32]>> {
 }
 
 unsafe fn persist(owner: u32, index: usize, op: u32, buf: &mut [u8]) -> Result<i32> {
-    let path = config_path(owner, b"/local.bin").ok_or(-13)?;
-    let old = match disk::load::<{ record::SEALED }>(&path, record::SEALED, false) {
+    let path_buf = config_path(owner, b"/local.bin").ok_or(-13)?;
+    let path = filename(&path_buf)?;
+    let old = match disk::load::<{ record::SEALED }>(path, record::SEALED, false) {
         Ok(bytes) => Some(bytes),
         Err(-2) if op == WRITE => None,
         Err(e) => return Err(e),
@@ -81,16 +92,17 @@ unsafe fn persist(owner: u32, index: usize, op: u32, buf: &mut [u8]) -> Result<i
             return Ok(payload.len() as i32);
         }
     }
-    let next = config_path(owner, b"/local.new").ok_or(-13)?;
+    let next_buf = config_path(owner, b"/local.new").ok_or(-13)?;
+    let next = filename(&next_buf)?;
     let mut bytes = disk::Buffer::<{ record::SEALED }>::zeroed(buf.len() + record::TAG)?;
     bytes[..record::TAG].copy_from_slice(&record::seal(&secret, buf));
     bytes[record::TAG..].copy_from_slice(buf);
-    disk::stage(&next, &bytes)?;
-    disk::matches(&path, old.as_deref().unwrap_or_default())?;
-    if !fs::rename_path(&next, &path) {
+    disk::stage(next, &bytes)?;
+    disk::matches(path, old.as_deref().unwrap_or_default())?;
+    if !fs::rename_path(next, path) {
         return Err(-5);
     }
-    disk::matches(&path, &bytes)?;
+    disk::matches(path, &bytes)?;
     Ok(0)
 }
 
