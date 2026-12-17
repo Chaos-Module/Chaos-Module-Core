@@ -151,3 +151,29 @@ pub unsafe extern "C" fn __aeabi_memmove4(dest: *mut u8, src: *const u8, n: usiz
 pub unsafe extern "C" fn __aeabi_memmove8(dest: *mut u8, src: *const u8, n: usize) {
     move_bytes(dest, src, n);
 }
+
+// The small ARM build of the signature verifier uses variable-width integer
+// shifts. Compose them from word-sized operations so the KO needs no imports.
+#[cfg(feature = "signed-updates")]
+#[no_mangle]
+pub extern "C" fn __aeabi_llsl(value: u64, n: u32) -> u64 {
+    let (lo, hi) = (value as u32, (value >> 32) as u32);
+    match n {
+        0 => value,
+        1..=31 => (((hi << n | lo >> (32 - n)) as u64) << 32) | (lo << n) as u64,
+        32..=63 => ((lo << (n - 32)) as u64) << 32,
+        _ => 0,
+    }
+}
+
+#[cfg(feature = "signed-updates")]
+#[no_mangle]
+pub extern "C" fn __aeabi_llsr(value: u64, n: u32) -> u64 {
+    let (lo, hi) = (value as u32, (value >> 32) as u32);
+    match n {
+        0 => value,
+        1..=31 => (((hi >> n) as u64) << 32) | (lo >> n | hi << (32 - n)) as u64,
+        32..=63 => (hi >> (n - 32)) as u64,
+        _ => 0,
+    }
+}

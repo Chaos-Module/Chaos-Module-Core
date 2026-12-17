@@ -25,15 +25,23 @@ def load_module(path, *, cpu=None, code_base=0x10000000):
     if cpu is None:
         cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         cpu.mem_map(RAM, 0x20000)
-    cpu.mem_map(code_base, 0x100000)
     with open(path, "rb") as file:
         elf = ELFFile(file)
         bases = {}
+        # A full Core has more than 64 KiB of text and over 1 MiB of BSS.
+        # Never overwrite instructions with a later section or the return trap.
+        cursor = code_base
         for index, section in enumerate(elf.iter_sections()):
             if section["sh_flags"] & 2:
-                bases[index] = code_base + index * 0x10000
+                span = max(4096, (section["sh_size"] + 4095) & ~4095)
+                if cursor <= STOP < cursor + span:
+                    cursor = STOP + 4096
+                bases[index] = cursor
+                cpu.mem_map(cursor, span)
+                cursor += span
                 if section["sh_type"] != "SHT_NOBITS" and section["sh_size"]:
                     cpu.mem_write(bases[index], section.data())
+        cpu.mem_map(STOP, 4096)
         symbols = elf.get_section_by_name(".symtab")
 
         def address(symbol):
@@ -102,6 +110,13 @@ def main():
         raise AssertionError("original helper unexpectedly returned")
 
     checks = 0
+    if "__aeabi_llsr" in functions or "__aeabi_llsl" in functions:
+        for v in (0, 1, 1 << 63, 0x807F10115FAB0403, 2**64 - 1):
+            for n in range(65):
+                for name, expected in (("__aeabi_llsr", v >> n), ("__aeabi_llsl", (v << n) % 2**64)):
+                    lo = call(name, v & 0xffffffff, v >> 32, n)
+                    assert lo | (cpu.reg_read(UC_ARM_REG_R1) << 32) == expected, (name, v, n)
+                    checks += 1
     source, dest = RAM + 4096, RAM + 8192
     pattern = bytes(range(256)) * 5
     for length in (0, 1, 40, 255, 1024):
