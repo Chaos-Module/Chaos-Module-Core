@@ -149,3 +149,48 @@ pub(super) unsafe extern "C" fn edition(owner: u32, product: *const u8, version:
     }
     finish(f, &[0], 229)
 }
+
+// This view owns no input or provider session. Only a live, matching page
+// receives cancellation. In particular cancellation is not a write event.
+static mut MASKED: Option<(u32, u32, u16)> = None;
+pub(super) unsafe fn cancel_masked() {
+    if let Some((owner, page, action)) = ptr::replace(ptr::addr_of_mut!(MASKED), None) {
+        if let Some((pages, current)) = SELECTED.and_then(active_pages) {
+            if owner == current && STACK[DEPTH] == page {
+                (pages.event)(page, action as u32);
+                DIRTY = true;
+            }
+        }
+    }
+}
+pub(super) unsafe fn clear_masked() {
+    MASKED = None;
+}
+pub(super) unsafe fn masked_edit(index: usize) -> bool {
+    index < 11 && MASKED.is_some_and(|(_, page, _)| page == STACK[DEPTH])
+}
+pub(super) unsafe extern "C" fn masked_keypad(owner: u32, filled: u32, base: u32) -> i32 {
+    let frame = match reserve(owner, 11) {
+        Ok(f) => f,
+        Err(e) => return e,
+    };
+    if frame.count != 0
+        || frame.keyboard
+        || filled > 6
+        || !(1..=65524).contains(&base)
+        || matches!(INPUT_RETURN, Some(_))
+    {
+        return -22;
+    }
+    let callbacks = core::array::from_fn(|i| CLICK[i]);
+    if !chaos_ui::masked_keypad(&components::backend(), SURFACE, filled as usize, callbacks) {
+        return -12;
+    }
+    MASKED = Some((owner, STACK[DEPTH], (base + 11) as u16));
+    for i in 0..11 {
+        ACTIONS[i] = Some(base as u16 + i as u16);
+    }
+    frame.count = ROWS;
+    frame.keyboard = true;
+    0
+}

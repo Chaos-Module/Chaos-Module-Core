@@ -40,8 +40,9 @@ const ROW_HEADING:u32=256;
 const ROW_PANEL:u32=512;
 const ROW_GAP:u32=1024;
 const ROW_PRIMARY:u32=2048;
+const ROW_MENU:u32=1 << 16;
 const ROW_FLAGS: u32 =
-    ROW_PRIMARY |
+    ROW_MENU | ROW_PRIMARY |
     ROW_INFO | ROW_LINK | ROW_SWITCH | ROW_CHECKED | ROW_RADIO | ROW_TEXT | ROW_WRAP | ROW_MARQUEE | ROW_HEADING | ROW_PANEL | ROW_GAP;
 
 // These values belong to the firmware's UI owner. Host callbacks check the
@@ -217,6 +218,7 @@ struct FileUiV1 {
     status_card: unsafe extern "C" fn(u32,*const cards::Status)->i32,
     styled_pair: unsafe extern "C" fn(u32,*const u8,u32,*const u8,u32,u32)->i32,
     edition: unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
+    masked_keypad: unsafe extern "C" fn(u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -232,7 +234,8 @@ const _: () = {
     assert!(mem::offset_of!(FileUiV1, preference) == 84);
     assert!(mem::offset_of!(FileUiV1, list_window) == 88);
     assert!(mem::offset_of!(FileUiV1, status_card) == 92);
-    assert!(mem::size_of::<FileUiV1>() == 104);
+    assert!(mem::offset_of!(FileUiV1, masked_keypad) == 104);
+    assert!(mem::size_of::<FileUiV1>() == 108);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -251,6 +254,7 @@ fn file_ui(owner: u32, content: *mut c_void) -> FileUiV1 {
         read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
         identify_list, list_navigation: configure_list_navigation, candidate_page, preference, list_window,
         status_card: cards::status_card, styled_pair: cards::styled_pair, edition: cards::edition,
+        masked_keypad: cards::masked_keypad,
     }
 }
 
@@ -262,6 +266,7 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 }
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    cards::cancel_masked();
     #[cfg(chaos_target_generated)]
     editor::reset();
     cancel_repaint();
@@ -294,6 +299,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
 
 pub(crate) unsafe fn resume() {
     if let Some(index) = ptr::replace(ptr::addr_of_mut!(OPENING), None) {
+        cards::cancel_masked();
         #[cfg(chaos_target_generated)]
         editor::reset();
         READING[0] = None;
@@ -308,6 +314,7 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    cards::cancel_masked();
     #[cfg(chaos_target_generated)]
     editor::cancel();
     cancel_repaint();
@@ -319,6 +326,7 @@ pub(crate) unsafe fn pause() {
 }
 
 pub(crate) unsafe fn destroy() {
+    cards::cancel_masked();
     #[cfg(chaos_target_generated)]
     editor::reset();
     cancel_repaint();
@@ -448,6 +456,7 @@ pub(crate) unsafe fn repaint() {
         }
     }
     KEYBOARD_EDIT_PENDING=false;
+    cards::clear_masked();
     (*ptr::addr_of_mut!(KEYBOARD_SCROLL)).capture(&components::keyboard_backend());
     CLOCK = ptr::null_mut();
     #[cfg(chaos_target_generated)]
@@ -701,6 +710,7 @@ pub(crate) unsafe fn back_within_tools() -> bool {
             return true;
         }
     }
+    cards::cancel_masked();
     if DEPTH == 0 {
         // A provider's folder hierarchy lives inside page zero. Only leave
         // for the manager after the provider has no local Back action.
@@ -764,7 +774,7 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
     // action table are still alive. Accept further scalar/backspace events from
     // that same keyboard, preserving input order. Candidate and layout actions
     // stay blocked until repaint, so stale candidates cannot choose a new word.
-    let editing=action_index>=ROWS && action_index<96
+    let editing=cards::masked_edit(action_index) || action_index>=ROWS && action_index<96
         && matches!(INPUT_RETURN,Some(_))
         && ACTIONS[action_index].is_some_and(keyboard_edit_action);
     if DIRTY && !(editing && KEYBOARD_EDIT_PENDING) {return;}
@@ -944,7 +954,12 @@ unsafe extern "C" fn row(
     } else {
         None
     };
-    let surface = if flags & ROW_PRIMARY != 0 {
+    let surface = if flags & ROW_MENU != 0 {
+        if flags & !(ROW_MENU | ROW_INFO | ROW_LINK) != 0 || !subtitle.is_null() { return 0; }
+        let (card, height) = chaos_ui::menu_action_card(&b, frame.content, frame.y, title, button);
+        frame.y += height + gap(10);
+        card
+    } else if flags & ROW_PRIMARY != 0 {
         if flags & !(ROW_PRIMARY | ROW_INFO | ROW_LINK) != 0 || !subtitle.is_null() { return 0; }
         let card = chaos_ui::action_card_with_background(
             &b, frame.content, frame.y, 106, title, chaos_ui::THEME.accent, button,
@@ -986,14 +1001,14 @@ unsafe extern "C" fn row(
         surface
     } else if flags & ROW_SWITCH != 0 {
         let checked = flags & ROW_CHECKED != 0;
-        let toggle = chaos_ui::toggle_card(
-            &b,
-            frame.content,
-            frame.y,
-            title,
-            checked,
-            button,
-        );
+        let (toggle, height) = if flags & ROW_WRAP != 0 {
+            let Some(row) = chaos_ui::wrapping_toggle_card(
+                &b, frame.content, frame.y, title, checked, button,
+            ) else { return 0; };
+            row
+        } else {
+            (chaos_ui::toggle_card(&b, frame.content, frame.y, title, checked, button), 106)
+        };
         #[cfg(chaos_target_generated)]
         if let Some(switch) = toggle.switch.as_ref().filter(|_| button.is_some()) {
             if let Some(choice) = previous_choice(frame, action, ROW_SWITCH) {
@@ -1002,7 +1017,7 @@ unsafe extern "C" fn row(
             CHOICES[frame.count] = Some(Choice { action: action as u16,
                 kind: ROW_SWITCH, checked, track: switch.track, position: 0 });
         }
-        frame.y += 106 + gap(8);
+        frame.y += height + gap(8);
         toggle.surface
     } else if let Some(value) = text(subtitle, chaos_ui::INFO_CARD_TEXT_BYTES) {
         let spec = chaos_ui::InfoCardSpec {
