@@ -7,6 +7,9 @@
  * All buffers must be wholly within the calling Cube's writable allocation.
  * READ returns length or -2 when absent, on activation or a UI callback.
  * WRITE atomically replaces 1..12288 bytes in the current UI event.
+ * WRITE_SCOPED journals the same local record with the stock visibility
+ * selection returned by NOTICE_SCOPE. No filenames or JSON cross this ABI.
+ * Register OBSERVE_SCOPE first. The caller must handle a rejected operation.
  * RANDOM supplies exactly 16 bytes. DERIVE consumes and wipes six ASCII
  * digits, using the installation key of an initialized record. TAG binds a
  * derived key to a random per-record nonce. Erase temporary keys after use.
@@ -16,13 +19,17 @@ enum {
   CUBE_LOCAL_READ = 1, CUBE_LOCAL_WRITE, CUBE_LOCAL_RANDOM,
   CUBE_LOCAL_DERIVE, CUBE_LOCAL_TAG, CUBE_LOCAL_TICKS,
   CUBE_LOCAL_BIND, CUBE_LOCAL_WEAR_BEGIN, CUBE_LOCAL_WEAR_END,
-  CUBE_LOCAL_FACES
+  CUBE_LOCAL_FACES, CUBE_LOCAL_WRITE_SCOPED
 };
 /* BIND at activation or in an event. Only the exact registered provider
  * can receive the callbacks. Identities are NUL-terminated borrowed package
  * names or NULL for device notifications. The host owns the lifetime.
  * QUERY returns bit 0 to suppress an eligible launcher item. REQUEST returns
  * zero to continue, negative to decline, or a module page to challenge.
+ * SCOPE is a pure query. Return 1 for a persistent stock-hidden user app,
+ * 0 to withdraw this provider's selection. Any other result aborts the write.
+ * It can run inside WRITE_SCOPED, including a PRESENTED callback. The listener
+ * must not call into the host or change its record while answering.
  * PRESENTED means the selected app has a live engine in the foreground.
  * UNCONFIRMED does not prove the request failed. Only the two completion
  * callbacks may also replace the authenticated record.
@@ -37,9 +44,11 @@ enum {
 enum {
   CUBE_NOTICE_QUERY=1, CUBE_NOTICE_REQUEST, CUBE_NOTICE_OFF_BODY,
   CUBE_NOTICE_PRESENTED, CUBE_NOTICE_UNCONFIRMED, CUBE_NOTICE_ABOUT,
-  CUBE_NOTICE_SUSPEND, CUBE_NOTICE_FACE, CUBE_NOTICE_ROUTE_FAILED
+  CUBE_NOTICE_SUSPEND, CUBE_NOTICE_FACE, CUBE_NOTICE_ROUTE_FAILED,
+  CUBE_NOTICE_SCOPE
 };
-enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2, CUBE_OBSERVE_FACES=4 };
+enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2, CUBE_OBSERVE_FACES=4,
+       CUBE_OBSERVE_SCOPE=8 };
 /* FACES is a UI-only read. Returns count on success. Only installed,
  * inactive user faces are listed. ID is a stable NUL-terminated key. Name
  * may be empty. A failed read never returns a valid version or count. */

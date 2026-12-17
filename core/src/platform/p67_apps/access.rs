@@ -17,6 +17,8 @@ use core::{mem::transmute, ptr};
 const APPS: u32 = 1;
 const ABOUT: u32 = 2;
 const FACES: u32 = 4;
+const SCOPE: u32 = 8;
+const OBSERVERS: u32 = APPS | ABOUT | FACES;
 const QUERY: u32 = 1;
 const REQUEST: u32 = 2;
 const OFF_BODY: u32 = 3;
@@ -26,6 +28,7 @@ const ABOUT_OPEN: u32 = 6;
 const SUSPEND: u32 = 7;
 const FACE: u32 = 8;
 const ROUTE_FAILED: u32 = 9;
+const QUERY_SCOPE: u32 = 10;
 type Listener = unsafe extern "C" fn(u32, *const u8) -> i32;
 #[derive(Clone, Copy)]
 struct Binding {
@@ -49,6 +52,7 @@ static mut REVOKED: Option<Launch> = None;
 static mut PAGE: Option<u32> = None;
 static mut DELIVERING: u32 = 0;
 static mut BUSY: bool = false;
+static mut QUERYING: bool = false;
 static mut LAST: Option<u32> = None;
 static mut DELAY: u8 = 0;
 static mut NEED_SYNC: bool = false;
@@ -98,15 +102,15 @@ pub(crate) unsafe fn suspend() -> bool {
 }
 
 pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32) -> Result<i32> {
-    if flags & !(APPS | ABOUT | FACES) != 0
+    if flags & !(OBSERVERS | SCOPE) != 0
         || !cube_runtime::valid_handler(owner, listener)
         || POLICY.is_some_and(|b| b.owner != owner || b.listener as usize != listener)
     {
         return Err(-13);
     }
     let previous = POLICY.map_or(0, |b| b.flags);
-    if flags != 0 || previous != 0 {
-        let rc = routes::observe_routes(flags != 0);
+    if (flags | previous) & OBSERVERS != 0 {
+        let rc = routes::observe_routes(flags & OBSERVERS != 0);
         if rc != 0 {
             return Err(rc);
         }
@@ -124,7 +128,7 @@ pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32)
         NEED_SYNC = true;
         DELAY = 0;
     }
-    if flags == 0 {
+    if flags & OBSERVERS == 0 {
         WATCH = None;
         REVOKED = None;
         PAGE = None;
@@ -143,11 +147,64 @@ pub(crate) unsafe fn wear(owner: u32, begin: bool) -> Result<i32> {
     Ok(0)
 }
 
+pub(crate) fn recover() -> Result<()> {
+    super::journal::recover()
+}
+
+pub(crate) unsafe fn querying() -> bool {
+    QUERYING
+}
+
+// During PRESENTED, the provider may need to commit its new remaining-use
+// count and visibility atomically. Allow only this read-only nested query.
+// Do not retain the caller's record buffer or accept an app path from a Cube.
+unsafe fn requested(b: Binding, pkg: &Package) -> Result<bool> {
+    if QUERYING {
+        return Err(-16);
+    }
+    QUERYING = true;
+    let result = (b.listener)(QUERY_SCOPE, pkg.as_ptr());
+    QUERYING = false;
+    match result {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(-13),
+    }
+}
+pub(crate) unsafe fn commit(owner: u32, old: &[u8], new: &[u8]) -> Result<bool> {
+    let b = current()
+        .filter(|b| b.owner == owner && b.flags & SCOPE != 0)
+        .ok_or(-13)?;
+    if QUERYING || (*ptr::addr_of!(super::STATE)).removal.busy() {
+        return Err(-16);
+    }
+    let mut s = match Snapshot::load() {
+        // A new watch can have no application catalog at all. Do not invent
+        // one, or assume that a missing active file means no hidden records.
+        Err(-2) if super::journal::empty_catalog() => return Ok(false),
+        other => other?,
+    };
+    s.scope(|pkg| requested(b, pkg), Some((old, new)))?;
+    NEED_SYNC = true;
+    DELAY = 0;
+    Ok(true)
+}
+
+pub(super) unsafe fn inventory_changed() {
+    NEED_SYNC = true;
+    DELAY = 0;
+}
+
 unsafe fn overlay(row: &Row, release: bool) -> Result<()> {
     let pkg = &row.entry.package;
     let slots = &mut *ptr::addr_of_mut!(HIDDEN);
     let active = slots.iter().position(|p| p == pkg);
-    let hide = !release && !row.entry.locked() && notify(QUERY, Some(pkg)) != 0;
+    let hide = !row.entry.locked()
+        && if release {
+            row.scoped
+        } else {
+            notify(QUERY, Some(pkg)) != 0
+        };
     if active.is_none() && !hide {
         return Ok(());
     }
@@ -159,9 +216,14 @@ unsafe fn overlay(row: &Row, release: bool) -> Result<()> {
     Ok(())
 }
 unsafe fn reconcile(release: bool) -> Result<()> {
-    let s = Snapshot::listing()?;
-    if s.issues != 0 {
-        return Err(-74);
+    if (*ptr::addr_of!(super::STATE)).removal.busy() {
+        return Err(-16);
+    }
+    let mut s = Snapshot::load()?;
+    if !release {
+        if let Some(b) = current().filter(|b| b.flags & SCOPE != 0) {
+            s.scope(|pkg| requested(b, pkg), None)?;
+        }
     }
     for p in &mut *ptr::addr_of_mut!(HIDDEN) {
         if p[0] != 0 && s.book().find(p).is_none() {
@@ -195,7 +257,9 @@ pub(crate) unsafe fn release(owner: u32) {
     EXEMPT_COUNT = 0;
     super::faces::release();
     cube_pages::provider_route::abandon(owner);
-    if (&*ptr::addr_of!(HIDDEN)).iter().any(|p| p[0] != 0) {
+    if POLICY.is_some_and(|b| b.flags & APPS != 0)
+        || (&*ptr::addr_of!(HIDDEN)).iter().any(|p| p[0] != 0)
+    {
         let _ = reconcile(true);
     }
     let _ = routes::observe_routes(false);

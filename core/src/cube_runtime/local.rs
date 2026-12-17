@@ -15,6 +15,7 @@ const BIND: u32 = 7;
 const WEAR_BEGIN: u32 = 8;
 const WEAR_END: u32 = 9;
 const FACES: u32 = 10;
+const WRITE_SCOPED: u32 = 11;
 type Result<T> = core::result::Result<T, i32>;
 static mut ELAPSED: u32 = 0;
 pub(super) unsafe fn tick() {
@@ -72,14 +73,16 @@ unsafe fn key(owner: u32, create: bool) -> Result<Zeroizing<[u8; 32]>> {
 }
 
 unsafe fn persist(owner: u32, index: usize, op: u32, buf: &mut [u8]) -> Result<i32> {
+    use platform::p67_apps::access;
+    access::recover()?;
     let path_buf = config_path(owner, b"/local.bin").ok_or(-13)?;
     let path = filename(&path_buf)?;
     let old = match disk::load::<{ record::SEALED }>(path, record::SEALED, false) {
         Ok(bytes) => Some(bytes),
-        Err(-2) if op == WRITE => None,
+        Err(-2) if op == WRITE || op == WRITE_SCOPED => None,
         Err(e) => return Err(e),
     };
-    if op == WRITE && !cube_intake::prepare_configuration_directory(index) {
+    if op != READ && !cube_intake::prepare_configuration_directory(index) {
         return Err(-5);
     }
     let secret = key(owner, old.is_none())?;
@@ -98,6 +101,14 @@ unsafe fn persist(owner: u32, index: usize, op: u32, buf: &mut [u8]) -> Result<i
     let mut bytes = disk::Buffer::<{ record::SEALED }>::zeroed(buf.len() + record::TAG)?;
     bytes[..record::TAG].copy_from_slice(&record::seal(&secret, buf));
     bytes[record::TAG..].copy_from_slice(buf);
+    if op == WRITE_SCOPED {
+        if path != cube_intake::EXTENSION_RECORD {
+            return Err(-13);
+        }
+        if access::commit(owner, old.as_deref().unwrap_or_default(), &bytes)? {
+            return Ok(0);
+        }
+    }
     disk::stage(next, &bytes)?;
     disk::matches(path, old.as_deref().unwrap_or_default())?;
     if !fs::rename_path(next, path) {
@@ -120,11 +131,14 @@ unsafe fn execute(owner: u32, op: u32, data: *mut u8, n: usize) -> Result<i32> {
     }
     .ok_or(-13)?;
     use platform::p67_apps::access;
+    if access::querying() {
+        return Err(-16);
+    }
     let read = op == READ || op == TICKS;
     let allowed = (read && (starting || cube_pages::callback_owner(owner)))
         || (op == FACES && cube_pages::callback_owner(owner))
         || (op == BIND && starting)
-        || (matches!(op, WRITE | READ | TICKS) && access::delivering(owner))
+        || (matches!(op, WRITE | WRITE_SCOPED | READ | TICKS) && access::delivering(owner))
         || cube_pages::event_owner(owner);
     if !allowed {
         return Err(-13);
@@ -140,7 +154,7 @@ unsafe fn execute(owner: u32, op: u32, data: *mut u8, n: usize) -> Result<i32> {
     }
     let buf = core::slice::from_raw_parts_mut(data, n);
     match op {
-        READ | WRITE => return persist(owner, index, op, buf),
+        READ | WRITE | WRITE_SCOPED => return persist(owner, index, op, buf),
         FACES => return platform::p67_apps::faces::catalog(buf),
         BIND if n == 8 => {
             let handler = u32::from_le_bytes(buf[..4].try_into().unwrap()) as usize;

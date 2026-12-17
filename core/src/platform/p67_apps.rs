@@ -200,7 +200,13 @@ unsafe fn edit(
         } {
             continue;
         }
-        if !exclusion && registry::visibility(row, op == REAPPLY).is_err() {
+        if row.scoped && !exclusion {
+            // A manager action changes the manual preference. It cannot
+            // release a separate active policy by toggling the same item.
+            access::inventory_changed();
+        }
+        if !exclusion && (!row.scoped || row.entry.hidden())
+            && registry::visibility(row, op == REAPPLY).is_err() {
             c.entries[i].flags |= RESTART;
             c.status |= INCOMPLETE;
         }
@@ -251,7 +257,7 @@ unsafe fn remove(state: &mut State, s: &mut Snapshot, c: &mut Catalog, bits: u64
     Ok(c.accepted())
 }
 unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i32> {
-    if !cube_runtime::service_owner(owner) {
+    if access::querying() || !cube_runtime::service_owner(owner) {
         return Err(-13);
     }
     let index = cube_runtime::owner_index(owner).ok_or(-13)?;

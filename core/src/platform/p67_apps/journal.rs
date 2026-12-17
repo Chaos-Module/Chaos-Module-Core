@@ -58,6 +58,11 @@ const NEEDS_RECOVERY: i32 = -117;
 fn read(i: usize) -> Result<Bytes> {
     disk::load(PATHS[i].live, PATHS[i].limit, i != 0)
 }
+pub(super) fn empty_catalog() -> bool {
+    [0, 1, 5]
+        .iter()
+        .all(|&i| disk::matches(PATHS[i].live, &[]).is_ok())
+}
 pub(super) fn snapshot() -> Result<Files> {
     recover()?;
     Ok([read(0)?, read(1)?, read(2)?, read(3)?, read(4)?, read(5)?])
