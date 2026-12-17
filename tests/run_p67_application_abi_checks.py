@@ -17,6 +17,8 @@ BASE = 0x0C0C0000
 RAM = 0x20000000
 RETURN = RAM + 0x1000
 PREFIXES = {
+    "face_picker_create": "ba3fa2db031c73763b2c", "face_preview_create": "dd02b6cc71ede73cd881",
+    "face_options_create": "2f4d70330472c2a8e367", "tile_goto_page_id": "0d6a14a478df9398d94d",
     "wear_current": "e4e8da67ccf38eb1b988", "wear_open": "660adcae9b095151d65b",
     "wear_check": "7401dc139848aea17f2b", "wear_read": "1f3fbdd917a398fa8b9f",
     "wear_close": "53b84085bb6b13bfd5bd",
@@ -29,12 +31,19 @@ PREFIXES = {
 def verify(ap):
     profile = tomllib.loads((FW / "profile.toml").read_text())
     assert hashlib.sha256(ap).hexdigest() == profile["ap_sha256"]
-    symbols = {s["name"]: s["address"] for name in ("theme", "applications", "wear")
+    symbols = {s["name"]: s["address"] for name in ("theme", "applications", "wear", "face_picker")
                for s in tomllib.loads((FW / "symbols" / (name + ".toml")).read_text())["symbol"]}
     for fn, check in PREFIXES.items():
         pos = symbols[fn] - BASE - 1
         assert symbols[fn] & 1 and hashlib.sha256(ap[pos:pos+48]).hexdigest()[:20] == check
     for addr, field in ((0xC54A810, "quickapp_proxy_slot"), (0xC549884, "quickapp_next_id")):
+        assert struct.unpack_from("<I", ap, addr-BASE)[0] == symbols[field], field
+    for addr, field in (
+        (0x0CA7898C, "face_manager_slot"), (0x0C5F5FFC, "face_picker_context"),
+        (0x0C5F5FF4, "face_picker_aod"), (0x0C5F6008, "face_picker_sorting"),
+        (0x0C5F6F10, "face_picker_view"), (0x0C5F5FE4, "face_preview_create"),
+        (0x0CA605AC, "face_view_class"), (0x0CA60C54, "face_tile_class"),
+    ):
         assert struct.unpack_from("<I", ap, addr-BASE)[0] == symbols[field], field
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.mem_map(BASE, (len(ap)+4095) & ~4095)
@@ -53,6 +62,37 @@ def verify(ap):
         cpu.emu_start(symbols[key], RETURN, count=500)
         assert cpu.reg_read(UC_ARM_REG_PC) == RETURN
         return cpu.reg_read(UC_ARM_REG_R0)
+    # Run the AP list accessor, then the chooser indexing helpers on a
+    # synthetic tileview. Leave the list, count and backing array intact.
+    symbols["catalog"] = 0x0CA95B4D
+    symbols["active_page"] = 0x0CA6131D
+    symbols["page_index"] = 0x0CA612E1
+    put(symbols["face_manager_slot"], record)
+    assert call("catalog", 0) == record + 0x70
+    put(proxy + 0x64, 2)
+    put(proxy + 0x68, table)
+    put(proxy + 0x70, 4)
+    cpu.mem_write(proxy + 0x8D, b"\x03")
+    for i in range(4):
+        put(table + i * 4, info + i * 48)
+        assert call("page_index", proxy, info + i * 48) == i
+    assert call("active_page", proxy) == info + 96
+    assert call("page_index", proxy, 0) == 0xffffffff
+    jumps = []
+    def jump_leaf(vm, addr, _size, _data):
+        assert vm.reg_read(UC_ARM_REG_R0) == proxy
+        jumps.append((addr, vm.reg_read(UC_ARM_REG_R1)))
+        vm.reg_write(UC_ARM_REG_PC, vm.reg_read(UC_ARM_REG_LR))
+    for addr in (0x0CA62B9C, 0x0CA6106C, 0x0CA60E88):
+        cpu.hook_add(UC_HOOK_CODE, jump_leaf, begin=addr, end=addr)
+    for dest in (0, 1, 2, 3):
+        cpu.reg_write(UC_ARM_REG_R2, 0)
+        call("tile_goto_page_id", proxy, dest)
+    assert jumps == [(0x0CA62B9C, 0), (0x0CA60E88, 0), (0x0CA6106C, 0)], jumps
+    assert word(proxy + 0x70) == 4 and word(table + 8) == info + 96
+    cpu.mem_write(proxy, bytes(0x100))
+    cpu.mem_write(table, bytes(0x100))
+    print("P67 face picker: catalog sentinel, active tile, index, non-animated jumps and unchanged slots passed")
     # The native manager stores activity and page counts separately. Run
     # the unmodified page resolver on a nested stack, including About/VELA.
     manager = RAM + 0x12000

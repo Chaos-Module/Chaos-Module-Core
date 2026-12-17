@@ -1,0 +1,94 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "face_manager_slot"
+address = 0x2013FE6C
+isa = "data"
+prototype = "const void **"
+status = "static_recovered"
+evidence = "AP 51930767. CA95B4C calls CA78978, returning *slot + 0x70, a doubly linked list sentinel. Borrow only on the UI owner."
+
+[[symbol]]
+name = "face_picker_context"
+address = 0x2011999C
+isa = "data"
+prototype = "const void **"
+status = "static_recovered"
+evidence = "C5F6B9C and C5F5F78. Chooser view root +0, face count +0x14, foreground descriptor +0x1c, confirmed in an isolated P67."
+
+[[symbol]]
+name = "face_picker_view"
+address = 0x20119AA0
+isa = "data"
+prototype = "void **"
+status = "static_recovered"
+evidence = "C5F6C80 stores the result of the native tileview constructor, C5F6CF6 populates its pages, C5F6D28 refreshes it."
+
+[[symbol]]
+name = "face_picker_aod"
+address = 0x20119AAC
+isa = "data"
+prototype = "const uint8_t *"
+status = "static_recovered"
+evidence = "C5F5F5A, C5F5F9A. A nonzero value selects the separate type 2 AOD catalog."
+
+[[symbol]]
+name = "face_picker_sorting"
+address = 0x20119999
+isa = "data"
+prototype = "const uint8_t *"
+status = "static_recovered"
+evidence = "C5F5F5C, C5F5F72 skip the count increment on re-order. C5F740A chooses the compact sorting presentation."
+
+[[symbol]]
+name = "face_picker_create"
+address = 0x0C5F6B71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "Identity only. Descriptor for 0x00020001 points to this function at offset 0x4c. Never invoked by the adapter."
+
+[[symbol]]
+name = "face_preview_create"
+address = 0x0C5F73B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,const void*)"
+status = "static_recovered"
+evidence = "Identity only. C5F5F3A sets the preview factory, C5F5F86 stores its catalog node, CA60B42 passes it in r1 with the tile in r0."
+
+[[symbol]]
+name = "face_options_create"
+address = 0x0C5F6AA5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,const void*)"
+status = "static_recovered"
+evidence = "Identity only. Final non-preview page set up at C5F71CC with no watchface node, verified on the isolated chooser."
+
+[[symbol]]
+name = "face_view_class"
+address = 0x2CDBA744
+isa = "data"
+prototype = "const void *"
+status = "static_recovered"
+evidence = "CA6059A loads the lvx_tileview class used by the chooser constructor at C5F6C7C."
+
+[[symbol]]
+name = "face_tile_class"
+address = 0x2CDBA720
+isa = "data"
+prototype = "const void *"
+status = "static_recovered"
+evidence = "CA60B24 creates a tile. CA60B4C stores it at page +0x28, CA60B4E sets its page back-reference at +0x34."
+
+[[symbol]]
+name = "tile_goto_page_id"
+address = 0x0CA631D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *view, int32_t index, uint32_t animate)"
+status = "static_recovered"
+evidence = "CA632E4 calls lvx_tileview_goto_page_id. CA631D6 checks ready, CA631E0..CA631F4 clamps r1. CA63286 dispatches a non-adjacent immediate jump with r2 zero."
