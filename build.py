@@ -654,7 +654,8 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
 
 
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
-                        bundled: bool = False, official_hashes: dict[str, str] | None = None
+                        bundled: bool = False, catalog_only: bool = False,
+                        official_hashes: dict[str, str] | None = None
                         ) -> tuple[Path, dict, list[tuple[str, bytes]]]:
     from toolchain.cube_package import prepare_device_package
     from toolchain.detached_cube import RESERVED, approval
@@ -671,6 +672,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             raise ValueError(f"Duplicate approved Cube package ID: {identifier}")
         sources[identifier] = (metadata, contents)
     variant = "cube-intake" if approved else "cube-base"
+    if catalog_only:
+        variant = "release-core"
     specs = BUILD_DIR / firmware["target_id"] / variant / "approved.rs"
     specs.parent.mkdir(parents=True, exist_ok=True)
     entries, packages, bundle_assets = [], [], []
@@ -734,7 +737,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         # The watchface container's resource layer only materializes .bin and
         # .lua entries on the filesystem; a .cube suffix is skipped during
         # extraction, so bundled archives must travel as .bin files.
-        bundled_asset = f"cube-{identifier}.bin" if bundled and contents is not None else None
+        bundled_asset = f"cube-{identifier}.bin" if bundled and not catalog_only and contents is not None else None
         if bundled_asset:
             bundle_assets.append((bundled_asset, contents))
         # `nul` renders the two characters `\0` into the generated literal, so
@@ -756,7 +759,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         # A caller-supplied path can be bundled alongside the keyboard. Its
         # manifest ID alone must never grant a privileged native service.
         role = 4 if contents is None else 0
-        if bundled_asset and (official_hashes or {}).get(identifier) == metadata["package_sha256"]:
+        if bundled and contents is not None and (official_hashes or {}).get(identifier) == metadata["package_sha256"]:
             role = roles.get(identifier, 0)
             if identifier in home:
                 home_slots[identifier] = len(entries)
@@ -876,7 +879,8 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
 def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
                  p2_probe: bool = False, approved_modules: list[Path] | None = None,
                  approved_cubes: list[Path] | None = None, bundle_cubes: bool = False,
-                 official_hashes: dict[str, str] | None = None) -> None:
+                 official_hashes: dict[str, str] | None = None,
+                 output_dir: Path | None = None, catalog_only: bool = False) -> None:
     dev_profile, fw_profile, symbols = load_target_config(target_id)
     rust_target = dev_profile["cpu"]["rust_target"]
 
@@ -904,6 +908,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         dist_target /= "p2-probe"
     elif approved_cubes:
         dist_target /= "cube-intake"
+    if output_dir is not None:
+        dist_target = output_dir
     dist_target.mkdir(parents=True, exist_ok=True)
     (BUILD_DIR / target_id).mkdir(parents=True, exist_ok=True)
 
@@ -918,7 +924,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         )
     else:
         cube_approvals, cube_report, bundle_assets = prepare_cube_intake(
-            fw_profile, dist_target, approved_cubes or [], bundled=bundle_cubes, official_hashes=official_hashes
+            fw_profile, dist_target, approved_cubes or [], bundled=bundle_cubes,
+            catalog_only=catalog_only, official_hashes=official_hashes
         )
     ui_abi = fw_profile["ui_abi"]
     bundled_names = tuple(name for name, _ in bundle_assets)
