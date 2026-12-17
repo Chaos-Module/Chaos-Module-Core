@@ -42,7 +42,9 @@ class DetachedApproval(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for field, value in (("id", "other"), ("version", "1"), ("ap_sha256", "1"*64),
                                  ("module_bytes", 0), ("module_offset", pin["size_bytes"]),
-                                 ("module_sha256", "f"*63), ("source", "payload")):
+                                 ("module_sha256", "f"*63), ("source", "payload"),
+                                 ("home_pages", []), ("home_pages", [True]), ("home_pages", [0]),
+                                 ("home_pages", [3, 3]), ("home_pages", [256])):
                 (Path(tmp) / name).write_text(json.dumps({**pin, field: value}))
                 with self.assertRaises(ValueError):
                     approval(Path(tmp), fw)

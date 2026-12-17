@@ -777,9 +777,11 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages + detached)
     default_tools = [key for key in home if key in home_slots]
     initial = ", ".join(str(home_slots[key]) for key in default_tools)
+    routes = detached[0]["home_pages"] if detached else []
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
+                     + f"pub(crate) const EXTENSION_PAGES: &[u32] = &{routes};\n"
                      + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,
                    "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
