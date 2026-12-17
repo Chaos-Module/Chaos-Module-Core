@@ -458,3 +458,75 @@ fn legacy_scope_upgrade_keeps_manual_bits_and_links_receipts_by_package() {
     assert_ne!(read_only.issues, 0);
     assert!(read_only.book().entries().iter().all(|r| !r.scoped));
 }
+
+#[test]
+fn native_republication_removes_only_the_attested_visible_copy() {
+    use snapshot::Snapshot;
+    fs(|s| *s = Fs::default());
+    const SCOPE: &[u8] = b"/data/chaos/appmgr_scope.bin\0";
+    const TARGET: &str = r#"{"package":"org.private","versionName":"2","versionCode":5,"fingerprint":"abcdef0123456789abcdef0123456789abcdef01","installedTimestamp":156,"extra":7}"#;
+    const OTHER: &str = r#"{"package":"org.other","meta":["untouched"]}"#;
+    let doc = |items: &str| format!(r#"{{"schema":19,"InstalledApps":[{items}],"custom":true}}"#);
+    put(A, doc(TARGET).as_bytes());
+    let mut s = Snapshot::load().unwrap();
+    s.scope_with(|_| Ok(true), None, &mut |_| Ok(Some(bytes(b"receipt"))))
+        .unwrap();
+    let contents = |k: &[u8]| fs(|f| f.files[k].clone());
+    let hidden = contents(B);
+    let scope = contents(SCOPE);
+    let stock = TARGET.replace("abcdef", "ABCDEF").replace(":156", ":0");
+    let copy = doc(&format!("{OTHER},{stock}"));
+    // Stock can change order, timestamp, case and whitespace. Its copy must
+    // never replace the original hidden row or the active root metadata.
+    put(A, copy.as_bytes());
+    assert!(matches!(Snapshot::load(), Err(BAD)));
+    assert_eq!(Snapshot::listing().unwrap().issues, catalog::DUPLICATE);
+    let repair = || {
+        Snapshot::load_verified(|row, proof| {
+            assert_eq!(catalog::name(&row.entry.package), b"org.private");
+            assert_eq!(proof, b"receipt");
+            Ok(())
+        })
+    };
+    assert!(matches!(
+        Snapshot::load_verified(|_, _| Err(STALE)),
+        Err(STALE)
+    ));
+    assert_eq!(contents(A), copy.as_bytes());
+    fs(|f| f.fail_on = Some(A.to_vec()));
+    assert!(repair().is_err());
+    assert_eq!(contents(A), copy.as_bytes());
+    let s = repair().unwrap();
+    assert_eq!(s.book().count, 2);
+    assert_eq!(contents(A), doc(OTHER).as_bytes());
+    assert_eq!(contents(B), hidden);
+    assert_eq!(contents(SCOPE), scope);
+    assert!(s.book().rows[1].scoped && !s.book().rows[1].entry.hidden());
+    for bad in [
+        stock.replace("ABCDEF", "ABCDAA"),
+        stock.replace("Code\":5", "Code\":6"),
+        stock.replace("Name\":\"2", "Name\":\"3"),
+        stock.replace("Code\":5", "Code\":5,\"versionCode\":5"),
+        stock.replace("Code\":5", "Code\":5,\"locked\":true"),
+        format!("{stock},{stock}"),
+    ] {
+        let visible = doc(&bad);
+        put(A, visible.as_bytes());
+        assert!(Snapshot::load_verified(|_, _| panic!("unexpected attestation")).is_err());
+        assert_eq!(contents(A), visible.as_bytes());
+        assert_eq!(contents(B), hidden);
+    }
+    put(A, copy.as_bytes());
+    put(B, doc(&format!("{TARGET},{TARGET}")).as_bytes());
+    assert!(repair().is_err());
+    put(B, doc(TARGET).as_bytes());
+    assert!(repair().is_err()); // missing the stock-hidden marker
+    put(B, &hidden);
+    let mut empty = b"AP02".to_vec();
+    empty.extend_from_slice(&digest(&empty));
+    put(SCOPE, &empty);
+    assert!(repair().is_err());
+    assert_eq!(contents(A), copy.as_bytes());
+    assert_eq!(contents(B), hidden);
+    fs(|s| assert!(s.handles.is_empty()));
+}
