@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+#[path = "../core/src/cube_signature.rs"]
+mod signature;
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
+use signature::*;
+
+fn fixture() -> (Policy, Vec<u8>) {
+    let key = SigningKey::from_bytes(&[11; 32]);
+    let policy = Policy {
+        key: key.verifying_key().to_bytes(),
+        ap: [4; 32],
+        id: b"sample",
+        target: b"test-fw",
+        name: b"Sample",
+        baseline: 2,
+    };
+    let mut buf = vec![0; MODULE_OFFSET + 512];
+    for (p, name, len) in [
+        (0, b"manifest.cbm".as_slice(), 256u32),
+        (MODULE_OFFSET - 39, b"module.ko", 80),
+    ] {
+        buf[p..p + 4].copy_from_slice(b"PK\x03\x04");
+        buf[p + 18..p + 22].copy_from_slice(&len.to_le_bytes());
+        buf[p + 22..p + 26].copy_from_slice(&len.to_le_bytes());
+        buf[p + 26] = name.len() as u8;
+        buf[p + 30..p + 30 + name.len()].copy_from_slice(name);
+    }
+    let cbm = &mut buf[42..298];
+    cbm[..8].copy_from_slice(b"CBM1\x01\0\x01\0");
+    cbm[8] = 3;
+    cbm[12] = 1;
+    cbm[16..48].copy_from_slice(&policy.ap);
+    cbm[48..54].copy_from_slice(policy.id);
+    cbm[80..86].copy_from_slice(policy.name);
+    cbm[144..149].copy_from_slice(b"0.2.0");
+    cbm[160..167].copy_from_slice(policy.target);
+    cbm[192..224].fill(7);
+    let n = buf.len();
+    let end = &mut buf[n - 166..];
+    end[..12].copy_from_slice(b"PK\x05\x06\0\0\0\0\x04\0\x04\0");
+    end[12..16].copy_from_slice(&226u32.to_le_bytes());
+    end[16..20].copy_from_slice(&((n - 166 - 226) as u32).to_le_bytes());
+    end[20] = 144;
+    end[22..38].copy_from_slice(b"Chaos/Cube/Ed/v1");
+    end[38..42].copy_from_slice(&(n as u32).to_le_bytes());
+    end[42] = 252;
+    end[46..50].copy_from_slice(&(MODULE_OFFSET as u32).to_le_bytes());
+    end[50] = 80;
+    end[54..57].copy_from_slice(&[1, 7, 255]);
+    resign(&mut buf);
+    (policy, buf)
+}
+
+fn resign(buf: &mut [u8]) {
+    let n = buf.len();
+    let hash = Sha256::digest(&buf[..n - 144]);
+    buf[n - 96..n - 64].copy_from_slice(&hash);
+    let signature = SigningKey::from_bytes(&[11; 32]).sign(&buf[n - 144..n - 64]);
+    buf[n - 64..].copy_from_slice(&signature.to_bytes());
+}
+
+fn read(policy: &Policy, mut src: &[u8], chunk: usize, host: usize) -> Result<Release, Error> {
+    inspect(policy, host, |out| {
+        let n = out.len().min(src.len()).min(chunk);
+        out[..n].copy_from_slice(&src[..n]);
+        src = &src[n..];
+        Ok(n)
+    })
+}
+
+#[test]
+fn authenticated_headers_cover_short_reads_and_eof() {
+    let (p, data) = fixture();
+    for n in [1, 7, 39, 144, 166, 297, 511, 512] {
+        let r = read(&p, &data, n, 252).unwrap();
+        assert_eq!(r.identity.code, 3);
+        assert_eq!(&r.identity.hash[..], Sha256::digest(&data).as_slice());
+        assert_eq!(r.size, data.len());
+        assert_eq!(r.module_hash, [7; 32]);
+        assert_eq!(r.module_size, 80);
+        assert_eq!(&r.pages[..4], &[1, 7, 255, 0]);
+        assert_eq!(&r.version[..6], b"0.2.0\0");
+    }
+    assert!(matches!(read(&p, &data, 512, 248), Err(Error::HostTooOld)));
+    assert!(matches!(
+        inspect(&p, 252, |_| Err(Error::Io)),
+        Err(Error::Io)
+    ));
+    assert!(matches!(inspect(&p, 252, |_| Ok(513)), Err(Error::Io)));
+}
+
+#[test]
+fn signing_does_not_override_abi_target_or_route_checks() {
+    let (p, data) = fixture();
+    let n = data.len();
+    for i in [
+        0,
+        42 + 6,
+        42 + 8,
+        42 + 16,
+        42 + 48,
+        42 + 80,
+        42 + 145,
+        42 + 160,
+        MODULE_OFFSET - 1,
+        n - 146,
+        n - 144,
+        n - 128,
+        n - 120,
+        n - 116,
+        n - 112,
+    ] {
+        let mut bad = data.clone();
+        bad[i] ^= 1;
+        resign(&mut bad);
+        assert!(
+            matches!(read(&p, &bad, 512, 252), Err(Error::Invalid)),
+            "offset {i}"
+        );
+    }
+    let mut bad = data.clone();
+    bad[n - 111] = 1;
+    resign(&mut bad);
+    assert!(read(&p, &bad, 512, 252).is_err());
+    for i in [50, 1234, MODULE_OFFSET, n - 110, n - 75, n - 1] {
+        let mut bad = data.clone();
+        bad[i] ^= 1;
+        assert!(read(&p, &bad, 512, 252).is_err());
+    }
+    assert!(read(&p, &data[..n - 1], 512, 252).is_err());
+    let mut weak = p;
+    weak.key = [0; 32];
+    assert!(read(&weak, &data, 512, 252).is_err());
+}
