@@ -244,9 +244,12 @@ def read_verified_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
     return report, data
 
 
-def prepare_device_package(path: Path, firmware: dict) -> tuple[dict, bytes]:
+def prepare_device_package(path: Path, firmware: dict, *,
+                           expected_sha256: str | None = None) -> tuple[dict, bytes]:
     """Include the derived N67 load image in the package sent to the device."""
     data = _read_package(path)
+    if expected_sha256 is not None:
+        _expect(sha256(data).hexdigest() == expected_sha256, "Official Cube digest mismatch")
     report, plan = _inspect_contents(data, firmware)
     if plan is None or "deployment" in report:
         return report, data

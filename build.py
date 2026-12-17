@@ -1116,7 +1116,15 @@ def main() -> None:
     parser.add_argument("--clean", action="store_true", help="Remove build/dist for the target")
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
+    parser.add_argument("action", nargs="?", choices=["release"])
+    parser.add_argument("--release", action="store_true", help="Publish Core, full installer and official Cubes")
     args = parser.parse_args()
+
+    if args.release or args.action:
+        if not (args.target or args.all) or any((args.core, args.module, args.module_path,
+                args.manual_core, args.ui_baseline, args.approve_module, args.approve_cube,
+                args.check_cube, args.clean, args.regen_assets, args.p2_probe)):
+            parser.error("release requires --target or --all without other build modes")
 
     if args.manual_core is not None:
         if not args.target or args.ui_baseline is not None or any((
@@ -1225,8 +1233,15 @@ def main() -> None:
         return
 
     for target in targets:
+        if args.release or args.action:
+            from toolchain.release import build_release
+            try:
+                print("[release]", build_release(sys.modules[__name__], target))
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+                parser.error(str(exc))
+            continue
         if args.clean:
-            for d in (BUILD_DIR / target, DIST_DIR / target):
+            for d in (BUILD_DIR / target, DIST_DIR / target, DIST_DIR / "release" / target):
                 if d.exists():
                     shutil.rmtree(d)
                     print(f"[clean] Removed {d}")
