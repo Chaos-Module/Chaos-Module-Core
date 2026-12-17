@@ -101,6 +101,14 @@ impl State {
     };
 }
 static mut STATE: State = State::EMPTY;
+// A separately approved reader owns only its incremental size scan. It can
+// never attach as the manager, consume uninstall permits or change preferences.
+static mut READER: State = State::EMPTY;
+pub(crate) unsafe fn release_reader(owner: u32) {
+    if READER.owner == owner {
+        READER = State::EMPTY;
+    }
+}
 unsafe fn read(state: &mut State, s: &Snapshot, c: &mut Catalog, system: bool) -> Result<i32> {
     state.detail = false;
     c.version = 1;
@@ -242,23 +250,34 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         return Err(-13);
     }
     let index = cube_runtime::owner_index(owner).ok_or(-13)?;
-    if cube_intake::service_role(index) != ROLE {
+    let reader = Some(index) == cube_intake::extension_slot()
+        && cube_intake::service_role(index) == 4;
+    if reader {
+        if !matches!(op, LIST | SIZE | OPEN) || !cube_pages::callback_owner(owner) {
+            return Err(-13);
+        }
+    } else if cube_intake::service_role(index) != ROLE {
         return Err(-13);
     }
-    let state = &mut *ptr::addr_of_mut!(STATE);
-    match op {
-        ATTACH if cube_runtime::starting(owner) && state.owner == 0 => {
-            state.owner = owner;
-            state.delay = 2;
-            return Ok(0);
+    let state = if reader {
+        &mut *ptr::addr_of_mut!(READER)
+    } else {
+        let state = &mut *ptr::addr_of_mut!(STATE);
+        match op {
+            ATTACH if cube_runtime::starting(owner) && state.owner == 0 => {
+                state.owner = owner;
+                state.delay = 2;
+                return Ok(0);
+            }
+            DETACH if cube_runtime::stopping(owner) && state.owner == owner => {
+                *state = State::EMPTY;
+                return Ok(0);
+            }
+            LIST..=SYSTEM if state.owner == owner && cube_pages::callback_owner(owner) => {}
+            _ => return Err(-13),
         }
-        DETACH if cube_runtime::stopping(owner) && state.owner == owner => {
-            *state = State::EMPTY;
-            return Ok(0);
-        }
-        LIST..=SYSTEM if state.owner == owner && cube_pages::callback_owner(owner) => {}
-        _ => return Err(-13),
-    }
+        state
+    };
     let (image, current) = cube_runtime::active(index).ok_or(-13)?;
     if current != owner
         || (!matches!(op, LIST | SIZE | SYSTEM | CONFIRM) && !cube_pages::event_owner(owner))
@@ -270,6 +289,12 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         || !image.contains_writable(out as usize, size as usize)
     {
         return Err(-22);
+    }
+    if reader {
+        state.owner = owner;
+        if (*ptr::addr_of!(STATE)).removal.busy() && op != LIST {
+            return Err(-115);
+        }
     }
     let c = &mut *out;
     c.status = 0;
@@ -304,6 +329,9 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         SIZE => calculate(state, &s, c, bits),
         OPEN => {
             let row = s.one(bits)?;
+            if reader && row.entry.locked() {
+                return Err(-13);
+            }
             s.check()?;
             registry::launch(row)?;
             Ok(1)
@@ -327,6 +355,14 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// 150 ms owner timer. Active detail scans do a bounded slice. An idle module
 /// without hidden records does no registry or filesystem work.
 pub(crate) unsafe fn tick() {
+    let reader = &mut *ptr::addr_of_mut!(READER);
+    if reader.owner != 0 {
+        if !reader.detail || !cube_pages::visible_owner(reader.owner) {
+            reader.scan = None;
+        } else if reader.scan.as_mut().is_some_and(|s| s.advance()) {
+            cube_pages::refresh_owner(reader.owner);
+        }
+    }
     let state = &mut *ptr::addr_of_mut!(STATE);
     if state.owner == 0 {
         return;

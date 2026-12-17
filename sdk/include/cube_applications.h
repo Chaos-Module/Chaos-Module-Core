@@ -41,7 +41,9 @@ typedef struct {
  * A READONLY view retains the first 64 unique records for inspection.
  * Its reason is TRUNCATED, DUPLICATE, OVERSIZE and/or INVALID_PREFS.
  * A bounded SIZE lookup is still permitted. Never edit a partial view.
- * SYSTEM takes an absolute offset for read-only native components. */
+ * SYSTEM takes an absolute offset for read-only native components.
+ * A separately approved local provider may only LIST, SIZE, or OPEN an
+ * eligible quick app. Its scan and lifecycle are independent of the manager. */
 typedef struct {
   uint32_t version, count, deep, status, revision[8];
   uint32_t selected[2], succeeded[2], failed[2], offset, total;

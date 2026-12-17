@@ -453,6 +453,8 @@ extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
 }
 
 unsafe fn release_system(owner:u32) {
+    #[cfg(chaos_application_service)]
+    platform::p67_apps::release_reader(owner);
     let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
     if let Some((other,original))=ROTATION_OWNER {
         if other==owner && platform::rotation::set(original)==0 {ROTATION_OWNER=None;}
