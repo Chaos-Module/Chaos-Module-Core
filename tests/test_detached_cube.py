@@ -44,7 +44,9 @@ class DetachedApproval(unittest.TestCase):
                                  ("module_bytes", 0), ("module_offset", pin["size_bytes"]),
                                  ("module_sha256", "f"*63), ("source", "payload"),
                                  ("home_pages", []), ("home_pages", [True]), ("home_pages", [0]),
-                                 ("home_pages", [3, 3]), ("home_pages", [256])):
+                                 ("home_pages", [3, 3]), ("home_pages", [256]),
+                                 ("update_public_key", "00"*32), ("update_public_key", "ca"*31),
+                                 ("version_code", True), ("version_code", 0), ("version_code", 2**32)):
                 (Path(tmp) / name).write_text(json.dumps({**pin, field: value}))
                 with self.assertRaises(ValueError):
                     approval(Path(tmp), fw)

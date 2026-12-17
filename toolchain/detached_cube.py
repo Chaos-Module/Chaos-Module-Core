@@ -4,6 +4,7 @@ import json
 import re
 
 from toolchain.cube_package import MAX_PACKAGE, VERSION
+from toolchain.signed_cube import fingerprint
 
 RESERVED = {"feature_pack", "health_data_edit"}
 
@@ -14,7 +15,8 @@ def approval(directory, firmware):
         return None
     pin = json.loads(path.read_text())
     required = {"id", "name", "version", "target_id", "ap_sha256", "package_sha256",
-                "module_sha256", "module_offset", "module_bytes", "size_bytes", "home_pages"}
+                "module_sha256", "module_offset", "module_bytes", "size_bytes", "home_pages",
+                "version_code", "update_public_key"}
     if not isinstance(pin, dict) or pin.keys() != required:
         raise ValueError("Unexpected detached approval fields")
     if (pin["id"] != "feature_pack" or pin["name"] != "功能扩展包"
@@ -24,12 +26,14 @@ def approval(directory, firmware):
             or not isinstance(pin["version"], str) or len(pin["version"]) >= 16
             or not VERSION.fullmatch(pin["version"])):
         raise ValueError("Detached Cube identity does not match the exact target")
+    if type(pin["version_code"]) is not int or not 0 < pin["version_code"] < 0xffffffff:
+        raise ValueError("Invalid migration version")
     pages = pin["home_pages"]
     if (not isinstance(pages, list) or not 1 <= len(pages) <= 16
             or any(type(page) is not int or not 1 <= page < 256 for page in pages)
             or len(set(pages)) != len(pages)):
         raise ValueError("Invalid detached home pages")
-    for field in ("package_sha256", "module_sha256", "ap_sha256"):
+    for field in ("package_sha256", "module_sha256", "ap_sha256", "update_public_key"):
         if not isinstance(pin[field], str) or not re.fullmatch(r"[0-9a-f]{64}", pin[field]):
             raise ValueError("Invalid detached Cube digest")
     for field in ("module_offset", "module_bytes", "size_bytes"):
@@ -37,4 +41,6 @@ def approval(directory, firmware):
             raise ValueError("Invalid detached Cube span")
     if pin["module_offset"] + pin["module_bytes"] > pin["size_bytes"]:
         raise ValueError("Detached module outside archive")
-    return dict(pin, resources=[])
+    if pin["update_public_key"] == "00" * 32:
+        raise ValueError("Missing update public key")
+    return dict(pin, resources=[], catalog_sha256=fingerprint(pin["update_public_key"]))
