@@ -22,6 +22,24 @@ pub(crate) fn seal(key: &[u8; 32], bytes: &[u8]) -> [u8; TAG] {
     mac.finalize().into_bytes().into()
 }
 
+/// Separate domain from Cube writes. An authenticated settings payload
+/// must never be usable as a native application installation receipt.
+pub(crate) fn installation(
+    key: &[u8; 32],
+    manifest: &[u8; 32],
+    identity: &[u8],
+    expected: Option<&[u8]>,
+) -> Result<[u8; TAG], i32> {
+    let mut mac = keyed(key, b"Chaos/p67-3.101.043/installed/v1");
+    mac.update(manifest);
+    mac.update(identity);
+    if let Some(tag) = expected {
+        mac.verify_slice(tag).map_err(|_| -74)?;
+        return Ok([0; TAG]);
+    }
+    Ok(mac.finalize().into_bytes().into())
+}
+
 pub(crate) fn authenticated<'a>(key: &[u8; 32], sealed: &'a [u8]) -> Result<&'a [u8], i32> {
     if !(TAG + 1..=SEALED).contains(&sealed.len()) {
         return Err(-74);

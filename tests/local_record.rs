@@ -4,6 +4,30 @@ mod local_record;
 use local_record::*;
 
 #[test]
+fn installation_is_bound_to_owner_manifest_and_exact_native_values() {
+    let key = [1; 32];
+    let manifest = [2; 32];
+    let identity = b"test.package";
+    let tag = installation(&key, &manifest, identity, None).unwrap();
+    assert!(installation(&key, &manifest, identity, Some(&tag)).is_ok());
+    for (k, m, id) in [
+        ([9; 32], manifest, identity),
+        (key, [4; 32], identity),
+        (key, manifest, b"test.packagE"),
+    ] {
+        assert_eq!(installation(&k, &m, id, Some(&tag)), Err(-74));
+    }
+    assert_eq!(
+        installation(&key, &manifest, identity, Some(&tag[..31])),
+        Err(-74)
+    );
+    assert_eq!(
+        installation(&key, &manifest, identity, Some(&seal(&key, identity))),
+        Err(-74)
+    );
+}
+
+#[test]
 fn exact_envelope_rejects_truncation_tampering_and_other_owners() {
     let k = core::array::from_fn(|i| i as u8);
     let mut bytes = Vec::from(seal(&k, b"payload"));

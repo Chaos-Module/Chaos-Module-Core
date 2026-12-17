@@ -17,6 +17,8 @@ use core::{
 
 #[cfg(chaos_application_service)]
 mod local;
+#[cfg(chaos_application_service)]
+pub(crate) use local::installation_tag;
 
 const UI_POLL_MS: u32 = 150;
 const IDLE: u8 = 0;

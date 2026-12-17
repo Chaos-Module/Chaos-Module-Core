@@ -72,6 +72,19 @@ unsafe fn key(owner: u32, create: bool) -> Result<Zeroizing<[u8; 32]>> {
     Ok(key)
 }
 
+pub(crate) unsafe fn installation_tag(
+    owner: u32,
+    manifest: &[u8; 32],
+    identity: &[u8],
+    expected: Option<&[u8]>,
+) -> Result<[u8; 32]> {
+    let index = owner_index(owner).ok_or(-13)?;
+    if Some(index) != cube_intake::extension_slot() || cube_intake::service_role(index) != 4 {
+        return Err(-13);
+    }
+    record::installation(&*key(owner, false)?, manifest, identity, expected)
+}
+
 unsafe fn persist(owner: u32, index: usize, op: u32, buf: &mut [u8]) -> Result<i32> {
     use platform::p67_apps::access;
     access::recover()?;
