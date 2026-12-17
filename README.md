@@ -7,6 +7,31 @@ Core 内置业务为 ChaosConnect。文件管理、资源监测等业务使用 [
 Chaos-UI-Components 是 Core 的强制编译依赖，不是需要启用的业务包。
 主页资源卡片由资源监测模块激活时注册；未启用时没有预留统计卡片，停用成功后自动移除。
 
+### 分发构建
+
+```sh
+python3 build.py --target p67-3.101.043 release
+# 等价写法
+python3 build.py --target p67-3.101.043 --release
+# 所有已开放原生构建的目标
+python3 build.py --all --release
+```
+
+每个目标单独输出到 `dist/release/<target>/`。以文件管理为例：
+
+```text
+core/chaos-core.bin
+core/chaos-full.bin
+cube/Chaos-Module-FileManagement/Chaos-Module-FileManagement.cube
+manifest.json
+```
+
+两个安装表盘使用同一表盘 ID，任选其一。仅 Core 版不内置任何 Cube（含键盘），保留同批独立包的审批信息。完整版内置当前目标支持的全部公开业务 Cube。私有扩展包单独发行。普通构建仍默认内置键盘。
+
+清单记录安装包和独立包的 SHA-256、模块提交及跳过项。每次成功构建会替换该目标的分发目录，`--clean` 也会清理它。构建后运行 `python3 tests/verify_release.py p67-3.101.043` 可逐字节核对安装表盘和独立包。
+
+### 常规构建
+
 编译已开放原生构建的目标及其兼容的官方业务 Cube 包：
 
 ```sh
