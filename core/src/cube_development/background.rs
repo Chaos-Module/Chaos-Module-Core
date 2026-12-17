@@ -422,6 +422,24 @@ pub(crate) unsafe fn tick() {
     if cfg.period != 0 && cfg.back.is_some() {
         for (i, &root) in roots.iter().enumerate() {
             if root != 0 && cfg.flags & (1 << i.min(3)) != 0 {
+                // Lazy tiles can first appear mid-swipe. Attach only the
+                // draw listener to the last complete frame, never a new image.
+                if i != 0
+                    && CACHE.ready
+                    && LAYERS[i].parent == 0
+                    && home::listen(root, gone, DELETE)
+                {
+                    let texture = FRAMES[ACTIVE].handle();
+                    if display::grid::live::bind(i, root, cfg.owner, texture) {
+                        LAYERS[i] = Layer {
+                            parent: root,
+                            texture,
+                            ..Layer::default()
+                        };
+                    } else {
+                        home::unlisten(root, gone);
+                    }
+                }
                 sliding |= display::grid::live::sampling(i, root);
             }
         }

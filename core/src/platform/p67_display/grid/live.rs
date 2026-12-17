@@ -18,6 +18,65 @@ struct Binding {
 }
 static mut BINDINGS: [Option<Binding>; 5] = [None; 5];
 
+// Native scroll observers run before the next draw. Only exchange the
+// visibility of an exact preview pair here. Sampling stays on the UI tick.
+static mut PANELS: [u32; 5] = [0; 5];
+unsafe extern "C" fn scroll(event: *mut c_void) {
+    if event.is_null() {
+        return;
+    }
+    let e = event.cast::<u32>();
+    let panel = e.read();
+    if panel == 0 || e.add(1).read() != panel {
+        return;
+    }
+    let code = platform::lv_event_get_code(event);
+    if !matches!(code, 9 | 11 | 12 | 36) {
+        return;
+    }
+    for i in 1..=3 {
+        if PANELS[i] != panel {
+            continue;
+        }
+        if code == 36 {
+            PANELS[i] = 0;
+            continue;
+        }
+        let Some(binding) = BINDINGS[i] else { continue };
+        let root = binding.root;
+        if home::parent(home::parent(root)) == panel
+            && home::flags(root) & 1 != 0
+            && super::super::power() == 2
+            && crate::cube_runtime::live_owner(binding.owner)
+        {
+            reveal(i, root);
+        }
+    }
+}
+
+unsafe fn watch_panel(i: usize, root: u32) {
+    if !(1..=3).contains(&i) || (cfg!(chaos_p67_v4) && i != 3) {
+        return;
+    }
+    let panel = home::parent(home::parent(root));
+    if panel == PANELS[i] {
+        return;
+    }
+    unwatch(i);
+    if panel != 0
+        && home::object(panel)
+        && ((&*ptr::addr_of!(PANELS)).contains(&panel) || home::listen(panel, scroll, 0))
+    {
+        PANELS[i] = panel;
+    }
+}
+unsafe fn unwatch(i: usize) {
+    let panel = core::mem::take(&mut PANELS[i]);
+    if panel != 0 && !(&*ptr::addr_of!(PANELS)).contains(&panel) {
+        home::unlisten(panel, scroll);
+    }
+}
+
 /// Stock side panels may hide their interactive root behind a baked preview.
 /// Reveal only the matching sibling during a partial reveal. Native scroll-end
 /// retains ownership of the two objects and of the preview allocation.
@@ -69,6 +128,7 @@ pub(crate) unsafe fn bind(i: usize, root: u32, owner: u32, texture: u32) -> bool
         owner,
         texture,
     });
+    watch_panel(i, root);
     // Only v3 hands scrolling off to a private screenshot. The v4 panel
     // stays mounted, so the draw listener must leave navigation untouched.
     #[cfg(not(chaos_p67_v4))]
@@ -120,6 +180,7 @@ pub(crate) unsafe fn detach(i: usize, root: u32, deleting: bool) {
         return;
     }
     BINDINGS[i] = None;
+    unwatch(i);
     if !deleting {
         home::unlisten(root, draw);
         invalidate(root);
