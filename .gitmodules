@@ -58,4 +58,4 @@
 	url = https://github.com/Chaos-Module/Chaos-Module-SystemAppearance.git
 [submodule "modules/Chaos-Module-ApplicationManagement"]
 	path = modules/Chaos-Module-ApplicationManagement
-	url = ./modules/Chaos-Module-ApplicationManagement
+	url = https://github.com/Chaos-Module/Chaos-Module-ApplicationManagement
