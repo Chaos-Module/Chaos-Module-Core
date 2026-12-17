@@ -8,14 +8,91 @@ pub(crate) fn slot() -> Option<usize> {
     cube_intake::extension_slot()
 }
 
+const ROUTES: &[u32] = cube_intake::EXTENSION_PAGES;
+static mut LINKS: [*mut c_void; ROUTES.len()] = [ptr::null_mut(); ROUTES.len()];
+static mut HOME_STATE: Option<ModuleState> = None;
+
+pub(crate) unsafe fn home_changed() -> bool {
+    slot().is_some() && HOME_STATE != Some(status())
+}
+
 pub(crate) unsafe fn home(parent: *mut c_void, y: i32) -> i32 {
+    LINKS = [ptr::null_mut(); ROUTES.len()];
+    let Some(index) = slot() else { return y };
+    let state = status();
+    HOME_STATE = Some(state);
+    let b = components::backend();
+    if state == ModuleState::Disabled {
+        chaos_ui::section_heading(&b, parent, y + 15, "扩展\0".as_bytes());
+        chaos_ui::action_card(&b, parent, y + 65, TITLE, Some(open));
+        return y + 171;
+    }
+    let Some((pages, _)) = active_pages(index) else {
+        return y;
+    };
+    let mut bottom = y;
+    for (n, &page) in ROUTES.iter().enumerate() {
+        if page >= pages.count {
+            continue;
+        }
+        let Some(title) = text((pages.title)(page), 128) else {
+            continue;
+        };
+        if bottom == y {
+            chaos_ui::section_heading(&b, parent, y + 15, "扩展\0".as_bytes());
+            bottom += 65;
+        } else {
+            bottom += chaos_ui::EDIT_GAP;
+        }
+        let (object, h) = chaos_ui::wrapping_action_card(&b, parent, bottom, title, Some(shortcut));
+        LINKS[n] = object;
+        bottom += h;
+    }
+    bottom
+}
+
+unsafe extern "C" fn shortcut(event: *mut c_void) {
+    if !crate::core_pages::clicked(event) || !cube_runtime::is_ui_owner() || home_changed() {
+        return;
+    }
+    let object = platform::motion_event_object(event);
+    if object.is_null() {
+        return;
+    }
+    let Some(n) = (&*ptr::addr_of!(LINKS))
+        .iter()
+        .position(|&link| link == object)
+    else {
+        return;
+    };
+    let Some(index) = slot() else { return };
+    let page = ROUTES[n];
+    if active_pages(index).is_some_and(|(pages, _)| page < pages.count) {
+        ENTRY_PAGE = Some((index, page));
+        open_module(index);
+    }
+}
+
+pub(super) unsafe fn more(b: &chaos_ui::Backend, parent: *mut c_void, y: i32) -> i32 {
     if slot().is_none() {
         return y;
     }
-    let b = components::backend();
-    chaos_ui::section_heading(&b, parent, y + 15, "扩展\0".as_bytes());
-    chaos_ui::action_card(&b, parent, y + 65, TITLE, Some(open));
-    y + 171
+    chaos_ui::action_card(b, parent, y, TITLE, Some(manage));
+    y + 106 + chaos_ui::EDIT_GAP
+}
+
+unsafe extern "C" fn manage(event: *mut c_void) {
+    if !clicked(event) || DIRTY || matches!(SELECTED, Some(_)) || editor::active() {
+        return;
+    }
+    if let Some(index) = slot() {
+        READING[0] = None;
+        SELECTED = Some(index);
+        STACK[0] = 0;
+        DEPTH = 0;
+        DIRTY = true;
+        schedule_repaint();
+    }
 }
 pub(crate) unsafe fn settings(parent: *mut c_void, y: i32) -> i32 {
     if slot().is_none() {

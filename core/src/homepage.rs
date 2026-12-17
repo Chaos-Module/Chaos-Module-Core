@@ -39,6 +39,8 @@ unsafe fn rebuild() {
 }
 pub(crate) unsafe fn repaint() {
     if !VISIBLE {return;}
+    #[cfg(chaos_target_generated)]
+    if crate::cube_pages::extension::home_changed() {DIRTY=true;}
     if DIRTY {rebuild();cube_readouts::refresh();}
 }
 unsafe extern "C" fn tick(timer:*mut c_void) {

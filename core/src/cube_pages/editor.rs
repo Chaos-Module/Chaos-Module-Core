@@ -215,6 +215,7 @@ pub(super) unsafe fn render(b: &chaos_ui::Backend, content: *mut c_void, top: i3
                 y += height + EDIT_GAP;
             });
         });
+        y = super::extension::more(b, content, y);
         if y == start {
             let mut hidden = false;
             cards::each(Section::Hidden, |_| hidden = true);
