@@ -18,6 +18,7 @@ const APPS: u32 = 1;
 const ABOUT: u32 = 2;
 const FACES: u32 = 4;
 const SCOPE: u32 = 8;
+const ALTERNATE_ENTRY: u32 = 16;
 const OBSERVERS: u32 = APPS | ABOUT | FACES;
 const QUERY: u32 = 1;
 const REQUEST: u32 = 2;
@@ -102,7 +103,8 @@ pub(crate) unsafe fn suspend() -> bool {
 }
 
 pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32) -> Result<i32> {
-    if flags & !(OBSERVERS | SCOPE) != 0
+    if flags & !(OBSERVERS | SCOPE | ALTERNATE_ENTRY) != 0
+        || (flags & ALTERNATE_ENTRY != 0 && flags & ABOUT == 0)
         || !cube_runtime::valid_handler(owner, listener)
         || POLICY.is_some_and(|b| b.owner != owner || b.listener as usize != listener)
     {
@@ -132,6 +134,12 @@ pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32)
         WATCH = None;
         REVOKED = None;
         PAGE = None;
+    }
+    if (previous | flags) & ALTERNATE_ENTRY != 0
+        && !crate::app::suppress_entries(flags & ALTERNATE_ENTRY != 0)
+    {
+        // Keep route protection even if the stock About page is unavailable.
+        return Ok(1);
     }
     Ok(0)
 }
@@ -261,6 +269,7 @@ pub(crate) unsafe fn release(owner: u32) {
     LAUNCH = None;
     REVOKED = None;
     EXEMPT_COUNT = 0;
+    crate::app::suppress_entries(false);
     super::faces::release();
     cube_pages::provider_route::abandon(owner);
     if POLICY.is_some_and(|b| b.flags & APPS != 0)

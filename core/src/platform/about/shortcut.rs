@@ -43,6 +43,9 @@ pub(super) unsafe fn attach() {
         }
     }
     FAILED = !attached;
+    if FAILED {
+        app::suppress_entries(false);
+    }
 }
 
 unsafe extern "C" fn click(event: *mut c_void) {
@@ -62,6 +65,7 @@ unsafe extern "C" fn click(event: *mut c_void) {
     }
     let Some(now) = platform::p67_proxy::monotonic_ms() else {
         TAPS = 0;
+        app::suppress_entries(false);
         return;
     };
     let gap = now.wrapping_sub(LAST);

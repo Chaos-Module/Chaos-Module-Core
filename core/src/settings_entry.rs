@@ -28,6 +28,29 @@ const LABEL: &[u8] = b"Chaos\0";
 static CONFIGURED: AtomicBool = AtomicBool::new(false);
 #[cfg(not(chaos_p67_v4))]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+// The optional row remains installed. A temporary visibility preference
+// never writes the loader switch or changes another adapter's callbacks.
+static SUPPRESSED: AtomicBool = AtomicBool::new(false);
+fn visible() -> bool {
+    !SUPPRESSED.load(Ordering::Acquire)
+}
+
+#[cfg(all(feature = "cube-intake", chaos_application_service))]
+pub(crate) unsafe fn suppress(hide: bool) {
+    if SUPPRESSED.swap(hide, Ordering::AcqRel) == hide || !INSTALLED.load(Ordering::Acquire) {
+        return;
+    }
+    let list = read_volatile(SYMBOLS.settings_list_head as *const u32);
+    if list == 0 || list != read_volatile(SYMBOLS.settings_list_shadow as *const u32)
+        || list & 3 != 0 || !(SETTINGS_RAM_START..=SETTINGS_RAM_END).contains(&list)
+        || read_table(SYMBOLS.settings_vtable) != replacement_table()
+        || read_table((list + SETTINGS_LIVE_VTABLE_OFFSET) as usize) != replacement_table()
+    {
+        return;
+    }
+    let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(SYMBOLS.settings_list_refresh);
+    refresh(list);
+}
 static TRACE_STEPS: AtomicU32 = AtomicU32::new(0);
 
 /// Diagnostic build: record each boundary at most once, including across
@@ -58,12 +81,12 @@ fn plausible(n: u32) -> bool {
 
 unsafe extern "C" fn row_count(list: u32, ctx: u32) -> u32 {
     let n = original_count(list, ctx);
-    if plausible(n) { n + 1 } else { n }
+    if visible() && plausible(n) { n + 1 } else { n }
 }
 
 unsafe extern "C" fn row_kind(list: u32, index: u32, ctx: u32) -> u32 {
     let n = original_count(list, ctx);
-    if plausible(n) && index == n {
+    if visible() && plausible(n) && index == n {
         return 0xfd; // the sentinel kind that makes the list render a row
     }
     if index < n {
@@ -75,7 +98,7 @@ unsafe extern "C" fn row_kind(list: u32, index: u32, ctx: u32) -> u32 {
 }
 
 unsafe extern "C" fn row_click(event: *mut c_void) {
-    if event.is_null() || app::app_id() == 0 {
+    if event.is_null() || !visible() || app::app_id() == 0 {
         return;
     }
     if platform::lv_event_get_code(event) != 7 {
@@ -98,7 +121,7 @@ unsafe extern "C" fn row_create(list: u32, index: u32, ctx: u32) -> *mut c_void 
             core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_CREATE] as usize);
         return f(list, index, ctx);
     }
-    if !plausible(n) || index != n {
+    if !visible() || !plausible(n) || index != n {
         return core::ptr::null_mut();
     }
 
@@ -140,7 +163,7 @@ unsafe extern "C" fn row_bind(list: u32, row: u32, index: u32, ctx: u32) {
         let f: unsafe extern "C" fn(u32, u32, u32, u32) =
             core::mem::transmute(SETTINGS_ORIGINAL_VTABLE[SLOT_BIND] as usize);
         f(list, row, index, ctx);
-    } else if plausible(n) && index == n {
+    } else if visible() && plausible(n) && index == n {
         #[cfg(chaos_p67_v4)]
         let update: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, *const u8, i32, u8) =
             core::mem::transmute(SYMBOLS.settings_row_update);

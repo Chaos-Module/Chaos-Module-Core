@@ -40,7 +40,11 @@ enum {
  * SUSPEND is a read-only page lifecycle notice. Return positive to
  * request a fresh render before the tools surface becomes visible again.
  * WEAR_BEGIN and WEAR_END are event-only with NULL,0. Beginning requires a
- * fresh on-body observation. Rewear never restarts a stopped observation. */
+ * fresh on-body observation. Rewear never restarts a stopped observation.
+ * ALTERNATE_ENTRY requires OBSERVE_ABOUT. While bound, use the host's
+ * About shortcut in place of its normal launcher and optional settings row.
+ * BIND returns 1 when the other observations are active but the entry
+ * preference could not be applied. Unbinding restores the normal entries. */
 enum {
   CUBE_NOTICE_QUERY=1, CUBE_NOTICE_REQUEST, CUBE_NOTICE_OFF_BODY,
   CUBE_NOTICE_PRESENTED, CUBE_NOTICE_UNCONFIRMED, CUBE_NOTICE_ABOUT,
@@ -48,7 +52,7 @@ enum {
   CUBE_NOTICE_SCOPE
 };
 enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2, CUBE_OBSERVE_FACES=4,
-       CUBE_OBSERVE_SCOPE=8 };
+       CUBE_OBSERVE_SCOPE=8, CUBE_ALTERNATE_ENTRY=16 };
 /* FACES is a UI-only read. Returns count on success. Only installed,
  * inactive user faces are listed. ID is a stable NUL-terminated key. Name
  * may be empty. A failed read never returns a valid version or count. */

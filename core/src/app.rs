@@ -581,6 +581,45 @@ pub fn registered() -> bool {
     REGISTERED.load(Ordering::Acquire)
 }
 
+/// Only our own installed launcher record may be changed. Suppression is
+/// UI-thread local to this registration and can always be released without
+/// an active provider. The loader's original settings switch is independent.
+#[cfg(all(feature = "cube-intake", chaos_application_service))]
+pub(crate) unsafe fn suppress_entries(hide: bool) -> bool {
+    static OWNED: AtomicBool = AtomicBool::new(false);
+    let owned = OWNED.load(Ordering::Acquire);
+    if !hide {
+        crate::settings_entry::suppress(false);
+        if !owned { return true; }
+    } else if !platform::about::install_shortcut() {
+        suppress_entries(false);
+        return false;
+    }
+    let id = app_id();
+    if !registered() || id == 0 { return false; }
+    let node = platform::app_lookup(u32::from(id)).cast::<LauncherAppDescriptor>();
+    if node.is_null() || (*node).app_id != id
+        || (*node).launcher_metadata_callback != chaos_display_name as *const c_void
+    {
+        return false;
+    }
+    let flags = core::ptr::addr_of_mut!((*node).hidden_flags);
+    let previous = flags.read_volatile();
+    if hide && !owned && previous & 1 != 0 {
+        return false;
+    }
+    if (previous & 1 != 0) != hide {
+        flags.write_volatile((previous & !1) | u8::from(hide));
+        let remove: unsafe extern "C" fn(u32) =
+            core::mem::transmute(crate::generated_symbols::SYMBOLS.app_launcher_remove);
+        remove(u32::from(id));
+        if !hide { platform::app_launcher_add(id); }
+    }
+    OWNED.store(hide, Ordering::Release);
+    if hide { crate::settings_entry::suppress(true); }
+    true
+}
+
 pub fn page_is_live() -> bool {
     PAGE_LIVE.load(Ordering::Acquire)
 }
