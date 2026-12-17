@@ -2,6 +2,7 @@
 //! P67 3.101.043 local application service. The public tail borrows an owned
 //! writable catalog for one UI callback. Never trust module-supplied metadata.
 pub(crate) mod access;
+pub(crate) mod faces;
 mod wear;
 mod catalog;
 mod journal;

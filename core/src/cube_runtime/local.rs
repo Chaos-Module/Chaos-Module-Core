@@ -14,6 +14,7 @@ const TICKS: u32 = 6;
 const BIND: u32 = 7;
 const WEAR_BEGIN: u32 = 8;
 const WEAR_END: u32 = 9;
+const FACES: u32 = 10;
 type Result<T> = core::result::Result<T, i32>;
 static mut ELAPSED: u32 = 0;
 pub(super) unsafe fn tick() {
@@ -121,6 +122,7 @@ unsafe fn execute(owner: u32, op: u32, data: *mut u8, n: usize) -> Result<i32> {
     use platform::p67_apps::access;
     let read = op == READ || op == TICKS;
     let allowed = (read && (starting || cube_pages::callback_owner(owner)))
+        || (op == FACES && cube_pages::callback_owner(owner))
         || (op == BIND && starting)
         || (matches!(op, WRITE | READ | TICKS) && access::delivering(owner))
         || cube_pages::event_owner(owner);
@@ -139,6 +141,7 @@ unsafe fn execute(owner: u32, op: u32, data: *mut u8, n: usize) -> Result<i32> {
     let buf = core::slice::from_raw_parts_mut(data, n);
     match op {
         READ | WRITE => return persist(owner, index, op, buf),
+        FACES => return platform::p67_apps::faces::catalog(buf),
         BIND if n == 8 => {
             let handler = u32::from_le_bytes(buf[..4].try_into().unwrap()) as usize;
             let flags = u32::from_le_bytes(buf[4..].try_into().unwrap());

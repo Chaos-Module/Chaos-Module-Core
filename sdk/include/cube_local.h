@@ -15,7 +15,8 @@
 enum {
   CUBE_LOCAL_READ = 1, CUBE_LOCAL_WRITE, CUBE_LOCAL_RANDOM,
   CUBE_LOCAL_DERIVE, CUBE_LOCAL_TAG, CUBE_LOCAL_TICKS,
-  CUBE_LOCAL_BIND, CUBE_LOCAL_WEAR_BEGIN, CUBE_LOCAL_WEAR_END
+  CUBE_LOCAL_BIND, CUBE_LOCAL_WEAR_BEGIN, CUBE_LOCAL_WEAR_END,
+  CUBE_LOCAL_FACES
 };
 /* BIND at activation or in an event. Only the exact registered provider
  * can receive the callbacks. Identities are NUL-terminated borrowed package
@@ -35,6 +36,16 @@ enum {
   CUBE_NOTICE_SUSPEND
 };
 enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2 };
+/* FACES is a UI-only read. Returns count on success. Only installed,
+ * inactive user faces are listed. ID is a stable NUL-terminated key. Name
+ * may be empty. A failed read never returns a valid version or count. */
+enum { CUBE_FACE_LIMIT = 64, CUBE_FACE_ID = 32 };
+typedef struct { char id[CUBE_FACE_ID], name[64]; } cube_face_v1;
+typedef struct {
+    uint32_t version, count;
+    cube_face_v1 entries[CUBE_FACE_LIMIT];
+} cube_faces_v1;
+_Static_assert(sizeof(cube_faces_v1)==6152, "face catalog ABI");
 typedef int32_t (*cube_local_listener)(uint32_t event,const char *package);
 typedef struct { cube_local_listener notify; uint32_t options; } cube_local_binding_v1;
 typedef struct { uint8_t digits[6], key[32]; } cube_local_derive_v1;
