@@ -56,6 +56,8 @@ mod cube_pages;
 mod cube_readouts;
 #[cfg(feature = "cube-intake")]
 mod cube_runtime;
+#[cfg(all(feature = "cube-intake", chaos_application_service))]
+mod local_record;
 #[cfg(feature = "cube-intake")]
 mod cube_development;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]

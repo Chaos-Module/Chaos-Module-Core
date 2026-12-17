@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef CHAOS_CUBE_LOCAL_H
+#define CHAOS_CUBE_LOCAL_H
+#include "cube_applications.h"
+
+/* Optional service for the exact, independently approved local provider.
+ * All buffers must be wholly within the calling Cube's writable allocation.
+ * READ returns length or -2 when absent, on activation or a UI callback.
+ * WRITE atomically replaces 1..12288 bytes in the current UI event.
+ * RANDOM supplies exactly 16 bytes. DERIVE consumes and wipes six ASCII
+ * digits, using the installation key of an initialized record. TAG binds a
+ * derived key to a random per-record nonce. Erase temporary keys after use.
+ * TICKS writes a wrapping uint32 of elapsed UI timer milliseconds.
+ * None of these operations authenticates a system/lock-screen credential. */
+enum {
+  CUBE_LOCAL_READ = 1, CUBE_LOCAL_WRITE, CUBE_LOCAL_RANDOM,
+  CUBE_LOCAL_DERIVE, CUBE_LOCAL_TAG, CUBE_LOCAL_TICKS
+};
+typedef struct { uint8_t digits[6], key[32]; } cube_local_derive_v1;
+typedef struct { uint8_t key[32], nonce[16], tag[32]; } cube_local_tag_v1;
+typedef struct {
+    cube_applications_host prefix;
+    int32_t (*local)(uint32_t owner, uint32_t op, void *bytes, uint32_t size);
+} cube_local_host;
+#if defined(__arm__)
+_Static_assert(sizeof(cube_local_host)==252,"local service ABI");
+_Static_assert(sizeof(cube_local_derive_v1)==38 && sizeof(cube_local_tag_v1)==80,"local KDF ABI");
+#endif
+static inline const cube_local_host *cube_local(const cube_host_v1 *h) {
+    const cube_local_host *api=(const void*)h;
+    return h && h->abi==1 && h->size>=sizeof(*api) && api->local ? api : NULL;
+}
+#endif

@@ -15,6 +15,9 @@ use core::{
     sync::atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering},
 };
 
+#[cfg(chaos_application_service)]
+mod local;
+
 const UI_POLL_MS: u32 = 150;
 const IDLE: u8 = 0;
 const QUEUED: u8 = 1;
@@ -105,6 +108,8 @@ struct HostV1 {
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
     #[cfg(chaos_application_service)]
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
+    #[cfg(chaos_application_service)]
+    local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -124,7 +129,7 @@ const _: () = {
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_application_service)))]
     assert!(mem::size_of::<HostV1>() == 244);
     #[cfg(chaos_application_service)]
-    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::size_of::<HostV1>() == 248);
+    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::size_of::<HostV1>() == 252);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -202,6 +207,8 @@ impl HostV1 {
             health_record:platform::p67_health::record,
             #[cfg(chaos_application_service)]
             applications:platform::p67_apps::command,
+            #[cfg(chaos_application_service)]
+            local:local::command,
         }
     }
 }
@@ -581,7 +588,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
     platform::p67_display::theme::tick();
     #[cfg(chaos_application_service)]
-    platform::p67_apps::tick();
+    { local::tick(); platform::p67_apps::tick(); }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
