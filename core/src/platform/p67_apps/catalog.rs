@@ -47,6 +47,8 @@ pub(super) struct Row {
     pub entry: Entry,
     pub fingerprint: [u8; 20],
     pub signed: bool,
+    // Separate from the app manager’s manual HIDDEN preference.
+    pub scoped: bool,
     pub source: usize,
     start: usize,
     end: usize,
@@ -57,13 +59,14 @@ impl Row {
         if self.entry.locked() {
             self.source
         } else {
-            usize::from(deep && self.entry.hidden())
+            usize::from(self.scoped || deep && self.entry.hidden())
         }
     }
     const EMPTY: Self = Self {
         entry: Entry::EMPTY,
         fingerprint: [0; 20],
         signed: false,
+        scoped: false,
         source: 0,
         start: 0,
         end: 0,

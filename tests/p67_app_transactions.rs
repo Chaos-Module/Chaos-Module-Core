@@ -332,3 +332,72 @@ fn previous_five_file_journal_still_recovers() {
     p67_storage::matches(A, b"before").unwrap();
     fs(|s| assert_eq!(s.files.len(), 2));
 }
+
+#[test]
+fn independent_scopes_survive_manager_changes_and_reboots() {
+    use catalog::{name, HIDDEN};
+    use snapshot::Snapshot;
+    const SCOPE: &[u8] = b"/data/chaos/appmgr_scope.bin\0";
+    for mode in [b"20", b"21"] {
+        fs(|s| *s = Fs::default());
+        put(A, br#"{"schema":7,"InstalledApps":[{"package":"org.z","extra":[5]},{"package":"org.a"},{"package":"org.protected","locked":true},{"package":"org.b"}]}"#);
+        put(MODE, mode);
+        let mut s = Snapshot::load().unwrap();
+        s.book_mut().rows[1].entry.flags |= HIDDEN;
+        s.save(true, false, false).unwrap();
+        let mut s = Snapshot::load().unwrap();
+        let original = s.revision;
+        let all = |p: &catalog::Package| {
+            assert_ne!(name(p), b"org.protected");
+            Ok(true)
+        };
+        assert_eq!(s.scope(all, None), Ok(true));
+        let mut s = Snapshot::load().unwrap();
+        assert_ne!(s.revision, original);
+        assert_eq!(name(&s.book().rows[0].entry.package), b"org.protected");
+        assert_eq!(s.prepare_uninstall(2), Err(-13));
+        for r in &s.book().entries()[1..] {
+            assert!(r.scoped && r.source == 1);
+            assert_eq!(r.entry.hidden(), name(&r.entry.package) == b"org.a");
+        }
+        let revision = s.revision;
+        fs(|f| f.fail_sync = true);
+        assert_eq!(s.scope(all, None), Ok(false));
+        fs(|f| assert!(std::mem::take(&mut f.fail_sync)));
+        assert_eq!(Snapshot::load().unwrap().revision, revision);
+        s.deep = !s.deep;
+        let idx = s
+            .book()
+            .entries()
+            .iter()
+            .position(|r| name(&r.entry.package) == b"org.z")
+            .unwrap();
+        s.book_mut().rows[idx].entry.flags |= HIDDEN;
+        s.save(true, false, true).unwrap();
+        let mut s = Snapshot::load().unwrap();
+        assert!(s.book().entries()[1..]
+            .iter()
+            .all(|r| r.scoped && r.source == 1));
+        s.scope(|_| Ok(false), None).unwrap();
+        let s = Snapshot::load().unwrap();
+        for r in s.book().entries() {
+            let manual = matches!(name(&r.entry.package), b"org.a" | b"org.z");
+            assert_eq!(r.entry.hidden(), manual);
+            assert_eq!(r.source, usize::from(s.deep && manual));
+            assert!(!r.scoped);
+        }
+        fs(|f| {
+            assert!(f.files[&A.to_vec()]
+                .windows(10)
+                .any(|s| s == b"\"schema\":7"));
+            assert!(f.files[&A.to_vec()]
+                .windows(11)
+                .chain(f.files[&B.to_vec()].windows(11))
+                .any(|s| s == b"\"extra\":[5]"));
+            assert!(f.handles.is_empty());
+            f.files.get_mut(SCOPE).unwrap()[5] ^= 1;
+        });
+        assert!(matches!(Snapshot::load(), Err(BAD)));
+        assert_ne!(Snapshot::listing().unwrap().issues, 0);
+    }
+}

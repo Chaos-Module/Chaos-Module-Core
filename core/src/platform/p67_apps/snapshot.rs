@@ -32,6 +32,86 @@ const _: () = assert!(size_of::<Book>() < MAX_JSON && align_of::<Book>() <= 8);
 fn sources(raw: &[Bytes; COUNT]) -> [&[u8]; 2] {
     [&raw[0], if raw[1].is_empty() { EMPTY } else { &raw[1] }]
 }
+// AP01 stores only package IDs and the independent manual hidden bit.
+// Sort by ID so moving a row between the two JSON files never dirties this
+// file again. Bad ownership data must not release a manually hidden app.
+fn read_scope(book: &mut Book, data: &[u8]) -> Result<()> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    if !(36..=prefs::SCOPE_LEN).contains(&data.len())
+        || &data[..4] != b"AP01"
+        || (data.len() - 36) % 45 != 0
+    {
+        return Err(BAD);
+    }
+    let (body, hash) = data.split_at(data.len() - 32);
+    if super::digest(body) != hash {
+        return Err(BAD);
+    }
+    let mut last = [0u8; 44];
+    for item in body[4..].chunks_exact(45) {
+        let key: &Package = item[..44].try_into().unwrap();
+        let len = name(key).len();
+        if !super::catalog::package_id(name(key))
+            || key[len..].iter().any(|&v| v != 0)
+            || key <= &last
+            || item[44] > 1
+        {
+            return Err(BAD);
+        }
+        last = *key;
+    }
+    for item in body[4..].chunks_exact(45) {
+        if let Some(i) = book.find(item[..44].try_into().unwrap()) {
+            let r = &mut book.rows[i];
+            if r.entry.locked() {
+                continue;
+            }
+            r.scoped = true;
+            if item[44] == 1 {
+                r.entry.flags |= HIDDEN;
+            } else if r.source == 1 {
+                r.entry.flags &= !HIDDEN;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encode_scope(book: &Book) -> Result<Bytes> {
+    let mut order = [0u8; super::catalog::LIMIT];
+    let mut count = 0;
+    for (i, row) in book.entries().iter().enumerate() {
+        if row.scoped && !row.entry.locked() {
+            order[count] = i as u8;
+            count += 1;
+        }
+    }
+    // Bound both stack and code size on the UI thread.
+    for i in 1..count {
+        let mut j = i;
+        while j != 0
+            && book.rows[order[j - 1] as usize].entry.package
+                > book.rows[order[j] as usize].entry.package
+        {
+            order.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    let n = 4 + count * 45;
+    let mut out = Bytes::zeroed(n + 32)?;
+    out[..4].copy_from_slice(b"AP01");
+    for (item, &index) in out[4..n].chunks_exact_mut(45).zip(&order[..count]) {
+        let r = &book.rows[index as usize];
+        item[..44].copy_from_slice(&r.entry.package);
+        item[44] = u8::from(r.entry.hidden());
+    }
+    let digest = super::digest(&out[..n]);
+    out[n..].copy_from_slice(&digest);
+    Ok(out)
+}
+
 impl Snapshot {
     pub fn load() -> Result<Self> {
         Self::parse(journal::snapshot()?, false, false)
@@ -62,6 +142,12 @@ impl Snapshot {
             issues |= book.inspect(sources(&raw))?;
         } else {
             book.read(sources(&raw))?;
+        }
+        if let Err(e) = read_scope(book, &raw[5]) {
+            if !inspect || e != BAD {
+                return Err(e);
+            }
+            issues |= INVALID_PREFERENCES;
         }
         for (index, flag) in [(2, HIDDEN), (3, EXCLUDED)] {
             if let Err(e) = prefs::apply(book, &raw[index], flag) {
@@ -184,6 +270,17 @@ impl Snapshot {
     /// previously hidden app visible. The native hidden bit remains set.
     pub fn prepare_uninstall(&mut self, selected: u64) -> Result<()> {
         self.writable()?;
+        // Stock removal briefly publishes the entry. Require the owner to
+        // withdraw its rule before the manager can run that operation.
+        if self
+            .book()
+            .entries()
+            .iter()
+            .enumerate()
+            .any(|(i, r)| selected & bit(i) != 0 && r.scoped)
+        {
+            return Err(-13);
+        }
         if !self
             .book()
             .entries()
@@ -219,10 +316,34 @@ impl Snapshot {
             !removed.is_empty() && !self.raw[3].is_empty(),
             false,
             removed,
+            None,
         )
     }
     pub fn save(&self, visibility: bool, exclude: bool, mode: bool) -> Result<()> {
-        self.save_except(visibility, exclude, mode, &[])
+        self.save_except(visibility, exclude, mode, &[], None)
+    }
+    /// Ask only about user quick apps. The caller supplies a yes/no policy,
+    /// never a destination, a JSON record or a filename.
+    pub fn scope(
+        &mut self,
+        mut requested: impl FnMut(&Package) -> Result<bool>,
+        record: Option<(&[u8], &[u8])>,
+    ) -> Result<bool> {
+        self.writable()?;
+        let mut changed = false;
+        for i in 0..self.book().count {
+            let row = &mut self.book_mut().rows[i];
+            if row.entry.locked() {
+                continue;
+            }
+            let next = requested(&row.entry.package)?;
+            changed |= row.scoped != next;
+            row.scoped = next;
+        }
+        if changed || self.needs_migration() || record.is_some() {
+            self.save_except(true, false, false, &[], record)?;
+        }
+        Ok(changed)
     }
     fn save_except(
         &self,
@@ -230,10 +351,14 @@ impl Snapshot {
         exclude: bool,
         mode: bool,
         removed: &[Package],
+        record: Option<(&[u8], &[u8])>,
     ) -> Result<()> {
         self.writable()?;
         let mut plan = [const { None }; COUNT];
         if visibility {
+            if !self.raw[5].is_empty() || self.book().entries().iter().any(|r| r.scoped) {
+                plan[5] = Some(encode_scope(self.book())?);
+            }
             if self.needs_migration() {
                 plan[0] = Some(self.encode(0)?);
                 plan[1] = Some(self.encode(1)?);
@@ -270,6 +395,6 @@ impl Snapshot {
             out.copy_from_slice(if self.deep { b"20" } else { b"21" });
             plan[4] = Some(out);
         }
-        journal::commit(&self.raw, &plan)
+        journal::commit_with_record(&self.raw, &plan, record)
     }
 }
