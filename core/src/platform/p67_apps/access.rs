@@ -192,7 +192,9 @@ pub(crate) unsafe fn commit(owner: u32, old: &[u8], new: &[u8]) -> Result<bool> 
         Err(-2) if super::journal::empty_catalog() => return Ok(false),
         other => other?,
     };
-    s.scope_with(|pkg| requested(b, pkg), Some((old, new)), &mut |_| Ok(None))?;
+    s.scope_with(|pkg| requested(b, pkg), Some((old, new)), &mut |row| {
+        super::installed::capture(owner, row)
+    })?;
     NEED_SYNC = true;
     DELAY = 0;
     Ok(true)
@@ -236,7 +238,9 @@ unsafe fn reconcile(release: bool) -> Result<()> {
     let mut s = Snapshot::load()?;
     if !release {
         if let Some(b) = current().filter(|b| b.flags & SCOPE != 0) {
-            s.scope_with(|pkg| requested(b, pkg), None, &mut |_| Ok(None))?;
+            s.scope_with(|pkg| requested(b, pkg), None, &mut |row| {
+                super::installed::capture(b.owner, row)
+            })?;
         }
     }
     for p in &mut *ptr::addr_of_mut!(HIDDEN) {

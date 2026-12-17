@@ -5,6 +5,7 @@ pub(crate) mod access;
 pub(crate) mod faces;
 mod wear;
 mod catalog;
+mod installed;
 mod journal;
 mod json;
 mod prefs;

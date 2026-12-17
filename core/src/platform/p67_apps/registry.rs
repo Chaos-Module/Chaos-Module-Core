@@ -116,7 +116,7 @@ unsafe fn valid_registry() -> bool {
 }
 /// The installed proxy provides all borrowed fields, including the native
 /// extra, name, version and fingerprint. Never synthesize a registration.
-unsafe fn installed(row: &Row) -> Result<[u32; 11]> {
+pub(super) unsafe fn installed(row: &Row) -> Result<[u32; 11]> {
     if !proxy_ready() || !valid_registry() {
         return Err(-11);
     }
