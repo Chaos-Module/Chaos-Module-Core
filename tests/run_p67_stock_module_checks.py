@@ -127,11 +127,11 @@ class StockLoader:
         self.cpu.reg_write(UC_ARM_REG_SP, SCRATCH + 0xF000)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.reg_write(UC_ARM_REG_XPSR, 0x1000000)
-        # The .043 stock loader returned between 7.530M and 7.531M
-        # instructions for the 10,547-relocation Core (measured in 1K
-        # slices). Keep its finite ceiling separate from UI callbacks.
+        # With signed delivery the .043 loader returns between 8.92M and
+        # 8.93M instructions, measured in 10K slices. This finite ceiling
+        # is only for the original insmod, never for UI callbacks.
         if function == getattr(self, "insmod", None):
-            limit = 8_500_000 if self.target == TARGET else 7_500_000
+            limit = 10_000_000 if self.target == TARGET else 7_500_000
         else:
             limit = getattr(self, "callback_budgets", {}).get(function, 3_000_000)
         self.cpu.emu_start(function | 1, RETURN, count=limit)
