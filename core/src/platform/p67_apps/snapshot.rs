@@ -32,54 +32,81 @@ const _: () = assert!(size_of::<Book>() < MAX_JSON && align_of::<Book>() <= 8);
 fn sources(raw: &[Bytes; COUNT]) -> [&[u8]; 2] {
     [&raw[0], if raw[1].is_empty() { EMPTY } else { &raw[1] }]
 }
-// AP01 stores only package IDs and the independent manual hidden bit.
-// Sort by ID so moving a row between the two JSON files never dirties this
-// file again. Bad ownership data must not release a manually hidden app.
+// AP01 records remain readable. AP02 can carry a bounded, independently
+// authenticated installation receipt. Manual edits preserve opaque receipts
+// without ever needing a key, a live provider or a registered application.
+type Capture<'a> = dyn FnMut(&Row) -> Result<Option<Bytes>> + 'a;
 fn read_scope(book: &mut Book, data: &[u8]) -> Result<()> {
     if data.is_empty() {
         return Ok(());
     }
-    if !(36..=prefs::SCOPE_LEN).contains(&data.len())
-        || &data[..4] != b"AP01"
-        || (data.len() - 36) % 45 != 0
-    {
+    if !(36..=prefs::SCOPE_LEN).contains(&data.len()) {
         return Err(BAD);
     }
     let (body, hash) = data.split_at(data.len() - 32);
+    let width = match &body[..4] {
+        b"AP01" => 45,
+        b"AP02" => 47,
+        _ => return Err(BAD),
+    };
     if super::digest(body) != hash {
         return Err(BAD);
     }
-    let mut last = [0u8; 44];
-    for item in body[4..].chunks_exact(45) {
-        let key: &Package = item[..44].try_into().unwrap();
-        let len = name(key).len();
-        if !super::catalog::package_id(name(key))
-            || key[len..].iter().any(|&v| v != 0)
-            || key <= &last
-            || item[44] > 1
-        {
-            return Err(BAD);
-        }
-        last = *key;
-    }
-    for item in body[4..].chunks_exact(45) {
-        if let Some(i) = book.find(item[..44].try_into().unwrap()) {
-            let r = &mut book.rows[i];
-            if r.entry.locked() {
-                continue;
+    // Validate the complete file before changing even a read-only listing.
+    for apply in [false, true] {
+        let mut last = [0u8; 44];
+        let mut at = 4;
+        let mut count = 0;
+        while at < body.len() {
+            let item = body.get(at..at + width).ok_or(BAD)?;
+            let key: &Package = item[..44].try_into().unwrap();
+            let len = name(key).len();
+            count += 1;
+            if count > super::catalog::LIMIT
+                || !super::catalog::package_id(name(key))
+                || key[len..].iter().any(|&v| v != 0)
+                || key <= &last
+                || item[44] > 1
+            {
+                return Err(BAD);
             }
-            r.scoped = true;
-            if item[44] == 1 {
-                r.entry.flags |= HIDDEN;
-            } else if r.source == 1 {
-                r.entry.flags &= !HIDDEN;
+            last = *key;
+            let n = if width == 47 {
+                u16::from_le_bytes([item[45], item[46]]) as usize
+            } else {
+                0
+            };
+            at += width;
+            if n > body.len() - at {
+                return Err(BAD);
             }
+            if apply {
+                if let Some(i) = book.find(key) {
+                    let r = &mut book.rows[i];
+                    if !r.entry.locked() {
+                        r.scoped = true;
+                        r.receipt = (at, n);
+                        if item[44] == 1 {
+                            r.entry.flags |= HIDDEN;
+                        } else if r.source == 1 {
+                            r.entry.flags &= !HIDDEN;
+                        }
+                    }
+                }
+            }
+            at += n;
         }
     }
     Ok(())
 }
 
-fn encode_scope(book: &Book) -> Result<Bytes> {
+fn receipt<'a>(old: &'a [u8], r: &Row) -> &'a [u8] {
+    let (at, n) = r.receipt;
+    old.get(at..at + n).unwrap_or_default()
+}
+
+#[inline(never)]
+fn encode_scope(book: &Book, old: &[u8], capture: &mut Capture<'_>) -> Result<Bytes> {
     let mut order = [0u8; super::catalog::LIMIT];
     let mut count = 0;
     for (i, row) in book.entries().iter().enumerate() {
@@ -99,13 +126,35 @@ fn encode_scope(book: &Book) -> Result<Bytes> {
             j -= 1;
         }
     }
-    let n = 4 + count * 45;
+    let mut additions: [Option<Bytes>; super::catalog::LIMIT] =
+        [const { None }; super::catalog::LIMIT];
+    let mut n = 4 + count * 47;
+    for (slot, &index) in additions.iter_mut().zip(&order[..count]) {
+        let row = &book.rows[index as usize];
+        if row.source == 0 || row.receipt.1 == 0 {
+            *slot = capture(row)?;
+        }
+        let len = slot.as_ref().map_or(row.receipt.1, |b| b.len());
+        if len > u16::MAX as usize || n + len + 32 > prefs::SCOPE_LEN {
+            return Err(-27);
+        }
+        n += len;
+    }
     let mut out = Bytes::zeroed(n + 32)?;
-    out[..4].copy_from_slice(b"AP01");
-    for (item, &index) in out[4..n].chunks_exact_mut(45).zip(&order[..count]) {
+    out[..4].copy_from_slice(b"AP02");
+    let mut at = 4;
+    for (slot, &index) in additions.iter().zip(&order[..count]) {
         let r = &book.rows[index as usize];
-        item[..44].copy_from_slice(&r.entry.package);
-        item[44] = u8::from(r.entry.hidden());
+        let saved = slot.as_deref().unwrap_or_else(|| receipt(old, r));
+        out[at..at + 44].copy_from_slice(&r.entry.package);
+        out[at + 44] = u8::from(r.entry.hidden());
+        out[at + 45..at + 47].copy_from_slice(&(saved.len() as u16).to_le_bytes());
+        at += 47;
+        out[at..at + saved.len()].copy_from_slice(saved);
+        at += saved.len();
+    }
+    if at != n {
+        return Err(BAD);
     }
     let digest = super::digest(&out[..n]);
     out[n..].copy_from_slice(&digest);
@@ -170,6 +219,9 @@ impl Snapshot {
             deep,
             revision: hash.finalize().into(),
         })
+    }
+    pub fn receipt(&self, row: &Row) -> &[u8] {
+        receipt(&self.raw[5], row)
     }
     pub fn book(&self) -> &Book {
         unsafe { &*self.storage.as_ptr().cast() }
@@ -317,17 +369,27 @@ impl Snapshot {
             false,
             removed,
             None,
+            &mut |_| Ok(None),
         )
     }
     pub fn save(&self, visibility: bool, exclude: bool, mode: bool) -> Result<()> {
-        self.save_except(visibility, exclude, mode, &[], None)
+        self.save_except(visibility, exclude, mode, &[], None, &mut |_| Ok(None))
     }
     /// Ask only about user quick apps. The caller supplies a yes/no policy,
     /// never a destination, a JSON record or a filename.
+    #[cfg(test)]
     pub fn scope(
+        &mut self,
+        requested: impl FnMut(&Package) -> Result<bool>,
+        record: Option<(&[u8], &[u8])>,
+    ) -> Result<bool> {
+        self.scope_with(requested, record, &mut |_| Ok(None))
+    }
+    pub fn scope_with(
         &mut self,
         mut requested: impl FnMut(&Package) -> Result<bool>,
         record: Option<(&[u8], &[u8])>,
+        capture: &mut Capture<'_>,
     ) -> Result<bool> {
         self.writable()?;
         let mut changed = false;
@@ -341,7 +403,7 @@ impl Snapshot {
             row.scoped = next;
         }
         if changed || self.needs_migration() || record.is_some() {
-            self.save_except(true, false, false, &[], record)?;
+            self.save_except(true, false, false, &[], record, capture)?;
         }
         Ok(changed)
     }
@@ -352,12 +414,13 @@ impl Snapshot {
         mode: bool,
         removed: &[Package],
         record: Option<(&[u8], &[u8])>,
+        capture: &mut Capture<'_>,
     ) -> Result<()> {
         self.writable()?;
         let mut plan = [const { None }; COUNT];
         if visibility {
             if !self.raw[5].is_empty() || self.book().entries().iter().any(|r| r.scoped) {
-                plan[5] = Some(encode_scope(self.book())?);
+                plan[5] = Some(encode_scope(self.book(), &self.raw[5], capture)?);
             }
             if self.needs_migration() {
                 plan[0] = Some(self.encode(0)?);

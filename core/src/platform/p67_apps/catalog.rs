@@ -49,6 +49,8 @@ pub(super) struct Row {
     pub signed: bool,
     // Separate from the app manager’s manual HIDDEN preference.
     pub scoped: bool,
+    // Offsets in the checked scope file, never native pointers.
+    pub receipt: (usize, usize),
     pub source: usize,
     start: usize,
     end: usize,
@@ -67,6 +69,7 @@ impl Row {
         fingerprint: [0; 20],
         signed: false,
         scoped: false,
+        receipt: (0, 0),
         source: 0,
         start: 0,
         end: 0,

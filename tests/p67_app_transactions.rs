@@ -401,3 +401,60 @@ fn independent_scopes_survive_manager_changes_and_reboots() {
         assert_ne!(Snapshot::listing().unwrap().issues, 0);
     }
 }
+
+#[test]
+fn legacy_scope_upgrade_keeps_manual_bits_and_links_receipts_by_package() {
+    use snapshot::Snapshot;
+    const SCOPE: &[u8] = b"/data/chaos/appmgr_scope.bin\0";
+    fs(|s| *s = Fs::default());
+    put(A, br#"{"InstalledApps":[{"package":"org.a"}]}"#);
+    put(
+        B,
+        br#"{"InstalledApps":[{"package":"org.z","hideFlag":true}]}"#,
+    );
+    let mut old = b"AP01".to_vec();
+    old.extend_from_slice(b"org.z");
+    old.resize(48, 0);
+    old.push(1);
+    old.extend_from_slice(&digest(&old));
+    put(SCOPE, &old);
+    let mut s = Snapshot::load().unwrap();
+    assert!(s.book().rows[1].scoped && s.book().rows[1].entry.hidden());
+    assert!(s.receipt(&s.book().rows[1]).is_empty());
+    let mut captures = 0;
+    s.scope_with(|_| Ok(true), None, &mut |r| {
+        captures += 1;
+        Ok(Some(bytes(catalog::name(&r.entry.package))))
+    })
+    .unwrap();
+    assert_eq!(captures, 2);
+    let mut s = Snapshot::load().unwrap();
+    for row in s.book().entries() {
+        assert!(row.scoped && row.source == 1);
+        assert_eq!(s.receipt(row), catalog::name(&row.entry.package));
+    }
+    s.book_mut().rows[0].entry.flags ^= catalog::HIDDEN;
+    s.save(true, false, false).unwrap();
+    let mut s = Snapshot::load().unwrap();
+    s.scope_with(|p| Ok(catalog::name(p) == b"org.a"), None, &mut |_| {
+        panic!("unexpected recapture")
+    })
+    .unwrap();
+    let s = Snapshot::load().unwrap();
+    for row in s.book().entries() {
+        assert_eq!(row.scoped, catalog::name(&row.entry.package) == b"org.a");
+        assert_eq!(s.receipt(row).is_empty(), !row.scoped);
+    }
+    fs(|f| {
+        let file = f.files.get_mut(SCOPE).unwrap();
+        assert_eq!(&file[..4], b"AP02");
+        file[49..51].copy_from_slice(&u16::MAX.to_le_bytes());
+        let n = file.len() - 32;
+        let sum = digest(&file[..n]);
+        file[n..].copy_from_slice(&sum);
+    });
+    assert!(matches!(Snapshot::load(), Err(BAD)));
+    let read_only = Snapshot::listing().unwrap();
+    assert_ne!(read_only.issues, 0);
+    assert!(read_only.book().entries().iter().all(|r| !r.scoped));
+}

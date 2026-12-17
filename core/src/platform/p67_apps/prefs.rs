@@ -5,7 +5,7 @@ use super::{
     catalog::{name, package_id, Book, Package, EXCLUDED, HIDDEN, LIMIT},
     Result, BAD,
 };
-pub(super) const SCOPE_LEN: usize = 4 + 45 * LIMIT + 32;
+pub(super) const SCOPE_LEN: usize = super::catalog::MAX_VIEW;
 pub(super) const KEEP_LEN: usize = 4 + 44 * LIMIT;
 pub(super) const EXCL_LEN: usize = KEEP_LEN + 4;
 pub(super) fn deep(bytes: &[u8]) -> Result<bool> {
