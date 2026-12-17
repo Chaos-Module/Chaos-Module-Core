@@ -191,7 +191,8 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase and self.name(name) == b"chaos.cube" and actions == 0
         assert entry & 1 and self.worker is None
         stack_size, = struct.unpack("<I", self.cpu.mem_read(attributes + 12, 4))
-        assert stack_size == 8192
+        self.cube_stack_size = stack_size
+        assert stack_size == (24 * 1024 if b"Chaos/Cube/Ed/v1" in self.image else 8192)
         assert bytes(self.cpu.mem_read(self.cpu.reg_read(UC_ARM_REG_SP), 8)) == bytes(8)
         self.worker = entry
         return 4
@@ -866,7 +867,8 @@ def main():
     probe.files[SNAPSHOT] = b"chaos-cube-status 1\nfile_management active\n"
     probe.boot(core)
     expected_catalog = f"chaos-cube 1 {report['target_id']} {report['firmware_ap_sha256']}\n"
-    expected_catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in PACKAGES)
+    expected_catalog += "".join(f"{item['id']} {item.get('catalog_sha256', item['package_sha256'])}\n"
+                                for item in PACKAGES)
     assert probe.files[CATALOG] == expected_catalog.encode()
     assert b"file_management disabled\n" in probe.files[SNAPSHOT]
     assert paths["load_result"] not in probe.files

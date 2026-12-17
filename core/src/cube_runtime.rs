@@ -112,6 +112,9 @@ struct HostV1 {
     local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
 }
 
+#[cfg(feature = "signed-updates")]
+pub(crate) const HOST_SIZE: usize = mem::size_of::<HostV1>();
+
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(mem::offset_of!(HostV1, register_resource_sampler) == 20);

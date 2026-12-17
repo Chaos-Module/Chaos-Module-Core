@@ -25,9 +25,16 @@ class DetachedApproval(unittest.TestCase):
                 count = int(target == "p67-3.101.043")
                 self.assertEqual(len(report["detached"]), count)
                 self.assertEqual(specs.read_text().count("role: 4,"), count)
+                self.assertEqual(specs.read_text().count("const UPDATE_POLICY:"), count)
                 if count:
                     self.assertIn("bundled: None", specs.read_text())
-                    self.assertNotIn("artifact", report["detached"][0])
+                    slot, = report["detached"]
+                    self.assertNotIn("artifact", slot)
+                    self.assertIn("feature_pack " + slot["catalog_sha256"], specs.read_text())
+                    self.assertNotIn("feature_pack " + slot["package_sha256"], specs.read_text())
+                    self.assertEqual(len(set(slot["updates"].values())), 6)
+                    self.assertTrue(all(x.startswith(slot["data_directory"] + "/")
+                                        for x in slot["updates"].values()))
 
     def test_external_file_cannot_claim_privileged_id(self):
         for identifier in ("feature_pack", "health_data_edit"):

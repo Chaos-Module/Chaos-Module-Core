@@ -518,7 +518,8 @@ def verify_assets() -> list[str]:
 
 def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_abi: str,
                       probe_specs: Path | None = None, cube_approvals: Path | None = None,
-                      *, display: tuple[int, int], native_layout: str = "standard") -> Path:
+                      *, display: tuple[int, int], native_layout: str = "standard",
+                      signed_updates: bool = False) -> Path:
     kind = f"{cube_approvals.parent.name}-cargo" if cube_approvals else "probe-cargo"
     cargo_dir = bindings_dir.parent / kind
     environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir,
@@ -529,7 +530,7 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
         features = ["--features", "p2-probe"]
         environment["CHAOS_P2_SPECS"] = str(probe_specs)
     elif cube_approvals is not None:
-        features = ["--features", "cube-intake"]
+        features = ["--features", "signed-updates" if signed_updates else "cube-intake"]
         environment["CHAOS_CUBE_APPROVALS"] = str(cube_approvals)
     if display == (432, 514):
         features += ["--features", "display-432x514"]
@@ -690,6 +691,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 6 for v in roles.values()):
         raise ValueError("Invalid target service roles")
     detached = []
+    update_spec = ""
     pin = approval(migration_file.parent, firmware) if bundled else None
     if 4 in roles.values():
         raise ValueError("The detached role cannot be granted to bundled packages")
@@ -772,18 +774,34 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0", version: b"{display_version}\\0" }},\n'
         )
         if contents is None:
-            detached.append({**metadata, **paths, "bundled_asset": None, "default_enabled": False})
+            # The immutable hashes above identify the one pre-signature deployment.
+            # These fixed paths and the release key authorize future deliveries.
+            updates = {key: module_data + "/" + name for key, name in (
+                ("journal", "update.bin"), ("journal_stage", "update.stage"),
+                ("a_cube", "a.cube"), ("a_image", "a.ko"), ("b_cube", "b.cube"), ("b_image", "b.ko"))}
+            fields = ", ".join(f'{key}: b"{value}\\0"' for key, value in updates.items())
+            update_spec = (
+                "const UPDATE_POLICY: signature::Policy = signature::Policy { "
+                f'key: {list(bytes.fromhex(metadata["update_public_key"]))}, '
+                f'ap: {list(bytes.fromhex(metadata["ap_sha256"]))}, '
+                f'target: b"{firmware["cube_target"]}", id: b"{identifier}", name: b"{display_name}", '
+                f'baseline: {metadata["version_code"]} }};\n'
+                f'const UPDATE_PATHS: updates::Paths = updates::Paths {{ {fields} }};\n'
+            )
+            detached.append({**metadata, **paths, "updates": updates, "bundled_asset": None, "default_enabled": False})
             continue
         packages.append({**metadata, **paths, "artifact": artifact,
                          "bundled_asset": bundled_asset, "default_enabled": bool(bundled_asset)})
     catalog = f"chaos-cube 1 {firmware['target_id']} {firmware['ap_sha256']}\n"
-    catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages + detached)
+    catalog += "".join(f"{item['id']} {item['package_sha256']}\n" for item in packages)
+    catalog += "".join(f"{item['id']} {item['catalog_sha256']}\n" for item in detached)
     default_tools = [key for key in home if key in home_slots]
     initial = ", ".join(str(home_slots[key]) for key in default_tools)
     routes = detached[0]["home_pages"] if detached else []
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
+                     + update_spec
                      + f"pub(crate) const EXTENSION_PAGES: &[u32] = &{routes};\n"
                      + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,
@@ -935,6 +953,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     display = dev_profile["display"]
     raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals,
                                 display=(display["width"], display["height"]),
+                                signed_updates=bool(cube_report and cube_report["detached"]),
                                 native_layout=fw_profile.get("native_layout", "standard"))
     elf_out = dist_target / "chaos_core.elf"
     ko_out = dist_target / "chaos_core.ko"
@@ -1029,6 +1048,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     if cube_approvals is not None:
         # The linked image decoder ships under its own MIT notice.
         package_resources.append(("stb-image.LICENSE.txt", (ROOT/"third_party/stb/LICENSE").read_bytes()))
+    if cube_report and cube_report["detached"]:
+        notices = b"\n".join(name.encode() + b"\n" + (ROOT / "third_party" / name / "LICENSE").read_bytes()
+                             for name in ("ed25519-dalek", "curve25519-dalek", "subtle"))
+        package_resources.append(("crypto.LICENSE.txt", notices))
 
     from installer.package import build_installer_package
     from toolchain.preview import write_preview

@@ -164,6 +164,11 @@ def verify_container(target_dir: Path) -> None:
         installed_cubes = sorted(name for name in names if name.startswith("_lua/_Lua/cube-"))
         check(installed_cubes == expected_cubes, "watchface contains an unexpected or duplicate Cube")
         check("_lua/_Lua/pack.bin" not in names, "detached delivery asset in standard watchface")
+        if report["cube_intake"].get("detached"):
+            notices = [r["payload"] for r in records if r["name"] == "_lua/_Lua/crypto.LICENSE.txt"]
+            for name in ("ed25519-dalek", "curve25519-dalek", "subtle"):
+                check(len(notices) == 1 and (ROOT / "third_party" / name / "LICENSE").read_bytes() in notices[0],
+                      f"missing {name} copyright notice")
     if not probe and "stb-image.LICENSE.txt" in " ".join(names):
         notice=next((r for r in records if r["name"]=="_lua/_Lua/stb-image.LICENSE.txt"),None)
         check(notice is not None and notice["payload"]==(ROOT/"third_party/stb/LICENSE").read_bytes(),

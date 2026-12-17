@@ -1,10 +1,19 @@
 //! Stage reviewed Cube packages and their native images in the Core worker.
-//! The allowlist binds the complete archive to the target profile.
+//! Bundles are pinned by hash. Only a designated external slot accepts signed updates.
 
 #[path = "cube_resources.rs"]
 mod resources;
 #[path = "cube_storage.rs"]
 mod storage;
+#[cfg(feature = "signed-updates")]
+#[path = "cube_signature.rs"]
+mod signature;
+#[cfg(feature = "signed-updates")]
+#[path = "cube_update_state.rs"]
+mod update_state;
+#[cfg(feature = "signed-updates")]
+#[path = "cube_updates.rs"]
+mod updates;
 
 use crate::{
     cube_abi::{Registration, Resident},
@@ -15,7 +24,7 @@ use crate::{
 #[cfg(not(chaos_lvgl8))]
 use platform::cube_registration::{load_verified, register_device};
 use platform::directory::ensure_directory;
-use platform::native_modules::{delay, missing_file, rename_path, spawn, unlink_if_present};
+use platform::native_modules::{delay, missing_file, rename_path, unlink_if_present};
 use core::sync::atomic::{AtomicU8, Ordering};
 use resources::ResourcePlan;
 use sha2::{Digest, Sha256};
@@ -122,6 +131,9 @@ pub(crate) fn legacy_setting(index:usize,slot:u32)->Option<&'static [u8]> {
 /// The approved catalog entry a ChaosConnect peer may ask for.
 pub(crate) fn connect_module(index: usize) -> Option<crate::connect::Module> {
     let package = APPROVED_PACKAGES.get(index)?;
+    // This transport has an exact-length, static allowlist contract. A key ID
+    // in the external slot is not an archive hash or a phone upload permit.
+    if package.detached() { return None; }
     Some(crate::connect::Module {
         id: &package.id[..package.id.len() - 1],
         length: package.archive.size as u32,
@@ -142,8 +154,10 @@ pub(crate) fn connect_mailbox(mailbox: crate::connect::Mailbox) -> Option<&'stat
     }
 }
 
-#[derive(Clone, Copy)]
-struct WorkerSlot {
+struct WorkerSlot<'a> {
+    package: &'a ApprovedPackage,
+    #[cfg(feature = "signed-updates")]
+    update: Option<&'a mut updates::Update>,
     registration: Registration,
     pending: Pending,
     prepared_resources: bool,
@@ -176,6 +190,10 @@ enum IntakeError {
     Io,
     Missing,
     Rejected,
+    #[cfg(feature = "signed-updates")]
+    Superseded,
+    #[cfg(feature = "signed-updates")]
+    HostTooOld,
 }
 
 #[derive(Clone, Copy)]
@@ -332,7 +350,37 @@ fn save_enabled(package: &ApprovedPackage, slot: &mut WorkerSlot, enabled: bool)
     }
 }
 
-impl WorkerSlot {
+impl WorkerSlot<'_> {
+    fn prepare(&mut self) {
+        storage::prepare(self.package, self);
+        #[cfg(feature = "signed-updates")]
+        if self.storage_ready {
+            if let Some(update) = self.update.as_deref_mut() {
+                let enabled = self.enabled == Some(true);
+                match update.restore(self.package, self.deployed, enabled) {
+                    Ok(deployed) => {
+                        self.deployed = deployed;
+                        self.auto = enabled && deployed;
+                    }
+                    Err(_) => {
+                        self.storage_ready = false;
+                        self.auto = false;
+                    }
+                }
+            }
+        }
+    }
+
+    fn snapshot(&self) -> ModuleState {
+        #[cfg(feature = "signed-updates")]
+        if self.update.as_deref().is_some_and(updates::Update::waiting_restart)
+            && matches!(self.pending, Pending::Idle)
+        {
+            return ModuleState::RestartRequired;
+        }
+        self.state()
+    }
+
     fn state(&self) -> ModuleState {
         if !self.storage_ready { return ModuleState::Unavailable; }
         match self.pending {
@@ -350,7 +398,13 @@ pub fn start() {
     // This callback runs once on the UI owner. File IO stays on the worker.
     unsafe {
         let timer = cube_runtime::start();
-        if !timer.is_null() && spawn(b"chaos.cube\0", worker) > 0 {
+        // The Thumb verifier and 20 slots reach 15 KiB in the ARM stack
+        // watermark test. Leave room for native IO and the 64-slot maximum.
+        #[cfg(feature = "signed-updates")]
+        let launch = || platform::native_modules::spawn_with_stack(b"chaos.cube\0", worker, 24 * 1024);
+        #[cfg(not(feature = "signed-updates"))]
+        let launch = || platform::native_modules::spawn(b"chaos.cube\0", worker);
+        if !timer.is_null() && launch() > 0 {
             return;
         }
         if !timer.is_null() {
@@ -367,7 +421,12 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let driver_ready = register_device();
     #[cfg(chaos_lvgl8)]
     let driver_ready = true; // The staged backend reads the descriptor from its own allocation.
-    let mut slots = [WorkerSlot {
+    #[cfg(feature = "signed-updates")]
+    let mut detached = APPROVED_PACKAGES.iter().find(|p| p.detached()).map(updates::Update::new);
+    let mut slots: [WorkerSlot; COUNT] = core::array::from_fn(|index| WorkerSlot {
+        package: &APPROVED_PACKAGES[index],
+        #[cfg(feature = "signed-updates")]
+        update: None,
         registration: Registration::NotLoaded,
         pending: Pending::Idle,
         prepared_resources: false,
@@ -380,11 +439,15 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         watch_failed: false,
         enabled: None,
         auto: false,
-    }; COUNT];
+    });
+    #[cfg(feature = "signed-updates")]
+    if let Some(slot) = slots.iter_mut().find(|slot| slot.package.detached()) {
+        slot.update = detached.as_mut();
+    }
     unlink_if_present(STATUS_PATH);
     unlink_if_present(STATUS_REPLY);
-    for (package, slot) in APPROVED_PACKAGES.iter().zip(&mut slots) {
-        storage::prepare(package, slot);
+    for slot in &mut slots {
+        slot.prepare();
     }
     unlink_if_present(CATALOG_PATH);
     storage::collect_legacy_images(&slots);
@@ -392,7 +455,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let mut published = None;
     loop {
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
-            if !slot.storage_ready { storage::prepare(package, slot); }
+            if !slot.storage_ready { slot.prepare(); }
             if slot.storage_ready {
                 process_package(index, package, slot, driver_ready);
             }
@@ -410,7 +473,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                 Some(view as u8 | (old & WATCH_BITS & !finished))
             });
         }
-        let states = core::array::from_fn(|index| slots[index].state());
+        let states = core::array::from_fn(|index| slots[index].snapshot());
         if published != Some(states) && publish_snapshot(STATUS_STAGE, STATUS_PATH, &states, None) {
             published = Some(states);
         }
@@ -501,6 +564,11 @@ fn process_package(
             return;
         }
         Pending::FinishLoad { status, keep } => {
+            #[cfg(feature = "signed-updates")]
+            if slot.update.as_deref().is_some_and(updates::Update::trying) {
+                finish_load(package, slot, status, keep);
+                return;
+            }
             if let Some(request) = stop_requested {
                 let pending = if matches!(request, Request::WatchClose) {
                     Pending::Close
@@ -635,7 +703,14 @@ fn process_inbox(package: &ApprovedPackage, slot: &mut WorkerSlot) {
         unsafe { platform::fs_close(fd) };
         return;
     }
-    let result = stage_package(package, fd);
+    #[cfg(feature = "signed-updates")]
+    let result = if let Some(update) = slot.update.as_deref_mut() {
+        update.deliver(package, fd)
+    } else {
+        stage_package(package, fd).map(|()| b"verified\n".as_slice())
+    };
+    #[cfg(not(feature = "signed-updates"))]
+    let result = stage_package(package, fd).map(|()| b"verified\n".as_slice());
     if result.is_ok() && package.detached() && !slot.protects_resources
         && !slot.restart_required && slot.enabled == Some(true)
     {
@@ -643,12 +718,16 @@ fn process_inbox(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     }
     slot.deployed |= result.is_ok();
     let status = match result {
-        Ok(()) => b"verified\n".as_slice(),
+        Ok(status) => status,
         Err(IntakeError::Io | IntakeError::Missing) => b"io_error\n",
         Err(IntakeError::Rejected) => b"unverified\n",
+        #[cfg(feature = "signed-updates")]
+        Err(IntakeError::Superseded) => b"superseded\n",
+        #[cfg(feature = "signed-updates")]
+        Err(IntakeError::HostTooOld) => b"host_too_old\n",
     };
     if publish_status(package.status_stage, package.status, status)
-        && matches!(result, Ok(()) | Err(IntakeError::Rejected))
+        && !matches!(result, Err(IntakeError::Io | IntakeError::Missing))
     {
         unlink_if_present(package.claimed);
     }
@@ -703,6 +782,10 @@ fn verify_deployment(
     package: &ApprovedPackage,
     slot: &mut WorkerSlot,
 ) -> Result<Resident, &'static [u8]> {
+    #[cfg(feature = "signed-updates")]
+    if let Some(update) = slot.update.as_deref_mut() {
+        return update.load(package, &mut slot.registration, &mut slot.deployed);
+    }
     let verification = verify_file(package.published, &package.archive, None)
         .and_then(|()| verify_file(package.module_path, &package.module, None));
     if let Err(error) = verification {
@@ -716,7 +799,7 @@ fn verify_deployment(
             // path but no longer matches the approved digest. Nothing else
             // rewrites it, so report it as undelivered and let the next
             // delivery replace it instead of failing forever.
-            IntakeError::Rejected => {
+            _ => {
                 slot.deployed = false;
                 b"delivery_required\n"
             }
@@ -779,6 +862,20 @@ fn finish_load(
     keep: bool,
 ) {
     slot.pending = Pending::FinishLoad { status, keep };
+    #[cfg(feature = "signed-updates")]
+    if let Some(update) = slot.update.as_deref_mut() {
+        if update.trying() {
+            let active = status == Some(b"active\n");
+            if !update.finish(package, active) { return; }
+            if !active {
+                slot.deployed = update.has_live();
+                // An accepted or rejected native registration cannot be unloaded.
+                // Recover on the next boot if this trial already reached insmod.
+                slot.restart_required |= !matches!(slot.registration, Registration::NotLoaded);
+                slot.auto = !slot.restart_required && slot.deployed && slot.enabled == Some(true);
+            }
+        }
+    }
     if slot.prepared_resources {
         let finished = if keep {
             package.resources.commit()
@@ -821,6 +918,11 @@ fn queue_ui(
 
 fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
     slot.pending = Pending::Cleanup;
+    #[cfg(feature = "signed-updates")]
+    if slot.update.as_deref_mut().is_some_and(|update| !update.remove()) {
+        publish_result(package, slot.request, b"disabled_cleanup_pending\n");
+        return;
+    }
     if !remove_deployment(package) {
         publish_result(package, slot.request, b"disabled_cleanup_pending\n");
     } else if publish_result(package, slot.request, b"disabled\n") && acknowledge_stop(package, slot) {

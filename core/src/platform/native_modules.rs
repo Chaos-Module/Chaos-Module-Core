@@ -41,6 +41,10 @@ pub(crate) fn rename_path(source: &[u8], destination: &[u8]) -> bool {
 }
 
 pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
+    spawn_with_stack(name, entry, 8192)
+}
+
+pub(crate) unsafe fn spawn_with_stack(name: &'static [u8], entry: Entry, stack_bytes: u32) -> i32 {
     type Init = unsafe extern "C" fn(*mut TaskOptions) -> i32;
     type SetStack = unsafe extern "C" fn(*mut TaskOptions, u32) -> i32;
     type Spawn = unsafe extern "C" fn(
@@ -59,7 +63,7 @@ pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
     if status != 0 {
         return -status.saturating_abs();
     }
-    let status = set_stack(&mut options, 8192);
+    let status = set_stack(&mut options, stack_bytes);
     if status != 0 {
         return -status.saturating_abs();
     }
