@@ -79,13 +79,13 @@ unsafe extern "C" fn gone(e: Obj) {
         return;
     }
     let obj = platform::motion_event_object(e) as u32;
-    for layer in &mut *ptr::addr_of_mut!(LAYERS) {
+    for (i, layer) in (&mut *ptr::addr_of_mut!(LAYERS)).iter_mut().enumerate() {
         if layer.view == obj {
             layer.view = 0;
             layer.texture = 0;
         }
         if layer.parent == obj {
-            display::grid::live::detach(obj, true);
+            display::grid::live::detach(i, obj, true);
             *layer = Layer::default();
         }
     }
@@ -95,9 +95,7 @@ unsafe fn dispose(i: usize) {
     if last.parent == 0 {
         return;
     }
-    if i == 0 {
-        display::grid::live::detach(last.parent, false);
-    }
+    display::grid::live::detach(i, last.parent, false);
     if last.view != 0 && home::contains(last.parent, last.view) {
         platform::lvx_object_delete(last.view as Obj);
     }
@@ -130,19 +128,17 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
             dirty = true;
         }
     } else if texture != 0 {
-        if i == 0 {
-            if let Some(cfg) = SETTINGS.filter(|c| c.period != 0) {
-                if display::grid::live::bind(p, cfg.owner, texture) {
-                    let old = core::mem::take(&mut LAYERS[i].view);
-                    if old != 0 && home::contains(p, old) {
-                        platform::lvx_object_delete(old as Obj);
-                    }
-                    let changed = LAYERS[i].texture != texture;
-                    LAYERS[i].texture = texture;
-                    return dirty || changed;
+        if let Some(cfg) = SETTINGS.filter(|c| c.period != 0) {
+            if display::grid::live::bind(i, p, cfg.owner, texture) {
+                let old = core::mem::take(&mut LAYERS[i].view);
+                if old != 0 && home::contains(p, old) {
+                    platform::lvx_object_delete(old as Obj);
                 }
-                display::grid::live::detach(p, false);
+                let changed = LAYERS[i].texture != texture;
+                LAYERS[i].texture = texture;
+                return dirty || changed;
             }
+            display::grid::live::detach(i, p, false);
         }
         let v = LAYERS[i].view;
         if v == 0 {
@@ -289,7 +285,16 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
     let bg = &mut *ptr::addr_of_mut!(CACHE);
     let buttons = &mut *ptr::addr_of_mut!(GLASS_CACHE);
     let back = cfg.back.filter(|_| {
-        if sliding {
+        // A fully opened real-time panel also follows animated dials. Use
+        // one adaptive probe for all visible consumers, never one per panel.
+        if sliding
+            || (cfg.period != 0
+                && bg.ready
+                && roots
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &p)| cfg.flags & (1 << i.min(3)) != 0 && visible(p)))
+        {
             return bg.live_due(now, id, cfg.period);
         }
         roots
@@ -413,7 +418,15 @@ pub(crate) unsafe fn tick() {
         (cfg.flags & (128 | 32) != 0 && visible(roots[0]))
             || (cfg.flags & 16 != 0 && visible(roots[1])),
     );
-    if cfg.period != 0 && cfg.flags & 1 != 0 && display::grid::live::sampling(roots[0]) {
+    let mut sliding = false;
+    if cfg.period != 0 && cfg.back.is_some() {
+        for (i, &root) in roots.iter().enumerate() {
+            if root != 0 && cfg.flags & (1 << i.min(3)) != 0 {
+                sliding |= display::grid::live::sampling(i, root);
+            }
+        }
+    }
+    if sliding {
         // No view creation, layout changes or other panel snapshots during
         // the gesture. The UI owner publishes only a fully painted frame.
         if !platform::p67_transitions::frame_idle() {
@@ -423,8 +436,12 @@ pub(crate) unsafe fn tick() {
         update(cfg, now, roots, &mut batch, true);
         if ACTIVE != previous {
             let texture = FRAMES[ACTIVE].handle();
-            display::grid::live::present(roots[0], texture);
-            LAYERS[0].texture = texture;
+            for (i, &root) in roots.iter().enumerate() {
+                if root != 0 && LAYERS[i].parent == root && LAYERS[i].view == 0 {
+                    display::grid::live::present(i, root, texture);
+                    LAYERS[i].texture = texture;
+                }
+            }
             // The ring can wrap back to the same descriptor before settle.
             // Refresh a native preview once, even when its pointer is unchanged.
             REFRESH_PREVIEWS = true;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The moving launcher panel is a window onto a screen-sized
+//! Each moving panel is a window onto a screen-sized
 //! immutable texture. Drawing must never request a snapshot or run Cube code.
 use super::super::{data_range, home};
 use super::{fw, platform};
-use crate::generated_symbols::SYMBOLS;
 #[cfg(not(chaos_p67_v4))]
 use crate::cube_runtime;
+use crate::generated_symbols::SYMBOLS;
 use core::{ffi::c_void, mem::transmute, ptr};
 
 const DRAW_MAIN_END: u32 = 25;
@@ -16,29 +16,55 @@ struct Binding {
     texture: u32,
     owner: u32,
 }
-static mut BINDING: Option<Binding> = None;
+static mut BINDINGS: [Option<Binding>; 5] = [None; 5];
+
+/// Stock side panels may hide their interactive root behind a baked preview.
+/// Reveal only the matching sibling during a partial reveal. Native scroll-end
+/// retains ownership of the two objects and of the preview allocation.
+unsafe fn reveal(i: usize, root: u32) -> bool {
+    let (x, y, w, h) = home::rect(root);
+    if w != 336
+        || h != 480
+        || x.unsigned_abs() >= 336
+        || y.unsigned_abs() >= 480
+        || (x == 0 && y == 0)
+    {
+        return false;
+    }
+    if home::flags(root) & 1 != 0 {
+        let Some((image, _)) = home::preview(i, root) else {
+            return false;
+        };
+        if home::flags(image) & 1 != 0 || home::rect(image) != (x, y, w, h) {
+            return false;
+        }
+        platform::lv_obj_clear_flag(root as _, 1);
+        platform::lvx_object_add_flag(image as _, 1);
+    }
+    true
+}
 
 #[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn uses(grid: u32) -> bool {
-    BINDING.is_some_and(|b| grid != 0 && fw::parent(grid) == b.root)
+    BINDINGS[0].is_some_and(|b| grid != 0 && fw::parent(grid) == b.root)
 }
 
 /// Called by the scene owner, after publication. A listener on the root
 /// survives a grid rebuild. Recheck the native scroll descriptor separately.
-pub(crate) unsafe fn bind(root: u32, owner: u32, texture: u32) -> bool {
-    let grid = fw::launcher();
-    if grid == 0 || fw::parent(grid) != root || texture == 0 {
+pub(crate) unsafe fn bind(i: usize, root: u32, owner: u32, texture: u32) -> bool {
+    let grid = if i == 0 { fw::launcher() } else { 0 };
+    if texture == 0 || root == 0 || (i == 0 && (grid == 0 || fw::parent(grid) != root)) {
         return false;
     }
-    if let Some(b) = BINDING {
+    if let Some(b) = BINDINGS[i] {
         if b.root != root || b.owner != owner {
             return false;
         }
     } else if !home::listen(root, draw, DRAW_MAIN_END) {
         return false;
     }
-    let changed = BINDING.is_none_or(|b| b.texture != texture);
-    BINDING = Some(Binding {
+    let changed = BINDINGS[i].is_none_or(|b| b.texture != texture);
+    BINDINGS[i] = Some(Binding {
         root,
         owner,
         texture,
@@ -46,8 +72,8 @@ pub(crate) unsafe fn bind(root: u32, owner: u32, texture: u32) -> bool {
     // Only v3 hands scrolling off to a private screenshot. The v4 panel
     // stays mounted, so the draw listener must leave navigation untouched.
     #[cfg(not(chaos_p67_v4))]
-    if !fw::watch_entry(grid) || !fw::position_bound(grid) {
-        detach(root, false);
+    if i == 0 && (!fw::watch_entry(grid) || !fw::position_bound(grid)) {
+        detach(i, root, false);
         return false;
     }
     if changed {
@@ -58,7 +84,13 @@ pub(crate) unsafe fn bind(root: u32, owner: u32, texture: u32) -> bool {
 
 /// Crossing a screen edge is handled by the draw callback even when the
 /// display is busy. The caller separately checks the display queue.
-pub(crate) unsafe fn sampling(root: u32) -> bool {
+pub(crate) unsafe fn sampling(i: usize, root: u32) -> bool {
+    if BINDINGS[i].is_none_or(|b| b.root != root) {
+        return false;
+    }
+    if i != 0 {
+        return reveal(i, root);
+    }
     #[cfg(chaos_p67_v4)]
     {
         let grid = fw::launcher();
@@ -66,16 +98,13 @@ pub(crate) unsafe fn sampling(root: u32) -> bool {
             return false;
         }
     }
-    BINDING.is_some_and(|b| b.root == root)
-        && !home::launcher_still()
-        && home::flags(root) & 1 == 0
-        && (1..480).contains(&home::rect(root).1)
+    !home::launcher_still() && home::flags(root) & 1 == 0 && (1..480).contains(&home::rect(root).1)
 }
 
-pub(crate) unsafe fn present(root: u32, texture: u32) {
-    if let Some(b) = BINDING {
+pub(crate) unsafe fn present(i: usize, root: u32, texture: u32) {
+    if let Some(b) = BINDINGS[i] {
         if b.root == root && texture != 0 && b.texture != texture {
-            BINDING = Some(Binding { texture, ..b });
+            BINDINGS[i] = Some(Binding { texture, ..b });
             invalidate(root);
         }
     }
@@ -86,16 +115,16 @@ unsafe fn invalidate(root: u32) {
     f(root);
 }
 
-pub(crate) unsafe fn detach(root: u32, deleting: bool) {
-    if BINDING.is_none_or(|b| b.root != root) {
+pub(crate) unsafe fn detach(i: usize, root: u32, deleting: bool) {
+    if BINDINGS[i].is_none_or(|b| b.root != root) {
         return;
     }
-    BINDING = None;
+    BINDINGS[i] = None;
     if !deleting {
         home::unlisten(root, draw);
         invalidate(root);
         #[cfg(not(chaos_p67_v4))]
-        if !super::active() {
+        if i == 0 && !super::active() {
             fw::stop_watch();
         }
     }
@@ -105,7 +134,7 @@ pub(crate) unsafe fn detach(root: u32, deleting: bool) {
 /// bubbled icon scroll does not own a transition, nor does a stale Cube.
 #[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn begin(grid: u32, event: u32) -> bool {
-    let Some(b) = BINDING else { return false };
+    let Some(b) = BINDINGS[0] else { return false };
     uses(grid)
         && cube_runtime::live_owner(b.owner)
         && super::super::power() == 2
@@ -115,12 +144,20 @@ pub(super) unsafe fn begin(grid: u32, event: u32) -> bool {
 }
 
 unsafe extern "C" fn draw(event: *mut c_void) {
-    let Some(b) = BINDING else { return };
     if event.is_null() || platform::lv_event_get_code(event) != DRAW_MAIN_END {
         return;
     }
     let e = event.cast::<u32>();
-    if e.read() != b.root || e.add(1).read() != b.root {
+    let root = e.read();
+    let Some(b) = (&*ptr::addr_of!(BINDINGS))
+        .iter()
+        .copied()
+        .flatten()
+        .find(|b| b.root == root)
+    else {
+        return;
+    };
+    if e.add(1).read() != b.root {
         return;
     }
     let layer = e.add(4).read();
@@ -133,10 +170,18 @@ unsafe extern "C" fn draw(event: *mut c_void) {
     // LVGL areas have inclusive endpoints. Preserve a narrower damage
     // rectangle and intersect both moving containers, including overscroll.
     let page = home::parent(b.root);
-    if !data_range(page as usize, 64) {
+    // Only the independently mounted notification page may be a screen.
+    if page == 0 && !BINDINGS[4].is_some_and(|item| item.root == root) {
         return;
     }
-    for rect in [SCREEN, bounds(b.root), bounds(page)] {
+    if page != 0 && !data_range(page as usize, 64) {
+        return;
+    }
+    for rect in [
+        SCREEN,
+        bounds(b.root),
+        if page == 0 { SCREEN } else { bounds(page) },
+    ] {
         window[0] = window[0].max(rect[0]);
         window[1] = window[1].max(rect[1]);
         window[2] = window[2].min(rect[2]);

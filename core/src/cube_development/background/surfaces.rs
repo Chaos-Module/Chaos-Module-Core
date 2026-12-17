@@ -108,6 +108,14 @@ impl Scan {
                     self.apply(node, old, target, false);
                 }
             }
+            #[cfg(not(chaos_p67_v4))]
+            if self.region == 2
+                && direct
+                && home::widget_list(node)
+                && super::SETTINGS.is_some_and(|c| c.period != 0 && c.back.is_some())
+            {
+                self.apply(node, home::style(node, BG), 0, false);
+            }
             if self.region >= 2 || self.transparent {
                 self.visit(node, depth - 1);
             }
