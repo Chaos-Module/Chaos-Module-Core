@@ -43,6 +43,9 @@ struct Launch {
 static mut POLICY: Option<Binding> = None;
 static mut WATCH: Option<Watch> = None;
 static mut LAUNCH: Option<Launch> = None;
+// A native launch already accepted just before an off-body event can
+// surface after cancellation. Keep its identity only until the old deadline.
+static mut REVOKED: Option<Launch> = None;
 static mut PAGE: Option<u32> = None;
 static mut DELIVERING: u32 = 0;
 static mut BUSY: bool = false;
@@ -51,6 +54,13 @@ static mut DELAY: u8 = 0;
 static mut NEED_SYNC: bool = false;
 static mut HIDDEN: [Package; LIMIT] = [[0; 44]; LIMIT];
 static mut PREVIOUS: u32 = 0;
+// Cache only stock-protected identities. The synchronous navigation callback
+// must not allocate, parse a JSON catalog or ask the Cube to handle them.
+static mut EXEMPT: [Package; LIMIT] = [[0; 44]; LIMIT];
+static mut EXEMPT_COUNT: usize = 0;
+unsafe fn exempt(pkg: &Package) -> bool {
+    (&*ptr::addr_of!(EXEMPT))[..EXEMPT_COUNT].contains(pkg)
+}
 
 unsafe fn current() -> Option<Binding> {
     let b = POLICY?;
@@ -116,6 +126,7 @@ pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32)
     }
     if flags == 0 {
         WATCH = None;
+        REVOKED = None;
         PAGE = None;
     }
     Ok(0)
@@ -127,6 +138,7 @@ pub(crate) unsafe fn wear(owner: u32, begin: bool) -> Result<i32> {
     WATCH = None;
     if begin {
         WATCH = Some(Watch::begin()?);
+        REVOKED = None;
     }
     Ok(0)
 }
@@ -156,6 +168,13 @@ unsafe fn reconcile(release: bool) -> Result<()> {
             *p = [0; 44];
         }
     }
+    EXEMPT_COUNT = 0;
+    if !release {
+        for row in s.book().entries().iter().filter(|row| row.entry.locked()) {
+            EXEMPT[EXEMPT_COUNT] = row.entry.package;
+            EXEMPT_COUNT += 1;
+        }
+    }
     let mut error = Ok(());
     for row in s.book().entries() {
         if let Err(e) = overlay(row, release) {
@@ -172,6 +191,8 @@ pub(crate) unsafe fn release(owner: u32) {
     WATCH = None;
     PAGE = None;
     LAUNCH = None;
+    REVOKED = None;
+    EXEMPT_COUNT = 0;
     super::faces::release();
     cube_pages::provider_route::abandon(owner);
     if (&*ptr::addr_of!(HIDDEN)).iter().any(|p| p[0] != 0) {
@@ -187,6 +208,9 @@ pub(crate) unsafe fn release(owner: u32) {
 }
 unsafe fn request(pkg: &Package) -> bool {
     if !current().is_some_and(|b| b.flags & APPS != 0) {
+        return false;
+    }
+    if exempt(pkg) {
         return false;
     }
     let rc = notify(REQUEST, Some(pkg));
@@ -215,13 +239,16 @@ pub(crate) unsafe fn intercept(id: u32) -> bool {
 }
 pub(super) unsafe fn launch(row: &Row, reader: bool) -> Result<()> {
     if !reader {
-        if request(&row.entry.package) {
+        if !row.entry.locked() && request(&row.entry.package) {
             return Err(-13);
         }
         return registry::launch(row);
     }
     if matches!(LAUNCH, Some(_)) {
         return Err(-115);
+    }
+    if REVOKED.is_some_and(|l| l.pkg == row.entry.package) {
+        REVOKED = None;
     }
     LAUNCH = Some(Launch {
         pkg: row.entry.package,
@@ -243,13 +270,19 @@ unsafe fn revoke() {
     PAGE = None;
     if let Some(l) = ptr::replace(ptr::addr_of_mut!(LAUNCH), None) {
         notify(UNCONFIRMED, Some(&l.pkg));
+        REVOKED = Some(l);
     }
     notify(OFF_BODY, None);
     NEED_SYNC = true;
     DELAY = 0;
     // Leave a covered foreground quick app without terminating its process.
     let id = routes::current_ids() >> 16;
-    if registry::target(id).is_some_and(|pkg| notify(QUERY, Some(&pkg)) != 0) {
+    if let Some(pkg) =
+        registry::target(id).filter(|pkg| !exempt(pkg) && notify(QUERY, Some(pkg)) == 1)
+    {
+        if REVOKED.is_some_and(|l| l.pkg == pkg) {
+            REVOKED = None;
+        }
         platform::activity_page_back();
     }
 }
@@ -270,8 +303,19 @@ pub(super) unsafe fn tick() {
     if b.flags & FACES != 0 {
         super::faces::poll();
     }
-    if b.flags & ABOUT != 0 || matches!(LAUNCH, Some(_)) {
+    if b.flags & ABOUT != 0 || matches!(LAUNCH, Some(_)) || matches!(REVOKED, Some(_)) {
         let ids = routes::current_ids();
+        if let Some(mut late) = REVOKED {
+            late.ttl = late.ttl.saturating_sub(1);
+            if registry::target(ids >> 16) == Some(late.pkg) {
+                REVOKED = None;
+                if !exempt(&late.pkg) && notify(QUERY, Some(&late.pkg)) == 1 {
+                    platform::activity_page_back();
+                }
+            } else {
+                REVOKED = (late.ttl > 0).then_some(late);
+            }
+        }
         if b.flags & ABOUT != 0 && PREVIOUS == 0x00160018 && ids >> 16 == 0x33 {
             let page = notify(ABOUT_OPEN, None);
             if page > 0 {
