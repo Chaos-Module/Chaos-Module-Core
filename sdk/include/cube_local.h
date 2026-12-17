@@ -30,6 +30,9 @@ enum {
  * 0 to withdraw this provider's selection. Any other result aborts the write.
  * It can run inside WRITE_SCOPED, including a PRESENTED callback. The listener
  * must not call into the host or change its record while answering.
+ * RESTORE_STATUS follows scoped visibility reconciliation. A borrowed name
+ * identifies the first requested but unverifiable installation, NULL clears
+ * the warning. Return positive to redraw a changed view. No write permit.
  * PRESENTED means the selected app has a live engine in the foreground.
  * UNCONFIRMED does not prove the request failed. Only the two completion
  * callbacks may also replace the authenticated record.
@@ -49,7 +52,7 @@ enum {
   CUBE_NOTICE_QUERY=1, CUBE_NOTICE_REQUEST, CUBE_NOTICE_OFF_BODY,
   CUBE_NOTICE_PRESENTED, CUBE_NOTICE_UNCONFIRMED, CUBE_NOTICE_ABOUT,
   CUBE_NOTICE_SUSPEND, CUBE_NOTICE_FACE, CUBE_NOTICE_ROUTE_FAILED,
-  CUBE_NOTICE_SCOPE
+  CUBE_NOTICE_SCOPE, CUBE_NOTICE_RESTORE_STATUS
 };
 enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2, CUBE_OBSERVE_FACES=4,
        CUBE_OBSERVE_SCOPE=8, CUBE_ALTERNATE_ENTRY=16 };

@@ -30,6 +30,7 @@ const SUSPEND: u32 = 7;
 const FACE: u32 = 8;
 const ROUTE_FAILED: u32 = 9;
 const QUERY_SCOPE: u32 = 10;
+const RESTORE_STATUS: u32 = 11;
 type Listener = unsafe extern "C" fn(u32, *const u8) -> i32;
 #[derive(Clone, Copy)]
 struct Binding {
@@ -213,7 +214,12 @@ pub(super) unsafe fn inventory_changed() {
     DELAY = 0;
 }
 
-unsafe fn overlay(row: &Row, receipt: &[u8], release: bool) -> Result<()> {
+unsafe fn overlay(
+    row: &Row,
+    receipt: &[u8],
+    release: bool,
+    unavailable: &mut Option<Package>,
+) -> Result<()> {
     let pkg = &row.entry.package;
     let slots = &mut *ptr::addr_of_mut!(HIDDEN);
     let active = slots.iter().position(|p| p == pkg);
@@ -230,7 +236,12 @@ unsafe fn overlay(row: &Row, receipt: &[u8], release: bool) -> Result<()> {
             }
         };
     if !release && row.scoped && !hide && !row.entry.hidden() {
-        registry::resume(current().ok_or(-13)?.owner, row, receipt, false)?;
+        if let Err(e) = registry::resume(current().ok_or(-13)?.owner, row, receipt, false) {
+            if matches!(e, -2 | -13 | -74 | -116) && unavailable.is_none() {
+                *unavailable = Some(*pkg);
+            }
+            return Err(e);
+        }
     }
     if active.is_none() && !hide {
         return Ok(());
@@ -267,12 +278,21 @@ unsafe fn reconcile(release: bool) -> Result<()> {
         }
     }
     let mut error = Ok(());
+    let mut unavailable = None;
     for row in s.book().entries() {
-        if let Err(e) = overlay(row, s.receipt(row), release) {
+        if let Err(e) = overlay(row, s.receipt(row), release, &mut unavailable) {
             // Invalid or absent installation data cannot improve by polling.
             // Retry transient service errors and reconsider on the next change.
             if !matches!(e, -2 | -13 | -74 | -116) {
                 error = Err(e);
+            }
+        }
+    }
+    if !release && (error.is_ok() || unavailable.is_some()) {
+        if let Some(b) = current().filter(|b| b.flags & SCOPE != 0) {
+            let package = unavailable.as_ref().map(|p| p.as_slice());
+            if notify(RESTORE_STATUS, package) > 0 {
+                cube_pages::refresh_owner(b.owner);
             }
         }
     }
