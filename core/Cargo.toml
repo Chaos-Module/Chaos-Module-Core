@@ -26,3 +26,8 @@ zeroize = { version = "=1.8.2", default-features = false, optional = true }
 name = "p67_app_transactions"
 path = "../tests/p67_app_transactions.rs"
 required-features = ["cube-intake"]
+
+[[test]]
+name = "local_record"
+path = "../tests/local_record.rs"
+required-features = ["cube-intake"]
