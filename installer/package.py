@@ -47,7 +47,7 @@ def _header(profile: dict, preview_off: int) -> bytes:
     identifier = values["watchface_id"].encode("ascii")
     title = values["watchface_title"].encode("utf-8")
     theme = values.get("watchface_style", DEFAULT_THEME).encode("utf-8")
-    if len(identifier) != 12 or not identifier.isdigit() or not 0 < len(title) < HDR_SIZE - 0x68:
+    if len(identifier) != 12 or not (identifier.isdigit() or identifier.isalpha()) or not 0 < len(title) < HDR_SIZE - 0x68:
         raise ValueError("Invalid watchface ID or title")
     if not 0 < len(theme) < THEME_MAX:
         raise ValueError("Invalid watchface theme name")

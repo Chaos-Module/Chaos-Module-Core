@@ -5,7 +5,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from installer.package import build_installer_package
+from installer.package import _header, build_installer_package
 from toolchain.preview import encode_preview
 
 
@@ -14,6 +14,16 @@ TARGET = "p67-3.101.043"
 
 
 class InstallerPackageTests(unittest.TestCase):
+    def test_watchface_id_accepts_only_twelve_digits_or_twelve_letters(self):
+        profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text())
+        for value in ("012345678901", "ABCdefGHIjkl"):
+            profile["installer"]["watchface_id"] = value
+            self.assertEqual(_header(profile, 0x198)[0x28:0x35], value.encode() + b"\0")
+        for value in ("12345678901", "ABCDEFGHIJKLM", "12345678901a", "ABCDEFGHIJK!"):
+            profile["installer"]["watchface_id"] = value
+            with self.assertRaises(ValueError):
+                _header(profile, 0x198)
+
     def test_p67_post_ota_installer_can_replace_the_previous_catalog(self):
         def installer(target):
             path = ROOT / "firmwares" / target / "profile.toml"
