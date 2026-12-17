@@ -8,14 +8,17 @@ use core::mem::transmute;
 #[cfg(not(chaos_p67_v4))]
 pub(super) unsafe fn top_page() -> u32 {
     let manager = 0x2013ede4;
-    let count = half(manager, 0);
-    let index = half(manager, 2);
-    if count == 0 || index == 0 || index > count {
+    // AP .043 app_list_get_page validates against the *total pages* at
+    // +2. The first halfword counts activities. A nested Settings stack
+    // can have three activities but five pages, including About and VELA.
+    let activities = half(manager, 0);
+    let pages = half(manager, 2);
+    if activities == 0 || pages == 0 {
         return 0;
     }
     let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(0x0ca6a7cdusize);
-    let page = get(manager, index - 1);
-    if ram(page, 0x34) {
+    let page = get(manager, pages - 1);
+    if page & 3 == 0 && ram(page, 0x34) {
         page
     } else {
         0

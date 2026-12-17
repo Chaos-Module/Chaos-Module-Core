@@ -53,6 +53,40 @@ def verify(ap):
         cpu.emu_start(symbols[key], RETURN, count=500)
         assert cpu.reg_read(UC_ARM_REG_PC) == RETURN
         return cpu.reg_read(UC_ARM_REG_R0)
+    # The native manager stores activity and page counts separately. Run
+    # the unmodified page resolver on a nested stack, including About/VELA.
+    manager = RAM + 0x12000
+    put(manager, (5 << 16) | 3)
+    put(manager + 4, 48)
+    groups = [RAM + 0x13000 + i * 128 for i in range(3)]
+    put(manager + 8, groups[0])
+    ids = [0x100000, 0x160000, 0x160013, 0x160018, 0x330000]
+    pages = []
+    for i, (group, count) in enumerate(zip(groups, (1, 3, 1))):
+        put(group + 4, count)
+        put(group + 12, 8)
+        put(group + 52, groups[i + 1] if i + 1 < len(groups) else 0)
+        previous = group + 16
+        for j in range(count):
+            offset = len(pages)
+            n = RAM + 0x15000 + offset * 32
+            p = RAM + 0x16000 + offset * 128
+            put(previous, n)
+            put(n, p)
+            put(p + 20, ids[offset])
+            previous = n + 12
+            pages.append(p)
+    def list_leaf(vm, addr, _size, _data):
+        head, current = vm.reg_read(UC_ARM_REG_R0), vm.reg_read(UC_ARM_REG_R1)
+        result = word(head+4) if addr == 0x0CAC0C98 else word(current+word(head)+4)
+        vm.reg_write(UC_ARM_REG_R0, result)
+        vm.reg_write(UC_ARM_REG_PC, vm.reg_read(UC_ARM_REG_LR))
+    for addr in (0x0CAC0C98, 0x0CAC0FB8):
+        cpu.hook_add(UC_HOOK_CODE, list_leaf, begin=addr, end=addr)
+    symbols["app_list_get_page"] = 0x0CA6A7CD
+    for i, p in enumerate(pages):
+        assert call("app_list_get_page", manager, i) == p and word(p+20) == ids[i]
+    print("P67 page manager: five pages across three activities, including nested Settings and VELA passed")
     topic = symbols["wear_topic"] - 0x20000000 - BASE
     name, size = struct.unpack_from("<IH", ap, topic)
     assert size == 16 and ap[name-0x20000000-BASE:].startswith(b"algo_off_body\0")
