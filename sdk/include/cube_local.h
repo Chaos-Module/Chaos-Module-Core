@@ -14,8 +14,26 @@
  * None of these operations authenticates a system/lock-screen credential. */
 enum {
   CUBE_LOCAL_READ = 1, CUBE_LOCAL_WRITE, CUBE_LOCAL_RANDOM,
-  CUBE_LOCAL_DERIVE, CUBE_LOCAL_TAG, CUBE_LOCAL_TICKS
+  CUBE_LOCAL_DERIVE, CUBE_LOCAL_TAG, CUBE_LOCAL_TICKS,
+  CUBE_LOCAL_BIND, CUBE_LOCAL_WEAR_BEGIN, CUBE_LOCAL_WEAR_END
 };
+/* BIND at activation or in an event. Only the exact registered provider
+ * can receive the callbacks. Identities are NUL-terminated borrowed package
+ * names or NULL for device notifications. The host owns the lifetime.
+ * QUERY returns bit 0 to suppress an eligible launcher item. REQUEST returns
+ * zero to continue, negative to decline, or a module page to challenge.
+ * PRESENTED means the selected app has a live engine in the foreground.
+ * UNCONFIRMED does not prove the request failed. Only the two completion
+ * callbacks may also replace the authenticated record.
+ * WEAR_BEGIN and WEAR_END are event-only with NULL,0. Beginning requires a
+ * fresh on-body observation. Rewear never restarts a stopped observation. */
+enum {
+  CUBE_NOTICE_QUERY=1, CUBE_NOTICE_REQUEST, CUBE_NOTICE_OFF_BODY,
+  CUBE_NOTICE_PRESENTED, CUBE_NOTICE_UNCONFIRMED, CUBE_NOTICE_ABOUT
+};
+enum { CUBE_OBSERVE_APPS=1, CUBE_OBSERVE_ABOUT=2 };
+typedef int32_t (*cube_local_listener)(uint32_t event,const char *package);
+typedef struct { cube_local_listener notify; uint32_t options; } cube_local_binding_v1;
 typedef struct { uint8_t digits[6], key[32]; } cube_local_derive_v1;
 typedef struct { uint8_t key[32], nonce[16], tag[32]; } cube_local_tag_v1;
 typedef struct {

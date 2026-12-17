@@ -56,7 +56,7 @@ pub(super) unsafe fn replay(id: u32, input: u32, output: u32) {
     show(id, 0, input, output);
 }
 
-pub(super) unsafe fn disable() {
+pub(super) unsafe fn restore_pages() {
     // Enumerate live descriptors, never dereference a cached freed pointer.
     let head = word(REGISTRY, 0);
     if ram(head, 8) {
@@ -75,6 +75,9 @@ pub(super) unsafe fn disable() {
             node = word(node, 4);
         }
     }
+}
+pub(super) unsafe fn disable() {
+    restore_pages();
     if word(TABLE_SLOT, 0) == ptr::addr_of!(TABLE) as u32 {
         let unchanged = (0..15).all(|i| {
             let expected = if i == 6 {
@@ -95,6 +98,10 @@ pub(super) unsafe fn disable() {
     ORIGINAL = 0;
 }
 pub(super) unsafe fn enable() -> i32 {
+    if !timer() {return -12;}
+    observe()
+}
+pub(super) unsafe fn observe() -> i32 {
     if ORIGINAL == 0 {
         let current = word(TABLE_SLOT, 0);
         if current & 3 != 0 || !readable(current, 60) {
@@ -104,9 +111,6 @@ pub(super) unsafe fn enable() -> i32 {
             if word(current, i * 4) != word(TABLE_STOCK, i * 4) {
                 return -95;
             }
-        }
-        if !timer() {
-            return -12;
         }
         for i in 0..15 {
             TABLE[i] = word(current, i as u32 * 4);

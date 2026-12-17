@@ -21,6 +21,24 @@ use memory::{half, put, ram, readable, word};
 use navigation::{record, CREATE, DESTROY, FOREGROUND, HIDE, OFFSETS, PAGE_BYTES};
 pub type Handler = unsafe extern "C" fn(u32, u32, u32) -> u32;
 static mut OWNER: u32 = 0;
+#[cfg(chaos_application_service)]
+static mut OBSERVING: bool = false;
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn current_ids() -> u32 {
+    let page = top_page();
+    if page == 0 { 0 } else { word(page, 0x14) }
+}
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn observe_routes(enable: bool) -> i32 {
+    if enable {
+        let rc = navigation::observe();
+        if rc != 0 { return rc; }
+    } else if OBSERVING && OWNER == 0 {
+        navigation::disable();
+    }
+    OBSERVING = enable;
+    0
+}
 static mut HANDLER: Option<Handler> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut RUNTIME: Runtime = Runtime::new();
@@ -235,6 +253,8 @@ unsafe fn try_open(id: u32, arg: u32, input: u32, output: u32) -> bool {
 
 #[cfg(not(chaos_p67_v4))]
 unsafe extern "C" fn on_show(id: u32, arg: u32, input: u32, output: u32) -> u32 {
+    #[cfg(chaos_application_service)]
+    if OBSERVING && super::p67_apps::access::intercept(id) { return 0; }
     if try_open(id, arg, input, output) {
         0
     } else {
@@ -274,6 +294,9 @@ pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
         HANDLER = None;
         OWNER = 0;
         CONTEXT = None;
+        #[cfg(chaos_application_service)]
+        if OBSERVING { navigation::restore_pages(); } else { navigation::disable(); }
+        #[cfg(not(chaos_application_service))]
         navigation::disable();
         // Keep the single maintenance timer alive to retire in-flight native
         // animations. It holds Core callbacks only, never the stopped Cube.

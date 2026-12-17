@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A single, pre-approved Cube can supply a UI-thread routing policy. Only
+//! validated quick-app names cross the boundary. No passwords or policy
+//! choices are known to the routing adapter.
+use super::{
+    catalog::{Package, Row, LIMIT},
+    registry,
+    wear::Watch,
+    Result, Snapshot,
+};
+use crate::{
+    cube_pages, cube_runtime,
+    platform::{self, p67_transitions as routes},
+};
+use core::{mem::transmute, ptr};
+
+const APPS: u32 = 1;
+const ABOUT: u32 = 2;
+const QUERY: u32 = 1;
+const REQUEST: u32 = 2;
+const OFF_BODY: u32 = 3;
+const PRESENTED: u32 = 4;
+const UNCONFIRMED: u32 = 5;
+const ABOUT_OPEN: u32 = 6;
+type Listener = unsafe extern "C" fn(u32, *const u8) -> i32;
+#[derive(Clone, Copy)]
+struct Binding {
+    owner: u32,
+    index: usize,
+    listener: Listener,
+    flags: u32,
+}
+#[derive(Clone, Copy)]
+struct Launch {
+    pkg: Package,
+    ttl: u8,
+    admitted: bool,
+}
+static mut POLICY: Option<Binding> = None;
+static mut WATCH: Option<Watch> = None;
+static mut LAUNCH: Option<Launch> = None;
+static mut PAGE: Option<u32> = None;
+static mut DELIVERING: u32 = 0;
+static mut BUSY: bool = false;
+static mut LAST: Option<u32> = None;
+static mut DELAY: u8 = 0;
+static mut NEED_SYNC: bool = false;
+static mut HIDDEN: [Package; LIMIT] = [[0; 44]; LIMIT];
+static mut PREVIOUS: u32 = 0;
+
+unsafe fn current() -> Option<Binding> {
+    let b = POLICY?;
+    let (image, owner) = cube_runtime::active(b.index)?;
+    (owner == b.owner && image.contains_callback(b.listener as usize)).then_some(b)
+}
+pub(crate) unsafe fn delivering(owner: u32) -> bool {
+    owner != 0 && DELIVERING == owner
+}
+unsafe fn notify(kind: u32, package: Option<&Package>) -> i32 {
+    if BUSY {
+        return -16;
+    }
+    let Some(b) = current() else {
+        return -13;
+    };
+    BUSY = true;
+    if matches!(kind, PRESENTED | UNCONFIRMED) {
+        DELIVERING = b.owner;
+    }
+    let r = (b.listener)(kind, package.map_or(ptr::null(), |k| k.as_ptr()));
+    DELIVERING = 0;
+    BUSY = false;
+    r
+}
+
+pub(crate) unsafe fn bind(index: usize, owner: u32, listener: usize, flags: u32) -> Result<i32> {
+    if flags & !(APPS | ABOUT) != 0
+        || !cube_runtime::valid_handler(owner, listener)
+        || POLICY.is_some_and(|b| b.owner != owner || b.listener as usize != listener)
+    {
+        return Err(-13);
+    }
+    let previous = POLICY.map_or(0, |b| b.flags);
+    if flags != 0 || previous != 0 {
+        let rc = routes::observe_routes(flags != 0);
+        if rc != 0 {
+            return Err(rc);
+        }
+    }
+    POLICY = Some(Binding {
+        owner,
+        index,
+        listener: transmute::<usize, Listener>(listener),
+        flags,
+    });
+    if (previous | flags) & APPS != 0 {
+        NEED_SYNC = true;
+        DELAY = 0;
+    }
+    if flags == 0 {
+        WATCH = None;
+        PAGE = None;
+    }
+    Ok(0)
+}
+pub(crate) unsafe fn wear(owner: u32, begin: bool) -> Result<i32> {
+    if !current().is_some_and(|b| b.owner == owner) {
+        return Err(-13);
+    }
+    WATCH = None;
+    if begin {
+        WATCH = Some(Watch::begin()?);
+    }
+    Ok(0)
+}
+
+unsafe fn overlay(row: &Row, release: bool) -> Result<()> {
+    let pkg = &row.entry.package;
+    let slots = &mut *ptr::addr_of_mut!(HIDDEN);
+    let active = slots.iter().position(|p| p == pkg);
+    let hide = !release && !row.entry.locked() && notify(QUERY, Some(pkg)) != 0;
+    if active.is_none() && !hide {
+        return Ok(());
+    }
+    let slot = active
+        .or_else(|| slots.iter().position(|p| p[0] == 0))
+        .ok_or(-28)?;
+    let applied = registry::overlay(row, hide, active.is_some())?;
+    slots[slot] = if applied { *pkg } else { [0; 44] };
+    Ok(())
+}
+unsafe fn reconcile(release: bool) -> Result<()> {
+    let s = Snapshot::listing()?;
+    if s.issues != 0 {
+        return Err(-74);
+    }
+    for p in &mut *ptr::addr_of_mut!(HIDDEN) {
+        if p[0] != 0 && s.book().find(p).is_none() {
+            *p = [0; 44];
+        }
+    }
+    let mut error = Ok(());
+    for row in s.book().entries() {
+        if let Err(e) = overlay(row, release) {
+            error = Err(e);
+        }
+    }
+    LAST = registry::signature().ok();
+    error
+}
+pub(crate) unsafe fn release(owner: u32) {
+    if !POLICY.is_some_and(|b| b.owner == owner) {
+        return;
+    }
+    WATCH = None;
+    PAGE = None;
+    LAUNCH = None;
+    if (&*ptr::addr_of!(HIDDEN)).iter().any(|p| p[0] != 0) {
+        let _ = reconcile(true);
+    }
+    let _ = routes::observe_routes(false);
+    POLICY = None;
+    HIDDEN = [[0; 44]; LIMIT];
+    LAST = None;
+    DELAY = 0;
+    NEED_SYNC = false;
+    PREVIOUS = 0;
+}
+unsafe fn request(pkg: &Package) -> bool {
+    if !current().is_some_and(|b| b.flags & APPS != 0) {
+        return false;
+    }
+    let rc = notify(REQUEST, Some(pkg));
+    if rc > 0 {
+        PAGE = Some(rc as u32);
+    }
+    rc != 0
+}
+
+/// Do not retain the original caller's launch arguments. An authorized
+/// request always re-resolves its catalog and initiates a fresh open.
+pub(crate) unsafe fn intercept(id: u32) -> bool {
+    if !cube_runtime::is_ui_owner() || !POLICY.is_some_and(|b| b.flags & APPS != 0) {
+        return false;
+    }
+    let Some(pkg) = registry::target(id) else {
+        return false;
+    };
+    if let Some(l) = (&mut *ptr::addr_of_mut!(LAUNCH)).as_mut() {
+        if !l.admitted && l.pkg == pkg {
+            l.admitted = true;
+            return false;
+        }
+    }
+    request(&pkg)
+}
+pub(super) unsafe fn launch(row: &Row, reader: bool) -> Result<()> {
+    if !reader {
+        if request(&row.entry.package) {
+            return Err(-13);
+        }
+        return registry::launch(row);
+    }
+    if matches!(LAUNCH, Some(_)) {
+        return Err(-115);
+    }
+    LAUNCH = Some(Launch {
+        pkg: row.entry.package,
+        ttl: 34,
+        admitted: false,
+    });
+    if let Err(e) = registry::launch(row) {
+        LAUNCH = None;
+        return Err(e);
+    }
+    Ok(())
+}
+unsafe fn revoke() {
+    WATCH = None;
+    PAGE = None;
+    if let Some(l) = ptr::replace(ptr::addr_of_mut!(LAUNCH), None) {
+        notify(UNCONFIRMED, Some(&l.pkg));
+    }
+    notify(OFF_BODY, None);
+    NEED_SYNC = true;
+    DELAY = 0;
+    // Leave a covered foreground quick app without terminating its process.
+    let id = routes::current_ids() >> 16;
+    if registry::target(id).is_some_and(|pkg| notify(QUERY, Some(&pkg)) != 0) {
+        platform::activity_page_back();
+    }
+}
+pub(super) unsafe fn tick() {
+    let Some(b) = current() else {
+        return;
+    };
+    if (&*ptr::addr_of!(WATCH))
+        .as_ref()
+        .is_some_and(|w| !w.drain(false))
+    {
+        revoke();
+        cube_pages::refresh_owner(b.owner);
+    }
+    if b.flags & ABOUT != 0 || matches!(LAUNCH, Some(_)) {
+        let ids = routes::current_ids();
+        if b.flags & ABOUT != 0 && PREVIOUS == 0x00160018 && ids >> 16 == 0x33 {
+            let page = notify(ABOUT_OPEN, None);
+            if page > 0 {
+                PAGE = Some(page as u32);
+            }
+        }
+        PREVIOUS = ids;
+        if let Some(mut l) = LAUNCH {
+            l.ttl -= 1;
+            let ready = registry::presented(&l.pkg, ids >> 16);
+            if ready || l.ttl == 0 {
+                LAUNCH = None;
+                notify(if ready { PRESENTED } else { UNCONFIRMED }, Some(&l.pkg));
+                NEED_SYNC = true;
+                DELAY = 0;
+                cube_pages::refresh_owner(b.owner);
+            } else {
+                LAUNCH = Some(l);
+            }
+        }
+    }
+    if let Some(page) = ptr::replace(ptr::addr_of_mut!(PAGE), None) {
+        cube_pages::open_app_icon(b.index, page);
+    }
+    if b.flags & APPS == 0 && !NEED_SYNC {
+        return;
+    }
+    if DELAY != 0 {
+        DELAY -= 1;
+        return;
+    }
+    DELAY = 19;
+    if NEED_SYNC || LAST != registry::signature().ok() {
+        NEED_SYNC = reconcile(b.flags & APPS == 0).is_err();
+    }
+}

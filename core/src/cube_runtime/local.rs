@@ -11,6 +11,9 @@ const RANDOM: u32 = 3;
 const DERIVE: u32 = 4;
 const TAG: u32 = 5;
 const TICKS: u32 = 6;
+const BIND: u32 = 7;
+const WEAR_BEGIN: u32 = 8;
+const WEAR_END: u32 = 9;
 type Result<T> = core::result::Result<T, i32>;
 static mut ELAPSED: u32 = 0;
 pub(super) unsafe fn tick() {
@@ -103,10 +106,20 @@ unsafe fn execute(owner: u32, op: u32, data: *mut u8, n: usize) -> Result<i32> {
         active(index).filter(|(_, id)| *id == owner).map(|p| p.0)
     }
     .ok_or(-13)?;
+    use platform::p67_apps::access;
     let read = op == READ || op == TICKS;
-    if !(read && (starting || cube_pages::callback_owner(owner)) || cube_pages::event_owner(owner))
-    {
+    let allowed = (read && (starting || cube_pages::callback_owner(owner)))
+        || (op == BIND && starting)
+        || (matches!(op, WRITE | READ | TICKS) && access::delivering(owner))
+        || cube_pages::event_owner(owner);
+    if !allowed {
         return Err(-13);
+    }
+    if matches!(op, WEAR_BEGIN | WEAR_END) {
+        if n != 0 || !data.is_null() {
+            return Err(-22);
+        }
+        return access::wear(owner, op == WEAR_BEGIN);
     }
     if !(1..=record::LIMIT).contains(&n) || !image.contains_writable(data as usize, n) {
         return Err(-22);
@@ -114,6 +127,11 @@ unsafe fn execute(owner: u32, op: u32, data: *mut u8, n: usize) -> Result<i32> {
     let buf = core::slice::from_raw_parts_mut(data, n);
     match op {
         READ | WRITE => return persist(owner, index, op, buf),
+        BIND if n == 8 => {
+            let handler = u32::from_le_bytes(buf[..4].try_into().unwrap()) as usize;
+            let flags = u32::from_le_bytes(buf[4..].try_into().unwrap());
+            return access::bind(index, owner, handler, flags);
+        }
         RANDOM if n == 16 => random(buf)?,
         DERIVE if n == 38 => {
             let (digits, out) = buf.split_at_mut(6);

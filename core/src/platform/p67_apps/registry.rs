@@ -259,3 +259,53 @@ pub(super) unsafe fn system(book: &Book, offset: u32, entries: &mut [Entry]) -> 
     })?;
     Ok((count as u32, total))
 }
+
+/// Resolve only user quick apps. Never substitute a native app or pass
+/// firmware-owned names across the Cube boundary.
+pub(super) unsafe fn target(id: u32) -> Option<Package> {
+    if !(256..0xffff).contains(&id) || id == crate::app::app_id() as u32 {
+        return None;
+    }
+    let node = platform::app_lookup(id) as u32;
+    if !data(node, 64) || half(node, 16) != id || !valid_registry() {
+        return None;
+    }
+    let pkg = copy_name(word(node, 8))?;
+    if !super::catalog::package_id(super::catalog::name(&pkg)) {
+        return None;
+    }
+    let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
+    let ctx = get(pkg.as_ptr());
+    if !data(ctx, 0xd0) || copy_name(word(ctx, 4)) != Some(pkg) {
+        return None;
+    }
+    Some(pkg)
+}
+
+pub(super) unsafe fn presented(pkg: &Package, id: u32) -> bool {
+    if target(id).as_ref() != Some(pkg) {
+        return false;
+    }
+    let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
+    let ctx = get(pkg.as_ptr());
+    data(ctx, 0xd0) && word(ctx, 0x30) != 0 && ptr::read_volatile((ctx + 0x3b) as *const u8) == 3
+}
+
+/// Apply only a live launcher override. The caller records whether the bit
+/// was set by this owner. A pre-existing hidden bit is never taken over.
+pub(super) unsafe fn overlay(row: &Row, hide: bool, owned: bool) -> Result<bool> {
+    if row.entry.locked() || row.entry.hidden() {
+        return Ok(false);
+    }
+    let Some(node) = lookup(&row.entry.package)? else {
+        return Err(-11);
+    };
+    context(row)?;
+    if !owned && node.hidden() {
+        return Ok(false);
+    }
+    if owned || hide {
+        node.set(hide, false);
+    }
+    Ok(hide)
+}

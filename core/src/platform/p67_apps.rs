@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! P67 3.101.043 local application service. The public tail borrows an owned
 //! writable catalog for one UI callback. Never trust module-supplied metadata.
+pub(crate) mod access;
+mod wear;
 mod catalog;
 mod journal;
 mod json;
@@ -105,6 +107,7 @@ static mut STATE: State = State::EMPTY;
 // never attach as the manager, consume uninstall permits or change preferences.
 static mut READER: State = State::EMPTY;
 pub(crate) unsafe fn release_reader(owner: u32) {
+    access::release(owner);
     if READER.owner == owner {
         READER = State::EMPTY;
     }
@@ -333,7 +336,7 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
                 return Err(-13);
             }
             s.check()?;
-            registry::launch(row)?;
+            access::launch(row, reader)?;
             Ok(1)
         }
         HIDE..=REAPPLY => edit(state, &mut s, c, op, bits),
@@ -355,6 +358,7 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// 150 ms owner timer. Active detail scans do a bounded slice. An idle module
 /// without hidden records does no registry or filesystem work.
 pub(crate) unsafe fn tick() {
+    access::tick();
     let reader = &mut *ptr::addr_of_mut!(READER);
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {
