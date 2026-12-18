@@ -169,7 +169,7 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
             if approved_hashes is not None:
                 approved_hashes[identifier] = report["package_sha256"]
         report.update(supported_targets=module["supported_targets"], source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
-                      source_repository=module["relative"], artifact=str(output.relative_to(dist / target)))
+                      source_repository=module["relative"], artifact=output.relative_to(dist / target).as_posix())
         (output.parent / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
         outputs.append(output)
         reports.append(report)
