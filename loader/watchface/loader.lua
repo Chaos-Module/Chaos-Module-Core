@@ -16,6 +16,7 @@
 
 -- @CHAOS_PRESENTATION@
 
+-- @CHAOS_COMPAT_BEGIN@
 -- p67-4.103.053 os.execute 恢复
 -- 完全按照 Canopus recover_execute.lua 逻辑实现
 -- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
@@ -140,6 +141,7 @@ if type(os.rename) == "function" then
   print("[chaos-loader] os.rename=" .. tostring(os.rename))
 end
 
+-- @CHAOS_COMPAT_END@
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
@@ -178,6 +180,7 @@ local RC_CONFIRM_SECONDS = 15
 -- 核心运行时从 /data/chaos/assets/ 读这些图，Loader 负责把它们放到那儿。
 local CORE_ASSETS = false -- @CHAOS_CORE_ASSETS@
 
+-- @CHAOS_COMPAT_BEGIN@
 if NATIVE_LOADER then
   -- Keep failed-cleanup owners rooted even if this installer is reloaded in
   -- the same Lua environment. Only confirmed MPU disable releases an owner.
@@ -186,6 +189,7 @@ if NATIVE_LOADER then
   if type(owners) ~= "table" then owners = {}; rawset(_G, key, owners) end
   state.native_staging_owners = owners
 end
+-- @CHAOS_COMPAT_END@
 -- ===== 基础 IO =====
 
 local autostart_text
@@ -358,6 +362,7 @@ local function detect_language()
 end
 
 -- Fail closed: unknown/OTA firmware must not load or register a native KO.
+-- @CHAOS_COMPAT_BEGIN@
 local function native_read32(address)
   if type(address) ~= "number" or address % 4 ~= 0 then return nil end
   local output = CHAOS_DIR .. "/native-word.txt"
@@ -425,8 +430,11 @@ local function load_native_core()
   end
   return true
 end
+-- @CHAOS_COMPAT_END@
 local function detect_firmware()
+-- @CHAOS_COMPAT_BEGIN@
   if NATIVE_LOADER then return TARGET_FIRMWARE, native_identity() end
+-- @CHAOS_COMPAT_END@
   local path = CHAOS_DIR .. "/firmware.txt"
   if not exec("getprop ro.build.version > " .. path) then return "未知", false end
   local version = (read_all(path) or ""):gsub("%s+$", "")
@@ -452,6 +460,7 @@ local function ready_for_changes()
   return true
 end
 
+-- @CHAOS_COMPAT_BEGIN@
 -- ===== 表盘包目录解析 =====
 -- p67-4.103.053 注入的 SCRIPT_PATH 是 io.open 读不了的虚拟前缀（B:1/_lua/_Lua/），
 -- 但安装后的包文件实际落在 /data/app/watchface/market/<id>/。优先信任 SCRIPT_PATH，
@@ -544,6 +553,7 @@ end
 --   • SCRIPT_PATH（如 B:6/_lua/_Lua/）对 io.open 不可读，
 --     但 nsh cp 命令可以直接使用该路径（LVGL src= 也用这条路径加载图片）
 -- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
+-- @CHAOS_COMPAT_END@
 -- 按清单分块校验可读的暂存文件，再提交到目标路径。
 -- Read back the staged destination in small blocks. Avoid holding an entire
 -- Cube in Lua alongside the resident modules and the compositor's buffers.
@@ -576,6 +586,7 @@ local function deploy_via_cp(name, dest)
   append_log("[调试] cp方式部署 " .. name)
   local tmp = dest .. ".new"
   pcall(os.remove, tmp)
+-- @CHAOS_COMPAT_BEGIN@
   -- 源路径优先级：
   -- 1. resolve_package_dir（其他固件/非虚拟路径）
   -- 2. SCRIPT_PATH（p67-4.103.053 虚拟路径，nsh cp 可用）
@@ -590,6 +601,14 @@ local function deploy_via_cp(name, dest)
   else
     return false, "无法确定源路径: " .. name
   end
+-- @CHAOS_DIRECT_043@
+  -- This firmware exposes the extracted watchface directly.
+  if type(SCRIPT_PATH) ~= "string" or not SCRIPT_PATH:match("^/[%w_./%-]*/$")
+      or SCRIPT_PATH:find("/../", 1, true) then
+    return false, "无效的表盘资源目录"
+  end
+  local src = SCRIPT_PATH .. name
+-- @CHAOS_COMPAT_END@
   if not exec("cp " .. src .. " " .. tmp) then
     pcall(os.remove, tmp)
     return false, "cp 失败: " .. src
@@ -644,6 +663,7 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
+-- @CHAOS_COMPAT_BEGIN@
         -- chaos_core.bin 同样用 cp 绕过 Lua io 沙箱。
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
@@ -651,6 +671,7 @@ local function deployment_steps()
             if not ok then return false, err end
           end
         end
+-- @CHAOS_COMPAT_END@
         return deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
       end },
     { name = "4 加载或等待重启", body = function()
@@ -663,12 +684,14 @@ local function deployment_steps()
           append_log("仅更新磁盘；驻留Core保持运行，重启生效")
           return true
         end
+-- @CHAOS_COMPAT_BEGIN@
         if NATIVE_LOADER then
           local ok, why = load_native_core()
           if not ok then return false, why end
           success_message = "已注入Chaos"
           return true
         end
+-- @CHAOS_COMPAT_END@
         if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
           return false, "insmod失败，请查看日志"
         end

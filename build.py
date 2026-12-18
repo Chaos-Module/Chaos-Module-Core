@@ -395,6 +395,17 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         if source.count(token) != 1:
             raise ValueError(f"missing shared {key} marker")
         source = source.replace(token, (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8"))
+    # The 3.101.043 watchface already exposes the standard OS library and
+    # an absolute package directory. Omit compatibility code from the BIN.
+    direct = (device_id, firmware_version) == ("p67", "3.101.043")
+    def select_loader_path(match):
+        compat, _, standard = match[1].partition("-- @CHAOS_DIRECT_043@\n")
+        return standard if direct else compat
+
+    source = re.sub(r"(?ms)^-- @CHAOS_COMPAT_BEGIN@\n(.*?)^-- @CHAOS_COMPAT_END@\n",
+                    select_loader_path, source)
+    if "@CHAOS_COMPAT_" in source or "@CHAOS_DIRECT_043@" in source:
+        raise ValueError("unbalanced loader target markers")
     replacements = {
         '336, 480 -- @CHAOS_DISPLAY@': f"{width}, {height}",
         '"p67" -- @CHAOS_TARGET_DEVICE@': json.dumps(device_id),

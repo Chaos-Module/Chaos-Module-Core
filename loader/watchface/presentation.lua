@@ -84,6 +84,7 @@ local function log_file_api()
   append_log("os.ex=" .. api.execute .. " os.rm=" .. api.remove)
   append_log("os.rename=" .. api.rename)
   append_log("io.open=" .. api.open)
+-- @CHAOS_COMPAT_BEGIN@
   -- p67 诊断（保留用于问题排查）
   append_log("rcv:" .. tostring(_G._p67_recover_result):sub(1, 60))
 
@@ -101,6 +102,7 @@ local function log_file_api()
   if type(os.rename) == "function" then
     append_log("os.rename=" .. tostring(os.rename))
   end
+-- @CHAOS_COMPAT_END@
 end
 
 local function set_status(text, color)

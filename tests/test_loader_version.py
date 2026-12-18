@@ -19,6 +19,24 @@ class CoreVersionTests(unittest.TestCase):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
                 build.render_loader(source,invalid,'/data/chaos/assets/'+'a'*64,PAYLOADS)
 
+    def test_p67_v3_uses_the_provided_os_and_package_directory(self):
+        folder = build.ROOT / "loader/watchface"
+        source = (folder / "loader.lua").read_text()
+        args = (source, "2.0.0", "/data/chaos/assets/" + "a"*64, PAYLOADS)
+        direct = build.render_loader(*args)
+        preview = build.render_presentation((folder / "preview.lua").read_text(),
+                                            "2.0.0", "p67", "3.101.043")
+        for script in (direct, preview):
+            for token in ("_p67_recover_result", "getregistry", "resolve_package_dir",
+                          "MARKET_ROOT", "native_read32", "@CHAOS_COMPAT_", "@CHAOS_DIRECT_"):
+                self.assertNotIn(token, script)
+        self.assertIn("local src = SCRIPT_PATH .. name", direct)
+        self.assertIn('exec("mkdir " .. CHAOS_DIR)', direct)
+        self.assertIn('exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)', direct)
+        other = build.render_loader(*args, firmware_version="4.103.053")
+        self.assertNotIn("无效的表盘资源目录", other)
+        self.assertIn("resolve_package_dir", other)
+
     def test_standard_installer_omits_business_home_image_but_probe_keeps_it(self):
         import tempfile
         source=(build.ROOT/'loader/watchface/loader.lua').read_text(encoding='utf-8')

@@ -1,5 +1,6 @@
 -- RAM-only controls. Targets with a complete build ID can check it read-only.
 
+-- @CHAOS_COMPAT_BEGIN@
 -- p67-4.103.053 os.execute 恢复
 -- 完全按照 Canopus recover_execute.lua 逻辑实现
 -- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
@@ -109,6 +110,7 @@ _G._p67_recover_result = (function()
     return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm).." rename="..tostring(saved_rename)
 end)()
 
+-- @CHAOS_COMPAT_END@
 -- @CHAOS_PRESENTATION@
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local AUTOSTART_SUPPORTED = false
