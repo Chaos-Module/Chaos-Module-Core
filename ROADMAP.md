@@ -1045,3 +1045,9 @@ P67 3.101.043、4.103.053 和 N67 3.1.190 的 Lua 确认重置统一删除整个
 P67 3.101.043 的 LogLevel Cube 提供八级独立开关、仅开启 EMERG 和全部关闭。只在启用时恢复有效记录，模块设置优先，缺失时读取旧 LOG1。仅匹配构建摘要的官方模块可以调用日志服务。旧版远程编号未接入。
 
 子仓 tests/mask.c 覆盖 256 种掩码和失败路径。release 与 verify_release.py 校验两个安装包、20 个 Cube。tests/run_log_level_checks.py 使用匹配 AP、release/full 下的 Core 与 Cube 验证恢复、系统值变化后的切换、两个预设和设置写入。UI 与文件系统为模型，待真机验证显示、重启恢复及实际日志输出。
+
+### P67 3.101.043 控制中心和应用列表修复
+
+- CH-BEAUTY-001/002：读取原厂 charge_cont.bin 的 I8 遮罩，将黑色部分与当前模糊帧合成。按钮玻璃在原生背景绘制结束后提交，不占用图标子节点。关闭时恢复原始遮罩和按钮样式。
+- CH-LAUNCH-001：原厂 0x0C515444 会跳过独立动画未结束的图标。切换 RW6 参数时等待网格和图标都空闲，合并期间的设置，只刷新最终布局。
+- 通过 --approve-cube all 构建和 tests/run_appearance_checks.py 的 system_appearance ARM 回归。隔离 Mirage 使用同一构建的 Core 和 Cube，在浅色测试表盘查看展开和部分拖动的电池背景，切换勿扰开关，切换图标布局、关闭三项 RW6 设置并返回滚动。release 另行构建并通过 verify_release.py，尚未在实体设备验收。
