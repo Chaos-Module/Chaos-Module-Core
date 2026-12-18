@@ -39,10 +39,40 @@ def verify(ap, build):
     m.frame(4000)
     assert m.cards("未安装") and m.cards("支持Chaos开发")
     status, purchase = m.card("安装状态"), m.card("购买扩展包")
-    assert not m.nodes[purchase]["events"] and not m.nodes[status]["events"]
+    assert m.nodes[purchase]["events"] and not m.nodes[status]["events"]
     assert position("购买扩展包") - position("安装状态") == 120
     assert m.nodes[status]["size"] == (324, 112) and not m.cards("编辑")
-    print("P67 public shell: detached slot, disabled checkout, wrong digest and empty purchase action passed.")
+    def tap(handle):
+        m.event(handle, 7)
+        for ms in (16, 4000, 4000):
+            m.frame(ms)
+
+    def back():
+        buttons = [h for h, node in m.nodes.items() if m.under(h)
+                   and node.get("size") == (72, 72) and node["events"]]
+        assert len(buttons) == 1, buttons
+        tap(buttons[0])
+
+    def groups(y):
+        for index, number in enumerate(("1018886448", "1136278118")):
+            title = f"Chaos交流群 #{index + 1}"
+            assert m.card(title) == m.card(number)
+            assert position(title) == y + 120 * index
+
+    tap(purchase)
+    assert position("扫码二维码以购买") == 395 and position("QQ群：") == 473
+    groups(551)
+    assert any(m.under(h) and node.get("size") == (260, 260) and node["style"][8] == 103
+               for h, node in m.nodes.items())
+    back()
+    assert m.cards("未安装")
+    back()
+    tap(m.card("更多"))
+    tap(m.card("加入QQ群聊"))
+    groups(86)
+    back()
+    assert m.cards("获取更多的支持")
+    print("P67 public shell: detached approval, purchase QR, QQ groups and back navigation passed.")
 
 
 if __name__ == "__main__":
