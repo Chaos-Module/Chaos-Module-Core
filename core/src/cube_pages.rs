@@ -268,6 +268,8 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 }
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    #[cfg(chaos_scoped_files)]
+    deferred::invalidate();
     cards::cancel_masked();
     #[cfg(chaos_target_generated)]
     editor::reset();
@@ -318,6 +320,10 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    #[cfg(chaos_scoped_files)]
+    deferred::invalidate();
+    #[cfg(chaos_scoped_files)]
+    if deferred::pending() { DIRTY = true; }
     cards::cancel_masked();
     #[cfg(chaos_application_service)]
     { DIRTY |= platform::p67_apps::access::suspend(); }
@@ -686,6 +692,8 @@ unsafe extern "C" fn back(event: *mut c_void) {
 
 /// Step back within the Tools activity, without dispatching a firmware event.
 pub(crate) unsafe fn back_within_tools() -> bool {
+    #[cfg(chaos_scoped_files)]
+    deferred::invalidate();
     if !VISIBLE { return false; }
     #[cfg(chaos_target_generated)]
     if keyboard_motion::queue_back() { return true; }
@@ -1336,6 +1344,8 @@ unsafe extern "C" fn repaint_tick(timer: *mut c_void) {
 }
 
 unsafe fn cancel_repaint() {
+    #[cfg(chaos_scoped_files)]
+    deferred::cancel();
     #[cfg(chaos_target_generated)]
     scrolling::cancel();
     let timer = ptr::replace(ptr::addr_of_mut!(REPAINT_TIMER), ptr::null_mut());
@@ -1609,4 +1619,36 @@ unsafe extern "C" fn preference(
     frame.count += count;
     frame.y += height + if height == 229 { 6 } else { 7 };
     0
+}
+
+#[cfg(chaos_scoped_files)]
+pub(crate) mod deferred {
+    use super::*;
+    static mut TIMER: *mut c_void = ptr::null_mut();
+    static mut OWNER: u32 = 0;
+    static mut SESSION: i32 = 0;
+    pub(crate) unsafe fn session() -> i32 { SESSION }
+    pub(super) unsafe fn invalidate() { SESSION = SESSION.wrapping_add(1) & i32::MAX; }
+
+    pub(super) unsafe fn pending() -> bool { !TIMER.is_null() }
+    pub(super) unsafe fn cancel() {
+        let old = ptr::replace(ptr::addr_of_mut!(TIMER), ptr::null_mut());
+        if !old.is_null() { platform::lv_timer_del(old); }
+    }
+    pub(crate) unsafe fn queue(owner: u32, delay: u32) -> i32 {
+        if !visible_owner(owner) || !matches!(delay, 16 | 10000) { return -22; }
+        cancel();
+        OWNER = owner;
+        TIMER = platform::lv_timer_create(step, delay, ptr::null_mut());
+        if pending() { 0 } else { -12 }
+    }
+    unsafe extern "C" fn step(timer: *mut c_void) {
+        if timer.is_null() || timer != TIMER { return; }
+        cancel();
+        if !DIRTY && visible_owner(OWNER) {
+            if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+                dispatch_action(module, owner, u16::MAX, None, false);
+            }
+        }
+    }
 }

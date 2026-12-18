@@ -328,6 +328,11 @@ fn operation_status(result: i32) -> i32 {
 fn open_data_directory(
     path: &[u8],
 ) -> Result<(i32, [u8; DATA_RELATIVE_PATH_BYTES + 7], usize), i32> {
+    open_data_directory_status(path, false)
+}
+
+fn open_data_directory_status(path: &[u8], distinguish_missing: bool)
+    -> Result<(i32, [u8; DATA_RELATIVE_PATH_BYTES + 7], usize), i32> {
     let mut absolute = [0; DATA_RELATIVE_PATH_BYTES + 7];
     absolute[..DATA_ROOT.len()].copy_from_slice(DATA_ROOT);
     let mut end = DATA_ROOT.len();
@@ -339,6 +344,9 @@ fn open_data_directory(
     loop {
         let fd = unsafe { fs_open(absolute.as_ptr(), OPEN_DIRECTORY, 0) };
         if fd < 0 {
+            #[cfg(feature = "cube-intake")]
+            if distinguish_missing && super::native_modules::missing_file(fd) { return Err(-2); }
+            let _ = distinguish_missing;
             return Err(IO_ERROR);
         }
         let Some(component) = components.next() else {
@@ -447,4 +455,30 @@ pub(crate) fn visit_directory(path:&[u8],limit:usize,
     } else {
         Err(IO_ERROR)
     }
+}
+
+#[cfg(chaos_scoped_files)]
+pub(crate) fn scoped_next(path: &[u8], offset: u32, row: &mut DirectoryEntry) -> Result<Option<u32>, i32> {
+    let (fd, mut absolute, end) = open_data_directory_status(path, true)?;
+    let result = read_entries(fd, offset, core::slice::from_mut(row));
+    if unsafe { fs_close(fd) } != 0 { return Err(IO_ERROR); }
+    if result? == 0 { return Ok(None); }
+    if row.kind != ENTRY_FILE { return Ok(Some(0)); }
+    let name = row.name_bytes().ok_or(INVALID)?;
+    if !chaos_sdk::valid_directory_component(name) || end + name.len() + 2 > absolute.len() {
+        return Err(INVALID);
+    }
+    absolute[end] = b'/';
+    absolute[end+1..end+1+name.len()].copy_from_slice(name);
+    let file = super::p67_storage::File::open(&absolute[..end+2+name.len()], super::O_RDONLY)?;
+    Ok(Some(file.seek(0, 2)? as u32))
+}
+
+// Target policy for role 8. The API takes a parent and a verified child,
+// so the service cannot remove any of the roots themselves.
+#[cfg(chaos_scoped_files)]
+pub(crate) fn in_service_scope(path: &[u8]) -> bool {
+    [b"cache".as_slice(), b"quickapp/cache", b"log", b"offlinelog"].iter().any(|root| {
+        path == *root || path.strip_prefix(*root).is_some_and(|tail| tail.starts_with(b"/"))
+    })
 }

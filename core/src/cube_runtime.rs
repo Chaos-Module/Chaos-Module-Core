@@ -17,6 +17,8 @@ use core::{
 
 #[cfg(chaos_application_service)]
 mod local;
+#[cfg(chaos_scoped_files)]
+mod scoped;
 #[cfg(chaos_application_service)]
 pub(crate) use local::installation_tag;
 
@@ -114,6 +116,8 @@ struct HostV1 {
     local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
+    #[cfg(chaos_scoped_files)]
+    scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
 }
 
 #[cfg(feature = "signed-updates")]
@@ -136,7 +140,7 @@ const _: () = {
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_application_service)))]
     assert!(mem::size_of::<HostV1>() == 244);
     #[cfg(chaos_application_service)]
-    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::size_of::<HostV1>() == 256);
+    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -218,6 +222,8 @@ impl HostV1 {
             local:local::command,
             #[cfg(chaos_log_mask)]
             log_mask,
+            #[cfg(chaos_scoped_files)]
+            scoped_files: scoped::call,
         }
     }
 }

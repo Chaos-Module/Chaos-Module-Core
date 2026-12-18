@@ -710,7 +710,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     migration = tomllib.loads(migration_file.read_text(encoding="utf-8")) if bundled and migration_file.is_file() else {}
     roles_file = migration_file.with_name("service-roles.toml")
     roles = tomllib.loads(roles_file.read_text(encoding="utf-8")) if bundled and roles_file.is_file() else {}
-    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 7 for v in roles.values()):
+    if len(set(roles.values())) != len(roles) or any(type(v) is not int or not 1 <= v <= 8 for v in roles.values()):
         raise ValueError("Invalid target service roles")
     detached = []
     update_spec = ""

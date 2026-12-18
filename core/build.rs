@@ -35,6 +35,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(chaos_manual_entry)");
     println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
     println!("cargo:rustc-check-cfg=cfg(chaos_application_service)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_scoped_files)");
     println!("cargo:rustc-check-cfg=cfg(chaos_log_mask)");
     println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
     println!("cargo:rerun-if-env-changed=CHAOS_NATIVE_LAYOUT");
@@ -51,6 +52,7 @@ fn main() {
         if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p67-3.101.043";"#) {
             println!("cargo:rustc-cfg=chaos_application_service");
             println!("cargo:rustc-cfg=chaos_log_mask");
+            println!("cargo:rustc-cfg=chaos_scoped_files");
         }
         for name in ["symbols.rs", "identity.rs"] {
             println!("cargo:rerun-if-changed={directory}/{name}");
