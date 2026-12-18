@@ -6,8 +6,13 @@
  * policy. A request must live in writable Cube storage. NEXT returns 1/0
  * for entry/end. REMOVE checks kind and size again in an event. DEFER
  * schedules CUBE_FS_STEP after offset=16 or 10000 ms, cancelled on repaint or exit.
- * SESSION changes on page creation, back and suspension. */
-enum { CUBE_FS_NEXT=1, CUBE_FS_REMOVE, CUBE_FS_DEFER, CUBE_FS_SESSION };
+ * SESSION changes on page creation, exit and suspension.
+ * PROMPT renders the shared destructive confirmation alone. Set path to
+ * a NUL-terminated UTF-8 question (<=95 bytes), offset to the confirmation
+ * action and bytes to the Back action. CONSUME checks offset once during
+ * the actual confirmation click. Negative results must abort cleanup. */
+enum { CUBE_FS_NEXT=1, CUBE_FS_REMOVE, CUBE_FS_DEFER, CUBE_FS_SESSION,
+       CUBE_FS_PROMPT, CUBE_FS_CONSUME };
 typedef struct {
     uint32_t offset, bytes;
     uint8_t path[250];

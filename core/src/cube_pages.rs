@@ -692,8 +692,6 @@ unsafe extern "C" fn back(event: *mut c_void) {
 
 /// Step back within the Tools activity, without dispatching a firmware event.
 pub(crate) unsafe fn back_within_tools() -> bool {
-    #[cfg(chaos_scoped_files)]
-    deferred::invalidate();
     if !VISIBLE { return false; }
     #[cfg(chaos_target_generated)]
     if keyboard_motion::queue_back() { return true; }
@@ -732,6 +730,8 @@ pub(crate) unsafe fn back_within_tools() -> bool {
             return true;
         }
     }
+    #[cfg(chaos_scoped_files)]
+    deferred::invalidate();
     cards::cancel_masked();
     #[cfg(chaos_application_service)]
     if provider_route::restore() {return true;}
@@ -1650,5 +1650,48 @@ pub(crate) mod deferred {
                 dispatch_action(module, owner, u16::MAX, None, false);
             }
         }
+    }
+}
+
+#[cfg(chaos_scoped_files)]
+pub(crate) mod scoped_confirm {
+    use super::*;
+
+    // Separate namespace from file paths, themes and application sets.
+    const KEY: &[u8] = b"\0SCOPE";
+
+    pub(crate) unsafe fn consume(owner: u32, action: u32) -> bool {
+        ptr::replace(ptr::addr_of_mut!(DELETE_PERMIT), None).is_some_and(|p| {
+            p.owner == owner && u32::from(p.action) == action && &p.path[..p.length] == KEY
+        })
+    }
+
+    pub(crate) unsafe fn prompt(owner: u32, yes: u32, back: u32, question: &[u8]) -> i32 {
+        let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -13 };
+        if frame.owner != owner || frame.count != 0 || frame.list_navigation.is_some()
+            || matches!(CONFIRMATION, Some(_)) || yes == back
+            || !(1..65535).contains(&yes) || !(1..65535).contains(&back) {
+            return -22;
+        }
+        let Some(text) = question.split_inclusive(|&b| b == 0).next() else { return -22 };
+        if text.len() < 2 || text.len() > 96 || text.last() != Some(&0) || str::from_utf8(text).is_err() {
+            return -22;
+        }
+        let mut permit = Confirmation {
+            owner, path: [0; DATA_RELATIVE_PATH_BYTES], length: KEY.len(),
+            action: yes as u16, button: 0,
+        };
+        permit.path[..KEY.len()].copy_from_slice(KEY);
+        CONFIRMATION = Some(permit);
+        frame.list_navigation = Some(ListNavigation { depth: 1, back_action: Some(back as u16) });
+        chaos_ui::named_delete_confirmation(
+            &components::backend(), &components::image_backend(), SURFACE,
+            concat!(env!("CHAOS_ASSET_DIR"), "/delete_confirm.bin\0").as_ptr().cast(),
+            concat!(env!("CHAOS_ASSET_DIR"), "/delete_symbol.bin\0").as_ptr().cast(),
+            Some(CLICK[0]), text, 28,
+        );
+        ACTIONS[0] = Some(yes as u16);
+        frame.count = 1;
+        0
     }
 }

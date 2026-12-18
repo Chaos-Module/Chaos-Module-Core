@@ -24,7 +24,11 @@ pub(super) unsafe extern "C" fn call(owner: u32, op: u32, req: *mut Request) -> 
     let r = &mut *req;
     if op == 4 { return cube_pages::deferred::session(); }
     if op == 3 { return cube_pages::deferred::queue(owner, r.offset); }
+    if op == 5 { return cube_pages::scoped_confirm::prompt(owner, r.offset, r.bytes, &r.path); }
     if !cube_pages::event_owner(owner) { return -13; }
+    if op == 6 {
+        return if cube_pages::scoped_confirm::consume(owner, r.offset) { 0 } else { -13 };
+    }
     run(op, r).unwrap_or_else(|e| e)
 }
 
