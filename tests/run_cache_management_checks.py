@@ -53,6 +53,23 @@ class CacheProbe(ToolsProbe):
         self.directories.remove(nested)
         return 0
 
+    def header(self, x):
+        button, = [h for h, n in self.nodes.items() if self.under(h) and n["events"]
+                   and n.get("size") == (72, 72) and n["style"].get(7) == x
+                   and n["style"].get(8) == 6]
+        return button
+
+    def prompt(self):
+        primary = self.card('开始清理')
+        assert self.nodes[primary]['style'][32] == 0xFF2478F5
+        self.tap(primary)
+        self.card('确认清理缓存和日志吗？删除后无法恢复')
+        assert not self.cards('开始清理') and not self.cards('/data/cache')
+        assert self.nodes[self.header(258)]['style'][32] == 0xFFF52427
+        assert any(self.under(h) and n.get('size') == (128, 128)
+                   and n['style'].get(7) == 104 and n['style'].get(8) == 146
+                   for h, n in self.nodes.items())
+
     def wait_for(self, label):
         for _ in range(30):
             if self.cards(label):
@@ -71,29 +88,30 @@ for path in trash | protected:
 m.tap(m.card('缓存清理'))
 m.wait_for('开始清理')
 m.card('5 个文件 / 15 B')
-m.tap(m.card('开始清理'))
-m.tap(m.card('取消'))
+m.prompt()
+m.tap(m.header(6))
+m.wait_for('开始清理')
 # Both an idle result and a pending confirmation must survive suspension
 # as a fresh read-only scan, with no stale destructive action.
 for confirm in (False, True):
     if confirm:
-        m.tap(m.card('开始清理'))
+        m.prompt()
     m.ui_phase = True
     for offset in (92, 80):
         m.call(m.words(m.pages[3] + offset)[0], m.pages[3])
     m.ui_phase = False
     m.wait_for('开始清理')
-    assert not m.cards('再次点击确认清理')
-m.tap(m.card('开始清理'))
+    assert not m.cards('确认清理缓存和日志吗？删除后无法恢复')
+m.prompt()
 m.tick(10000)
 m.wait_for('开始清理')
-assert not m.cards('再次点击确认清理')
-m.tap(m.card('开始清理'))
+assert not m.cards('确认清理缓存和日志吗？删除后无法恢复')
+m.prompt()
 m.confirmed = True
-m.tap(m.card('再次点击确认清理'))
+m.tap(m.header(258))
 m.wait_for('已删除 4 个，失败 1')
 m.card('4 个文件 / 12 B')
 m.card('1 个文件 / 3 B')
 assert protected <= m.files.keys() and not trash.intersection(m.files)
 assert roots <= m.directories and nested not in m.directories
-print('PASS: ARM scan, cancel, expiry, recursive cleanup, media, failure and rescan')
+print('PASS: ARM blue primary, shared confirmation, scan, cancel, expiry, recursive cleanup, media, failure and rescan')
