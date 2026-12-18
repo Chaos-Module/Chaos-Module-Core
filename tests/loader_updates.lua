@@ -16,6 +16,7 @@ local payloads={['/package/chaos_core.bin']=disk(root..'/chaos_core.ko')}
 for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) end
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
+local RECEIPT='/data/chaos/core-registration.state'
 local RC='/data/rc.d/chaos.sh'
 local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
 local PRIOR_BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
@@ -99,14 +100,18 @@ local function scenario(options)
         if options.read_fail==path then return nil,'I/O error' end
         if n=='*a' then local rest=value:sub(pos);pos=#value+1;return rest end
         if pos>#value then return nil end
-        local result=value:sub(pos,pos+n-1);pos=pos+#result;return result
+        local result=value:sub(pos,pos+n-1);pos=pos+#result
+        if options.measure and (path:match('^/package/') or path:match('^/data/chaos/')) then
+          options.measure(#result)
+        end
+        return result
       end,
       close=function() return true end,
     }
   end
   local now=100000
   local env=setmetatable({SCRIPT_PATH='/package/',require=function(n) assert(n=='lvgl');return mock end,
-    print=function()end,io={open=open},os={date=os.date,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
+    print=function()end,io={open=open},os={date=os.date,clock=options.clock,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
     if native and cmd:match('^mw ') then
@@ -155,8 +160,13 @@ local function scenario(options)
     if from then return env.os.rename(from,to) and 0 or 1 end
     if cmd:match('^insmod ') then
       assert(not native,'N67 must never invoke insmod')
-      assert(cmd=='insmod '..CORE..' chaos_core','unexpected load command')
-      files['/proc/modules']='chaos_core,0,0,0\n';return options.insmod_fail and 1 or 0
+      assert(cmd=='insmod '..CORE..' chaos_core'..(modern and '' or ' &'),'unexpected load command')
+      if options.insmod_fail then return 1 end
+      if not options.defer_load then
+        files['/proc/modules']='chaos_core,0,0,0\n'
+        files[RECEIPT]=options.registration_result or 'registered\n'
+      end
+      return 0
     end
     local removed=cmd:match('^rm %-f (.+)$')
     if removed then files[removed]=nil;return 0 end
@@ -202,7 +212,7 @@ local function scenario(options)
     error('missing hit '..y)
   end
   local function drain(observe)
-    for iteration=1,2000 do
+    for iteration=1,5000 do
       local pending=false
       for _,n in ipairs(mock.__tree.nodes) do
         if n.kind=='timer' and n.timer.running and not n.timer.deleted then
@@ -431,6 +441,59 @@ if native then
   print('ALL N67 PACKAGED LUA INSTALLER SCENARIOS PASSED');return
 end
 
+test('043 slices IO across files and waits for actual background residency',function()
+  local bytes,ticks,waits=0,0,0
+  local s=scenario{defer_load=true,clock=function() return 0 end,measure=function(n) bytes=bytes+n end}
+  for pass=1,2 do
+    bytes=0
+    s.hit(324):click()
+    s.drain(function(timer)
+      assert(timer.period==2 and bytes<32768,'unbounded installer callback')
+      bytes=0;ticks=ticks+1
+      if s.loads()==1 and not s.api.status().loaded then
+        waits=waits+1
+        assert(not s.api.status().last_result)
+        if waits==1 then s.files['/proc/modules']='chaos_core,0,0,0\n';s.files[RECEIPT]='waiting_ui\n' end
+        if waits==17 then s.files[RECEIPT]='registered\n' end
+      end
+    end)
+    assert(s.api.status().loaded and s.api.status().last_result and s.loads()==1)
+  end
+  assert(ticks>25 and waits>=17)
+end)
+test('043 load timeout never reports success or resubmits the job',function()
+  local s=scenario{defer_load=true}
+  s.files[RECEIPT]='registered\n'
+  s.hit(324):click()
+  s.drain(function() if s.loads()>0 then s.advance(1) end end)
+  assert(s.api.status().last_result==false and not s.api.status().loaded)
+  local count=#s.writes
+  s.click(324)
+  assert(s.loads()==1 and #s.writes==count)
+end)
+test('043 rejected app registration or stale unreadable receipt cannot succeed',function()
+  local s=scenario{registration_result='page_rejected\n'}
+  s.click(324)
+  assert(s.loads()==1 and not s.api.status().last_result)
+  local r=scenario{remove_fail=RECEIPT}
+  r.files[RECEIPT]='registered\n'
+  r.click(324)
+  assert(r.loads()==0 and not r.api.status().last_result)
+end)
+test('043 a torn procfs record cannot authorize a duplicate load',function()
+  local s=scenario{clock=function() error('clock unavailable') end}
+  s.files['/proc/modules']='other,0,0\0chaos_core,0,0'
+  s.click(324)
+  assert(s.loads()==0 and s.api.status().update_pending)
+end)
+test('043 clock budget interrupts even short bursts',function()
+  local bytes,t=0,0
+  local s=scenario{clock=function() return t end,measure=function(n) bytes=bytes+n;t=t+.01 end}
+  bytes=0
+  s.hit(324):click()
+  s.drain(function() assert(bytes<=8192);bytes=0 end)
+  assert(s.api.status().last_result)
+end)
 test('fresh install and similar module name load exactly once',function()
   local s=scenario{similar=true};s.click(324)
   assert(s.loads()==1);assert(s.files[CORE]==payloads['/package/chaos_core.bin'])

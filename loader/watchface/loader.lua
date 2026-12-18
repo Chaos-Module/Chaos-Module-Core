@@ -584,7 +584,9 @@ local function staged_matches(path, expected, source)
       end
       a, b = adler_block(chunk, a, b)
       left, processed = left - #chunk, processed + #chunk
-      if left > 0 and processed >= 65536 then cooperate(); processed = 0 end
+      if direct_043 then
+        checkpoint(source and 2 * #chunk or #chunk)
+      elseif left > 0 and processed >= 65536 then cooperate(); processed = 0 end
     end
     if source then
       local extra, err = source:read(1)
@@ -616,13 +618,13 @@ local function deploy_direct(name, dest)
   local opened, out = pcall(io.open, tmp, "wb")
   if not opened or not out then source:close(); return false, "无法暂存 " .. name end
   local ok, copied = pcall(function()
-    local left, processed = expected.size, 0
+    local left = expected.size
     while left > 0 do
       local limit = math.min(left, 8192)
       local chunk, err = source:read(limit)
       if err or not chunk or #chunk == 0 or #chunk > limit or not out:write(chunk) then return false end
-      left, processed = left - #chunk, processed + #chunk
-      if left > 0 and processed >= 65536 then cooperate(); processed = 0 end
+      left = left - #chunk
+      checkpoint(#chunk)
     end
     local extra, err = source:read(1)
     return not extra and not err
@@ -677,14 +679,19 @@ end
 local function deployment_steps()
   local deploy = deploy_via_cp
   local reused = 0
-  if TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043" then
+  if direct_043 then
     if state.detected_fw ~= TARGET_FIRMWARE or not state.compatible then
       return nil, "固件版本不匹配"
     end
     deploy = deploy_direct
   end
+  local total, done = 0, 0
+  if direct_043 then
+    for _, name in ipairs(CORE_ASSETS) do total = total + PAYLOADS[name].size end
+  end
   return {
-    { name = "1 部署独立资源", body = function()
+    fast = direct_043,
+    { name = "1 部署独立资源", percent = direct_043 and 75, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Use one-level fixed paths on both targets. A nonzero mkdir result
@@ -704,12 +711,16 @@ local function deployment_steps()
           end
           if not ok then return false, err end
           if unchanged then reused = reused + 1 end
-          if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
+          if direct_043 then
+            done = done + PAYLOADS[name].size
+            if active_progress then active_progress.steps(done * 0.75, total) end
+            checkpoint(4096) -- bound open/close/rename bursts for tiny files
+          elseif active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
         end
         append_log("资源写入 " .. (#CORE_ASSETS - reused) .. " · 复用 " .. reused)
         return true
       end },
-    { name = "2 保存选项", body = function()
+    { name = "2 保存选项", percent = direct_043 and 76, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
@@ -719,7 +730,7 @@ local function deployment_steps()
         if not ok then return false, err end
         return write_file(SETTINGS_ENTRY_CFG, value)
       end },
-    { name = "3 提交核心", body = function()
+    { name = "3 提交核心", percent = direct_043 and 95, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
@@ -750,10 +761,36 @@ local function deployment_steps()
           return true
         end
         append_log("加载 Chaos Core")
-        if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
+        local receipt = CHAOS_DIR .. "/core-registration.state"
+        if direct_043 then
+          local previous, err = read_registration(receipt)
+          if err or (previous and not remove_file(receipt)) then
+            return false, "无法清理旧的注册状态"
+          end
+        end
+        local command = "insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME
+        if not exec(direct_043 and command .. " &" or command) then
           return false, "insmod失败，请查看日志"
         end
-        state.loaded = true -- insmod returned; app registration remains asynchronous
+        if direct_043 then
+          -- NSH only acknowledged dispatch. Yield between polls, and never
+          -- issue a second insmod if the first job's outcome is uncertain.
+          state.load_pending = true
+          local deadline = type(os.time) == "function" and os.time() + 6
+          for _ = 1, 100 do
+            for _ = 1, 12 do cooperate() end
+            -- Core writes this receipt from its UI registration timer. A
+            -- successful spawn alone does not mean the launcher has an app.
+            local status = read_registration(receipt)
+            if status == "registered\n" then state.load_pending = false; break end
+            if status and status:match("\n$") and status ~= "waiting_ui\n" then
+              return false, "应用注册失败，请重启后重试"
+            end
+            if deadline and os.time() >= deadline then break end
+          end
+          if state.load_pending then return false, "加载未确认，请重启后重试" end
+        end
+        state.loaded = true
         success_message = "已注入Chaos"
         return true
       end },
@@ -761,6 +798,11 @@ local function deployment_steps()
 end
 
 local function install_core()
+  if runner then return end
+  if state.load_pending then
+    if module_loaded() ~= true then set_status("加载未确认，请重启", V_ERR); return end
+    state.load_pending, state.loaded = false, true
+  end
   state.loaded = state.loaded or module_loaded()
   local steps, reason = deployment_steps()
   if not steps then set_status(reason, V_ERR); return end
