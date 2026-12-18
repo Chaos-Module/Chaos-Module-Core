@@ -322,6 +322,11 @@ local function manager_ready()
   return false, writable and "请先安装自启动管理器" or "/data不可写"
 end
 
+-- @CHAOS_COMPAT_BEGIN@
+-- @CHAOS_DIRECT_043@
+local PACKAGE_CORE = ASSETS_DIR .. "/chaos_core.bin"
+local sync_boot_core
+-- @CHAOS_COMPAT_END@
 local function register_autostart()
   if not AUTOSTART_SUPPORTED then return false, "当前目标不支持开机加载片段" end
   local body, err = read_registration()
@@ -330,6 +335,11 @@ local function register_autostart()
   if body == build_rc() then return true end -- idempotent: no probe/flash write
   local ready, why = manager_ready()
   if not ready then return false, why end
+-- @CHAOS_COMPAT_BEGIN@
+-- @CHAOS_DIRECT_043@
+  local saved, problem = sync_boot_core()
+  if not saved then return false, problem end
+-- @CHAOS_COMPAT_END@
   local ok, problem = write_file(RC_PATH, build_rc())
   if not ok then return false, problem end
   return true
@@ -582,11 +592,11 @@ local function staged_matches(path, expected)
   return valid and matches and closed and result
 end
 
+-- @CHAOS_COMPAT_BEGIN@
 local function deploy_via_cp(name, dest)
   append_log("[调试] cp方式部署 " .. name)
   local tmp = dest .. ".new"
   pcall(os.remove, tmp)
--- @CHAOS_COMPAT_BEGIN@
   -- 源路径优先级：
   -- 1. resolve_package_dir（其他固件/非虚拟路径）
   -- 2. SCRIPT_PATH（p67-4.103.053 虚拟路径，nsh cp 可用）
@@ -601,14 +611,6 @@ local function deploy_via_cp(name, dest)
   else
     return false, "无法确定源路径: " .. name
   end
--- @CHAOS_DIRECT_043@
-  -- This firmware exposes the extracted watchface directly.
-  if type(SCRIPT_PATH) ~= "string" or not SCRIPT_PATH:match("^/[%w_./%-]*/$")
-      or SCRIPT_PATH:find("/../", 1, true) then
-    return false, "无效的表盘资源目录"
-  end
-  local src = SCRIPT_PATH .. name
--- @CHAOS_COMPAT_END@
   if not exec("cp " .. src .. " " .. tmp) then
     pcall(os.remove, tmp)
     return false, "cp 失败: " .. src
@@ -625,12 +627,47 @@ local function deploy_via_cp(name, dest)
   return true
 end
 
+-- @CHAOS_COMPAT_END@
+-- @CHAOS_COMPAT_BEGIN@
+-- @CHAOS_DIRECT_043@
+-- Keep the boot manager on a verified private image. Manual loading never
+-- writes this file. Do not point an unattended boot command at a watchface.
+sync_boot_core = function()
+  local expected = PAYLOADS["chaos_core.bin"]
+  if staged_matches(CORE_KO_PATH, expected) then return true end
+  local tmp = CORE_KO_PATH .. ".new"
+  local src = io.open(PACKAGE_CORE, "rb")
+  if not src then return false, "核心不可读" end
+  local out = io.open(tmp, "wb")
+  if not out then src:close(); return false, "自启动核心无法写入" end
+  local left = expected.size
+  while left > 0 do
+    local chunk = src:read(math.min(left, 16384))
+    if not chunk or #chunk == 0 or not out:write(chunk) then break end
+    left = left - #chunk
+    if left % 65536 < #chunk then cooperate() end
+  end
+  src:close()
+  if not out:close() or left ~= 0 or not staged_matches(tmp, expected) then
+    remove_file(tmp)
+    return false, "自启动核心校验失败"
+  end
+  local ok, err = commit_file(tmp, CORE_KO_PATH)
+  if not ok then remove_file(tmp) end
+  return ok, err
+end
+-- @CHAOS_COMPAT_END@
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
   return {
+-- @CHAOS_COMPAT_BEGIN@
     { name = "1 部署独立资源", body = function()
+-- @CHAOS_DIRECT_043@
+    { name = "1 检查安装器", body = function()
+-- @CHAOS_COMPAT_END@
         local ready, why = ready_for_changes()
         if not ready then return false, why end
+-- @CHAOS_COMPAT_BEGIN@
         -- Use one-level fixed paths on both targets. A nonzero mkdir result
         -- can mean EEXIST; staged writes report actual deployment failures.
         exec("mkdir " .. CHAOS_DIR)
@@ -647,6 +684,17 @@ local function deployment_steps()
           end
           if not ok then return false, err end
         end
+-- @CHAOS_DIRECT_043@
+        if type(SCRIPT_PATH) ~= "string" or SCRIPT_PATH:gsub("/+", "/") ~= ASSETS_DIR .. "/" then
+          return false, "安装器目录不匹配"
+        end
+        exec("mkdir " .. CHAOS_DIR)
+        for _, name in ipairs(CORE_ASSETS) do
+          local file = io.open(ASSETS_DIR .. "/" .. name, "rb")
+          if not file then return false, "缺少资源 " .. name end
+          file:close()
+        end
+-- @CHAOS_COMPAT_END@
         return true
       end },
     { name = "2 保存选项", body = function()
@@ -659,11 +707,11 @@ local function deployment_steps()
         if not ok then return false, err end
         return write_file(SETTINGS_ENTRY_CFG, value)
       end },
+-- @CHAOS_COMPAT_BEGIN@
     { name = "3 提交核心", body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
--- @CHAOS_COMPAT_BEGIN@
         -- chaos_core.bin 同样用 cp 绕过 Lua io 沙箱。
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
@@ -671,9 +719,18 @@ local function deployment_steps()
             if not ok then return false, err end
           end
         end
--- @CHAOS_COMPAT_END@
         return deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
       end },
+-- @CHAOS_DIRECT_043@
+    { name = "3 校验核心", body = function()
+        if not staged_matches(PACKAGE_CORE, PAYLOADS["chaos_core.bin"]) then
+          return false, "核心校验失败"
+        end
+        -- A previously registered startup script still uses the private KO.
+        if read_registration() == build_rc() then return sync_boot_core() end
+        return true
+      end },
+-- @CHAOS_COMPAT_END@
     { name = "4 加载或等待重启", body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
@@ -692,7 +749,11 @@ local function deployment_steps()
           return true
         end
 -- @CHAOS_COMPAT_END@
+-- @CHAOS_COMPAT_BEGIN@
         if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
+-- @CHAOS_DIRECT_043@
+        if not exec("insmod " .. PACKAGE_CORE .. " " .. MODULE_NAME) then
+-- @CHAOS_COMPAT_END@
           return false, "insmod失败，请查看日志"
         end
         state.loaded = true -- insmod returned; app registration remains asynchronous

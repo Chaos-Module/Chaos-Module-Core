@@ -274,8 +274,11 @@ def verify_container(target_dir: Path) -> None:
                 body=resources[name]
                 digest.update(name.encode()+b"\0"+len(body).to_bytes(8,"little")+body)
             directory="/data/chaos/assets/"+digest.hexdigest()
+            if target == "p67-3.101.043":
+                directory = "/data/app/watchface/market/" + installer["watchface_id"] + "/_lua/_Lua"
+                check(b"deploy_via_cp" not in script["payload"], "unexpected copy deployment")
             check(('local ASSETS_DIR = "'+directory+'"').encode() in script["payload"],
-                  "loader namespace differs from packaged resource digest")
+                  "loader resource directory differs from target")
             for name in CORE_RESOURCES:
                 check((directory+"/"+name+"\0").encode() in core["payload"],
                       "Core and loader resource paths disagree: "+name)

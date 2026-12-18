@@ -428,6 +428,16 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
     return source
 
 
+def direct_asset_directory(device_id: str, firmware_version: str) -> str | None:
+    if (device_id, firmware_version) != ("p67", "3.101.043"):
+        return None
+    profile = tomllib.loads((FIRMWARES_DIR / "p67-3.101.043/profile.toml").read_text())
+    face = profile["installer"]["watchface_id"]
+    if not re.fullmatch(r"[a-zA-Z0-9]{12}", face):
+        raise ValueError("invalid installer directory")
+    return f"/data/app/watchface/market/{face}/_lua/_Lua"
+
+
 def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = (), resource_bytes: list[tuple[str, bytes]] | None = None) -> str:
     if source.count("false -- @CHAOS_READ_TARGET@") != 1:
         raise ValueError("missing or duplicate loader identity check")
@@ -435,6 +445,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
+    asset_dir = direct_asset_directory(device_id, firmware_version) or asset_dir
     required = set(core_resources(legacy_home, bundled) + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
@@ -966,7 +977,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
                                        legacy_home=p2_probe, bundled=tuple(bundle_assets))
     asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe, bundled=bundled_names)
     display = dev_profile["display"]
-    raw_obj = build_core_object(rust_target, asset_dir, bindings_dir, ui_abi, probe_specs, cube_approvals,
+    runtime_dir = direct_asset_directory(dev_profile["device_id"], fw_profile["firmware_version"]) or asset_dir
+    raw_obj = build_core_object(rust_target, runtime_dir, bindings_dir, ui_abi, probe_specs, cube_approvals,
                                 display=(display["width"], display["height"]),
                                 signed_updates=bool(cube_report and cube_report["detached"]),
                                 native_layout=fw_profile.get("native_layout", "standard"))
@@ -992,7 +1004,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
           f"{ko_report['sections']} sections)")
 
     report = {
-        "core_asset_directory": asset_dir,
+        "core_asset_directory": runtime_dir,
         "autostart_registration": "rc.d" if dev_profile["device_id"] == "p67" else "unsupported",
         "persistent_autoload_verified": fw_profile["loader"]["persistent_autoload"],
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],

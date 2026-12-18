@@ -30,9 +30,11 @@ class CoreVersionTests(unittest.TestCase):
             for token in ("_p67_recover_result", "getregistry", "resolve_package_dir",
                           "MARKET_ROOT", "native_read32", "@CHAOS_COMPAT_", "@CHAOS_DIRECT_"):
                 self.assertNotIn(token, script)
-        self.assertIn("local src = SCRIPT_PATH .. name", direct)
+        self.assertNotIn("deploy_via_cp", direct)
+        self.assertNotIn('exec("cp ', direct)
+        self.assertIn('local PACKAGE_CORE = ASSETS_DIR .. "/chaos_core.bin"', direct)
         self.assertIn('exec("mkdir " .. CHAOS_DIR)', direct)
-        self.assertIn('exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME)', direct)
+        self.assertIn('exec("insmod " .. PACKAGE_CORE .. " " .. MODULE_NAME)', direct)
         other = build.render_loader(*args, firmware_version="4.103.053")
         self.assertNotIn("无效的表盘资源目录", other)
         self.assertIn("resolve_package_dir", other)

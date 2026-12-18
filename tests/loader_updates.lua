@@ -8,13 +8,15 @@ local script=disk(root.."/loader.lua")
 local modern=script:find('local TARGET_FIRMWARE = "4.103.053"',1,true)~=nil
 local native=script:find('local NATIVE_LOADER = true',1,true)~=nil
 local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
+local direct = generation:match("^/data/app/watchface/market/") ~= nil
+local package_root = direct and generation..'/' or '/package/'
 local names={}
 local asset_list=assert(script:match('local CORE_ASSETS = ({[^}]+})'))
 for name in asset_list:gmatch('"([^"]+)"') do names[#names+1]=name end
 assert(#names>=5,"missing runtime asset list")
-local payloads={['/package/chaos_core.bin']=disk(root..'/chaos_core.ko')}
-for _,n in ipairs(names) do payloads['/package/'..n]=disk(root..'/assets/'..n) end
-if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads['/package/'..n]=disk(root..'/assets/'..n) end end
+local payloads={[package_root..'chaos_core.bin']=disk(root..'/chaos_core.ko')}
+for _,n in ipairs(names) do payloads[package_root..n]=disk(root..'/assets/'..n) end
+if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads[package_root..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
 local RC='/data/rc.d/chaos.sh'
 local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
@@ -57,7 +59,7 @@ local function scenario(options)
   if options.backup then files[BACKUP]=options.backup end
   if options.prior_backup then files[PRIOR_BACKUP]=options.prior_backup end
   if options.corrupt then
-    local path='/package/'..options.corrupt
+    local path=package_root..options.corrupt
     files[path]=options.same_size and string.char(255-files[path]:byte(1))..files[path]:sub(2)
         or files[path]..'damaged'
   end
@@ -105,7 +107,7 @@ local function scenario(options)
     }
   end
   local now=100000
-  local env=setmetatable({SCRIPT_PATH='/package/',require=function(n) assert(n=='lvgl');return mock end,
+  local env=setmetatable({SCRIPT_PATH=options.script_path or package_root,require=function(n) assert(n=='lvgl');return mock end,
     print=function()end,io={open=open},os={date=os.date,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
@@ -155,7 +157,7 @@ local function scenario(options)
     if from then return env.os.rename(from,to) and 0 or 1 end
     if cmd:match('^insmod ') then
       assert(not native,'N67 must never invoke insmod')
-      assert(cmd=='insmod '..CORE..' chaos_core','unexpected load command')
+      assert(cmd=='insmod '..(direct and package_root..'chaos_core.bin' or CORE)..' chaos_core','unexpected load command')
       files['/proc/modules']='chaos_core,0,0,0\n';return options.insmod_fail and 1 or 0
     end
     local removed=cmd:match('^rm %-f (.+)$')
@@ -177,8 +179,8 @@ local function scenario(options)
   env.os.rename=function(from,to)
     if options.rename_fail==to then return nil,'I/O error' end
     assert(files[from] or dirs[from],'missing rename source')
-    if to==CORE then
-      for _,name in ipairs(names) do assert(files[generation..'/'..name]==files['/package/'..name],'KO committed before resources') end
+    if to==CORE and not direct then
+      for _,name in ipairs(names) do assert(files[generation..'/'..name]==files[package_root..name],'KO committed before resources') end
     end
     renames[#renames+1]={from,to}
     if dirs[from] then
@@ -217,7 +219,7 @@ local function scenario(options)
   local function click(y,x) hit(y,x):click();drain() end
   local function visible(image)
     for _,n in ipairs(mock.__tree.nodes) do
-      if n.kind=='image' and n.props.src=='/package/'..image..'.bin' then
+      if n.kind=='image' and n.props.src==package_root..image..'.bin' then
         return n.parent.props.align.y_ofs==0
       end
     end
@@ -338,10 +340,23 @@ end)
     for _,options in ipairs({{empty_root=true},{existing_assets=true}}) do
       local s=scenario(options);s.click(324)
       assert(s.api.status().loaded,'plain mkdir failed to deploy resources')
-      for _,name in ipairs(names) do assert(s.files[generation..'/'..name]==payloads['/package/'..name]) end
+      for _,name in ipairs(names) do assert(s.files[generation..'/'..name]==payloads[package_root..name]) end
       for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p ',1,true)) end
     end
   end)
+if direct then
+  test('direct loading requires the current face, all resources and an intact KO',function()
+    for _,opts in ipairs({{script_path='/other/'},{unreadable=package_root..names[1]},
+        {corrupt='chaos_core.bin'},{corrupt='chaos_core.bin',same_size=true},
+        {read_fail=package_root..'chaos_core.bin'},{empty_root=true,mkdir_fail='/data/chaos'}}) do
+      local s=scenario(opts);s.click(324)
+      assert(s.loads()==0 and not s.files[CORE])
+    end
+    local s=scenario{};s.click(324)
+    assert(s.loads()==1 and not s.files[CORE] and not s.dirs['/data/chaos/assets'])
+    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^cp ') and not cmd:match('^mv ')) end
+  end)
+else
   test('directory failures stop at actual writes before Core commit or execution',function()
     for _,options in ipairs({{empty_root=true,mkdir_fail='/data/chaos'},
         {mkdir_fail='/data/chaos/assets'},{mkdir_fail=generation}}) do
@@ -362,8 +377,12 @@ test('failed or truncated staging never replaces the resident Core',function()
     assert(not s.api.status().update_pending and not s.files[CORE..'.new'])
   end
 end)
+end
 test('log retains more than ten lines inside a clipped scrollable viewport',function()
-  local s=scenario{};s.click(324);s.click(402);s.click(native and 345 or 429)
+  local s=scenario{}
+  -- Direct injection no longer fills the log with one line per copied file.
+  for i=1,(direct and 6 or 1) do s.click(324) end
+  s.click(402);s.click(native and 345 or 429)
   local log
   for _,node in ipairs(s.tree.nodes) do
     if node.kind=='label' and node.props.text:find('设置入口：',1,true) then log=node end
@@ -422,7 +441,7 @@ end
 
 test('fresh install and similar module name load exactly once',function()
   local s=scenario{similar=true};s.click(324)
-  assert(s.loads()==1);assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  assert(s.loads()==1);if direct then assert(not s.files[CORE]) else assert(s.files[CORE]==payloads[package_root..'chaos_core.bin']) end
   s.click(324);assert(s.loads()==1);assert(s.api.status().update_pending)
 end)
 test('P67 checks only the firmware version once per session, ignoring Build',function()
@@ -440,7 +459,7 @@ test('resident update preserves config, assets and callbacks; duplicate tap/clea
   local s=scenario{loaded=true}
   s.hit(324):click();s.hit(324):click();s.hit(347):click();s.hit(6,258):click();s.hit(89):click();s.drain()
   assert(s.loads()==0);assert(s.api.status().update_pending)
-  assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  if direct then assert(s.files[CORE]=='old-core') else assert(s.files[CORE]==payloads[package_root..'chaos_core.bin']) end
   assert(s.files['/data/chaos/settings.cfg']=='\0');assert(s.files['/data/chaos/loader.cfg']=='user-preference')
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
@@ -449,7 +468,7 @@ test('resident 1.2.7 Alpha defers Core load and preserves legacy data',function(
   local s=scenario{legacy_loaded=true,manager=true,foreign=true}
   s.click(324)
   assert(s.loads()==0 and s.api.status().update_pending)
-  assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
+  if direct then assert(not s.files[CORE]) else assert(s.files[CORE]==payloads[package_root..'chaos_core.bin']) end
   assert(s.files['/data/chaos/user.cfg']=='keep-user-data')
   assert(s.files['/data/chaos/assets/home_header.bin']=='legacy-running-resource')
   assert(s.files[RC]=='foreign-owner\n')
@@ -536,6 +555,10 @@ for name,opts in pairs({
   rename_error={rename_fail=CORE},
   unknown_firmware={wrong_firmware=true},
 }) do test(name..' keeps the prior boot payload',function()
+  if direct then
+    local owner=scenario{manager=true};owner.click(205)
+    opts.registration=assert(owner.files[RC])
+  end
   opts.loaded=true;local s=scenario(opts);s.click(324);s.unchanged()
   assert(not s.api.status().update_pending)
 end) end
@@ -545,7 +568,7 @@ test('missing manager neither creates rc.d nor registers a slice',function()
   assert(not s.files[RC]);assert(not s.dirs['/data/rc.d'])
   for _,cmd in ipairs(s.commands) do assert(not cmd:find('mkdir -p /data/rc.d',1,true)) end
 end)
-test('registration does not validate installed payloads',function()
+test('registration is independent of manual loading',function()
   local s=scenario{manager=true};s.click(205);assert(s.files[RC])
 end)
 test('independent register/unregister buttons and idempotent repeated registration',function()
@@ -566,9 +589,25 @@ end)
 test('foreign and unreadable slices are never replaced or removed',function()
   for _,options in ipairs({{manager=true,foreign=true},{manager=true,foreign=true,unreadable=RC}}) do
     local s=scenario(options);s.click(324);s.click(205);s.click(319);s.click(347);s.click(6,258)
-    assert(s.files[RC]=='foreign-owner\n');assert(s.files[CORE])
+    assert(s.files[RC]=='foreign-owner\n')
+    if direct then assert(not s.files[CORE]) else assert(s.files[CORE]) end
   end
 end)
+if direct then
+  test('registered startup updates only the private KO and rejects partial writes', function()
+    local fresh=scenario{manager=true}
+    fresh.click(205)
+    local rc=assert(fresh.files[RC])
+    assert(fresh.files[CORE]==payloads[package_root..'chaos_core.bin'])
+    local previous=scenario{loaded=true,registration=rc,short_write=CORE..'.new'}
+    previous.click(324);previous.unchanged()
+    assert(not previous.files[CORE..'.new'] and not previous.api.status().update_pending)
+    local update=scenario{loaded=true,registration=rc}
+    update.click(324)
+    assert(update.files[CORE]==fresh.files[CORE] and update.loads()==0)
+    assert(update.api.status().update_pending and not update.dirs['/data/chaos/assets'])
+  end)
+end
 test('registration rename failure does not claim registration',function()
   local s=scenario{manager=true,rename_fail=RC};s.click(324);s.click(205);assert(not s.files[RC])
 end)
@@ -578,7 +617,7 @@ test('resident reset unregisters and deletes disk assets without unloading Core'
 end)
 test('deletion failure preserves registration and payload',function()
   local s=scenario{manager=true,remove_fail=RC};s.click(324);s.click(205);s.click(319);s.click(347);s.click(6,258)
-  assert(s.files[RC]);assert(s.files[CORE])
+  assert(s.files[RC]);assert(s.files[CORE]==payloads[package_root..'chaos_core.bin'])
 end)
 test('unknown residency permits data reset including runtime files',function()
   for _,options in ipairs({{proc_missing=true},{read_fail='/proc/modules'},{unreadable='/proc/modules'}}) do
@@ -586,7 +625,7 @@ test('unknown residency permits data reset including runtime files',function()
     s.click(347);s.click(6,258);cleared(s);assert(not s.files['/data/chaos/user.cfg'])
   end
 end)
-test('packaged registration stages only a slice; cancellation works on changed firmware',function()
+test('packaged registration keeps the private boot path; cancellation works on changed firmware',function()
   local s=scenario{manager=true};s.click(324)
   local loads=s.loads();local commands=#s.commands;s.click(205)
   local registered=assert(s.files[RC],'production registration did not create its rc.d slice')
