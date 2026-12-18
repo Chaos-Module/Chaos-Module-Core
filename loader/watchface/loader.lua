@@ -16,6 +16,7 @@
 
 -- @CHAOS_PRESENTATION@
 
+-- @CHAOS_P67_V4_BEGIN@
 -- p67-4.103.053 os.execute 恢复
 -- 完全按照 Canopus recover_execute.lua 逻辑实现
 -- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
@@ -139,6 +140,8 @@ end
 if type(os.rename) == "function" then
   print("[chaos-loader] os.rename=" .. tostring(os.rename))
 end
+
+-- @CHAOS_P67_V4_END@
 
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
@@ -545,31 +548,95 @@ end
 --     但 nsh cp 命令可以直接使用该路径（LVGL src= 也用这条路径加载图片）
 -- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
 -- 按清单分块校验可读的暂存文件，再提交到目标路径。
--- Read back the staged destination in small blocks. Avoid holding an entire
--- Cube in Lua alongside the resident modules and the compositor's buffers.
-local function staged_matches(path, expected)
+-- Validate bounded blocks. Each string.byte call returns 16 bytes at once,
+-- without a temporary table or one Lua/C call per byte. Reduce every 2 KiB
+-- so that both Adler-32 sums also fit on the 32-bit Lua target.
+local byte = string.byte
+local function adler_block(chunk, a, b)
+  local tail = #chunk - #chunk % 16
+  for i = 1, tail, 16 do
+    local c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16 = byte(chunk, i, i + 15)
+    a=a+c1; b=b+a; a=a+c2; b=b+a; a=a+c3; b=b+a; a=a+c4; b=b+a
+    a=a+c5; b=b+a; a=a+c6; b=b+a; a=a+c7; b=b+a; a=a+c8; b=b+a
+    a=a+c9; b=b+a; a=a+c10; b=b+a; a=a+c11; b=b+a; a=a+c12; b=b+a
+    a=a+c13; b=b+a; a=a+c14; b=b+a; a=a+c15; b=b+a; a=a+c16; b=b+a
+  end
+  for i = tail + 1, #chunk do
+    a = a + byte(chunk, i)
+    b = b + a
+  end
+  return a % 65521, b % 65521
+end
+
+local function staged_matches(path, expected, source)
   if not expected then return false end
   local ok, file = pcall(io.open, path, "rb")
-  if not ok or not file then return false end
-  local left, a, b = expected.size, 1, 0
+  if not ok or not file then return nil end
+  local left, a, b, processed = expected.size, 1, 0, 0
   local valid, matches = pcall(function()
     while left > 0 do
-      local chunk, err = file:read(math.min(left, 2048))
-      if err or not chunk or #chunk == 0 or #chunk > left then return false end
-      -- 2048 bytes keep both intermediate sums below 2^31.
-      for i = 1, #chunk do
-        a = a + chunk:byte(i)
-        b = b + a
+      local limit = math.min(left, 2048)
+      local chunk, err = file:read(limit)
+      if err or not chunk or #chunk == 0 or #chunk > limit then return false end
+      if source then
+        local original, problem = source:read(#chunk)
+        if problem or original ~= chunk then return false end
       end
-      a, b = a % 65521, b % 65521
-      left = left - #chunk
-      if left > 0 and left % 65536 < #chunk then cooperate() end
+      a, b = adler_block(chunk, a, b)
+      left, processed = left - #chunk, processed + #chunk
+      if left > 0 and processed >= 65536 then cooperate(); processed = 0 end
+    end
+    if source then
+      local extra, err = source:read(1)
+      if extra or err then return false end
     end
     local extra, err = file:read(1)
     return not extra and not err and b * 65536 + a == expected.adler32
   end)
   local closed, result = pcall(file.close, file)
   return valid and matches and closed and result
+end
+
+-- 3.101.043 has the normal file API. No market scan or per-file shell
+-- commands. A matching installed file must also equal the packaged bytes.
+local function deploy_direct(name, dest)
+  local expected = PAYLOADS[name]
+  if type(SCRIPT_PATH) ~= "string" or not expected then return false, "缺少资源 " .. name end
+  local path, tmp = SCRIPT_PATH .. name, dest .. ".new"
+  local source = io.open(path, "rb")
+  if not source then return false, "无法读取 " .. name end
+  local same = staged_matches(dest, expected, source)
+  if same ~= nil then
+    if not source:close() then return false, "关闭失败 " .. name end
+    if same then return true, nil, true end
+    source = io.open(path, "rb")
+    if not source then return false, "无法读取 " .. name end
+  end
+  remove_file(tmp)
+  local opened, out = pcall(io.open, tmp, "wb")
+  if not opened or not out then source:close(); return false, "无法暂存 " .. name end
+  local ok, copied = pcall(function()
+    local left, processed = expected.size, 0
+    while left > 0 do
+      local limit = math.min(left, 8192)
+      local chunk, err = source:read(limit)
+      if err or not chunk or #chunk == 0 or #chunk > limit or not out:write(chunk) then return false end
+      left, processed = left - #chunk, processed + #chunk
+      if left > 0 and processed >= 65536 then cooperate(); processed = 0 end
+    end
+    local extra, err = source:read(1)
+    return not extra and not err
+  end)
+  local read_ok, read_closed = pcall(source.close, source)
+  local write_ok, write_closed = pcall(out.close, out)
+  if not (ok and copied and read_ok and read_closed and write_ok and write_closed)
+      or not staged_matches(tmp, expected) then
+    remove_file(tmp)
+    return false, "暂存资源校验失败 " .. name
+  end
+  local committed, reason = commit_file(tmp, dest)
+  if not committed then remove_file(tmp) end
+  return committed, reason
 end
 
 local function deploy_via_cp(name, dest)
@@ -608,6 +675,14 @@ end
 
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
+  local deploy = deploy_via_cp
+  local reused = 0
+  if TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043" then
+    if state.detected_fw ~= TARGET_FIRMWARE or not state.compatible then
+      return nil, "固件版本不匹配"
+    end
+    deploy = deploy_direct
+  end
   return {
     { name = "1 部署独立资源", body = function()
         local ready, why = ready_for_changes()
@@ -617,17 +692,21 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
-        -- P67 通过包内文件投递，避免 Lua 同时持有资源与模块映像。
-        for _, name in ipairs(CORE_ASSETS) do
+        append_log("固件 " .. state.detected_fw .. " · " .. (deploy == deploy_direct and "直接部署" or "兼容部署"))
+        append_log("检查资源 " .. #CORE_ASSETS .. " 个")
+        for index, name in ipairs(CORE_ASSETS) do
           local is_embedded = EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name]
-          local ok, err
+          local ok, err, unchanged
           if is_embedded then
             ok, err = stage_resource(name, ASSETS_DIR .. "/" .. name)
           else
-            ok, err = deploy_via_cp(name, ASSETS_DIR .. "/" .. name)
+            ok, err, unchanged = deploy(name, ASSETS_DIR .. "/" .. name)
           end
           if not ok then return false, err end
+          if unchanged then reused = reused + 1 end
+          if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
         end
+        append_log("资源写入 " .. (#CORE_ASSETS - reused) .. " · 复用 " .. reused)
         return true
       end },
     { name = "2 保存选项", body = function()
@@ -644,14 +723,15 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
-        -- chaos_core.bin 同样用 cp 绕过 Lua io 沙箱。
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
             local ok, err = deploy_via_cp(name, CHAOS_DIR .. "/" .. name)
             if not ok then return false, err end
           end
         end
-        return deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
+        local ok, err, same = deploy("chaos_core.bin", CORE_KO_PATH)
+        if ok then append_log(same and "核心校验通过，已复用" or "核心校验通过，已提交") end
+        return ok, err
       end },
     { name = "4 加载或等待重启", body = function()
         local ready, why = ready_for_changes()
@@ -669,6 +749,7 @@ local function deployment_steps()
           success_message = "已注入Chaos"
           return true
         end
+        append_log("加载 Chaos Core")
         if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
           return false, "insmod失败，请查看日志"
         end
@@ -681,7 +762,9 @@ end
 
 local function install_core()
   state.loaded = state.loaded or module_loaded()
-  local ok, err = start_runner(deployment_steps())
+  local steps, reason = deployment_steps()
+  if not steps then set_status(reason, V_ERR); return end
+  local ok, err = start_runner(steps)
   if not ok then
     append_log("[ERR] " .. tostring(err))
     refresh_log_label()

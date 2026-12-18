@@ -268,7 +268,17 @@ test('confirmed reset removes the exact installation tree once',function()
   end
   assert(count==1)
 end)
-if modern then return end
+if modern then
+  test('053 retains its separate deployment path',function()
+    local s=scenario()
+    s.click(324)
+    assert(s.api.status().last_result and s.loads()==1)
+    local copies=0
+    for _,cmd in ipairs(s.commands) do if cmd:match('^cp ') then copies=copies+1 end end
+    assert(copies==#names+1 and s.files[CORE]==payloads['/package/chaos_core.bin'])
+  end)
+  return
+end
 
 test('installer controls cancel press feedback and reverse from the live switch position', function()
   local s = scenario{}
@@ -363,7 +373,8 @@ test('failed or truncated staging never replaces the resident Core',function()
   end
 end)
 test('log retains more than ten lines inside a clipped scrollable viewport',function()
-  local s=scenario{};s.click(324);s.click(402);s.click(native and 345 or 429)
+  -- Include two operations: direct deployment emits a single asset summary.
+  local s=scenario{};s.click(324);s.click(324);s.click(402);s.click(native and 345 or 429)
   local log
   for _,node in ipairs(s.tree.nodes) do
     if node.kind=='label' and node.props.text:find('设置入口：',1,true) then log=node end
@@ -424,6 +435,32 @@ test('fresh install and similar module name load exactly once',function()
   local s=scenario{similar=true};s.click(324)
   assert(s.loads()==1);assert(s.files[CORE]==payloads['/package/chaos_core.bin'])
   s.click(324);assert(s.loads()==1);assert(s.api.status().update_pending)
+end)
+test('043 installs once without shell copies and reuses only verified files',function()
+  local s=scenario()
+  s.click(324)
+  assert(s.loads()==1 and s.api.status().last_result)
+  local commits=#s.renames
+  local writes=#s.writes
+  s.click(324)
+  assert(s.loads()==1 and s.api.status().last_result)
+  assert(#s.renames==commits and #s.writes==writes,'identical update rewrote the deployment')
+  local asset=generation..'/'..names[1]
+  local contents=s.files[asset]
+  s.files[asset]=string.char(255-contents:byte(1))..contents:sub(2)
+  s.click(324)
+  assert(s.files[asset]==contents and #s.renames==commits+1 and s.loads()==1)
+  for _,cmd in ipairs(s.commands) do
+    assert(not cmd:match('^cp ') and not cmd:match('^mv ') and not cmd:match('^find ') and not cmd:match('^ls '))
+  end
+end)
+test('043 rejects a damaged resource or inaccessible package before loading',function()
+  for _,options in ipairs({{corrupt=names[1],same_size=true},
+      {unreadable='/package/'..names[1]},{read_fail='/package/chaos_core.bin'}}) do
+    local s=scenario(options)
+    s.click(324)
+    assert(not s.api.status().last_result and not s.files[CORE] and s.loads()==0)
+  end
 end)
 test('P67 checks only the firmware version once per session, ignoring Build',function()
   local s=scenario{wrong_build=true};s.click(324)

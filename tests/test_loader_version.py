@@ -19,6 +19,15 @@ class CoreVersionTests(unittest.TestCase):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
                 build.render_loader(source,invalid,'/data/chaos/assets/'+'a'*64,PAYLOADS)
 
+    def test_p67_043_does_not_include_v4_compatibility_setup(self):
+        source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")
+        for version, restricted in (("3.101.043", False), ("4.103.053", True)):
+            with self.subTest(version=version):
+                rendered = build.render_loader(source, "2.0.0", "/data/chaos/assets/" + "a"*64,
+                                               PAYLOADS, firmware_version=version)
+                self.assertEqual("p67.os.recover.v4" in rendered, restricted)
+                self.assertNotIn("@CHAOS_P67_V4_", rendered)
+
     def test_standard_installer_omits_business_home_image_but_probe_keeps_it(self):
         import tempfile
         source=(build.ROOT/'loader/watchface/loader.lua').read_text(encoding='utf-8')
