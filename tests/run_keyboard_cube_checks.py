@@ -11,7 +11,10 @@ def verify(ap,build):
     assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
     item=next(p for p in packages if p['id']=='keyboard')
-    assert item['default_enabled'] and item['bundled_asset']=='cube-keyboard.cube'
+    assert item['default_enabled'] and item['bundled_asset']=='cube-keyboard.bin'
+    bundled=(build/'assets'/item['bundled_asset']).read_bytes()
+    assert bundled==(build/item['artifact']).read_bytes()
+    assert hashlib.sha256(bundled).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
     if n67:
         m=N67MotionProbe(ap,item['module_path'])
@@ -61,8 +64,11 @@ def verify(ap,build):
         m.frame()
 
     def route_of(row):
-        while m.nodes[row]['parent'] != app:
+        # The outer child is the viewport; its canvas owns the route.
+        while m.nodes[m.nodes[row]['parent']]['parent'] != app:
             row = m.nodes[row]['parent']
+        viewport = m.nodes[m.nodes[row]['parent']]
+        assert viewport['size'] == m.nodes[row]['size'] == (336, 480)
         return row
 
     tap(header_button(258));m.frame(4_000)
