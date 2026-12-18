@@ -58,6 +58,8 @@ static mut QUERYING: bool = false;
 static mut LAST: Option<u32> = None;
 static mut DELAY: u8 = 0;
 static mut NEED_SYNC: bool = false;
+// Ownership of stock bits set by this host, not provider callbacks or handles.
+// These bits can outlive a disabled provider until reactivation or reboot.
 static mut HIDDEN: [Package; LIMIT] = [[0; 44]; LIMIT];
 static mut PREVIOUS: u32 = 0;
 // Cache only stock-protected identities. The synchronous navigation callback
@@ -224,7 +226,20 @@ pub(crate) unsafe fn commit(owner: u32, old: &[u8], new: &[u8]) -> Result<bool> 
     Ok(true)
 }
 
-pub(super) unsafe fn inventory_changed() {
+unsafe fn remember_hidden(pkg: &Package) -> Result<()> {
+    let slots = &mut *ptr::addr_of_mut!(HIDDEN);
+    if !slots.contains(pkg) {
+        *slots.iter_mut().find(|p| p[0] == 0).ok_or(-28)? = *pkg;
+    }
+    Ok(())
+}
+
+pub(super) unsafe fn inventory_changed(row: &Row, released: bool) {
+    // Only an explicit, committed removal of a manual hide transfers its
+    // bit. The normal policy pass decides whether it is safe to show now.
+    if released {
+        let _ = remember_hidden(&row.entry.package);
+    }
     NEED_SYNC = true;
     DELAY = 0;
 }
@@ -333,7 +348,6 @@ pub(crate) unsafe fn release(owner: u32) {
     }
     let _ = routes::observe_routes(false);
     POLICY = None;
-    HIDDEN = [[0; 44]; LIMIT];
     LAST = None;
     DELAY = 0;
     NEED_SYNC = false;
@@ -384,11 +398,7 @@ pub(super) unsafe fn launch(row: &Row, receipt: &[u8], reader: bool) -> Result<(
         let owner = current().filter(|b| b.flags & SCOPE != 0).ok_or(-13)?.owner;
         let hide = row.entry.hidden() || notify(QUERY, Some(&row.entry.package)) != 0;
         if registry::resume(owner, row, receipt, hide)? && hide && !row.entry.hidden() {
-            let slots = &mut *ptr::addr_of_mut!(HIDDEN);
-            if !slots.contains(&row.entry.package) {
-                let slot = slots.iter_mut().find(|p| p[0] == 0).ok_or(-28)?;
-                *slot = row.entry.package;
-            }
+            remember_hidden(&row.entry.package)?;
         }
     }
     if REVOKED.is_some_and(|l| l.pkg == row.entry.package) {

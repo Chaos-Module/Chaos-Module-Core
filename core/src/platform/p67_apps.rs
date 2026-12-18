@@ -174,6 +174,7 @@ unsafe fn edit(
 ) -> Result<i32> {
     let mode = matches!(op, DEEP | NORMAL);
     let exclusion = matches!(op, EXCLUDE | INCLUDE);
+    let mut released = 0;
     if mode {
         s.deep = op == DEEP;
     }
@@ -187,6 +188,9 @@ unsafe fn edit(
             if matches!(op, HIDE | EXCLUDE) {
                 entry.flags |= flag;
             } else {
+                if op == SHOW && entry.hidden() {
+                    released |= bit(i);
+                }
                 entry.flags &= !flag;
             }
         }
@@ -204,7 +208,7 @@ unsafe fn edit(
         if row.scoped && !exclusion {
             // A manager action changes the manual preference. It cannot
             // release a separate active policy by toggling the same item.
-            access::inventory_changed();
+            access::inventory_changed(row, released & bit(i) != 0);
         }
         if !exclusion && (!row.scoped || row.entry.hidden())
             && registry::visibility(row, op == REAPPLY).is_err() {
