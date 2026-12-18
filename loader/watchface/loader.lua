@@ -156,6 +156,7 @@ local DEVICE_PATH = "/dev/chaos"
 local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
 -- 系统设置页那一行由 Core 的 settings_entry 注入，这个文件是它的开关。
 local SETTINGS_ENTRY_CFG = CHAOS_DIR .. "/settings.cfg"
+local LAUNCHER_CFG = CHAOS_DIR .. "/launcher.cfg"
 local SETTINGS_STATE = CHAOS_DIR .. "/settings.state"
 
 -- Core 写回设置注入的结果：0 成功 / 1 版本不符 / 2 页面重建中 / 3 未注册 / 9 其他
@@ -701,11 +702,25 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
-        if (state.loaded or module_loaded() ~= false) and not settings_dirty then return true end
-        local value = string.char(state.inject_settings and 1 or 0)
-        local ok, err = write_file(SETTINGS_CFG, value)
-        if not ok then return false, err end
-        return write_file(SETTINGS_ENTRY_CFG, value)
+        local fresh = not state.loaded and module_loaded() == false
+        local function save_launcher()
+          if not fresh and not launcher_dirty then return true end
+          return write_file(LAUNCHER_CFG, string.char(state.inject_launcher and 1 or 0))
+        end
+        -- Enable the destination before removing the previous entry.
+        if state.inject_launcher then
+          local ok, err = save_launcher()
+          if not ok then return false, err end
+        end
+        if fresh or settings_dirty then
+          local value = string.char(state.inject_settings and 1 or 0)
+          local ok, err = write_file(SETTINGS_CFG, value)
+          if not ok then return false, err end
+          ok, err = write_file(SETTINGS_ENTRY_CFG, value)
+          if not ok then return false, err end
+        end
+        if not state.inject_launcher then return save_launcher() end
+        return true
       end },
 -- @CHAOS_COMPAT_BEGIN@
     { name = "3 提交核心", body = function()
@@ -780,7 +795,7 @@ local function reset_data(apply_settings_switch, apply_launcher_switch)
     if not unregistered then return false, why end
     if not exec("rm -rf " .. CHAOS_DIR) then return false, "安装目录删除失败" end
     state.inject_settings, state.inject_launcher = true, true
-    settings_dirty = true
+    settings_dirty, launcher_dirty = true, true
     apply_settings_switch(true)
     apply_launcher_switch(true)
     log_lines = {}
@@ -853,6 +868,7 @@ else
   detect_language()
   local saved = read_all(SETTINGS_ENTRY_CFG)
   if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
+  state.inject_launcher = read_all(LAUNCHER_CFG) ~= string.char(0)
   local resident = module_loaded()
   state.loaded, state.residency_unknown = resident == true, resident == nil
   if not read_target then state.detected_fw, state.compatible = detect_firmware() end

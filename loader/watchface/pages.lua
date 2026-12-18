@@ -295,6 +295,7 @@ local function build_ui()
       refresh_log_label()
     end)
     apply_launcher_switch = make_switch(187, 175, 74, state.inject_launcher, function(v)
+      launcher_dirty = true
       state.inject_launcher = v
       append_log("[CFG] 注册到启动器=" .. tostring(v))
       refresh_log_label()

@@ -49,7 +49,7 @@ local log_lines = {}
 -- 函数体里引用一个尚未声明的 local 会静默变成读全局 nil。
 local ui = {}                 -- UI 句柄表，build_ui 填充
 local runner, active_step, active_index, active_pipeline, success_message
-local settings_dirty = false
+local settings_dirty, launcher_dirty = false, false
 local pending_rc_backup
 
 -- 日志：按显示宽度拆行（中文算 2 个单位），最多保留 96 行。

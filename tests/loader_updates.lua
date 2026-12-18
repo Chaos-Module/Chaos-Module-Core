@@ -43,7 +43,8 @@ local function scenario(options)
     end
   end
   for path,body in pairs(payloads) do files[path]=body end
-  files['/data/chaos/settings.cfg']='\0'
+  files['/data/chaos/settings.cfg']=options.settings or '\0'
+  files['/data/chaos/launcher.cfg']=options.launcher
   files['/data/chaos/loader.cfg']='user-preference'
   files['/data/chaos/user.cfg']='keep-user-data'
   files['/data/chaos/assets/home_header.bin']='legacy-running-resource'
@@ -246,6 +247,26 @@ local function scenario(options)
   return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree,advance=function(seconds)now=now+seconds end}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
+
+test('entry switches persist independently across installs and resident updates',function()
+  local s=scenario{}
+  assert(s.api.status().inject_launcher and not s.api.status().inject_settings)
+  s.click(89);s.click(175);s.click(324)
+  assert(s.loads()==1 and s.files['/data/chaos/settings.cfg']=='\1')
+  assert(s.files['/data/chaos/launcher.cfg']=='\0')
+  local update=scenario{loaded=true,settings='\1',launcher='\0'}
+  assert(update.api.status().inject_settings and not update.api.status().inject_launcher)
+  update.click(175);update.click(324)
+  assert(update.api.status().update_pending and update.loads()==0)
+  assert(update.files['/data/chaos/launcher.cfg']=='\1')
+  assert(update.files['/data/chaos/settings.cfg']=='\1')
+  assert(update.files['/data/chaos/loader.cfg']=='user-preference')
+  local only=scenario{loaded=true,settings='\1'}
+  only.click(175);only.click(324)
+  assert(only.files['/data/chaos/launcher.cfg']=='\0' and only.files['/data/chaos/settings.cfg']=='\1')
+  local legacy=scenario{launcher='\0\1'}
+  assert(legacy.api.status().inject_launcher)
+end)
 
 local function cleared(s)
   for _,tree in ipairs({s.files,s.dirs}) do
