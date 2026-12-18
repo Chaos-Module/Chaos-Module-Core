@@ -13,5 +13,9 @@ codegen-units = 1
 debug = false
 strip = false
 
+# Package verification runs repeatedly over multi-megabyte Cube bundles.
+[profile.release.package.sha2]
+opt-level = 3
+
 [patch.crates-io]
 chaos-sdk = { path = "sdk" }

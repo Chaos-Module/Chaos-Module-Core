@@ -57,6 +57,7 @@ class CubeProbe(CoreProbe):
         self.resource_previous = root + b"/.resources-previous"
         self.resource_trial = root + b"/.resources-trial"
         self.expected_constructor_resources = {}
+        self.io_yields = 0
         self.worker_instruction_budget = 30_000_000
         self.registrations = []
         self.device_write = None
@@ -70,6 +71,13 @@ class CubeProbe(CoreProbe):
         for address in services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
         self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
+
+    def sleep(self, microseconds):
+        if microseconds == 1_000:
+            assert not self.ui_phase
+            self.io_yields += 1
+            return 0
+        return super().sleep(microseconds)
 
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
