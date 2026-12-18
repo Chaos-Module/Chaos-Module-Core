@@ -491,6 +491,12 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             if !slot.storage_ready { slot.prepare(); }
             if slot.storage_ready {
                 process_package(index, package, slot, driver_ready);
+                // The FIFO worker can outrank LVGL. Let the owner drain startup
+                // registrations even when all archives are smaller than a slice.
+                #[cfg(feature = "signed-updates")]
+                if published.is_none() && index + 1 < COUNT {
+                    delay(1_000);
+                }
             }
             let state = slot.state();
             if state == ModuleState::Disabled {
@@ -1149,6 +1155,11 @@ fn verify_bytes(
     copy: Option<CopySpan>,
 ) -> Result<(), IntakeError> {
     let mut digest = Sha256::new();
+    // The signed intake worker has a 24 KiB stack. Keep the smaller
+    // buffer on the 8 KiB worker used by other targets.
+    #[cfg(feature = "signed-updates")]
+    let mut bytes = [0u8; 2048];
+    #[cfg(not(feature = "signed-updates"))]
     let mut bytes = [0u8; 512];
     let mut received = 0;
     loop {
@@ -1174,6 +1185,12 @@ fn verify_bytes(
             {
                 return Err(IntakeError::Io);
             }
+        }
+        // Sleep only on the worker, never in a UI callback. Bound each
+        // burst even if a filesystem supplies short reads.
+        #[cfg(feature = "signed-updates")]
+        if next / 32768 != received / 32768 && next < artifact.size {
+            delay(1_000);
         }
         received = next;
     }

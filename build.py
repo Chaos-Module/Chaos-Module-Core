@@ -441,7 +441,23 @@ def direct_asset_directory(device_id: str, firmware_version: str) -> str | None:
 def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = (), resource_bytes: list[tuple[str, bytes]] | None = None) -> str:
     if source.count("false -- @CHAOS_READ_TARGET@") != 1:
         raise ValueError("missing or duplicate loader identity check")
+    # Only v4 uses the restricted watchface environment. Keep its compatibility
+    # code out of the 3.101.043 and N67 installer binaries.
+    start, end = "-- @CHAOS_P67_V4_BEGIN@", "-- @CHAOS_P67_V4_END@"
+    if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
+        raise ValueError("invalid P67 v4 loader markers")
+    before, block = source.split(start)
+    compat, after = block.split(end)
+    source = before + (compat if (device_id, firmware_version) == ("p67", "4.103.053") else "") + after
     source = render_presentation(source, core_version, device_id, firmware_version)
+    purge = "local purge_installation = nil"
+    if (device_id, firmware_version) == ("p67", "3.101.043"):
+        _, profile, _ = load_target_config(f"{device_id}-{firmware_version}")
+        purge = (ROOT / "loader/watchface/purge.lua").read_text("utf-8")
+        purge = purge.replace("@CHAOS_PURGE_AP@", profile["ap_sha256"])
+    if source.count("-- @CHAOS_PURGE@") != 1:
+        raise ValueError("missing or duplicate purge template")
+    source = source.replace("-- @CHAOS_PURGE@", purge)
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")

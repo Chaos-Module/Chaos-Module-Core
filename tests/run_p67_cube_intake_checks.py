@@ -57,6 +57,7 @@ class CubeProbe(CoreProbe):
         self.resource_previous = root + b"/.resources-previous"
         self.resource_trial = root + b"/.resources-trial"
         self.expected_constructor_resources = {}
+        self.io_yields = 0
         self.worker_instruction_budget = 30_000_000
         self.registrations = []
         self.device_write = None
@@ -70,6 +71,13 @@ class CubeProbe(CoreProbe):
         for address in services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
         self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
+
+    def sleep(self, microseconds):
+        if microseconds == 1_000:
+            assert not self.ui_phase
+            self.io_yields += 1
+            return 0
+        return super().sleep(microseconds)
 
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
@@ -297,7 +305,7 @@ class CubeUiProbe(CubeProbe):
         return 0
 
     def create_timer(self, callback, period, context):
-        if period not in (16, 250, 1000):
+        if period not in (1, 15, 16, 250, 1000):
             return super().create_timer(callback, period, context)
         assert self.ui_phase and context == 0
         handle = self.alloc(4)
@@ -320,7 +328,9 @@ class CubeUiProbe(CubeProbe):
         self.cpu.mem_write(0x200B24D4, struct.pack("<I", SCRATCH + 0x800))
         self.ui_phase = True
         for handle, (callback, rate) in list(self.timers.items()):
-            if rate == period and handle in self.timers:
+            # One UI turn services the short dispatch and animation timers.
+            # A timer created by a callback is eligible only on the next turn.
+            if (rate == period or (period == 16 and rate in (1, 15))) and handle in self.timers:
                 self.call(callback, handle)
         self.ui_phase = False
 

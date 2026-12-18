@@ -149,8 +149,15 @@ fn scan_limits_per_tick_and_closes_descriptors_when_cancelled() {
     directory.extend_from_slice(&link);
     put(b"/data/app/com.one\0", &directory);
     let mut scan = size::Scan::new(pkg, [0; 32]);
+    // Four steps (open plus three entries) exhaust the 3 ms budget
+    // even if the millisecond counter wrapped while reading the directory.
+    fs(|s| s.clock.extend([u32::MAX - 1, 1]));
     assert!(!scan.advance());
     assert!(scan.result.is_none());
+    fs(|s| assert_eq!(s.handles.values().next().unwrap().1, 3 * 98));
+    // Without a clock, continue from the same cursor for at most 24 steps.
+    assert!(!scan.advance());
+    fs(|s| assert_eq!(s.handles.values().next().unwrap().1, 27 * 98));
     drop(scan);
     fs(|s| assert!(s.handles.is_empty()));
     let mut scan = size::Scan::new(pkg, [0; 32]);

@@ -26,6 +26,7 @@ enum Paint {
 struct Node {
     object: *mut c_void,
     parent: *mut c_void,
+    parent_slot: u16,
     serial: u32,
     background: u32,
     value: i32,
@@ -37,7 +38,7 @@ struct Node {
 
 impl Node {
     const EMPTY: Self = Self {
-        object: ptr::null_mut(), parent: ptr::null_mut(), serial: 0,
+        object: ptr::null_mut(), parent: ptr::null_mut(), parent_slot: OBJECTS as u16, serial: 0,
         background: 0, value: 0, rest: 0, paint: Paint::Press,
         has_background: false, bound: false,
     };
@@ -106,10 +107,18 @@ pub(crate) unsafe fn in_tree(mut object: *mut c_void, root: *mut c_void) -> bool
 }
 
 pub(crate) unsafe fn register(object: *mut c_void, parent: *mut c_void) {
-    if object.is_null() || parent.is_null() || find(object).is_some() { return; }
-    if let Some(index) = (0..OBJECTS).find(|&index| NODES[index].object.is_null()) {
+    if object.is_null() || parent.is_null() { return; }
+    let mut free = None;
+    let mut parent_slot = OBJECTS as u16;
+    for index in 0..OBJECTS {
+        let current = NODES[index].object;
+        if current == object { return; }
+        if current == parent { parent_slot = index as u16; }
+        if current.is_null() && free.is_none() { free = Some(index); }
+    }
+    if let Some(index) = free {
         SERIAL = SERIAL.wrapping_add(1);
-        NODES[index] = Node { object, parent, serial: SERIAL, ..Node::EMPTY };
+        NODES[index] = Node { object, parent, parent_slot, serial: SERIAL, ..Node::EMPTY };
     }
 }
 
@@ -375,8 +384,10 @@ unsafe fn tree_members(root: *mut c_void) -> [bool; OBJECTS] {
         let mut changed = false;
         for index in 0..OBJECTS {
             if members[index] || NODES[index].object.is_null() { continue; }
-            let parent = NODES[index].parent;
-            if (0..OBJECTS).any(|ancestor| members[ancestor] && NODES[ancestor].object == parent) {
+            // Slots can be reused in any order. Check identity and iterate to
+            // a fixed point, without a fresh table scan for every child.
+            let parent = NODES[index].parent_slot as usize;
+            if parent < OBJECTS && members[parent] && NODES[parent].object == NODES[index].parent {
                 members[index] = true;
                 changed = true;
             }
@@ -417,8 +428,12 @@ unsafe fn settle_node(node: Node) {
 
 /// Finish visible feedback before suspension. The owner calls this on pause.
 pub(crate) unsafe fn settle() {
+    // All owners are stopping. Clear the track table once instead of
+    // scanning it once for each mounted object, including idle controls.
+    ANIMATIONS = Tracks::new();
     for index in 0..OBJECTS {
-        settle_node(NODES[index]);
+        let node = NODES[index];
+        if node.value != node.rest { apply(node.key(), node.rest); }
     }
     stop_if_idle();
 }

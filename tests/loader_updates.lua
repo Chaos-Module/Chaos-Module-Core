@@ -18,6 +18,7 @@ local payloads={[package_root..'chaos_core.bin']=disk(root..'/chaos_core.ko')}
 for _,n in ipairs(names) do payloads[package_root..n]=disk(root..'/assets/'..n) end
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads[package_root..n]=disk(root..'/assets/'..n) end end
 local CORE='/data/chaos/chaos_core.ko'
+local RECEIPT='/data/chaos/core-registration.state'
 local RC='/data/rc.d/chaos.sh'
 local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
 local PRIOR_BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
@@ -32,7 +33,9 @@ local cases=0
 local function scenario(options)
   options=options or {}
   local files={["/proc/modules"]=""}
-  if modern then files['/etc/build.prop']='ro.build.version=4.103.053\nro.build.id=CONBINE_LTALM078_T4.103.053\n' end
+  if modern then files['/etc/build.prop']=options.wrong_firmware
+      and 'ro.build.version=4.103.054\nro.build.id=CONBINE_LTALM078_T4.103.054\n'
+      or 'ro.build.version=4.103.053\nro.build.id=CONBINE_LTALM078_T4.103.053\n' end
   local memory={[0x200e4918]=0x80,[0x3cf7e208]=0x3cf7e210,[0x3cf7e210]=0x3cf7eff0,
     [0x3cf7e214]=0xdeadbeef,[0x3cf7e218]=0x54,[0x3cf7eff4]=0x14,[0x3cf7effc]=4160}
   for address,text in pairs({[0x0c080810]=options.wrong_firmware and '3.1.191' or '3.1.190',
@@ -102,14 +105,18 @@ local function scenario(options)
         if options.read_fail==path then return nil,'I/O error' end
         if n=='*a' then local rest=value:sub(pos);pos=#value+1;return rest end
         if pos>#value then return nil end
-        local result=value:sub(pos,pos+n-1);pos=pos+#result;return result
+        local result=value:sub(pos,pos+n-1);pos=pos+#result
+        if options.measure and (path:sub(1,#package_root)==package_root or path:match('^/data/chaos/')) then
+          options.measure(#result)
+        end
+        return result
       end,
       close=function() return true end,
     }
   end
   local now=100000
   local env=setmetatable({SCRIPT_PATH=options.script_path or package_root,require=function(n) assert(n=='lvgl');return mock end,
-    print=function()end,io={open=open},os={date=os.date,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
+    print=function()end,io={open=open},os={date=os.date,clock=options.clock,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
     if native and cmd:match('^mw ') then
@@ -158,13 +165,25 @@ local function scenario(options)
     if from then return env.os.rename(from,to) and 0 or 1 end
     if cmd:match('^insmod ') then
       assert(not native,'N67 must never invoke insmod')
-      assert(cmd=='insmod '..(direct and package_root..'chaos_core.bin' or CORE)..' chaos_core','unexpected load command')
-      files['/proc/modules']='chaos_core,0,0,0\n';return options.insmod_fail and 1 or 0
+      assert(cmd=='insmod '..(direct and package_root..'chaos_core.bin' or CORE)..' chaos_core'..(modern and '' or ' &'),'unexpected load command')
+      if options.insmod_fail then return 1 end
+      if not options.defer_load then
+        files['/proc/modules']='chaos_core,0,0,0\n'
+        files[RECEIPT]=options.registration_result or 'registered\n'
+      end
+      return 0
+    end
+    if cmd=='rmdir /data/cube' or cmd=='rmdir /data/cube/feature_pack' then
+      local path=cmd:sub(7)
+      for _,tree in ipairs({files,dirs}) do
+        for name in pairs(tree) do if name:sub(1,#path+1)==path..'/' then return 1 end end
+      end
+      dirs[path]=nil;return 0
     end
     local removed=cmd:match('^rm %-f (.+)$')
     if removed then files[removed]=nil;return 0 end
     removed=cmd:match('^rm %-rf (.+)$')
-    if removed and options.reset_fail then return 1 end
+    if removed and (options.reset_fail or options.fail_tree==removed) then return 1 end
     if removed then
       for name in pairs(files) do if name==removed or name:sub(1,#removed+1)==removed..'/' then files[name]=nil end end
       for name in pairs(dirs) do if name==removed or name:sub(1,#removed+1)==removed..'/' then dirs[name]=nil end end
@@ -199,13 +218,18 @@ local function scenario(options)
   end
   local api=assert(load(options.alpha_fixture and alpha_script or script,'packaged-loader','t',env))()
   local function hit(y,x)
+    local hidden
     for _,n in ipairs(mock.__tree.nodes) do
-      if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then return n end
+      if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then
+        if n.parent.props.align.y_ofs==0 then return n end
+        hidden=hidden or n -- Some tests deliberately deliver stale hidden events.
+      end
     end
+    if hidden then return hidden end
     error('missing hit '..y)
   end
   local function drain(observe)
-    for iteration=1,2000 do
+    for iteration=1,5000 do
       local pending=false
       for _,n in ipairs(mock.__tree.nodes) do
         if n.kind=='timer' and n.timer.running and not n.timer.deleted then
@@ -276,6 +300,77 @@ local function cleared(s)
   end
 end
 
+if not native then
+  test('P67 loader reserves back slots for child pages and returns to the caller',function()
+    local s=scenario{}
+    local function check(page,embedded)
+      assert(s.visible('loader_'..page))
+      local hit=s.hit(6,6)
+      assert(hit.props.w==72 and hit.props.h==72)
+      local count=0
+      for _,node in ipairs(hit.parent.children) do
+        if node.props.src==package_root..'nav_back.bin' then
+          assert(node.props.x==6 and node.props.y==6)
+          count=count+1
+        end
+      end
+      assert(count==(embedded and 0 or 1))
+      return hit
+    end
+    local function no_root_back(screen, image)
+      assert(screen.visible(image))
+      local root
+      for _,n in ipairs(screen.tree.nodes) do
+        if n.props.src==package_root..image..'.bin' then root=n.parent end
+      end
+      assert(root)
+      for _,n in ipairs(root.children) do
+        assert(n.props.src~=package_root..'nav_back.bin')
+        local a=n.props.align
+        assert(not (n.on_clicked and a and a.y_ofs<80 and a.x_ofs<78))
+      end
+    end
+    no_root_back(s,'loader_main')
+    no_root_back(scenario{wrong_firmware=true},modern and 'loader_main' or 'loader_incompatible')
+    s.click(402)
+    local settings=check('settings')
+    s.click(429)
+    local log=check('log')
+    settings:click();assert(s.visible('loader_log'))
+    log:click();check('settings')
+    s.click(263)
+    check('autostart'):click();check('settings')
+    s.click(347)
+    check('reset',true):click()
+    check('settings'):click()
+    no_root_back(s,'loader_main')
+    assert(s.loads()==0 and s.files['/data/chaos/user.cfg']=='keep-user-data')
+  end)
+  test('P67 settings back artwork and hit share the original 72px slot',function()
+    local s=scenario{}
+    s.click(402)
+    assert(s.visible('loader_settings'))
+    local page,icon,back,title
+    for _,n in ipairs(s.tree.nodes) do
+      if n.props.src==package_root..'loader_settings.bin' then page=n.parent end
+      if n.parent==page and n.props.src==package_root..'nav_back.bin' then icon=n end
+      local a=n.props.align
+      if page and n.parent==page and n.on_clicked and a then
+        if a.x_ofs==6 and a.y_ofs==6 then back=n end
+        if a.x_ofs==78 and a.y_ofs==35 then title=n end
+      end
+    end
+    assert(icon and icon.parent==page and icon.props.x==6 and icon.props.y==6)
+    assert(back and back.props.w==72 and back.props.h==72)
+    back:click();s.drain()
+    assert(s.visible('loader_main') and s.loads()==0)
+    s.click(402)
+    assert(s.visible('loader_settings') and title and title.props.w==195 and title.props.h==42)
+    title:click();s.drain()
+    assert(s.visible('loader_main') and s.loads()==0)
+  end)
+end
+
 test('confirmed reset removes the exact installation tree once',function()
   local s=scenario{loaded=true,existing_assets=true}
   s.files['/data/chaos-other/file']='neighbor'
@@ -291,7 +386,17 @@ test('confirmed reset removes the exact installation tree once',function()
   end
   assert(count==1)
 end)
-if modern then return end
+if modern then
+  test('053 retains its separate deployment path',function()
+    local s=scenario()
+    s.click(324)
+    assert(s.api.status().last_result and s.loads()==1)
+    local copies=0
+    for _,cmd in ipairs(s.commands) do if cmd:match('^cp ') then copies=copies+1 end end
+    assert(copies==#names+1 and s.files[CORE]==payloads[package_root..'chaos_core.bin'])
+  end)
+  return
+end
 
 test('installer controls cancel press feedback and reverse from the live switch position', function()
   local s = scenario{}
@@ -322,7 +427,7 @@ test('installer controls cancel press feedback and reverse from the live switch 
   assert(knob.props.align.x_ofs == 4 and timer.deleted)
   hit:click()
   local leave_timer = s.tree.nodes[#s.tree.nodes].timer
-  s.hit(0):click()
+  if native then s.hit(0):click() else s.hit(6,6):click() end
   assert(leave_timer.deleted and knob.props.align.x_ofs == 32)
 end)
 
@@ -460,10 +565,95 @@ if native then
   print('ALL N67 PACKAGED LUA INSTALLER SCENARIOS PASSED');return
 end
 
+test('043 opens without recreating the install directory or probing locale',function()
+  local s=scenario{empty_root=true}
+  assert(not s.dirs['/data/chaos'] and not s.files['/data/.chaos-043-version.tmp'])
+  assert(#s.commands==1 and s.commands[1]=='getprop ro.build.version > /data/.chaos-043-version.tmp')
+  assert(s.api.status().compatible)
+end)
+test('043 slices IO across files and waits for actual background residency',function()
+  local bytes,ticks,waits=0,0,0
+  local s=scenario{defer_load=true,clock=function() return 0 end,measure=function(n) bytes=bytes+n end}
+  for pass=1,2 do
+    bytes=0
+    s.hit(324):click()
+    s.drain(function(timer)
+      assert(timer.period==2 and bytes<32768,'unbounded installer callback')
+      bytes=0;ticks=ticks+1
+      if s.loads()==1 and not s.api.status().loaded then
+        waits=waits+1
+        assert(not s.api.status().last_result)
+        if waits==1 then s.files['/proc/modules']='chaos_core,0,0,0\n';s.files[RECEIPT]='waiting_ui\n' end
+        if waits==17 then s.files[RECEIPT]='registered\n' end
+      end
+    end)
+    assert(s.api.status().loaded and s.api.status().last_result and s.loads()==1)
+  end
+  assert(ticks>25 and waits>=17)
+end)
+test('043 load timeout never reports success or resubmits the job',function()
+  local s=scenario{defer_load=true}
+  s.files[RECEIPT]='registered\n'
+  s.hit(324):click()
+  s.drain(function() if s.loads()>0 then s.advance(1) end end)
+  assert(s.api.status().last_result==false and not s.api.status().loaded)
+  local count=#s.writes
+  s.click(324)
+  assert(s.loads()==1 and #s.writes==count)
+end)
+test('043 rejected app registration or stale unreadable receipt cannot succeed',function()
+  local s=scenario{registration_result='page_rejected\n'}
+  s.click(324)
+  assert(s.loads()==1 and not s.api.status().last_result)
+  local r=scenario{remove_fail=RECEIPT}
+  r.files[RECEIPT]='registered\n'
+  r.click(324)
+  assert(r.loads()==0 and not r.api.status().last_result)
+end)
+test('043 a torn procfs record cannot authorize a duplicate load',function()
+  local s=scenario{clock=function() error('clock unavailable') end}
+  s.files['/proc/modules']='other,0,0\0chaos_core,0,0'
+  s.click(324)
+  assert(s.loads()==0 and s.api.status().update_pending)
+end)
+test('043 clock budget interrupts even short bursts',function()
+  local bytes,t=0,0
+  local s=scenario{clock=function() return t end,measure=function(n) bytes=bytes+n;t=t+.01 end}
+  bytes=0
+  s.hit(324):click()
+  s.drain(function() assert(bytes<=8192);bytes=0 end)
+  assert(s.api.status().last_result)
+end)
 test('fresh install and similar module name load exactly once',function()
   local s=scenario{similar=true};s.click(324)
   assert(s.loads()==1);if direct then assert(not s.files[CORE]) else assert(s.files[CORE]==payloads[package_root..'chaos_core.bin']) end
   s.click(324);assert(s.loads()==1);assert(s.api.status().update_pending)
+end)
+test('043 installs once without shell copies and reuses only verified files',function()
+  local s=scenario()
+  s.click(324)
+  assert(s.loads()==1 and s.api.status().last_result)
+  local commits=#s.renames
+  local writes=#s.writes
+  s.click(324)
+  assert(s.loads()==1 and s.api.status().last_result)
+  assert(#s.renames==commits and #s.writes==writes,'identical update rewrote the deployment')
+  local asset=generation..'/'..names[1]
+  local contents=s.files[asset]
+  s.files[asset]=string.char(255-contents:byte(1))..contents:sub(2)
+  s.click(324)
+  assert(not s.api.status().last_result and s.files[asset]~=contents and #s.renames==commits and s.loads()==1)
+  for _,cmd in ipairs(s.commands) do
+    assert(not cmd:match('^cp ') and not cmd:match('^mv ') and not cmd:match('^find ') and not cmd:match('^ls '))
+  end
+end)
+test('043 rejects a damaged resource or inaccessible package before loading',function()
+  for _,options in ipairs({{corrupt=names[1],same_size=true},
+      {unreadable=package_root..names[1]},{read_fail=package_root..'chaos_core.bin'}}) do
+    local s=scenario(options)
+    s.click(324)
+    assert(not s.api.status().last_result and not s.files[CORE] and s.loads()==0)
+  end
 end)
 test('P67 checks only the firmware version once per session, ignoring Build',function()
   local s=scenario{wrong_build=true};s.click(324)
@@ -541,7 +731,7 @@ end)
 test('backing out or replacing startup content invalidates confirmation',function()
   local s=scenario{manager=true,registration='unknown startup',alpha_fixture=true}
   s.click(402);s.click(263);s.click(319)
-  s.click(0);s.click(402);s.click(263);s.click(319)
+  s.click(6,6);assert(s.visible('loader_settings'));s.click(263);s.click(319)
   assert(s.files[RC]=='unknown startup' and not s.files[BACKUP])
   s.files[RC]='new startup'
   s.click(319)
@@ -711,5 +901,130 @@ test('fresh confirmation tolerates an already absent directory',function()
   for i=1,2 do
     s.click(347);s.click(6,258);cleared(s);assert(s.action_text()=='清除完成')
   end
+end)
+
+local CATALOG='/data/chaos/cube.catalog'
+local AP=assert(script:match('local ap = "([a-f0-9]+)"'))
+local HEADER='chaos-cube 1 p67-3.101.043 '..AP..'\n'
+local function row(id) return id..' '..string.rep('a',64)..'\n' end
+local function confirm_purge(s)
+  s.click(402);s.click(347);s.click(388);s.click(6,258)
+end
+local function sample(s)
+  s.dirs['/data/cube']=true
+  s.files[CATALOG]=HEADER..row('file_management')..row('feature_pack')..row('keyboard')
+  s.files['/data/cube/file_management/package.cube']=payloads[package_root..'cube-file_management.bin']
+    or 'PK\3\4'..string.rep('\0',26)..'manifest.cbmCBM1'..string.rep('\0',12)
+      ..AP:gsub('..',function(s) return string.char(tonumber(s,16)) end)..'file_management'..string.rep('\0',17)
+  s.files['/data/cube/file_management/settings/choice']='keep until confirmation'
+  s.files['/data/cube/feature_pack/update.bin']='journal'
+  s.files['/data/cube/keyboard/enabled']='0'
+  s.files['/data/cube/keyboard/load.state']='disabled\n'
+  s.files['/data/chaos/media/test']='capture'
+end
+test('purge opt-in cancels on back and never leaks into ordinary reset',function()
+  local s=scenario{};sample(s)
+  local before=snapshot(s.files)
+  s.click(402);s.click(347);s.click(388);s.click(6,6);s.click(6,258)
+  expect_files_equal(before,s.files)
+  s.click(347);s.click(6,258);cleared(s)
+  assert(s.files['/data/cube/keyboard/enabled']=='0')
+end)
+test('confirmed purge removes owned cubes, media and RC once while preserving neighbors',function()
+  local p=scenario{manager=true};p.click(324);p.click(205)
+  local s=scenario{manager=true,registration=assert(p.files[RC])};sample(s)
+  for _,path in ipairs({'/data/apps.json','/data/rc','/data/rc.d/.autorun.on','/data/chaos-other/file',
+    '/data/cube/keyboard_other/x','/data/cube/browser/x','/data/cube/brightness/foreign'}) do s.files[path]='neighbor' end
+  s.files[CATALOG]=s.files[CATALOG]..row('browser')
+  confirm_purge(s);cleared(s)
+  assert(s.api.status().last_result and not s.files[RC] and s.action_text()=='已清理，请看日志')
+  assert(not s.files['/data/cube/keyboard/enabled'] and not s.files['/data/cube/feature_pack/update.bin'])
+  assert(not s.files['/data/cube/file_management/settings/choice'] and s.dirs['/data/cube'])
+  for name,value in pairs(s.files) do
+    if name:match('^/data/') then assert(value=='neighbor' or value==payloads[name],name) end
+  end
+  for _,path in ipairs({'/data/apps.json','/data/rc','/data/rc.d/.autorun.on','/data/chaos-other/file',
+    '/data/cube/keyboard_other/x','/data/cube/browser/x','/data/cube/brightness/foreign'}) do assert(s.files[path]=='neighbor') end
+  local count=#s.commands;s.click(6,258);assert(#s.commands==count)
+end)
+test('complete purge removes an empty extension slot and never recurses through an unowned directory',function()
+  local s=scenario{};sample(s)
+  s.files['/data/cube/feature_pack/update.bin']=nil
+  s.dirs['/data/cube/feature_pack']=true
+  confirm_purge(s)
+  assert(s.action_text()=='已彻底清除' and not s.dirs['/data/cube'])
+  local f=scenario{};sample(f)
+  f.files['/data/cube/feature_pack/update.bin']=nil
+  f.files['/data/cube/feature_pack/unrelated']='preserve'
+  confirm_purge(f)
+  assert(f.files['/data/cube/feature_pack/unrelated']=='preserve')
+end)
+test('resident or uncertain purge unregisters but defers disk removal to a cold confirmation',function()
+  local p=scenario{manager=true};p.click(324);p.click(205)
+  for _,options in ipairs({{loaded=true},{legacy_loaded=true},{proc_missing=true}}) do
+    options.registration=assert(p.files[RC])
+    local s=scenario(options);sample(s);confirm_purge(s)
+    assert(not s.files[RC] and s.files[CATALOG] and s.files['/data/cube/keyboard/enabled'])
+    assert(s.action_text()=='重启后再彻底清除' and not s.api.status().last_result)
+    local rail
+    for _,node in ipairs(s.tree.nodes) do
+      if node.props.x==48 and node.props.y==382 and node.props.w==240 then rail=node end
+    end
+    assert(rail and rail.flags[1],'deferred purge left a stale progress strip visible')
+    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^rm %-rf') and not cmd:match('^rmmod')) end
+  end
+end)
+test('purge rejects damaged catalogs, unsafe paths and mismatched archive owners',function()
+  for _,data in ipairs({HEADER..row('../x'),HEADER..row('file_management;rm'),HEADER..row('a')..row('a'),
+    HEADER..row(string.rep('b',32)),HEADER..'cut short',HEADER:gsub('3%.101%.043','3.101.044'),
+    HEADER:gsub(AP,string.rep('0',64)),HEADER..row('keyboard')}) do
+    local s=scenario{};sample(s);s.files[CATALOG]=data
+    s.files['/data/cube/keyboard/package.cube']='wrong owner'
+    confirm_purge(s)
+    assert(s.files[CATALOG] and s.files['/data/cube/keyboard/enabled'] and not s.api.status().last_result)
+  end
+end)
+test('foreign startup, backup and pending app recovery are preserved',function()
+  for _,opts in ipairs({{foreign=true},{backup='foreign'},{unreadable=CATALOG},{journal=true}}) do
+    local s=scenario(opts);sample(s)
+    if opts.journal then s.files['/data/chaos/apps.commit']='recover' end
+    local before=snapshot(s.files);confirm_purge(s);expect_files_equal(before,s.files)
+    assert(not s.api.status().last_result)
+  end
+end)
+test('purge rechecks the inventory and registration after yielding',function()
+  for _,path in ipairs({CATALOG,RC}) do
+    local s=scenario{};sample(s)
+    s.click(347);s.click(388);s.hit(6,258):click()
+    local ticks=0
+    s.drain(function()
+      ticks=ticks+1
+      if ticks==5 then s.files[path]='changed' end
+    end)
+    assert(not s.api.status().last_result and s.files[path]=='changed')
+    assert(s.files['/data/cube/keyboard/enabled'] and s.files['/data/chaos/media/test'])
+  end
+end)
+test('purge retry retains its catalog until removal completes and drops only an empty shared root',function()
+  local opts={fail_tree='/data/cube/file_management'}
+  local s=scenario(opts);sample(s);confirm_purge(s)
+  assert(s.files[CATALOG] and not s.api.status().last_result)
+  opts.fail_tree=nil;confirm_purge(s);cleared(s)
+  assert(s.api.status().last_result and not s.dirs['/data/cube'])
+end)
+test('043 full bundle can identify exact CBM1 remnants after ordinary reset',function()
+  local s=scenario{}
+  local archives=0
+  for _,name in ipairs(names) do
+    local id=name:match('^cube%-([a-z][a-z0-9_%-]*)%.bin$')
+    if id then
+      s.files['/data/cube/'..id..'/package.cube']=payloads[package_root..name]
+      archives=archives+1
+    end
+  end
+  confirm_purge(s)
+  assert(s.api.status().last_result)
+  for path in pairs(s.files) do assert(not path:match('^/data/cube/.+/package.cube$'),path) end
+  print('CBM1 archives checked',archives)
 end)
 print(string.format('ALL %d UPDATE/AUTORUN/RESET SCENARIOS PASSED',cases))

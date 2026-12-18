@@ -263,7 +263,7 @@ impl Page {
         self.screen = screen;
         if self.navigation_timer.is_null() {
             // Defer tree changes until after the event dispatch returns.
-            self.navigation_timer = platform::lv_timer_create(navigation_tick, 16, ptr::null_mut());
+            self.navigation_timer = platform::lv_timer_create(navigation_tick, crate::core_pages::DISPATCH_MS, ptr::null_mut());
         }
     }
 
@@ -333,6 +333,11 @@ impl Page {
 
 // The native page, timer and click callbacks run on the UI owner.
 static mut PAGE: Page = Page::new();
+
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) unsafe fn sliding() -> bool {
+    (&*ptr::addr_of!(PAGE.slide)).is_some()
+}
 
 pub(crate) unsafe extern "C" fn open(event: *mut c_void) {
     if core_pages::clicked(event) {

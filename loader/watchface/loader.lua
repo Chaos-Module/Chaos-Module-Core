@@ -16,7 +16,7 @@
 
 -- @CHAOS_PRESENTATION@
 
--- @CHAOS_COMPAT_BEGIN@
+-- @CHAOS_P67_V4_BEGIN@
 -- p67-4.103.053 os.execute 恢复
 -- 完全按照 Canopus recover_execute.lua 逻辑实现
 -- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
@@ -141,7 +141,8 @@ if type(os.rename) == "function" then
   print("[chaos-loader] os.rename=" .. tostring(os.rename))
 end
 
--- @CHAOS_COMPAT_END@
+-- @CHAOS_P67_V4_END@
+
 -- build.py inserts the version from the same Cargo package that builds Core.
 local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
@@ -267,6 +268,7 @@ function autostart_text()
 end
 
 local function backup_registration(body)
+  if direct_043 then exec("mkdir " .. CHAOS_DIR) end
   for slot = 1, 16 do
     local path = CHAOS_DIR .. "/" .. RC_BACKUP_NAME .. (slot == 1 and "" or "." .. slot)
     local backup, err = read_registration(path)
@@ -346,32 +348,6 @@ local function register_autostart()
   return true
 end
 
--- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
-local LANG_OUTPUT = "/data/chaos/lang.txt"
-local lang_zh, lang_seen = false, false
-
-local function detect_language()
-  local candidates = {
-    "persist.locale", "ro.system.language", "persist.sys.language",
-    "persist.sys.locale", "ro.product.locale", "sys.language",
-    "ro.product.language", "persist.sys.language_code", "ro.miwear.language",
-  }
-  for _, k in ipairs(candidates) do
-    exec("getprop " .. k .. " > " .. LANG_OUTPUT)
-    local raw = read_all(LANG_OUTPUT, "r")
-    if type(raw) == "string" and #raw > 0 then
-      local v = raw:gsub("%s+$", "")
-      if #v > 0 then
-        lang_seen = true
-        if not lang_zh and (v:match("zh") or v:match("CN") or v:match("Chinese")) then
-          lang_zh = true
-        end
-      end
-    end
-  end
-  exec("rm -f " .. LANG_OUTPUT)
-end
-
 -- Fail closed: unknown/OTA firmware must not load or register a native KO.
 -- @CHAOS_COMPAT_BEGIN@
 local function native_read32(address)
@@ -446,9 +422,15 @@ local function detect_firmware()
 -- @CHAOS_COMPAT_BEGIN@
   if NATIVE_LOADER then return TARGET_FIRMWARE, native_identity() end
 -- @CHAOS_COMPAT_END@
-  local path = CHAOS_DIR .. "/firmware.txt"
-  if not exec("getprop ro.build.version > " .. path) then return "未知", false end
-  local version = (read_all(path) or ""):gsub("%s+$", "")
+  -- Merely opening the 043 installer after uninstall must not recreate
+  -- /data/chaos. Do not overwrite a pre-existing or unreadable probe.
+  local path = direct_043 and "/data/.chaos-043-version.tmp" or CHAOS_DIR .. "/firmware.txt"
+  if direct_043 then
+    local previous, err = read_registration(path)
+    if previous or err then return "未知", false end
+  end
+  local ok = exec("getprop ro.build.version > " .. path)
+  local version = ok and (read_all(path) or ""):gsub("%s+$", "") or ""
   remove_file(path)
   return version ~= "" and version or "未知", version == TARGET_FIRMWARE
 end
@@ -566,25 +548,49 @@ end
 -- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
 -- @CHAOS_COMPAT_END@
 -- 按清单分块校验可读的暂存文件，再提交到目标路径。
--- Read back the staged destination in small blocks. Avoid holding an entire
--- Cube in Lua alongside the resident modules and the compositor's buffers.
-local function staged_matches(path, expected)
+-- Validate bounded blocks. Each string.byte call returns 16 bytes at once,
+-- without a temporary table or one Lua/C call per byte. Reduce every 2 KiB
+-- so that both Adler-32 sums also fit on the 32-bit Lua target.
+local byte = string.byte
+local function adler_block(chunk, a, b)
+  local tail = #chunk - #chunk % 16
+  for i = 1, tail, 16 do
+    local c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16 = byte(chunk, i, i + 15)
+    a=a+c1; b=b+a; a=a+c2; b=b+a; a=a+c3; b=b+a; a=a+c4; b=b+a
+    a=a+c5; b=b+a; a=a+c6; b=b+a; a=a+c7; b=b+a; a=a+c8; b=b+a
+    a=a+c9; b=b+a; a=a+c10; b=b+a; a=a+c11; b=b+a; a=a+c12; b=b+a
+    a=a+c13; b=b+a; a=a+c14; b=b+a; a=a+c15; b=b+a; a=a+c16; b=b+a
+  end
+  for i = tail + 1, #chunk do
+    a = a + byte(chunk, i)
+    b = b + a
+  end
+  return a % 65521, b % 65521
+end
+
+local function staged_matches(path, expected, source)
   if not expected then return false end
   local ok, file = pcall(io.open, path, "rb")
-  if not ok or not file then return false end
-  local left, a, b = expected.size, 1, 0
+  if not ok or not file then return nil end
+  local left, a, b, processed = expected.size, 1, 0, 0
   local valid, matches = pcall(function()
     while left > 0 do
-      local chunk, err = file:read(math.min(left, 2048))
-      if err or not chunk or #chunk == 0 or #chunk > left then return false end
-      -- 2048 bytes keep both intermediate sums below 2^31.
-      for i = 1, #chunk do
-        a = a + chunk:byte(i)
-        b = b + a
+      local limit = math.min(left, 2048)
+      local chunk, err = file:read(limit)
+      if err or not chunk or #chunk == 0 or #chunk > limit then return false end
+      if source then
+        local original, problem = source:read(#chunk)
+        if problem or original ~= chunk then return false end
       end
-      a, b = a % 65521, b % 65521
-      left = left - #chunk
-      if left > 0 and left % 65536 < #chunk then cooperate() end
+      a, b = adler_block(chunk, a, b)
+      left, processed = left - #chunk, processed + #chunk
+      if direct_043 then
+        checkpoint(source and 2 * #chunk or #chunk)
+      elseif left > 0 and processed >= 65536 then cooperate(); processed = 0 end
+    end
+    if source then
+      local extra, err = source:read(1)
+      if extra or err then return false end
     end
     local extra, err = file:read(1)
     return not extra and not err and b * 65536 + a == expected.adler32
@@ -639,14 +645,18 @@ sync_boot_core = function()
   local tmp = CORE_KO_PATH .. ".new"
   local src = io.open(PACKAGE_CORE, "rb")
   if not src then return false, "核心不可读" end
-  local out = io.open(tmp, "wb")
+  local out, _, code = io.open(tmp, "wb")
+  if not out and code == 2 then
+    exec("mkdir " .. CHAOS_DIR)
+    out = io.open(tmp, "wb")
+  end
   if not out then src:close(); return false, "自启动核心无法写入" end
   local left = expected.size
   while left > 0 do
-    local chunk = src:read(math.min(left, 16384))
+    local chunk = src:read(math.min(left, 4096))
     if not chunk or #chunk == 0 or not out:write(chunk) then break end
     left = left - #chunk
-    if left % 65536 < #chunk then cooperate() end
+    checkpoint(2 * #chunk)
   end
   src:close()
   if not out:close() or left ~= 0 or not staged_matches(tmp, expected) then
@@ -660,11 +670,15 @@ end
 -- @CHAOS_COMPAT_END@
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
+  if direct_043 and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
+    return nil, "固件版本不匹配"
+  end
   return {
+    fast = direct_043,
 -- @CHAOS_COMPAT_BEGIN@
     { name = "1 部署独立资源", body = function()
 -- @CHAOS_DIRECT_043@
-    { name = "1 检查安装器", body = function()
+    { name = "1 检查安装器", percent = 75, body = function()
 -- @CHAOS_COMPAT_END@
         local ready, why = ready_for_changes()
         if not ready then return false, why end
@@ -674,31 +688,35 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR)
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
-        -- P67 通过包内文件投递，避免 Lua 同时持有资源与模块映像。
-        for _, name in ipairs(CORE_ASSETS) do
-          local is_embedded = EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name]
+        for index, name in ipairs(CORE_ASSETS) do
           local ok, err
-          if is_embedded then
+          if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name] then
             ok, err = stage_resource(name, ASSETS_DIR .. "/" .. name)
           else
             ok, err = deploy_via_cp(name, ASSETS_DIR .. "/" .. name)
           end
           if not ok then return false, err end
+          if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
         end
 -- @CHAOS_DIRECT_043@
         if type(SCRIPT_PATH) ~= "string" or SCRIPT_PATH:gsub("/+", "/") ~= ASSETS_DIR .. "/" then
           return false, "安装器目录不匹配"
         end
         exec("mkdir " .. CHAOS_DIR)
+        local total, done = 0, 0
+        for _, name in ipairs(CORE_ASSETS) do total = total + PAYLOADS[name].size end
         for _, name in ipairs(CORE_ASSETS) do
-          local file = io.open(ASSETS_DIR .. "/" .. name, "rb")
-          if not file then return false, "缺少资源 " .. name end
-          file:close()
+          if not staged_matches(ASSETS_DIR .. "/" .. name, PAYLOADS[name]) then
+            return false, "资源校验失败 " .. name
+          end
+          done = done + PAYLOADS[name].size
+          if active_progress then active_progress.steps(done * 0.75, total) end
+          checkpoint(4096)
         end
 -- @CHAOS_COMPAT_END@
         return true
       end },
-    { name = "2 保存选项", body = function()
+    { name = "2 保存选项", percent = direct_043 and 76, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
@@ -727,17 +745,18 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Commit last. New KO references only the deployed asset directory.
-        -- chaos_core.bin 同样用 cp 绕过 Lua io 沙箱。
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
             local ok, err = deploy_via_cp(name, CHAOS_DIR .. "/" .. name)
             if not ok then return false, err end
           end
         end
-        return deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
+        local ok, err = deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
+        if ok then append_log("核心校验通过，已提交") end
+        return ok, err
       end },
 -- @CHAOS_DIRECT_043@
-    { name = "3 校验核心", body = function()
+    { name = "3 校验核心", percent = 95, body = function()
         if not staged_matches(PACKAGE_CORE, PAYLOADS["chaos_core.bin"]) then
           return false, "核心校验失败"
         end
@@ -764,14 +783,37 @@ local function deployment_steps()
           return true
         end
 -- @CHAOS_COMPAT_END@
--- @CHAOS_COMPAT_BEGIN@
-        if not exec("insmod " .. CORE_KO_PATH .. " " .. MODULE_NAME) then
--- @CHAOS_DIRECT_043@
-        if not exec("insmod " .. PACKAGE_CORE .. " " .. MODULE_NAME) then
--- @CHAOS_COMPAT_END@
+        append_log("加载 Chaos Core")
+        local receipt = CHAOS_DIR .. "/core-registration.state"
+        if direct_043 then
+          local previous, err = read_registration(receipt)
+          if err or (previous and not remove_file(receipt)) then
+            return false, "无法清理旧的注册状态"
+          end
+        end
+        local command = "insmod " .. (direct_043 and PACKAGE_CORE or CORE_KO_PATH) .. " " .. MODULE_NAME
+        if not exec(direct_043 and command .. " &" or command) then
           return false, "insmod失败，请查看日志"
         end
-        state.loaded = true -- insmod returned; app registration remains asynchronous
+        if direct_043 then
+          -- NSH only acknowledged dispatch. Yield between polls, and never
+          -- issue a second insmod if the first job's outcome is uncertain.
+          state.load_pending = true
+          local deadline = type(os.time) == "function" and os.time() + 6
+          for _ = 1, 100 do
+            for _ = 1, 12 do cooperate() end
+            -- Core writes this receipt from its UI registration timer. A
+            -- successful spawn alone does not mean the launcher has an app.
+            local status = read_registration(receipt)
+            if status == "registered\n" then state.load_pending = false; break end
+            if status and status:match("\n$") and status ~= "waiting_ui\n" then
+              return false, "应用注册失败，请重启后重试"
+            end
+            if deadline and os.time() >= deadline then break end
+          end
+          if state.load_pending then return false, "加载未确认，请重启后重试" end
+        end
+        state.loaded = true
         success_message = "已注入Chaos"
         return true
       end },
@@ -779,30 +821,53 @@ local function deployment_steps()
 end
 
 local function install_core()
+  if runner then return end
+  if state.load_pending then
+    if module_loaded() ~= true then set_status("加载未确认，请重启", V_ERR); return end
+    state.load_pending, state.loaded = false, true
+  end
   state.loaded = state.loaded or module_loaded()
-  local ok, err = start_runner(deployment_steps())
+  local steps, reason = deployment_steps()
+  if not steps then set_status(reason, V_ERR); return end
+  local ok, err = start_runner(steps)
   if not ok then
     append_log("[ERR] " .. tostring(err))
     refresh_log_label()
   end
 end
 
-local function reset_data(apply_settings_switch, apply_launcher_switch)
-  local ok, err = start_runner({ { name = "正在清除数据", body = function()
+-- @CHAOS_PURGE@
+
+local function reset_data(apply_settings_switch, apply_launcher_switch, full)
+  local steps = {fast = full}
+  steps[1] = { name = full and "正在彻底清除" or "正在清除数据", body = function()
     local ready, reason = ready_for_changes()
     if not ready then return false, reason end
-    local unregistered, why = unregister_autostart()
-    if not unregistered then return false, why end
+    if full then
+      if not purge_installation or state.preview_action or not state.compatible
+          or state.detected_fw ~= TARGET_FIRMWARE then return false, "固件不匹配" end
+      local removed, why = purge_installation(steps)
+      if not removed then return false, why end
+    else
+      local unregistered, why = unregister_autostart()
+      if not unregistered then return false, why end
+    end
     if not exec("rm -rf " .. CHAOS_DIR) then return false, "安装目录删除失败" end
     state.inject_settings, state.inject_launcher = true, true
     settings_dirty, launcher_dirty = true, true
     apply_settings_switch(true)
     apply_launcher_switch(true)
     log_lines = {}
-    append_log("安装目录已删除，请重启设备")
+    if steps.skipped then
+      success_message = "已清理，请看日志"
+      append_log("未发现归属凭据，已跳过" .. steps.skipped)
+    else
+      append_log(full and "Chaos 及模块数据已清除，可移除安装器表盘" or "安装目录已删除，请重启设备")
+    end
     if AUTOSTART_SUPPORTED then append_log("自启动已撤销，请到管理器应用/重建") end
     return true
-  end } }, "清除完成")
+  end }
+  local ok, err = start_runner(steps, full and "已彻底清除" or "清除完成")
   if not ok then set_status(err, V_ERR) end
 end
 
@@ -847,7 +912,7 @@ local function run_autostart(register, auto_progress, visible_page)
     if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
     return ok, why
   end
-  local ok, err = start_runner({ { name = "处理自启动片段", body = operation } },
+  local ok, err = start_runner({ fast = direct_043, { name = "处理自启动片段", body = operation } },
     "请到管理器重建", auto_progress)
   if not ok then set_status(err, V_ERR) end
 end
@@ -864,8 +929,7 @@ if not ready then
   log_file_api()
   append_log(reason)
 else
-  exec("mkdir " .. CHAOS_DIR)
-  detect_language()
+  if not direct_043 then exec("mkdir " .. CHAOS_DIR) end
   local saved = read_all(SETTINGS_ENTRY_CFG)
   if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
   state.inject_launcher = read_all(LAUNCHER_CFG) ~= string.char(0)

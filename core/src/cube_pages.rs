@@ -56,6 +56,15 @@ static mut PAGE_LAYER: Option<transition::Body> = None;
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
+// Passive owner updates must never retire a layer midway through a push.
+// Explicit taps, route changes and module removal still set DIRTY immediately.
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+static mut REFRESH_PENDING: bool = false;
+
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) unsafe fn transitioning() -> bool {
+    transition::active() || crate::navigation::transitioning()
+}
 static mut ENTRY_PAGE:Option<(usize,u32)>=None;
 unsafe fn entry_page()->u32{
     ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
@@ -171,6 +180,8 @@ struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,a
 
 struct Render {
     owner: u32,
+    #[cfg(chaos_application_service)]
+    changing_page: bool,
     content: *mut c_void,
     title: *mut c_void,
     directory: bool,
@@ -361,6 +372,8 @@ pub(crate) unsafe fn destroy() {
     }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    { REFRESH_PENDING = false; }
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 2];
     BOOKMARKS = [None; LIST_BOOKMARKS];
@@ -372,6 +385,18 @@ pub(crate) unsafe fn destroy() {
     DIRTY = true;
 }
 
+// The UI-owner timer can run between an input event and its one-shot
+// redraw. Avoid revalidating the outgoing page in that gap.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn pending_redraw() -> bool {
+    VISIBLE && DIRTY
+}
+
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn changing_page(owner: u32) -> bool {
+    (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)
+}
+
 #[cfg(chaos_application_service)]
 pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
     VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_,id)|id==owner)
@@ -379,7 +404,11 @@ pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
 #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) unsafe fn refresh_owner(owner: u32) {
     if VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_, id)| id == owner) {
-        DIRTY = true;
+        if transitioning() {
+            REFRESH_PENDING = true;
+        } else {
+            DIRTY = true;
+        }
     }
 }
 
@@ -410,9 +439,14 @@ pub(crate) unsafe fn clock() {
 
 pub(crate) unsafe fn repaint() {
     input_routes();
-    if !VISIBLE || !DIRTY || ROOT.is_null() {
-        return;
+    if !VISIBLE || ROOT.is_null() { return; }
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    if REFRESH_PENDING {
+        if !DIRTY && transitioning() { return; }
+        REFRESH_PENDING = false;
+        DIRTY = true;
     }
+    if !DIRTY { return; }
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     if keyboard_motion::closing() { return; }
@@ -540,6 +574,11 @@ pub(crate) unsafe fn repaint() {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
+            #[cfg(chaos_application_service)]
+            changing_page: previous.as_ref().is_some_and(|p| {
+                p.route.owner == Some(owner) && p.route.depth != route.depth
+                    && !p.route.input && !route.input && !was_confirmation
+            }),
             content,
             title: header.title,
             directory: resident.directory,
@@ -559,7 +598,10 @@ pub(crate) unsafe fn repaint() {
         DELETE_PERMIT = file_permit;
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         #[cfg(chaos_application_service)]
-        if status == 0 { provider_route::rendered(); }
+        {
+            platform::p67_apps::finish_render();
+            if status == 0 { provider_route::rendered(); }
+        }
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
         if let Some(mode)=NAVIGATE {
@@ -650,23 +692,20 @@ pub(crate) unsafe fn repaint() {
         let confirmation = matches!(CONFIRMATION, Some(_));
         let previous_key = transition::Key { route: previous.route, list: previous.list };
         let next_key = transition::Key { route, list };
-        if was_confirmation != confirmation || previous.route.owner != route.owner
-            || (route.owner.is_none() && previous.route.page != route.page) {
+        // A route owns its header as well as the list, including when a
+        // Cube pushes another one of its own pages. Only a collection
+        // change within the very same route can keep the header stationary.
+        if was_confirmation != confirmation || previous.route != route {
             let forward = if was_confirmation != confirmation { confirmation }
                 else if route.owner.is_none() && previous.route.owner.is_none() { editing_cards }
                 else { route.owner.is_some() && (previous.route.owner.is_none() || route.depth>=previous.route.depth) };
             transition::start_page(retired, previous_key, next_key, forward, interrupted);
-        } else if previous.route == route
-            && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
+        } else if matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
         {
             components::refresh_content(SURFACE);
         } else if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
-            let forward = if previous.route == route {
-                previous.list_navigation.zip(list_navigation)
-                    .is_none_or(|(old, new)| new.depth >= old.depth)
-            } else {
-                route.depth >= previous.route.depth
-            };
+            let forward = previous.list_navigation.zip(list_navigation)
+                .is_none_or(|(old, new)| new.depth >= old.depth);
             transition::start_body(retired, previous_key, next_key, outgoing, incoming, forward, interrupted);
         }
     }
@@ -1332,7 +1371,7 @@ unsafe fn input_routes() {
 // Rebuild after dispatch so LVGL can finish using the key or row it hit.
 unsafe fn schedule_repaint() {
     if VISIBLE && DIRTY && REPAINT_TIMER.is_null() {
-        REPAINT_TIMER = platform::lv_timer_create(repaint_tick, 16, ptr::null_mut());
+        REPAINT_TIMER = platform::lv_timer_create(repaint_tick, crate::core_pages::DISPATCH_MS, ptr::null_mut());
     }
 }
 

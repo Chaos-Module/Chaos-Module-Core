@@ -192,6 +192,7 @@ end
 -- The optional P67 font compatibility endpoint can exist only while Core
 -- is resident. Older deployments may also own the path. Neither permits reload.
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
+local direct_043 = TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043"
 local function module_loaded()
   if NATIVE_LOADER then
     local ok, native = pcall(io.open, "/dev/chaos_core", "rb")
@@ -206,6 +207,9 @@ local function module_loaded()
     -- The legacy module can coexist with a procfs that does not list this name.
     local ok, legacy = pcall(io.open, DEVICE_PATH, "rb")
     if ok and legacy then legacy:close(); return true end
+    -- P67 procfs can interleave records during concurrent registrations.
+    -- A torn read is never evidence that a second load or removal is safe.
+    if direct_043 and modules:find("\0", 1, true) then return nil end
     return false
   end
   local ok, legacy = pcall(io.open, DEVICE_PATH, "rb")
@@ -214,13 +218,39 @@ local function module_loaded()
 end
 
 local active_progress
+-- A slice spans files. A missing, coarse or frozen clock must not turn a
+-- large package into a single callback. Check only between bounded IO calls.
+local clock = type(os.clock) == "function" and os.clock
+local function slice_time()
+  if clock then
+    local ok, value = pcall(clock)
+    if ok and type(value) == "number" then return value end
+    clock = nil
+  end
+  return nil
+end
+local slice_start, slice_bytes
+local function checkpoint(n)
+  slice_bytes = slice_bytes + n
+  if slice_bytes >= 24576 or (slice_start and (slice_time() or slice_start) - slice_start >= 0.006) then
+    cooperate()
+  end
+end
 
 local function stop_runner(timer, ok, message)
   timer:delete()
   if runner == timer then runner = nil end
   active_step = nil
   if active_progress then
-    active_progress.finish(ok)
+    -- A deferred purge is a completed decision, not a running operation.
+    -- Leave the explanatory status text, but remove the stale white strip so
+    -- the page cannot look frozen while the user restarts the device.
+    if not ok and active_pipeline and active_pipeline.notice
+        and active_progress.dismiss then
+      active_progress.dismiss()
+    else
+      active_progress.finish(ok)
+    end
     active_progress = nil
   end
   state.last_result = ok
@@ -230,7 +260,7 @@ local function stop_runner(timer, ok, message)
     ui.action_label:set { text = success_message, text_color = V_TXT }
     if ui.auto_status then ui.auto_status:set { text = autostart_text(), text_color = V_TXT2 } end
   else
-    ui.action_label:set { text = "失败，请查看日志", text_color = V_ERR }
+    ui.action_label:set { text = active_pipeline.notice or "失败，请查看日志", text_color = V_ERR }
     if ui.auto_status then ui.auto_status:set { text = "失败，请查看日志", text_color = V_ERR } end
   end
   refresh_log_label()
@@ -248,13 +278,17 @@ local function run_next_step(timer)
     active_step = coroutine.create(item.body)
     return
   end
+  if active_pipeline.fast then
+    slice_start, slice_bytes = slice_time(), 0
+  end
   local ok, result, why = coroutine.resume(active_step)
   if not ok then stop_runner(timer, false, "失败: " .. tostring(result)); return end
   if coroutine.status(active_step) ~= "dead" then return end
   active_step = nil
   if result == false then stop_runner(timer, false, tostring(why or "失败")); return end
   if active_progress and active_index < #active_pipeline then
-    active_progress.steps(active_index, #active_pipeline)
+    if item.percent then active_progress.steps(item.percent, 100)
+    else active_progress.steps(active_index, #active_pipeline) end
   end
   active_index = active_index + 1
 end
@@ -267,7 +301,7 @@ local function start_runner(steps, message, progress)
   active_step = nil
   ui.action_label:set { text = "正在准备，请稍候", text_color = V_TXT }
   local timer = lvgl.Timer {
-    period = 20, repeat_count = -1, paused = true,
+    period = steps.fast and 2 or 20, repeat_count = -1, paused = true,
     cb = function(t)
       local ok, message = pcall(run_next_step, t)
       if not ok then stop_runner(t, false, "运行失败: " .. tostring(message)) end

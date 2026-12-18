@@ -34,10 +34,24 @@ class CoreVersionTests(unittest.TestCase):
         self.assertNotIn('exec("cp ', direct)
         self.assertIn('local PACKAGE_CORE = ASSETS_DIR .. "/chaos_core.bin"', direct)
         self.assertIn('exec("mkdir " .. CHAOS_DIR)', direct)
-        self.assertIn('exec("insmod " .. PACKAGE_CORE .. " " .. MODULE_NAME)', direct)
+        self.assertIn('local command = "insmod " .. (direct_043 and PACKAGE_CORE or CORE_KO_PATH)', direct)
         other = build.render_loader(*args, firmware_version="4.103.053")
         self.assertNotIn("无效的表盘资源目录", other)
         self.assertIn("resolve_package_dir", other)
+
+    def test_p67_043_does_not_include_v4_compatibility_setup(self):
+        source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")
+        for version, restricted in (("3.101.043", False), ("4.103.053", True)):
+            with self.subTest(version=version):
+                rendered = build.render_loader(source, "2.0.0", "/data/chaos/assets/" + "a"*64,
+                                               PAYLOADS, firmware_version=version)
+                self.assertEqual("p67.os.recover.v4" in rendered, restricted)
+                self.assertNotIn("@CHAOS_P67_V4_", rendered)
+                self.assertNotIn("@CHAOS_PURGE", rendered)
+                self.assertEqual("local function purge_installation(" in rendered, not restricted)
+                if not restricted:
+                    _, profile, _ = build.load_target_config("p67-3.101.043")
+                    self.assertIn(profile["ap_sha256"], rendered)
 
     def test_standard_installer_omits_business_home_image_but_probe_keeps_it(self):
         import tempfile

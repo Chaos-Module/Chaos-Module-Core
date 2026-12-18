@@ -268,6 +268,14 @@ impl Snapshot {
     pub fn receipt(&self, row: &Row) -> &[u8] {
         receipt(&self.raw[5], row)
     }
+    // A display preview needs only the parsed rows. Release both source
+    // catalogs, preferences and receipts before retaining it between frames.
+    pub(super) fn display_only(mut self) -> Result<Self> {
+        for file in &mut self.raw {
+            *file = Bytes::zeroed(0)?;
+        }
+        Ok(self)
+    }
     pub fn book(&self) -> &Book {
         unsafe { &*self.storage.as_ptr().cast() }
     }

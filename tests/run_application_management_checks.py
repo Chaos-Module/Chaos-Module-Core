@@ -44,7 +44,16 @@ class Watch(ToolsProbe):
     def put(self, ptr, *values):
         self.cpu.mem_write(ptr, struct.pack("<" + "I"*len(values), *values))
 
+    def open(self, pointer, flags):
+        path = self.name(pointer)
+        if path == VISIBLE:
+            self.catalog_reads += 1
+        if path.startswith(DEMO):
+            self.detail_opens += 1
+        return super().open(pointer, flags)
+
     def start(self, build, packages):
+        self.catalog_reads = self.detail_opens = 0
         self.worker_instruction_budget = 300_000_000
         self.commands = []
         self.pending_context = None
@@ -255,9 +264,44 @@ def verify(ap, build):
     assert set(NAMES).issubset(m.texts()), m.texts()
     assert m.nodes[m.card("Clock")]["size"] == (324, 187)
     assert m.nodes[m.card("显示中")]["size"] == (148, 58)
-    m.press("Clock")
+    # Interleave the 150ms owner tick with real 16ms motion frames. A size
+    # refresh used to destroy the outgoing list before the spring settled.
+    m.catalog_reads = m.detail_opens = 0
+    m.event(m.card("Clock"), 7)
+    m.frame()
+    assert m.catalog_reads == 0 and m.detail_opens == 0
+    assert "正在计算" in m.texts()
+    outgoing = set(m.nodes)
+    front_id, = (h for h, n in m.nodes.items() if n.get("size") == (336, 480)
+                 and n["style"].get(7) == 336)
+    front = m.nodes[front_id]
+    # Both real headers must travel with their own canvas and hit targets.
+    def header(surface, title):
+        children = [n for n in m.nodes.values() if n["parent"] == surface]
+        assert any(n["text"] == title for n in children)
+        assert any(n.get("size") == (72, 72) and n["events"] for n in children)
+
+    header(front_id, "应用详情")
+    for frame in range(1, 13):
+        m.frame()
+        shade, = (n for n in m.nodes.values() if n.get("size") == (336, 480)
+                  and 0 < n["style"].get(33, 0) < 148)
+        header(shade["parent"], "应用管理")
+        rear = m.nodes[shade["parent"]]
+        clip = m.nodes[rear["parent"]]
+        assert front["size"] == rear["size"] == clip["size"] == (336, 480)
+        left = (clip["style"][7] + 2**31) % 2**32 - 2**31
+        assert left + 336 == front["style"][7]
+        assert abs(3 * (left + rear["style"][7]) - left) <= 2
+        if frame in (4, 12):
+            m.tick(150)
+            assert m.catalog_reads == 0 and m.detail_opens == 0
+            assert outgoing <= m.nodes.keys()
+            assert any(entry[1] == 15 for entry in m.timers.values())
+    m.frame(4000)
     for _ in range(3):
         m.settle()
+    assert m.catalog_reads > 0 and m.detail_opens > 0
     assert {"应用详情", "1.5 KB", "2.1"}.issubset(m.texts()), m.texts()
     m.press("打开应用")
     assert m.commands == [("launch", package("Clock").encode())]
@@ -272,7 +316,11 @@ def verify(ap, build):
     damaged = json.loads(original)
     damaged["InstalledApps"].append(damaged["InstalledApps"][0])
     m.files[VISIBLE] = json.dumps(damaged).encode()
+    m.catalog_reads = 0
     m.back()
+    assert m.catalog_reads == 0
+    m.tick(150)
+    assert m.catalog_reads > 0
     assert "重复包名已合并显示" in m.texts() and m.texts().count("Clock") == 1
     assert not m.cards("深度隐藏") and not m.cards("批量操作->")
     m.press("Clock")

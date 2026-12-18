@@ -175,8 +175,17 @@ def main():
     header_back();header_back();select('victim.txt')
     victim = key('/data/photos/victim.txt')
     detail, = [h for h, n in nodes().items() if n['text'] == '删除文件']
-    def x_of(handle):
+    def local_x(handle):
         return struct.unpack('<i', struct.pack('<I', m.nodes[handle]['style'][7]))[0]
+
+    def x_of(handle):
+        return local_x(handle) + local_x(m.nodes[handle]['parent'])
+
+    def check_rear(handle, front_x):
+        clip = m.nodes[handle]['parent']
+        assert m.nodes[clip]['size'] == m.nodes[handle]['size'] == (336, 480)
+        assert local_x(clip) + 336 == front_x
+        assert abs(3 * x_of(handle) + 336 - front_x) <= 2
 
     def page_of(handle):
         while m.nodes[m.nodes[handle]['parent']]['parent'] != root:
@@ -196,17 +205,17 @@ def main():
     m.frame(64)
     forward_x = x_of(confirm_page)
     assert -112 < x_of(old_page) < 0 < forward_x < 336
+    check_rear(old_page, forward_x)
     header_back(settle=False, surface=confirm_page)
     assert prompt in nodes() and old_page not in nodes() and victim in m.files
     assert x_of(confirm_page) == forward_x
     detail, = [h for h, n in nodes().items()
                if n['text'] == '删除文件' and page_of(h) != confirm_page]
     detail_page = page_of(detail)
-    clip = m.nodes[detail_page]['parent']
-    assert m.nodes[clip]['size'] == (forward_x, 480)
+    check_rear(detail_page, forward_x)
     m.frame(80)
     assert forward_x < x_of(confirm_page) < 336
-    assert m.nodes[clip]['size'] == (x_of(confirm_page), 480)
+    check_rear(detail_page, x_of(confirm_page))
     m.frame(4000)
     assert prompt not in nodes() and x_of(detail_page) == 0 and victim in m.files
     select('删除文件', settle=False)

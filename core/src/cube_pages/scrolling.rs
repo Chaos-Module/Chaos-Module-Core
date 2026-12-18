@@ -247,6 +247,8 @@ unsafe extern "C" fn refill(timer: *mut c_void) {
     REFILL = Some(old);
     RENDER = Some(Render {
         owner,
+        #[cfg(chaos_application_service)]
+        changing_page: false,
         content,
         title: ptr::null_mut(),
         directory: module.directory,

@@ -135,6 +135,8 @@ def main():
         assert item['id'].encode() in m.files[key('/data/chaos/cube.catalog')]
         put(item['inbox'],archives[item['id']])
     assert m.advance()==1_000_000
+    if report['cube_intake'].get('detached'):
+        assert m.io_yields >= len(packages) + sum((len(data)-1)//32768 for data in archives.values())
     for item in packages:assert m.files[key(item['status'])]==b'verified\n'
     files=next(item for item in packages if item['id']=='file_management')
     resources=next(item for item in packages if item['id']=='resource_monitor')
@@ -549,7 +551,7 @@ def main():
     # Pause while moving. Resume keeps the list and doesn't replay the motion
     # or allow an old timer to act on its retained objects.
     pause(7)
-    assert not any(timer[1] == 16 for timer in m.timers.values())
+    assert not any(timer[1] in (1, 15, 16) for timer in m.timers.values())
     assert m.nodes[resource_card]['style'][8] == previous_y
     resume(7)
     assert visible_surface(management) == original_list

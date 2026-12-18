@@ -609,17 +609,22 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    crate::cube_development::maintain_pointer();
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    crate::cube_development::capture::refresh();
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    platform::p67_display::grid::poll();
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    crate::cube_development::background::tick();
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-    platform::p67_display::theme::tick();
+    {
+        // Never defer owner cleanup, clocks or explicit redraws. Only the
+        // visual services can wait while a shared slide advances on a timer.
+        crate::cube_development::maintain_pointer();
+        crate::cube_development::capture::refresh();
+        if !crate::page_transition::animating() {
+            platform::p67_display::grid::poll();
+            crate::cube_development::background::tick();
+            platform::p67_display::theme::tick();
+        }
+    }
     #[cfg(chaos_application_service)]
-    { local::tick(); platform::p67_apps::tick(); }
+    {
+        local::tick();
+        platform::p67_apps::tick();
+    }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);

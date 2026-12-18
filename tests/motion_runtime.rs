@@ -122,5 +122,23 @@ fn feedback_reverses_cancels_and_cleans_up_through_the_production_owner() {
     unsafe { motion::settle(); }
     assert_eq!(STATE.lock().unwrap().colors.last(), Some(&(11, 0x2478f5)));
     assert!(STATE.lock().unwrap().callback.is_none());
-    unsafe { motion::forget_tree(1 as _); }
+    unsafe {
+        motion::forget_tree(1 as _);
+        // Allocate the leaf in a slot before its ancestors, with another
+        // live tree alongside it. The root is owned by the firmware.
+        motion::register(20 as _, 2 as _);
+        motion::register(31 as _, 3 as _);
+        motion::register(32 as _, 31 as _);
+        motion::register(41 as _, 4 as _);
+        motion::forget_tree(2 as _);
+        motion::register(33 as _, 32 as _);
+        motion::background(33 as _, 0x2478f5);
+        motion::bind_press(33 as _);
+    }
+    event(33, 1);
+    assert!(STATE.lock().unwrap().callback.is_some());
+    unsafe { motion::forget_tree(4 as _); }
+    assert!(STATE.lock().unwrap().callback.is_some());
+    unsafe { motion::forget_tree(3 as _); }
+    assert!(STATE.lock().unwrap().callback.is_none());
 }

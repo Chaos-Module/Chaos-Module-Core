@@ -147,6 +147,7 @@ class OfficialCubeModules(unittest.TestCase):
         self.assertEqual(outputs[0],self.root/'dist/p67/cube-modules/sample/sample.cube')
         report=json.loads((outputs[0].parent/'build-report.json').read_text())
         self.assertEqual(report['source_commit'],revision);self.assertFalse(report['source_dirty'])
+        self.assertEqual(report['artifact'], 'cube-modules/sample/sample.cube')
         self.assertEqual(self.command(module,'status','--porcelain'),'')
 
     def test_required_subset_builds_only_keyboard_and_rejects_missing_target(self):

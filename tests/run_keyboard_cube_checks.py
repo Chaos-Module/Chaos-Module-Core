@@ -11,7 +11,10 @@ def verify(ap,build):
     assert hashlib.sha256(ap).hexdigest()==report['firmware_ap_sha256']
     packages=report['cube_intake']['packages']
     item=next(p for p in packages if p['id']=='keyboard')
-    assert item['default_enabled'] and item['bundled_asset']=='cube-keyboard.cube'
+    assert item['default_enabled'] and item['bundled_asset']=='cube-keyboard.bin'
+    bundled=(build/'assets'/item['bundled_asset']).read_bytes()
+    assert bundled==(build/item['artifact']).read_bytes()
+    assert hashlib.sha256(bundled).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
     if n67:
         m=N67MotionProbe(ap,item['module_path'])
@@ -61,8 +64,11 @@ def verify(ap,build):
         m.frame()
 
     def route_of(row):
-        while m.nodes[row]['parent'] != app:
+        # The outer child is the viewport; its canvas owns the route.
+        while m.nodes[m.nodes[row]['parent']]['parent'] != app:
             row = m.nodes[row]['parent']
+        viewport = m.nodes[m.nodes[row]['parent']]
+        assert viewport['size'] == m.nodes[row]['size'] == (336, 480)
         return row
 
     tap(header_button(258));m.frame(4_000)
@@ -320,7 +326,7 @@ def verify(ap,build):
     m.call(m.words(page+(76 if n67 else 80))[0],page)
     m.frame(4_000)
     assert visible_row('数字测试') == caller_row and panel not in m.nodes
-    assert not any(timer[1]==16 for timer in m.timers.values())
+    assert not any(timer[1] in (1, 15, 16) for timer in m.timers.values())
 
     # Leaving while the panel is still entering must start at its displayed
     # position. The returning page keeps its new widgets through the handoff.
@@ -389,7 +395,7 @@ def verify(ap,build):
             assert '对话' in labels(root) and composer()['style'][8] == 406
             tap(header_button(6))
         assert visible_row(control)
-        assert not any(timer[1]==16 for timer in m.timers.values())
+        assert not any(timer[1] in (1, 15, 16) for timer in m.timers.values())
 
     root = toggle_motion_from_keyboard()
     m.select('混合输入测试');m.tick(150)

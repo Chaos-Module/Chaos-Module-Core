@@ -170,12 +170,18 @@ local views = {}
 local OFF_Y = 3000
 local visible_page, reset_pending = "main", false
 
+local log_parent = "main"
 local function show_page(name)
+  if name == "log" then log_parent = visible_page == "settings" and "settings" or "main" end
   local target = views[name] or views.main
   finish_controls()
   visible_page = views[name] and name or "main"
   -- Leaving/re-entering a page never carries a previous destructive consent.
   reset_pending = false
+  if ui.purge_action then
+    ui.purge_action:set { text = "彻底清除 Chaos" }
+    ui.purge_hint:set { text = "" }
+  end
   pending_rc_backup = nil
   for _, v in pairs(views) do
     v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
@@ -349,25 +355,67 @@ local function build_ui()
     CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, clock)
     if state.preview_action then
       make_label(reset_page, {mid = true, y = 400, size = 24, color = V_TXT2}, "仅预览，不清除数据")
+    elseif purge_installation and state.compatible then
+      ui.purge_action = make_label(reset_page, {mid = true, y = 400, size = 26, color = V_ERR}, "彻底清除 Chaos")
+      ui.purge_hint = make_label(reset_page, {mid = true, y = 436, size = 22, color = V_TXT}, "")
+      make_hit(reset_page, 24, 388, SCREEN_W - 48, 72, function()
+        if runner or visible_page ~= "reset" or reset_pending ~= true then return end
+        reset_pending = "purge"
+        ui.purge_action:set { text = "含模块、配置和录屏" }
+        ui.purge_hint:set { text = "右上角确认，返回取消" }
+      end)
     end
-    make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
     make_hit(reset_page, SCREEN_W - 78, 6, 72, 72, function()
       if runner or visible_page ~= "reset" or not reset_pending then return end
-      -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
-      reset_pending = false
+      if state.preview_action then return end
+      -- Consume consent before IO. Returning to this screen always defaults
+      -- to the existing reset, including after a failed uninstall.
+      local full = reset_pending == "purge"
       show_page("main")
-      reset_data(apply_settings_switch, apply_launcher_switch)
+      reset_data(apply_settings_switch, apply_launcher_switch, full)
     end)
   end
 
-  -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
-  for _, page in pairs({ settings, log_page, auto_page }) do
-    make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end)
+  if TARGET_DEVICE == "p67" then
+    -- Only child pages have a 72px back slot. The reset export
+    -- already contains its own Back_B and the separate destructive action.
+    local function add_back(name, go)
+      local page = views[name]
+      if not page then return end
+      local function back()
+        if visible_page == name then go() end
+      end
+      if name ~= "reset" then
+        local icon = lvgl.Image(page, {
+          x = 6, y = 6, src = SCRIPT_PATH .. "nav_back.bin", zoom = lvgl.IMG_ZOOM_NONE,
+          outline_width = 0, border_width = 0, pad_all = 0, shadow_width = 0, shadow_opa = 0,
+        })
+        icon:clear_flag(lvgl.FLAG.CLICKABLE)
+        icon:clear_flag(lvgl.FLAG.SCROLLABLE)
+      end
+      make_hit(page, 6, 6, 72, 72, back)
+      if name ~= "reset" then
+        -- Preserve title taps without overlapping the clock or action buttons.
+        make_hit(page, 78, 35, 195, 42, back)
+      end
+    end
+
+    add_back("settings", function() show_page("main") end)
+    add_back("auto", function() show_page("settings") end)
+    add_back("log", function() show_page(log_parent) end)
+    add_back("reset", function() show_page("settings") end)
+  else
+    for _, page in pairs({ settings, log_page, auto_page }) do
+      make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end)
+    end
+    if views.reset then
+      make_hit(views.reset, 6, 6, 72, 72, function() show_page("settings") end)
+    end
+    make_hit(main, 0, 0, 60, 56, function()
+      append_log("[INFO] 已在顶层页面")
+      refresh_log_label()
+    end)
   end
-  make_hit(main, 0, 0, 60, 56, function()
-    append_log("[INFO] 已在顶层页面")
-    refresh_log_label()
-  end)
 
   if state.input_unavailable then set_status("当前表盘点击受限", V_ERR) end
 

@@ -86,6 +86,8 @@ struct State {
     delay: u8,
     last: Option<u32>,
     scan: Option<size::Scan>,
+    preview: Option<Snapshot>,
+    recheck: bool,
     detail: bool,
     watching: bool,
     retries: u8,
@@ -98,6 +100,8 @@ impl State {
         delay: 0,
         last: None,
         scan: None,
+        preview: None,
+        recheck: false,
         detail: false,
         watching: true,
         retries: 0,
@@ -106,6 +110,16 @@ impl State {
     };
 }
 static mut STATE: State = State::EMPTY;
+// Only the manager's LIST and same-render SIZE can see these rows.
+// Actions, confirmations, system lists and extension readers always reload.
+static mut RENDER_LIST: Option<(u32, Snapshot)> = None;
+pub(crate) unsafe fn finish_render() {
+    let Some((owner, list)) = (*ptr::addr_of_mut!(RENDER_LIST)).take() else { return; };
+    let state = &mut *ptr::addr_of_mut!(STATE);
+    if owner == state.owner && list.issues == 0 && !state.removal.busy() {
+        state.preview = list.display_only().ok();
+    }
+}
 // A separately approved reader owns only its incremental size scan. It can
 // never attach as the manager, consume uninstall permits or change preferences.
 static mut READER: State = State::EMPTY;
@@ -159,9 +173,8 @@ fn calculate(state: &mut State, s: &Snapshot, c: &mut Catalog, bits: u64) -> Res
         state.scan = Some(size::Scan::new(pkg, s.revision));
     }
     let scan = state.scan.as_mut().ok_or(-5)?;
-    if scan.result.is_none() {
-        scan.advance();
-    }
+    // The first directory walk belongs to a settled owner tick, not the
+    // frame constructing the incoming page.
     c.entries[i].bytes = scan.result.unwrap_or(Err(-11))?;
     Ok(0)
 }
@@ -319,10 +332,28 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     if state.removal.busy() && !matches!(op, LIST | SYSTEM | SIZE) {
         return Err(-115);
     }
-    let mut s = if matches!(op, LIST | SYSTEM | SIZE) {
-        Snapshot::listing()?
-    } else {
-        Snapshot::load()?
+    let rendering = !reader && !cube_pages::event_owner(owner);
+    if rendering && op == SIZE {
+        if let Some((_, list)) = (&*ptr::addr_of!(RENDER_LIST)).as_ref()
+            .filter(|(source, _)| *source == owner)
+        {
+            if c.version != 1 { return Err(-71); }
+            let bits = c.mask();
+            list.validate(&c.revision, bits, false)?;
+            return calculate(state, list, c, bits);
+        }
+    }
+    RENDER_LIST = None;
+    // This is a visual handoff only. Consuming the preview here prevents
+    // any later operation from using it as a source of authority.
+    let preview = state.preview.take().filter(|_| {
+        rendering && op == LIST && !state.removal.busy() && cube_pages::changing_page(owner)
+    });
+    state.recheck = preview.is_some();
+    let mut s = match preview {
+        Some(rows) => rows,
+        None if matches!(op, LIST | SYSTEM | SIZE) => Snapshot::listing()?,
+        None => Snapshot::load()?,
     };
     if !reader && s.issues & catalog::INVALID_ACTIVE != 0 {
         let start = s.book().count;
@@ -336,7 +367,11 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         s.revision = hash.finalize().into();
     }
     if matches!(op, LIST | SYSTEM) {
-        return read(state, &s, c, op == SYSTEM);
+        let result = read(state, &s, c, op == SYSTEM)?;
+        if rendering && op == LIST {
+            RENDER_LIST = Some((owner, s));
+        }
+        return Ok(result);
     }
     if c.version != 1 {
         return Err(-71);
@@ -383,11 +418,12 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// without hidden records does no registry or filesystem work.
 pub(crate) unsafe fn tick() {
     access::tick();
+    let moving = cube_pages::pending_redraw() || cube_pages::transitioning();
     let reader = &mut *ptr::addr_of_mut!(READER);
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {
             reader.scan = None;
-        } else if reader.scan.as_mut().is_some_and(|s| s.advance()) {
+        } else if !moving && reader.scan.as_mut().is_some_and(|s| s.advance()) {
             cube_pages::refresh_owner(reader.owner);
         }
     }
@@ -396,9 +432,25 @@ pub(crate) unsafe fn tick() {
         return;
     }
     let visible = cube_pages::visible_owner(state.owner);
+    if !visible {
+        state.preview = None;
+        state.recheck = false;
+    } else if !moving && state.recheck {
+        state.recheck = false;
+        // Do not walk an outdated package directory. A change or read
+        // error gets a normal verified render, including read-only warnings.
+        let current = state.preview.as_ref().is_some_and(|previous| {
+            Snapshot::listing().is_ok_and(|now| now.issues == 0 && now.revision == previous.revision)
+        });
+        if !current {
+            state.scan = None;
+            state.preview = None;
+            cube_pages::refresh_owner(state.owner);
+        }
+    }
     if !visible || !state.detail {
         state.scan = None;
-    } else if state.scan.as_mut().is_some_and(|s| s.advance()) {
+    } else if !moving && state.scan.as_mut().is_some_and(|s| s.advance()) {
         cube_pages::refresh_owner(state.owner);
     }
     if state.removal.tick() {
@@ -411,6 +463,9 @@ pub(crate) unsafe fn tick() {
     } else if state.removal.busy() {
         return;
     }
+    // Keep removals and capability revocations responsive, but leave
+    // registry scans and disk reconciliation until after the reveal.
+    if moving { return; }
     if state.delay > 0 {
         state.delay -= 1;
         return;
