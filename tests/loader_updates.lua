@@ -31,7 +31,9 @@ local cases=0
 local function scenario(options)
   options=options or {}
   local files={["/proc/modules"]=""}
-  if modern then files['/etc/build.prop']='ro.build.version=4.103.053\nro.build.id=CONBINE_LTALM078_T4.103.053\n' end
+  if modern then files['/etc/build.prop']=options.wrong_firmware
+      and 'ro.build.version=4.103.054\nro.build.id=CONBINE_LTALM078_T4.103.054\n'
+      or 'ro.build.version=4.103.053\nro.build.id=CONBINE_LTALM078_T4.103.053\n' end
   local memory={[0x200e4918]=0x80,[0x3cf7e208]=0x3cf7e210,[0x3cf7e210]=0x3cf7eff0,
     [0x3cf7e214]=0xdeadbeef,[0x3cf7e218]=0x54,[0x3cf7eff4]=0x14,[0x3cf7effc]=4160}
   for address,text in pairs({[0x0c080810]=options.wrong_firmware and '3.1.191' or '3.1.190',
@@ -276,7 +278,7 @@ local function cleared(s)
 end
 
 if not native then
-  test('P67 loader back slots use one icon each and return to the caller',function()
+  test('P67 loader reserves back slots for child pages and returns to the caller',function()
     local s=scenario{}
     local function check(page,embedded)
       assert(s.visible('loader_'..page))
@@ -292,9 +294,21 @@ if not native then
       assert(count==(embedded and 0 or 1))
       return hit
     end
-    local root=check('main')
-    root:click()
-    assert(s.visible('loader_main') and s.loads()==0)
+    local function no_root_back(screen, image)
+      assert(screen.visible(image))
+      local root
+      for _,n in ipairs(screen.tree.nodes) do
+        if n.props.src=='/package/'..image..'.bin' then root=n.parent end
+      end
+      assert(root)
+      for _,n in ipairs(root.children) do
+        assert(n.props.src~='/package/nav_back.bin')
+        local a=n.props.align
+        assert(not (n.on_clicked and a and a.y_ofs<80 and a.x_ofs<78))
+      end
+    end
+    no_root_back(s,'loader_main')
+    no_root_back(scenario{wrong_firmware=true},modern and 'loader_main' or 'loader_incompatible')
     s.click(402)
     local settings=check('settings')
     s.click(429)
@@ -306,7 +320,7 @@ if not native then
     s.click(347)
     check('reset',true):click()
     check('settings'):click()
-    check('main')
+    no_root_back(s,'loader_main')
     assert(s.loads()==0 and s.files['/data/chaos/user.cfg']=='keep-user-data')
   end)
   test('P67 settings back artwork and hit share the original 72px slot',function()

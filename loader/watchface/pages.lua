@@ -376,7 +376,7 @@ local function build_ui()
   end
 
   if TARGET_DEVICE == "p67" then
-    -- P67 uses the same 72px slot on every loader page. The reset export
+    -- Only child pages have a 72px back slot. The reset export
     -- already contains its own Back_B and the separate destructive action.
     local function add_back(name, go)
       local page = views[name]
@@ -393,26 +393,12 @@ local function build_ui()
         icon:clear_flag(lvgl.FLAG.SCROLLABLE)
       end
       make_hit(page, 6, 6, 72, 72, back)
-      if name ~= "main" and name ~= "reset" then
+      if name ~= "reset" then
         -- Preserve title taps without overlapping the clock or action buttons.
         make_hit(page, 78, 35, 195, 42, back)
       end
     end
 
-    -- The loader is itself a watch face. Its parent is the firmware's
-    -- long-press picker. Keep event bubbling and never change faces silently.
-    local hint_timer
-    add_back("main", function()
-      if hint_timer then return end
-      CLOCK_LABELS[1]:set { text = "长按切换表盘" }
-      hint_timer = optional_timer {
-        period = 1800, repeat_count = 1, paused = false,
-        cb = function()
-          CLOCK_LABELS[1]:set { text = clock_text() }
-          hint_timer = nil
-        end,
-      }
-    end)
     add_back("settings", function() show_page("main") end)
     add_back("auto", function() show_page("settings") end)
     add_back("log", function() show_page(log_parent) end)
