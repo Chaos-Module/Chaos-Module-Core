@@ -242,7 +242,15 @@ local function stop_runner(timer, ok, message)
   if runner == timer then runner = nil end
   active_step = nil
   if active_progress then
-    active_progress.finish(ok)
+    -- A deferred purge is a completed decision, not a running operation.
+    -- Leave the explanatory status text, but remove the stale white strip so
+    -- the page cannot look frozen while the user restarts the device.
+    if not ok and active_pipeline and active_pipeline.notice
+        and active_progress.dismiss then
+      active_progress.dismiss()
+    else
+      active_progress.finish(ok)
+    end
     active_progress = nil
   end
   state.last_result = ok
