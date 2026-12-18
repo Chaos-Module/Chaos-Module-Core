@@ -432,10 +432,27 @@ static mut CONNECT_APPROVAL_DESC: FirmwarePageDescriptor = FirmwarePageDescripto
 };
 
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+const fn support_page(name: &'static [u8], id: u16) -> FirmwarePageDescriptor {
+    FirmwarePageDescriptor {
+        page_name: name.as_ptr(), page_id: id,
+        on_create: Some(crate::core_pages::on_create), on_resume: Some(crate::core_pages::on_resume),
+        on_pause: Some(crate::core_pages::on_pause), on_stop: Some(crate::core_pages::on_pause),
+        on_ui_destroy: Some(crate::core_pages::on_destroy), ..PAGE_TEMPLATE
+    }
+}
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+static mut GROUPS_DESC: FirmwarePageDescriptor = support_page(b"chaos_groups\0", crate::core_pages::GROUPS_ID);
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+static mut PURCHASE_DESC: FirmwarePageDescriptor = support_page(b"chaos_purchase\0", crate::core_pages::PURCHASE_ID);
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 pub(crate) fn internal_page(id: u16) -> Option<*mut FirmwarePageDescriptor> {
     Some(match id {
         crate::core_pages::SETTINGS_ID => core::ptr::addr_of_mut!(SETTINGS_DESC),
         crate::core_pages::ABOUT_ID => core::ptr::addr_of_mut!(ABOUT_DESC),
+        crate::core_pages::GROUPS_ID => core::ptr::addr_of_mut!(GROUPS_DESC),
+        crate::core_pages::PURCHASE_ID if crate::cube_pages::extension::slot().is_some() =>
+            core::ptr::addr_of_mut!(PURCHASE_DESC),
         crate::core_pages::TOOLS_ID => core::ptr::addr_of_mut!(TOOLS_DESC),
         crate::cube_management::PAGE_ID => core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC),
         crate::motion_gallery::PAGE_ID => core::ptr::addr_of_mut!(MOTION_GALLERY_DESC),

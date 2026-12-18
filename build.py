@@ -948,6 +948,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
             catalog_only=catalog_only, official_hashes=official_hashes
         )
     ui_abi = fw_profile["ui_abi"]
+    if cube_report and cube_report["detached"]:
+        bundle_assets.append(("purchase_qr.bin", (ASSET_SRC / "purchase_qr.bin").read_bytes()))
     bundled_names = tuple(name for name, _ in bundle_assets)
     assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target,
                                        legacy_home=p2_probe, bundled=tuple(bundle_assets))

@@ -227,6 +227,8 @@ pub(super) unsafe fn render(b: &chaos_ui::Backend, content: *mut c_void, top: i3
             chaos_ui::section_heading(b, content, y, msg.as_bytes());
             y += 50;
         }
+        crate::core_pages::group_entry(b, content, y);
+        y += 120;
     }
     TOGGLE = chaos_ui::edit_button(b, content, y + 6, ACTIVE, toggle).obj;
     chaos_ui::list_spacer(b, content, y + 6 + EDIT_BUTTON_HEIGHT, 26);

@@ -173,8 +173,12 @@ pub(super) unsafe fn fallback(b: &chaos_ui::Backend, content: *mut c_void, y: i3
         None,
     );
     if state == ModuleState::Disabled {
-        // Purchase channel intentionally left unbound.
-        chaos_ui::info_card(
+        unsafe extern "C" fn purchase(event: *mut c_void) {
+            if clicked(event) && selected() && !DIRTY && status() == ModuleState::Disabled {
+                crate::navigation::open(crate::core_pages::PURCHASE_ID);
+            }
+        }
+        chaos_ui::navigation_card(
             b,
             content,
             chaos_ui::InfoCardSpec {
@@ -182,6 +186,7 @@ pub(super) unsafe fn fallback(b: &chaos_ui::Backend, content: *mut c_void, y: i3
                 title: "购买扩展包\0".as_bytes(),
                 value: "支持Chaos开发\0".as_bytes(),
             },
+            purchase,
         );
     } else if state == ModuleState::Installed {
         chaos_ui::action_card(b, content, y + 120, "启用扩展包\0".as_bytes(), Some(enable));

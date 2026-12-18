@@ -260,6 +260,8 @@ def verify_container(target_dir: Path) -> None:
                   "packaged KO differs from validated KO")
             from build import core_resources
             CORE_RESOURCES = core_resources(probe) + [p["bundled_asset"] for p in packages if p.get("bundled_asset")]
+            if report.get("cube_intake", {}).get("detached"):
+                CORE_RESOURCES.append("purchase_qr.bin")
             resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
             for package in packages:
                 if package.get("bundled_asset"):
