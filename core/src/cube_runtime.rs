@@ -602,18 +602,29 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    // A page push owns the next few display frames. Background visual
+    // services used to run beside the transition timer and could consume the
+    // same 16 ms budget, making the More page reveal look uneven. Their state
+    // is retained and picked up on the first settled frame.
+    #[cfg(not(chaos_lvgl8))]
+    let navigating = crate::navigation::transitioning();
+    #[cfg(chaos_lvgl8)]
+    let navigating = false;
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    crate::cube_development::maintain_pointer();
+    if !navigating { crate::cube_development::maintain_pointer(); }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    crate::cube_development::capture::refresh();
+    if !navigating { crate::cube_development::capture::refresh(); }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    platform::p67_display::grid::poll();
+    if !navigating { platform::p67_display::grid::poll(); }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    crate::cube_development::background::tick();
+    if !navigating { crate::cube_development::background::tick(); }
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-    platform::p67_display::theme::tick();
+    if !navigating { platform::p67_display::theme::tick(); }
     #[cfg(chaos_application_service)]
-    { local::tick(); platform::p67_apps::tick(); }
+    {
+        if !navigating { local::tick(); }
+        platform::p67_apps::tick();
+    }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
@@ -646,8 +657,10 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             mailbox.state.store(FINISHED, Ordering::Release);
         }
     }
-    cube_pages::repaint();
-    crate::homepage::repaint();
+    if !navigating {
+        cube_pages::repaint();
+        crate::homepage::repaint();
+    }
 }
 
 unsafe fn transition(index: usize, action: Action) -> Outcome {
