@@ -82,7 +82,7 @@ def main():
         'time_settings', 'ultra_power_saver',
     }
     if report['target_id']=='p67-3.101.043':
-        expected.update({'log_level', 'application_management', 'bluetooth_name', 'quick_app_animation', 'screen_capture',
+        expected.update({'cache_management', 'log_level', 'application_management', 'bluetooth_name', 'quick_app_animation', 'screen_capture',
                          'floating_dot', 'gyro_pointer', 'system_appearance'})
     assert {item['id'] for item in packages} == expected
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}

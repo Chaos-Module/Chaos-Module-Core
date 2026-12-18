@@ -62,3 +62,6 @@
 [submodule "modules/Chaos-Module-LogLevel"]
 	path = modules/Chaos-Module-LogLevel
 	url = https://github.com/Chaos-Module/Chaos-Module-LogLevel.git
+[submodule "modules/Chaos-Module-CacheManagement"]
+	path = modules/Chaos-Module-CacheManagement
+	url = https://github.com/Chaos-Module/Chaos-Module-CacheManagement.git

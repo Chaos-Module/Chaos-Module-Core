@@ -5,3 +5,4 @@ system_about = 5
 # Only the application Cube built from the pinned gitlink may manage quick apps.
 application_management = 6
 log_level = 7
+cache_management = 8
