@@ -893,6 +893,11 @@ test('resident or uncertain purge unregisters but defers disk removal to a cold 
     local s=scenario(options);sample(s);confirm_purge(s)
     assert(not s.files[RC] and s.files[CATALOG] and s.files['/data/cube/keyboard/enabled'])
     assert(s.action_text()=='重启后再彻底清除' and not s.api.status().last_result)
+    local rail
+    for _,node in ipairs(s.tree.nodes) do
+      if node.props.x==48 and node.props.y==382 and node.props.w==240 then rail=node end
+    end
+    assert(rail and rail.flags[1],'deferred purge left a stale progress strip visible')
     for _,cmd in ipairs(s.commands) do assert(not cmd:match('^rm %-rf') and not cmd:match('^rmmod')) end
   end
 end)
