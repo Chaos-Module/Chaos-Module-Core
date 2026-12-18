@@ -650,10 +650,10 @@ def check(ap, build, identifier="system_appearance"):
     wait(3000)
     wait(500)
     assert sample(launcher) == bytes([0, 140, 0, 255])
-    check_battery(70 << 8)
+    check_battery(140 << 8)
     tap("静态背景")
     wait()
-    check_battery(70 << 8)
+    check_battery(140 << 8)
     assert m.nodes[widget_list]["style"][29] == 255
     assert m.nodes[widget_card]["style"][29] == 67
     assert texture(button) and m.nodes[button]["style"][29] == 97
