@@ -334,6 +334,11 @@ impl Page {
 // The native page, timer and click callbacks run on the UI owner.
 static mut PAGE: Page = Page::new();
 
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) unsafe fn sliding() -> bool {
+    (&*ptr::addr_of!(PAGE.slide)).is_some()
+}
+
 pub(crate) unsafe extern "C" fn open(event: *mut c_void) {
     if core_pages::clicked(event) {
         core_pages::open(PAGE_ID);

@@ -602,27 +602,21 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
-    // A page push owns the next few display frames. Background visual
-    // services used to run beside the transition timer and could consume the
-    // same 16 ms budget, making the More page reveal look uneven. Their state
-    // is retained and picked up on the first settled frame.
-    #[cfg(not(chaos_lvgl8))]
-    let navigating = crate::navigation::transitioning();
-    #[cfg(chaos_lvgl8)]
-    let navigating = false;
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    if !navigating { crate::cube_development::maintain_pointer(); }
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    if !navigating { crate::cube_development::capture::refresh(); }
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    if !navigating { platform::p67_display::grid::poll(); }
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    if !navigating { crate::cube_development::background::tick(); }
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
-    if !navigating { platform::p67_display::theme::tick(); }
+    {
+        // Never defer owner cleanup, clocks or explicit redraws. Only the
+        // visual services can wait while a shared slide advances on a timer.
+        crate::cube_development::maintain_pointer();
+        crate::cube_development::capture::refresh();
+        if !crate::page_transition::animating() {
+            platform::p67_display::grid::poll();
+            crate::cube_development::background::tick();
+            platform::p67_display::theme::tick();
+        }
+    }
     #[cfg(chaos_application_service)]
     {
-        if !navigating { local::tick(); }
+        local::tick();
         platform::p67_apps::tick();
     }
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
@@ -657,10 +651,8 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             mailbox.state.store(FINISHED, Ordering::Release);
         }
     }
-    if !navigating {
-        cube_pages::repaint();
-        crate::homepage::repaint();
-    }
+    cube_pages::repaint();
+    crate::homepage::repaint();
 }
 
 unsafe fn transition(index: usize, action: Action) -> Outcome {

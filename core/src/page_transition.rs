@@ -51,6 +51,14 @@ impl PageLayer {
     }
 }
 
+/// Checked only on the UI owner. Let a held swipe keep receiving service
+/// ticks even if the user leaves both layers on screen indefinitely.
+#[cfg(not(chaos_lvgl8))]
+pub(crate) unsafe fn animating() -> bool {
+    crate::cube_management::sliding()
+        || (crate::cube_pages::transitioning() && !crate::navigation::dragging())
+}
+
 pub(crate) struct PageTransition {
     pub timer: *mut c_void,
     spring: Spring,

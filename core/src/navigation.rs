@@ -73,6 +73,11 @@ pub(crate) unsafe fn transitioning() -> bool {
     (&*ptr::addr_of!(TRANSITION)).is_some()
 }
 
+#[cfg(not(chaos_lvgl8))]
+pub(crate) unsafe fn dragging() -> bool {
+    touch_back::tracking()
+}
+
 static mut SWIPE_EDGE: *mut c_void = ptr::null_mut();
 static mut EDGE_PRESS: Option<(i32, i32)> = None;
 
