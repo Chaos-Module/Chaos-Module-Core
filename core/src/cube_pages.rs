@@ -667,23 +667,20 @@ pub(crate) unsafe fn repaint() {
         let confirmation = matches!(CONFIRMATION, Some(_));
         let previous_key = transition::Key { route: previous.route, list: previous.list };
         let next_key = transition::Key { route, list };
-        if was_confirmation != confirmation || previous.route.owner != route.owner
-            || (route.owner.is_none() && previous.route.page != route.page) {
+        // A route owns its header as well as the list, including when a
+        // Cube pushes another one of its own pages. Only a collection
+        // change within the very same route can keep the header stationary.
+        if was_confirmation != confirmation || previous.route != route {
             let forward = if was_confirmation != confirmation { confirmation }
                 else if route.owner.is_none() && previous.route.owner.is_none() { editing_cards }
                 else { route.owner.is_some() && (previous.route.owner.is_none() || route.depth>=previous.route.depth) };
             transition::start_page(retired, previous_key, next_key, forward, interrupted);
-        } else if previous.route == route
-            && matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
+        } else if matches!((previous.list, list), (Some(old), Some(new)) if old.same_collection(new))
         {
             components::refresh_content(SURFACE);
         } else if let (Some(outgoing), Some(incoming)) = (previous.body, body) {
-            let forward = if previous.route == route {
-                previous.list_navigation.zip(list_navigation)
-                    .is_none_or(|(old, new)| new.depth >= old.depth)
-            } else {
-                route.depth >= previous.route.depth
-            };
+            let forward = previous.list_navigation.zip(list_navigation)
+                .is_none_or(|(old, new)| new.depth >= old.depth);
             transition::start_body(retired, previous_key, next_key, outgoing, incoming, forward, interrupted);
         }
     }

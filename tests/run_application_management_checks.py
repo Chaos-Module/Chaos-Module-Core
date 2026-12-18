@@ -272,12 +272,21 @@ def verify(ap, build):
     assert m.catalog_reads == 1 and m.detail_opens == 0
     assert "正在计算" in m.texts()
     outgoing = set(m.nodes)
-    front, = (n for n in m.nodes.values() if n.get("size") == (336, 480)
-              and n["style"].get(7) == 336)
+    front_id, = (h for h, n in m.nodes.items() if n.get("size") == (336, 480)
+                 and n["style"].get(7) == 336)
+    front = m.nodes[front_id]
+    # Both real headers must travel with their own canvas and hit targets.
+    def header(surface, title):
+        children = [n for n in m.nodes.values() if n["parent"] == surface]
+        assert any(n["text"] == title for n in children)
+        assert any(n.get("size") == (72, 72) and n["events"] for n in children)
+
+    header(front_id, "应用详情")
     for frame in range(1, 13):
         m.frame()
         shade, = (n for n in m.nodes.values() if n.get("size") == (336, 480)
                   and 0 < n["style"].get(33, 0) < 148)
+        header(shade["parent"], "应用管理")
         rear = m.nodes[shade["parent"]]
         clip = m.nodes[rear["parent"]]
         assert front["size"] == rear["size"] == clip["size"] == (336, 480)
