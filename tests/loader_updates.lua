@@ -441,6 +441,12 @@ if native then
   print('ALL N67 PACKAGED LUA INSTALLER SCENARIOS PASSED');return
 end
 
+test('043 opens without recreating the install directory or probing locale',function()
+  local s=scenario{empty_root=true}
+  assert(not s.dirs['/data/chaos'] and not s.files['/data/.chaos-043-version.tmp'])
+  assert(#s.commands==1 and s.commands[1]=='getprop ro.build.version > /data/.chaos-043-version.tmp')
+  assert(s.api.status().compatible)
+end)
 test('043 slices IO across files and waits for actual background residency',function()
   local bytes,ticks,waits=0,0,0
   local s=scenario{defer_load=true,clock=function() return 0 end,measure=function(n) bytes=bytes+n end}

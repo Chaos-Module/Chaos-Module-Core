@@ -265,6 +265,7 @@ function autostart_text()
 end
 
 local function backup_registration(body)
+  if direct_043 then exec("mkdir " .. CHAOS_DIR) end
   for slot = 1, 16 do
     local path = CHAOS_DIR .. "/" .. RC_BACKUP_NAME .. (slot == 1 and "" or "." .. slot)
     local backup, err = read_registration(path)
@@ -332,32 +333,6 @@ local function register_autostart()
   local ok, problem = write_file(RC_PATH, build_rc())
   if not ok then return false, problem end
   return true
-end
-
--- ===== 语言探测（沿用旧安装器验证过的属性列表） =====
-local LANG_OUTPUT = "/data/chaos/lang.txt"
-local lang_zh, lang_seen = false, false
-
-local function detect_language()
-  local candidates = {
-    "persist.locale", "ro.system.language", "persist.sys.language",
-    "persist.sys.locale", "ro.product.locale", "sys.language",
-    "ro.product.language", "persist.sys.language_code", "ro.miwear.language",
-  }
-  for _, k in ipairs(candidates) do
-    exec("getprop " .. k .. " > " .. LANG_OUTPUT)
-    local raw = read_all(LANG_OUTPUT, "r")
-    if type(raw) == "string" and #raw > 0 then
-      local v = raw:gsub("%s+$", "")
-      if #v > 0 then
-        lang_seen = true
-        if not lang_zh and (v:match("zh") or v:match("CN") or v:match("Chinese")) then
-          lang_zh = true
-        end
-      end
-    end
-  end
-  exec("rm -f " .. LANG_OUTPUT)
 end
 
 -- Fail closed: unknown/OTA firmware must not load or register a native KO.
@@ -430,9 +405,15 @@ local function load_native_core()
 end
 local function detect_firmware()
   if NATIVE_LOADER then return TARGET_FIRMWARE, native_identity() end
-  local path = CHAOS_DIR .. "/firmware.txt"
-  if not exec("getprop ro.build.version > " .. path) then return "未知", false end
-  local version = (read_all(path) or ""):gsub("%s+$", "")
+  -- Merely opening the 043 installer after uninstall must not recreate
+  -- /data/chaos. Do not overwrite a pre-existing or unreadable probe.
+  local path = direct_043 and "/data/.chaos-043-version.tmp" or CHAOS_DIR .. "/firmware.txt"
+  if direct_043 then
+    local previous, err = read_registration(path)
+    if previous or err then return "未知", false end
+  end
+  local ok = exec("getprop ro.build.version > " .. path)
+  local version = ok and (read_all(path) or ""):gsub("%s+$", "") or ""
   remove_file(path)
   return version ~= "" and version or "未知", version == TARGET_FIRMWARE
 end
@@ -890,8 +871,7 @@ if not ready then
   log_file_api()
   append_log(reason)
 else
-  exec("mkdir " .. CHAOS_DIR)
-  detect_language()
+  if not direct_043 then exec("mkdir " .. CHAOS_DIR) end
   local saved = read_all(SETTINGS_ENTRY_CFG)
   if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
   local resident = module_loaded()
