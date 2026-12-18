@@ -326,6 +326,15 @@ def check(ap, build, identifier="system_appearance"):
     m.files[notice_path] = bytes(
         [25, 10, 0, 0, 96, 0, 96, 0, 96, 0, 0, 0, 0, 0, 0, 255, 0, 1, 0, 255]
     ) + bytes(10232)
+    bar = native(control, "home_page_class", 0, 0, 336, 48)
+    battery = native(bar, "home_battery_class", 70, 8, 62, 32)
+    mask_path = b"/resource/app/common/icon/charge_cont.bin"
+    original_mask = address + 256
+    word(battery + 52, original_mask)
+    word(battery + 56, address + 512)
+    palette = bytes([0,0,0,255, 0,0,0,0, 7,8,9,123]) + bytes(1012)
+    m.files[mask_path] = (struct.pack("<6H", 0xa19, 0, 64, 36, 64, 0)
+                          + palette + bytes([0,1,2]) + bytes(2301))
     button = native(control, "home_button_class", 14, 100, 156, 128)
     dnd = native(button, "home_img_class", 68, 140, 48, 48)
     m.nodes[button]["style"][12] = 36
@@ -458,6 +467,7 @@ def check(ap, build, identifier="system_appearance"):
     display = 0x3C010000
     m.cpu.mem_map(display, 4096)
     m.cpu.mem_write(address, notice_path + bytes(1))
+    m.cpu.mem_write(original_mask, mask_path + bytes(1))
     stub("display_get_default", lambda: display)
     m.cpu.mem_write(symbols["power_state"], bytes([2]))
     m.tick(150)
@@ -560,6 +570,14 @@ def check(ap, build, identifier="system_appearance"):
     tap("实时模糊")
     wait()
     assert sample(launcher) == bytes([70, 0, 0, 255])
+    def check_battery(rgb):
+        mask = m.words(battery + 52)[0]
+        assert mask != original_mask and m.words(mask, 4) == (0x1019, 36 << 16 | 64, 256, 9216)
+        data = m.words(mask + 16)[0]
+        assert m.words(data, 3) == (0xff000000 | rgb, rgb, 0x7b090807)
+        assert m.words(battery + 56)[0] == address + 512
+
+    check_battery(70)
     assert texture(launcher) == texture(widget) == texture(control) and not texture(
         notice
     )
@@ -632,8 +650,10 @@ def check(ap, build, identifier="system_appearance"):
     wait(3000)
     wait(500)
     assert sample(launcher) == bytes([0, 140, 0, 255])
+    check_battery(70 << 8)
     tap("静态背景")
     wait()
+    check_battery(70 << 8)
     assert m.nodes[widget_list]["style"][29] == 255
     assert m.nodes[widget_card]["style"][29] == 67
     assert texture(button) and m.nodes[button]["style"][29] == 97
@@ -653,6 +673,7 @@ def check(ap, build, identifier="system_appearance"):
     for zone in ("启动器", "控制中心", "控制中心按钮", "小部件"):
         tap(zone)
     wait()
+    assert m.words(battery + 52)[0] == original_mask
     assert not buffers and len(borrowed) == n
     for zone in ("启动器", "控制中心", "控制中心按钮", "小部件"):
         tap(zone)

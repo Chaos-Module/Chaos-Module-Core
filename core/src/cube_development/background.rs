@@ -53,6 +53,8 @@ static mut LAST_ROOTS: [u32; 5] = [0; 5];
 static mut ASLEEP: bool = false;
 static mut RETIRED: bool = false;
 static mut ACTIVE: usize = 0;
+#[cfg(not(chaos_p67_v4))]
+static mut FRAME_ID: u32 = 0;
 static mut GENERATION: u32 = 0;
 static mut SETTINGS: Option<Config> = None;
 static mut CACHE: Cache = Cache::new();
@@ -94,6 +96,11 @@ unsafe fn dispose(i: usize) {
     let last = core::mem::take(&mut LAYERS[i]);
     if last.parent == 0 {
         return;
+    }
+    #[cfg(not(chaos_p67_v4))]
+    if i == 1 {
+        home::battery::clear();
+        RETIRED = true;
     }
     display::grid::live::detach(i, last.parent, false);
     if last.view != 0 && home::contains(last.parent, last.view) {
@@ -168,6 +175,8 @@ unsafe fn reset() {
     LAST_ROOTS = [0; 5];
     ASLEEP = false;
     RETIRED = true;
+    #[cfg(not(chaos_p67_v4))]
+    home::battery::clear();
     controls::clear();
     surfaces::reset();
     for i in 0..5 {
@@ -188,6 +197,8 @@ unsafe fn reclaim() {
     }
     let mut batch = Batch::default();
     let mut done = controls::retire(&mut batch);
+    #[cfg(not(chaos_p67_v4))]
+    { done &= home::battery::retire(&mut batch); }
     if !SETTINGS.is_some_and(|c| c.back.is_some()) {
         for image in &mut *ptr::addr_of_mut!(FRAMES) {
             done &= image.retire(&mut batch);
@@ -342,6 +353,8 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
                     && !bg.expired(clock())
                 {
                     ACTIVE = next;
+                    #[cfg(not(chaos_p67_v4))]
+                    { FRAME_ID = FRAME_ID.wrapping_add(1); }
                     bg.publish(id, hash);
                 }
             }
@@ -452,6 +465,12 @@ pub(crate) unsafe fn tick() {
         }
         let previous = ACTIVE;
         update(cfg, now, roots, &mut batch, true);
+        #[cfg(not(chaos_p67_v4))]
+        if LAYERS[1].parent == roots[1] && LAYERS[1].view == 0 {
+            if let Some(frame) = backdrop() {
+                REFRESH_PREVIEWS |= home::battery::update(roots[1], frame, FRAME_ID, now, true, &mut batch);
+            }
+        }
         if ACTIVE != previous {
             let texture = FRAMES[ACTIVE].handle();
             for (i, &root) in roots.iter().enumerate() {
@@ -496,6 +515,14 @@ pub(crate) unsafe fn tick() {
             0
         }
     });
+    #[cfg(not(chaos_p67_v4))]
+    if parents[1] != 0 && !transparent {
+        if let Some(frame) = backdrop() {
+            if home::battery::update(parents[1], frame, FRAME_ID, now, false, &mut batch) {
+                dirty |= 2;
+            }
+        }
+    }
     dirty |= surfaces::update(now, parents, transparent);
     if let Some(atlas) = material() {
         dirty |= controls::update(roots, cfg.flags, cfg.alpha, GENERATION, atlas, &mut batch);

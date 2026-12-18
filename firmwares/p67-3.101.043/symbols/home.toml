@@ -147,3 +147,11 @@ isa = "data"
 prototype = "widget xlist class"
 status = "static_recovered"
 evidence = "P67 .043 AP class base xwin at +0, xlist name pointer 0x2CCAB2A0 at +20. Mirage half swipe: direct widget child spanning y=43..479."
+
+[[symbol]]
+name = "home_battery_class"
+address = 0x2CD198DC
+isa = "data"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "AP +0xC598DC: 62x32 class with event 0x0C4C22CD. DRAW_MAIN at 0x0C4C1D68 submits +0x34 mask before +0x38 charging art. Stock ROMFS charge_cont.bin is 64x36 I8."

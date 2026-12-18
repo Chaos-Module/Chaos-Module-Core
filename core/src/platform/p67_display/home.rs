@@ -294,32 +294,7 @@ pub(crate) unsafe fn notification_image() -> u32 {
     if asset.header[0] != 0 {
         return asset.header.as_ptr() as u32;
     }
-    let fd = platform::fs_open(NOTICE_PATH.as_ptr(), platform::O_RDONLY, 0);
-    if fd < 0 {
-        return 0;
-    }
-    let mut header = [0u8; 12];
-    let mut extra = 0u8;
-    let read = |out: &mut [u8]| {
-        let mut pos = 0;
-        for _ in 0..16 {
-            let ask = (out.len() - pos).min(4096);
-            let n = platform::fs_read(fd, out.as_mut_ptr().add(pos).cast(), ask as u32);
-            if n <= 0 || n as usize > ask {
-                return false;
-            }
-            pos += n as usize;
-            if pos == out.len() {
-                return true;
-            }
-        }
-        false
-    };
-    let valid = read(&mut header)
-        && header == [25, 10, 0, 0, 96, 0, 96, 0, 96, 0, 0, 0]
-        && read(&mut asset.payload)
-        && platform::fs_read(fd, ptr::addr_of_mut!(extra).cast(), 1) == 0;
-    if platform::fs_close(fd) != 0 || !valid {
+    if !read_indexed(NOTICE_PATH, 96, 96, &mut asset.payload) {
         return 0;
     }
     for color in asset.payload[..1024].chunks_exact_mut(4) {
@@ -366,4 +341,39 @@ pub(crate) unsafe fn draw_glass(
     d[13] = d[12];
     let area = [x, y, x + width as i32 - 1, y + height as i32 - 1];
     submit(layer, d.as_ptr(), area.as_ptr());
+}
+
+#[cfg(not(chaos_p67_v4))]
+pub(crate) mod battery;
+
+unsafe fn read_indexed(path: &[u8], w: u8, h: u8, payload: &mut [u8]) -> bool {
+    let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY, 0);
+    if fd < 0 {
+        return false;
+    }
+    let mut header = [0u8; 12];
+    let mut extra = 0u8;
+    let read = |out: &mut [u8]| {
+        let mut pos = 0;
+        for _ in 0..16 {
+            let ask = (out.len() - pos).min(4096);
+            let n = platform::fs_read(fd, out.as_mut_ptr().add(pos).cast(), ask as u32);
+            if n <= 0 || n as usize > ask {
+                return false;
+            }
+            pos += n as usize;
+            if pos == out.len() {
+                return true;
+            }
+        }
+        false
+    };
+    let valid = read(&mut header)
+        && header == [25, 10, 0, 0, w, 0, h, 0, w, 0, 0, 0]
+        && read(payload)
+        && platform::fs_read(fd, ptr::addr_of_mut!(extra).cast(), 1) == 0;
+    if platform::fs_close(fd) != 0 || !valid {
+        return false;
+    }
+    true
 }
