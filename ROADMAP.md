@@ -1051,3 +1051,9 @@ P67 3.101.043 的 LogLevel Cube 提供八级独立开关、仅开启 EMERG 和�
 - CH-BEAUTY-001/002：读取原厂 charge_cont.bin 的 I8 遮罩，将黑色部分与当前模糊帧合成。按钮玻璃在原生背景绘制结束后提交，不占用图标子节点。关闭时恢复原始遮罩和按钮样式。
 - CH-LAUNCH-001：原厂 0x0C515444 会跳过独立动画未结束的图标。切换 RW6 参数时等待网格和图标都空闲，合并期间的设置，只刷新最终布局。
 - 通过 --approve-cube all 构建和 tests/run_appearance_checks.py 的 system_appearance ARM 回归。隔离 Mirage 使用同一构建的 Core 和 Cube，在浅色测试表盘查看展开和部分拖动的电池背景，切换勿扰开关，切换图标布局、关闭三项 RW6 设置并返回滚动。release 另行构建并通过 verify_release.py，尚未在实体设备验收。
+
+### P67 3.101.043 表盘目录直接加载
+
+仅 Core 和完整包直接从安装器解包位置读取图片、内置 Cube 和手动加载的 chaos_core.bin。手动注入检查当前表盘路径、资源存在性和 Core Adler-32，不再逐个 cp、mv 或复制资源目录。安装器表盘必须保留，删除或替换会影响依赖它的资源。自启动注册仍使用 /data/chaos/chaos_core.ko，注册或已注册版本更新时才单独保存并核验。其他目标沿用原部署方式。
+
+两个 release 包各通过 36 项 Lua 场景，分发和常规完整构建产物校验通过。隔离 Mirage 中完整版从表盘目录 insmod 成功，主页与系统美化可打开。未实测实体设备耗时和重启自启动。
