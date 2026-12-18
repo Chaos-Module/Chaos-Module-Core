@@ -272,8 +272,18 @@ def verify(ap, build):
     assert m.catalog_reads == 1 and m.detail_opens == 0
     assert "正在计算" in m.texts()
     outgoing = set(m.nodes)
+    front, = (n for n in m.nodes.values() if n.get("size") == (336, 480)
+              and n["style"].get(7) == 336)
     for frame in range(1, 13):
         m.frame()
+        shade, = (n for n in m.nodes.values() if n.get("size") == (336, 480)
+                  and 0 < n["style"].get(33, 0) < 148)
+        rear = m.nodes[shade["parent"]]
+        clip = m.nodes[rear["parent"]]
+        assert front["size"] == rear["size"] == clip["size"] == (336, 480)
+        left = (clip["style"][7] + 2**31) % 2**32 - 2**31
+        assert left + 336 == front["style"][7]
+        assert abs(3 * (left + rear["style"][7]) - left) <= 2
         if frame in (4, 12):
             m.tick(150)
             assert m.catalog_reads == 1 and m.detail_opens == 0
