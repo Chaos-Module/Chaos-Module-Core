@@ -56,6 +56,15 @@ static mut PAGE_LAYER: Option<transition::Body> = None;
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
+// Passive owner updates must never retire a layer midway through a push.
+// Explicit taps, route changes and module removal still set DIRTY immediately.
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+static mut REFRESH_PENDING: bool = false;
+
+#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) unsafe fn transitioning() -> bool {
+    transition::active() || crate::navigation::transitioning()
+}
 static mut ENTRY_PAGE:Option<(usize,u32)>=None;
 unsafe fn entry_page()->u32{
     ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
@@ -355,6 +364,8 @@ pub(crate) unsafe fn destroy() {
     }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    { REFRESH_PENDING = false; }
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 2];
     BOOKMARKS = [None; LIST_BOOKMARKS];
@@ -373,7 +384,11 @@ pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
 #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) unsafe fn refresh_owner(owner: u32) {
     if VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_, id)| id == owner) {
-        DIRTY = true;
+        if transitioning() {
+            REFRESH_PENDING = true;
+        } else {
+            DIRTY = true;
+        }
     }
 }
 
@@ -404,9 +419,14 @@ pub(crate) unsafe fn clock() {
 
 pub(crate) unsafe fn repaint() {
     input_routes();
-    if !VISIBLE || !DIRTY || ROOT.is_null() {
-        return;
+    if !VISIBLE || ROOT.is_null() { return; }
+    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    if REFRESH_PENDING {
+        if !DIRTY && transitioning() { return; }
+        REFRESH_PENDING = false;
+        DIRTY = true;
     }
+    if !DIRTY { return; }
     cancel_repaint();
     #[cfg(chaos_target_generated)]
     if keyboard_motion::closing() { return; }
@@ -553,7 +573,10 @@ pub(crate) unsafe fn repaint() {
         DELETE_PERMIT = file_permit;
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
         #[cfg(chaos_application_service)]
-        if status == 0 { provider_route::rendered(); }
+        {
+            platform::p67_apps::finish_render();
+            if status == 0 { provider_route::rendered(); }
+        }
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
         DELETE_PERMIT=None;
         if let Some(mode)=NAVIGATE {

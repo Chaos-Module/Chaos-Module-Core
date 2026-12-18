@@ -106,6 +106,13 @@ impl State {
     };
 }
 static mut STATE: State = State::EMPTY;
+// One rendering callback, one catalog read. Only the approved manager can
+// reuse its host-owned LIST for SIZE. Never trust mutable Cube row data, or
+// reuse this for a launch, edit, confirmation, event or subsequent render.
+static mut RENDER_LIST: Option<(u32, Snapshot)> = None;
+pub(crate) unsafe fn finish_render() {
+    RENDER_LIST = None;
+}
 // A separately approved reader owns only its incremental size scan. It can
 // never attach as the manager, consume uninstall permits or change preferences.
 static mut READER: State = State::EMPTY;
@@ -159,9 +166,8 @@ fn calculate(state: &mut State, s: &Snapshot, c: &mut Catalog, bits: u64) -> Res
         state.scan = Some(size::Scan::new(pkg, s.revision));
     }
     let scan = state.scan.as_mut().ok_or(-5)?;
-    if scan.result.is_none() {
-        scan.advance();
-    }
+    // The first directory walk belongs to a settled owner tick, not the
+    // frame constructing the incoming page.
     c.entries[i].bytes = scan.result.unwrap_or(Err(-11))?;
     Ok(0)
 }
@@ -319,13 +325,19 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     if state.removal.busy() && !matches!(op, LIST | SYSTEM | SIZE) {
         return Err(-115);
     }
-    let mut s = if matches!(op, LIST | SYSTEM | SIZE) {
-        Snapshot::listing()?
-    } else {
-        Snapshot::load()?
+    let rendering = !reader && !cube_pages::event_owner(owner);
+    let recent = (*ptr::addr_of_mut!(RENDER_LIST)).take();
+    let mut s = match recent {
+        Some((source, snapshot)) if rendering && op == SIZE && source == owner => snapshot,
+        _ if matches!(op, LIST | SYSTEM | SIZE) => Snapshot::listing()?,
+        _ => Snapshot::load()?,
     };
     if matches!(op, LIST | SYSTEM) {
-        return read(state, &s, c, op == SYSTEM);
+        let result = read(state, &s, c, op == SYSTEM)?;
+        if rendering && op == LIST {
+            RENDER_LIST = Some((owner, s));
+        }
+        return Ok(result);
     }
     if c.version != 1 {
         return Err(-71);
@@ -372,11 +384,12 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// without hidden records does no registry or filesystem work.
 pub(crate) unsafe fn tick() {
     access::tick();
+    let moving = cube_pages::transitioning();
     let reader = &mut *ptr::addr_of_mut!(READER);
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {
             reader.scan = None;
-        } else if reader.scan.as_mut().is_some_and(|s| s.advance()) {
+        } else if !moving && reader.scan.as_mut().is_some_and(|s| s.advance()) {
             cube_pages::refresh_owner(reader.owner);
         }
     }
@@ -387,7 +400,7 @@ pub(crate) unsafe fn tick() {
     let visible = cube_pages::visible_owner(state.owner);
     if !visible || !state.detail {
         state.scan = None;
-    } else if state.scan.as_mut().is_some_and(|s| s.advance()) {
+    } else if !moving && state.scan.as_mut().is_some_and(|s| s.advance()) {
         cube_pages::refresh_owner(state.owner);
     }
     if state.removal.tick() {
@@ -400,6 +413,9 @@ pub(crate) unsafe fn tick() {
     } else if state.removal.busy() {
         return;
     }
+    // Keep removals and capability revocations responsive, but leave
+    // registry scans and disk reconciliation until after the reveal.
+    if moving { return; }
     if state.delay > 0 {
         state.delay -= 1;
         return;

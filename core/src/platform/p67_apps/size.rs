@@ -138,7 +138,17 @@ impl Scan {
         if self.result.is_some() {
             return false;
         }
-        for _ in 0..24 {
+        let start = unsafe { platform::motion_milliseconds() };
+        for step in 0..24 {
+            if step > 0 && step % 4 == 0 {
+                if let Some(t) = start {
+                    if unsafe { platform::motion_milliseconds() }
+                        .is_some_and(|now| now.wrapping_sub(t) >= 3)
+                    {
+                        break;
+                    }
+                }
+            }
             let result = match self.step() {
                 Ok(false) => continue,
                 Ok(true) => Ok(self.bytes),

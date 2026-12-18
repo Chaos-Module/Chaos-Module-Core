@@ -44,7 +44,16 @@ class Watch(ToolsProbe):
     def put(self, ptr, *values):
         self.cpu.mem_write(ptr, struct.pack("<" + "I"*len(values), *values))
 
+    def open(self, pointer, flags):
+        path = self.name(pointer)
+        if path == VISIBLE:
+            self.catalog_reads += 1
+        if path.startswith(DEMO):
+            self.detail_opens += 1
+        return super().open(pointer, flags)
+
     def start(self, build, packages):
+        self.catalog_reads = self.detail_opens = 0
         self.worker_instruction_budget = 300_000_000
         self.commands = []
         self.pending_context = None
@@ -255,9 +264,25 @@ def verify(ap, build):
     assert set(NAMES).issubset(m.texts()), m.texts()
     assert m.nodes[m.card("Clock")]["size"] == (324, 187)
     assert m.nodes[m.card("显示中")]["size"] == (148, 58)
-    m.press("Clock")
+    # Interleave the 150ms owner tick with real 16ms motion frames. A size
+    # refresh used to destroy the outgoing list before the spring settled.
+    m.catalog_reads = m.detail_opens = 0
+    m.event(m.card("Clock"), 7)
+    m.frame()
+    assert m.catalog_reads == 1 and m.detail_opens == 0
+    assert "正在计算" in m.texts()
+    outgoing = set(m.nodes)
+    for frame in range(1, 13):
+        m.frame()
+        if frame in (4, 12):
+            m.tick(150)
+            assert m.catalog_reads == 1 and m.detail_opens == 0
+            assert outgoing <= m.nodes.keys()
+            assert any(entry[1] == 16 for entry in m.timers.values())
+    m.frame(4000)
     for _ in range(3):
         m.settle()
+    assert m.detail_opens > 0
     assert {"应用详情", "1.5 KB", "2.1"}.issubset(m.texts()), m.texts()
     m.press("打开应用")
     assert m.commands == [("launch", package("Clock").encode())]
