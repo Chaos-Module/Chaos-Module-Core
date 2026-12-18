@@ -7,8 +7,9 @@ use core::{ffi::c_void, ptr};
 pub(crate) struct Layers {
     pub background: *mut c_void,
     pub foreground: *mut c_void,
-    /// The lower page only draws the area left of the front page. Its
-    /// canvas stays full-size so clipping never reflows text or rows.
+    /// On a push the opaque incoming page already covers the lower page, so
+    /// avoid a per-frame parent resize. On a pop, clip the exposed lower page
+    /// while keeping its canvas full-size so text and rows never reflow.
     pub clip: *mut c_void,
 }
 
@@ -47,7 +48,7 @@ impl PageLayer {
         Layers {
             background: previous.canvas,
             foreground: next.canvas,
-            clip: previous.clip,
+            clip: if forward { ptr::null_mut() } else { previous.clip },
         }
     }
 }
