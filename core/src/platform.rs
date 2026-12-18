@@ -9,6 +9,8 @@
 use core::ffi::c_void;
 
 use crate::generated_symbols::*;
+#[cfg(all(feature="cube-intake", chaos_log_mask))]
+pub(crate) mod log_mask;
 #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) mod p67_display;
 #[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]

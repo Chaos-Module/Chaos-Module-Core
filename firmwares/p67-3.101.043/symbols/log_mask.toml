@@ -1,0 +1,17 @@
+# P67 3.101.043 AP 519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec.
+[[symbol]]
+name = "syslog_mask"
+address = 0x200C8958
+isa = "data"
+prototype = "volatile uint8_t"
+status = "static_recovered"
+evidence = "Literal at 0x0C1F0CF4, LDRB/STRB at 0x0C1F0CE8/EA. A read must not call the setter with zero."
+
+[[symbol]]
+name = "syslog_exchange"
+address = 0x0C1F0CE1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int mask)"
+status = "static_recovered"
+evidence = "Eight calls from the stock setlogmask command at 0x0C6EE870..0x0C6EE8B6. Stores low byte unconditionally and returns the prior byte."
