@@ -159,13 +159,27 @@ def check_navigation(probe, n67):
             probe.cpu.mem_write(indev + 0x40, bytes([direction << 4]))
         probe.event(target, gesture_code, indev)
 
+    def pages():
+        return [h for h, n in probe.nodes.items() if n.get('size') == (336, 480)
+                and n['events'] and probe.nodes.get(n['parent'], {}).get('parent') == root]
+
+    def offset(handle):
+        return struct.unpack('<i', struct.pack('<I', probe.nodes[handle]['style'][7]))[0]
+
+    def rear_position(rear, front):
+        viewport = probe.nodes[rear]['parent']
+        assert probe.nodes[rear]['size'] == probe.nodes[viewport]['size'] == (336, 480)
+        assert offset(viewport) + 336 == offset(front)
+        x = offset(viewport) + offset(rear)
+        assert abs(3 * x + 336 - offset(front)) <= 2
+        return x
+
     home_more = header(258)
     home_back = header(6)
     probe.event(header(258), 7)
     assert not rows('关于')
     probe.frame()
-    home, settings = [handle for handle, node in probe.nodes.items()
-                      if node['parent'] == root and node.get('size') == (336, 480) and node['events']]
+    home, settings = pages()
 
     def shade_of(page):
         scrim, = [handle for handle, node in probe.nodes.items()
@@ -184,13 +198,13 @@ def check_navigation(probe, n67):
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
     probe.frame(64)
     before = probe.nodes[settings]['style'][7]
-    home_x = struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
+    home_x = rear_position(home, settings)
     assert -112 < home_x < 0 < before < 336
     assert shown(home_more) and shown(home_back) and shown(settings_back)
     assert 0 < probe.nodes[scrim]['style'][33] < 148
     if not n67:
         # Two callbacks at the same timestamp must not invalidate either page.
-        layers = (home, settings, scrim)
+        layers = (home, probe.nodes[home]['parent'], settings, scrim)
         writes = [probe.slide_writes[h] for h in layers]
         probe.frame(0)
         assert [probe.slide_writes[h] for h in layers] == writes
@@ -209,9 +223,7 @@ def check_navigation(probe, n67):
     probe.event(about, 7)
     probe.frame()
     scrim = shade_of(settings)
-    detail, = [handle for handle, node in probe.nodes.items()
-               if node['parent'] == root and node.get('size') == (336, 480)
-               and handle not in (home, settings)]
+    detail, = [h for h in pages() if h not in (home, settings)]
     probe.frame(128)
     assert rows('Chaos Core') and shown(about)
     in_progress = probe.nodes[detail]['style'][7]
@@ -300,11 +312,13 @@ def check_navigation(probe, n67):
     probe.frame()
     probe.frame(4_000)
     row, = rows('关于')
-    surface = next(handle for handle, node in probe.nodes.items()
-                   if handle != home and node['parent'] == root and node.get('size') == (336, 480))
+    surface, = [h for h in pages() if h != home]
 
     def backdrop_x():
-        return struct.unpack('<i', struct.pack('<I', probe.nodes[home]['style'][7]))[0]
+        if surface in probe.nodes:
+            return rear_position(home, surface)
+        assert offset(probe.nodes[home]['parent']) == 0
+        return offset(home)
 
     probe.pointer = (125, 360)
     probe.event(row, 1, indev)

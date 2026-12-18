@@ -1,6 +1,6 @@
 //! Chaos-owned navigation within the launcher activity.
 use crate::{app, components, homepage, platform};
-use crate::page_transition::PageTransition;
+use crate::page_transition::{PageLayer, PageTransition};
 use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
@@ -15,13 +15,14 @@ const SWIPE_EDGE_WIDTH: i32 = 44;
 
 #[derive(Clone, Copy)]
 struct Page {
-    surface: *mut c_void,
+    layer: PageLayer,
     descriptor: *mut app::FirmwarePageDescriptor,
 }
 
 impl Page {
     const EMPTY: Self = Self {
-        surface: ptr::null_mut(), descriptor: ptr::null_mut(),
+        layer: PageLayer { clip: ptr::null_mut(), canvas: ptr::null_mut() },
+        descriptor: ptr::null_mut(),
     };
 
     unsafe fn pause(self) {
@@ -43,7 +44,7 @@ impl Page {
     unsafe fn destroy(self) {
         if let Some(descriptor) = self.descriptor.as_ref() {
             if let Some(destroy) = descriptor.on_ui_destroy { destroy(self.descriptor.cast()); }
-            platform::lvx_object_delete(self.surface);
+            self.layer.delete();
         }
     }
 }
@@ -60,7 +61,7 @@ static mut ROOT: *mut c_void = ptr::null_mut();
 static mut STACK: [Page; STACK_CAPACITY] = [Page::EMPTY; STACK_CAPACITY];
 static mut DEPTH: usize = 0;
 #[cfg(not(chaos_lvgl8))]
-pub(crate) unsafe fn pointer_page()->u32 { STACK[DEPTH].surface as u32 }
+pub(crate) unsafe fn pointer_page()->u32 { STACK[DEPTH].layer.canvas as u32 }
 static mut PENDING: Option<Request> = None;
 static mut FOLLOW_UP: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
@@ -77,10 +78,10 @@ static mut EDGE_PRESS: Option<(i32, i32)> = None;
 
 pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if root.is_null() { return root; }
-    let home = chaos_ui::page_surface(&components::backend(), root);
-    if home.is_null() { return root; }
+    let Some(layer) = PageLayer::create(root) else { return root; };
+    let home = layer.canvas;
     ROOT = root;
-    STACK[0] = Page { surface: home, ..Page::EMPTY };
+    STACK[0] = Page { layer, ..Page::EMPTY };
     bind_back_gesture(home);
     home
 }
@@ -163,14 +164,14 @@ unsafe fn enqueue(request: Request) {
     if !TIMER.is_null() {
         PENDING = Some(request);
         if DEPTH == 0 && matches!(request, Request::Open(..)) {
-            capture_gesture(STACK[0].surface, true);
+            capture_gesture(STACK[0].layer.canvas, true);
         }
     }
 }
 
 unsafe fn cancel() {
     if DEPTH == 0 && matches!(PENDING, Some(Request::Open(..))) {
-        capture_gesture(STACK[0].surface, false);
+        capture_gesture(STACK[0].layer.canvas, false);
     }
     PENDING = None;
     let timer = ptr::replace(ptr::addr_of_mut!(TIMER), ptr::null_mut());
@@ -245,17 +246,17 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     }
     match request {
         Some(Request::Open(descriptor, module)) => {
-            let surface = chaos_ui::page_surface(&components::backend(), ROOT);
-            if surface.is_null() {
-                if DEPTH == 0 { capture_gesture(STACK[0].surface, false); }
+            let Some(layer) = PageLayer::create(ROOT) else {
+                if DEPTH == 0 { capture_gesture(STACK[0].layer.canvas, false); }
                 return;
-            }
-            let next = Page { surface, descriptor };
+            };
+            let surface = layer.canvas;
+            let next = Page { layer, descriptor };
             if let Some(index) = module { crate::cube_pages::prepare_opening(index); }
             if let Some(create) = (*descriptor).on_create {
                 if create(descriptor.cast(), surface, ptr::null_mut()) != 0 {
                     next.destroy();
-                    if DEPTH == 0 { capture_gesture(STACK[0].surface, false); }
+                    if DEPTH == 0 { capture_gesture(STACK[0].layer.canvas, false); }
                     return;
                 }
             }
@@ -267,8 +268,8 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             capture_gesture(surface, true);
             next.resume();
             if !start_transition(true) {
-                if DEPTH == 1 { capture_gesture(previous.surface, false); }
-                set_visible(previous.surface, false);
+                if DEPTH == 1 { capture_gesture(previous.layer.canvas, false); }
+                set_visible(previous.layer.canvas, false);
             }
         }
         Some(Request::Back) if DEPTH > 0 => {
@@ -284,12 +285,14 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
 unsafe fn start_transition(forward: bool) -> bool {
     let lower = STACK[DEPTH - 1];
     let upper = STACK[DEPTH];
-    set_visible(lower.surface, true);
-    set_visible(upper.surface, true);
-    let Some(mut transition) = PageTransition::begin(lower.surface, upper.surface, forward, animate_transition)
+    set_visible(lower.layer.canvas, true);
+    set_visible(upper.layer.canvas, true);
+    let Some(mut transition) = PageTransition::with_layers(
+        lower.layer.behind(upper.layer), forward, None, animate_transition,
+    )
         else { return false; };
     if !forward && matches!(FOLLOW_UP, Some(Request::Back)) { transition.expedite(); }
-    if DEPTH == 1 { capture_gesture(STACK[0].surface, true); }
+    if DEPTH == 1 { capture_gesture(STACK[0].layer.canvas, true); }
     TRANSITION = Some(transition);
     install_swipe_edge();
     true
@@ -368,8 +371,8 @@ unsafe fn set_visible(surface: *mut c_void, visible: bool) {
 }
 
 unsafe fn show_layers(upper_visible: bool) {
-    set_visible(STACK[DEPTH].surface, upper_visible);
-    set_visible(STACK[DEPTH - 1].surface, !upper_visible);
+    set_visible(STACK[DEPTH].layer.canvas, upper_visible);
+    set_visible(STACK[DEPTH - 1].layer.canvas, !upper_visible);
 }
 
 unsafe fn pop() {
@@ -378,7 +381,7 @@ unsafe fn pop() {
     outgoing.destroy();
     STACK[DEPTH] = Page::EMPTY;
     DEPTH -= 1;
-    set_visible(STACK[DEPTH].surface, true);
+    set_visible(STACK[DEPTH].layer.canvas, true);
     STACK[DEPTH].resume();
 }
 
@@ -388,7 +391,7 @@ unsafe fn finish_transition() {
     remove_swipe_edge();
     transition.finish();
     show_layers(forward);
-    if DEPTH == 1 { capture_gesture(STACK[0].surface, false); }
+    if DEPTH == 1 { capture_gesture(STACK[0].layer.canvas, false); }
     if !forward { pop(); }
 }
 
@@ -419,6 +422,8 @@ pub(crate) unsafe fn destroy() {
         STACK[DEPTH] = Page::EMPTY;
         DEPTH -= 1;
     }
+    // The launcher destroys the home tree. Retire its extra viewport too.
+    crate::motion::forget_tree(STACK[0].layer.clip);
     STACK[0] = Page::EMPTY;
     ROOT = ptr::null_mut();
 }

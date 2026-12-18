@@ -1,15 +1,13 @@
 //! Keep both surfaces alive during navigation.
 use crate::{components, platform};
 use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, THEME};
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Layers {
     pub background: *mut c_void,
     pub foreground: *mut c_void,
-    /// On a push the opaque incoming page already covers the lower page, so
-    /// avoid a per-frame parent resize. On a pop, clip the exposed lower page
-    /// while keeping its canvas full-size so text and rows never reflow.
+    /// Fixed-size viewport for the part of the rear canvas still exposed.
     pub clip: *mut c_void,
 }
 
@@ -45,11 +43,11 @@ impl PageLayer {
 
     pub(crate) fn pair(self, incoming: Self, forward: bool) -> Layers {
         let (previous, next) = if forward { (self, incoming) } else { (incoming, self) };
-        Layers {
-            background: previous.canvas,
-            foreground: next.canvas,
-            clip: if forward { ptr::null_mut() } else { previous.clip },
-        }
+        previous.behind(next)
+    }
+
+    pub(crate) fn behind(self, front: Self) -> Layers {
+        Layers { background: self.canvas, foreground: front.canvas, clip: self.clip }
     }
 }
 
@@ -63,13 +61,6 @@ pub(crate) struct PageTransition {
 }
 
 impl PageTransition {
-    pub(crate) unsafe fn begin(background: *mut c_void, foreground: *mut c_void,
-        forward: bool, tick: platform::LvTimerCb) -> Option<Self>
-    {
-        let layers = Layers { background, foreground, clip: ptr::null_mut() };
-        Self::with_layers(layers, forward, None, tick)
-    }
-
     pub(crate) unsafe fn with_layers(layers: Layers, forward: bool,
         interrupted: Option<Spring>, tick: platform::LvTimerCb) -> Option<Self>
     {
@@ -153,16 +144,18 @@ impl PageTransition {
         // Repeated drag samples and slow spring tails often round to the
         // same pixels. Avoid invalidating a whole page for an identical value.
         let old = self.painted.as_ref();
-        if old.is_none_or(|p| p.background_x != frame.background_x) {
-            PagePush::place(&b, self.layers.background, frame.background_x);
+        // The viewport's right edge matches the incoming page pixel for
+        // pixel. Counter-translate the canvas so its world position is still
+        // background_x. Both surfaces stay full size, avoiding layout changes
+        // and drawing text, gradients or the dimmer under the other page.
+        let viewport_x = frame.foreground_x - THEME.screen_w;
+        let rear_x = frame.background_x - viewport_x;
+        if old.is_none_or(|p| p.background_x - (p.foreground_x - THEME.screen_w) != rear_x) {
+            PagePush::place(&b, self.layers.background, rear_x);
         }
         if old.is_none_or(|p| p.foreground_x != frame.foreground_x) {
+            PagePush::place(&b, self.layers.clip, viewport_x);
             PagePush::place(&b, self.layers.foreground, frame.foreground_x);
-        }
-        let clip = self.layers.clip;
-        let width = frame.foreground_x.max(1);
-        if !clip.is_null() && old.is_none_or(|p| p.foreground_x.max(1) != width) {
-            (b.object_set_size)(clip, width, THEME.screen_h);
         }
         if old.is_none_or(|p| p.shade != frame.shade) {
             platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
@@ -174,9 +167,7 @@ impl PageTransition {
         let b = components::backend();
         PagePush::place(&b, self.layers.background, 0);
         PagePush::place(&b, self.layers.foreground, 0);
-        if !self.layers.clip.is_null() {
-            (b.object_set_size)(self.layers.clip, THEME.screen_w, THEME.screen_h);
-        }
+        PagePush::place(&b, self.layers.clip, 0);
         platform::lv_timer_del(self.timer);
         if !self.shade.is_null() { platform::lvx_object_delete(self.shade); }
     }
