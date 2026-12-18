@@ -550,3 +550,40 @@ fn full_catalog_distinguishes_a_stock_mirror_from_a_65th_application() {
         assert!(book.read([active.as_bytes(), hidden.as_bytes()]).is_err());
     }
 }
+
+#[test]
+fn inspection_isolates_incompatible_records_and_unreadable_sources() {
+    use catalog::{INVALID_ACTIVE, INVALID_HIDDEN, INVALID_ROW};
+    use snapshot::Snapshot;
+    let valid = br#"{"InstalledApps":[{"package":"org.ok"}]}"#;
+    let mixed = br#"{"InstalledApps":[null,{"package":"bad/id"},{"package":"org.one","locked":1},{"package":"org.two"},{"package":"org.x","package":"org.y"}]}"#;
+    let padded = [b"\xef\xbb\xbf".as_slice(), valid, b"\0"].concat();
+    let huge = vec![b' '; catalog::MAX_VIEW + 1];
+    for (active, hidden, status, count) in [
+        (mixed.as_slice(), catalog::EMPTY, INVALID_ROW, 2),
+        (valid, b"", INVALID_HIDDEN, 1),
+        (valid, b"not JSON", INVALID_HIDDEN, 1),
+        (valid, &huge, INVALID_HIDDEN, 1),
+        (b"{", valid, INVALID_ACTIVE, 1),
+        (&padded, catalog::EMPTY, INVALID_ACTIVE, 1),
+    ] {
+        fs(|s| *s = Fs::default());
+        put(A, active);
+        put(B, hidden);
+        assert!(Snapshot::load().is_err());
+        let mut view = Snapshot::listing().unwrap();
+        assert_eq!((view.issues, view.book().count), (status, count));
+        if status == INVALID_ROW {
+            assert_eq!(catalog::name(&view.book().rows[0].entry.package), b"org.one");
+            assert!(view.book().rows[0].entry.locked());
+            assert_eq!(catalog::name(&view.book().rows[1].entry.package), b"org.two");
+        }
+        assert_eq!(view.save(true, true, true), Err(-30));
+        assert_eq!(view.prepare_uninstall(1), Err(-30));
+        fs(|s| {
+            assert_eq!(s.files[A], active);
+            assert_eq!(s.files[B], hidden);
+            assert!(s.handles.is_empty());
+        });
+    }
+}

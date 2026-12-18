@@ -69,23 +69,33 @@ pub(super) fn snapshot() -> Result<Files> {
 }
 /// Inspection tolerates bad preference lengths and larger JSON without
 /// relaxing snapshot(), recover() or commit() for mutable callers.
-pub(super) fn listing() -> Result<(Files, bool)> {
+pub(super) fn listing() -> Result<(Files, u32)> {
     recover()?;
-    let mut invalid = false;
-    let mut preference = |i| match read(i) {
-        Err(BAD) => {
-            invalid = true;
-            Bytes::zeroed(0)
+    let mut invalid = 0;
+    let mut inspect = |i: usize, issue| {
+        let result = if i < 2 {
+            disk::load(PATHS[i].live, MAX_VIEW, i != 0)
+        } else {
+            read(i)
+        };
+        match result {
+            Err(e) if e == BAD || (e == -2 && i == 0) => {
+                // Missing optional files already return an empty buffer. An
+                // existing empty/oversize file must still block mutations.
+                invalid |= issue;
+                Bytes::zeroed(0)
+            }
+            other => other,
         }
-        other => other,
     };
+    let pref = super::snapshot::INVALID_PREFERENCES;
     let files = [
-        disk::load(PATHS[0].live, MAX_VIEW, false)?,
-        disk::load(PATHS[1].live, MAX_VIEW, true)?,
-        preference(2)?,
-        preference(3)?,
-        preference(4)?,
-        preference(5)?,
+        inspect(0, super::catalog::INVALID_ACTIVE)?,
+        inspect(1, super::catalog::INVALID_HIDDEN)?,
+        inspect(2, pref)?,
+        inspect(3, pref)?,
+        inspect(4, pref)?,
+        inspect(5, pref)?,
     ];
     Ok((files, invalid))
 }

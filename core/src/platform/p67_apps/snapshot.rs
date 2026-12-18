@@ -163,14 +163,14 @@ fn encode_scope(book: &Book, old: &[u8], capture: &mut Capture<'_>) -> Result<By
 
 impl Snapshot {
     pub fn load() -> Result<Self> {
-        Self::parse(journal::snapshot()?, false, false)
+        Self::parse(journal::snapshot()?, false, 0)
     }
     // P67 serializes its entire live PM vector when another app is removed
     // or installed. A temporarily registered app can then appear twice. Only
     // the approved owner can attest that both entries still describe the same
     // installation. All ordinary listings and writes remain strict.
     pub fn load_verified(mut attest: impl FnMut(&Row, &[u8]) -> Result<()>) -> Result<Self> {
-        let mut s = Self::parse(journal::snapshot()?, true, false)?;
+        let mut s = Self::parse(journal::snapshot()?, true, 0)?;
         if s.issues == 0 {
             return Ok(s);
         }
@@ -215,8 +215,7 @@ impl Snapshot {
         let (files, invalid) = journal::listing()?;
         Self::parse(files, true, invalid)
     }
-    fn parse(raw: [Bytes; COUNT], inspect: bool, invalid: bool) -> Result<Self> {
-        let mut issues = if invalid { INVALID_PREFERENCES } else { 0 };
+    fn parse(raw: [Bytes; COUNT], inspect: bool, mut issues: u32) -> Result<Self> {
         let mut hash = Sha256::new();
         for file in &raw {
             hash.update((file.len() as u32).to_le_bytes());

@@ -10,6 +10,9 @@ pub(super) const MAX_VIEW: usize = 2 * MAX_JSON;
 pub(super) const TRUNCATED: u32 = 64;
 pub(super) const DUPLICATE: u32 = 128;
 pub(super) const OVERSIZE: u32 = 256;
+pub(super) const INVALID_ACTIVE: u32 = 1024;
+pub(super) const INVALID_HIDDEN: u32 = 2048;
+pub(super) const INVALID_ROW: u32 = 4096;
 pub(super) const EMPTY: &[u8] = br#"{"InstalledApps":[]}"#;
 pub(super) const HIDDEN: u32 = 1;
 pub(super) const EXCLUDED: u32 = 2;
@@ -276,6 +279,18 @@ impl Book {
     pub fn find(&self, pkg: &Package) -> Option<usize> {
         self.entries().iter().position(|r| r.entry.package == *pkg)
     }
+    // Only for an incomplete display snapshot. Never fabricate a disk span.
+    pub fn append_registered(&mut self, package: Package, hidden: bool) {
+        if self.count == LIMIT || self.find(&package).is_some() {
+            return;
+        }
+        let mut row = Row::EMPTY;
+        row.entry.package = package;
+        row.entry.name[..44].copy_from_slice(&package);
+        row.entry.flags = LOCKED | if hidden { HIDDEN } else { 0 };
+        self.rows[self.count] = row;
+        self.count += 1;
+    }
     pub fn read(&mut self, sources: [&[u8]; 2]) -> Result<()> {
         match self.inspect(sources)? {
             0 => Ok(()),
@@ -293,14 +308,30 @@ impl Book {
             if input.len() > MAX_JSON {
                 issues |= OVERSIZE;
             }
-            let mut array = None;
-            Value::parse(input)?.object(|key, val, _| {
-                if key == b"InstalledApps" && array.replace(val).is_some() {
-                    return Err(BAD);
-                }
-                Ok(())
-            })?;
-            let array = array.ok_or(BAD)?;
+            let issue = if source == 0 { INVALID_ACTIVE } else { INVALID_HIDDEN };
+            // Some export tools add a BOM or C terminator. Keep offsets relative
+            // to the original bytes, and never allow this view to be written.
+            let body = input.strip_prefix(b"\xef\xbb\xbf").unwrap_or(input);
+            let body = body.strip_suffix(b"\0").unwrap_or(body);
+            if body.len() != input.len() {
+                issues |= issue;
+            }
+            let parsed = Value::parse(body).and_then(|root| {
+                let mut array = None;
+                root.object(|key, val, _| {
+                    if key == b"InstalledApps" && array.replace(val).is_some() {
+                        return Err(BAD);
+                    }
+                    Ok(())
+                })?;
+                array.filter(|v| v.0.first() == Some(&b'[')).ok_or(BAD)
+            });
+            let Ok(array) = parsed else {
+                // Do not salvage fragments from a malformed JSON document.
+                // The other file can still be inspected independently.
+                issues |= issue;
+                continue;
+            };
             let start = array.offset(input);
             self.ranges[source] = (start + 1, start + array.0.len() - 1);
             let mut seen = 0;
@@ -315,7 +346,28 @@ impl Book {
                 row.entry.flags = if source == 1 { HIDDEN } else { 0 };
                 row.start = obj.offset(input);
                 row.end = row.start + obj.0.len();
-                decode(obj, &mut row)?;
+                if decode(obj, &mut row).is_err() {
+                    issues |= INVALID_ROW;
+                    // A bad optional field must not conceal a valid identity.
+                    // Do not reuse partially decoded flags, signatures or names.
+                    let mut pkg = None;
+                    let result = obj.object(|key, value, _| {
+                        if key == b"package" {
+                            let mut id = [0; 44];
+                            if pkg.is_some() || value.text(&mut id)? >= id.len() || !package_id(name(&id)) {
+                                return Err(BAD);
+                            }
+                            pkg = Some(id);
+                        }
+                        Ok(())
+                    });
+                    let Some(id) = pkg.filter(|_| result.is_ok()) else { return Ok(()) };
+                    row = Row::EMPTY;
+                    row.source = source;
+                    row.entry.package = id;
+                    row.entry.name[..44].copy_from_slice(&id);
+                    row.entry.flags = LOCKED | if source == 1 { HIDDEN } else { 0 };
+                }
                 if self.find(&row.entry.package).is_some() {
                     issues |= DUPLICATE;
                     return Ok(());
