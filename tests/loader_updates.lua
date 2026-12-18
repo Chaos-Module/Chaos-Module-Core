@@ -275,16 +275,23 @@ if not native then
     local s=scenario{}
     s.click(402)
     assert(s.visible('loader_settings'))
-    local page,icon,back
+    local page,icon,back,title
     for _,n in ipairs(s.tree.nodes) do
       if n.props.src=='/package/loader_settings.bin' then page=n.parent end
       if n.props.src=='/package/nav_back.bin' then icon=n end
       local a=n.props.align
-      if page and n.parent==page and n.on_clicked and a and a.x_ofs==6 and a.y_ofs==6 then back=n end
+      if page and n.parent==page and n.on_clicked and a then
+        if a.x_ofs==6 and a.y_ofs==6 then back=n end
+        if a.x_ofs==78 and a.y_ofs==35 then title=n end
+      end
     end
     assert(icon and icon.parent==page and icon.props.x==6 and icon.props.y==6)
     assert(back and back.props.w==72 and back.props.h==72)
     back:click();s.drain()
+    assert(s.visible('loader_main') and s.loads()==0)
+    s.click(402)
+    assert(s.visible('loader_settings') and title and title.props.w==195 and title.props.h==42)
+    title:click();s.drain()
     assert(s.visible('loader_main') and s.loads()==0)
   end)
 end

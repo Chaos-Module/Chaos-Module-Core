@@ -383,9 +383,12 @@ local function build_ui()
     })
     icon:clear_flag(lvgl.FLAG.CLICKABLE)
     icon:clear_flag(lvgl.FLAG.SCROLLABLE)
-    make_hit(settings, 6, 6, 72, 72, function()
+    local function back_to_main()
       if visible_page == "settings" then show_page("main") end
-    end)
+    end
+    make_hit(settings, 6, 6, 72, 72, back_to_main)
+    -- Keep the original title action (Figma 7:504) beside the icon.
+    make_hit(settings, 78, 35, 195, 42, back_to_main)
   end
   for _, page in pairs({ settings, log_page, auto_page }) do
     if page ~= settings or TARGET_DEVICE ~= "p67" then
