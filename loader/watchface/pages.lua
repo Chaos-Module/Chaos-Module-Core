@@ -170,7 +170,9 @@ local views = {}
 local OFF_Y = 3000
 local visible_page, reset_pending = "main", false
 
+local log_parent = "main"
 local function show_page(name)
+  if name == "log" then log_parent = visible_page == "settings" and "settings" or "main" end
   local target = views[name] or views.main
   finish_controls()
   visible_page = views[name] and name or "main"
@@ -362,7 +364,6 @@ local function build_ui()
         ui.purge_hint:set { text = "右上角确认，返回取消" }
       end)
     end
-    make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
     make_hit(reset_page, SCREEN_W - 78, 6, 72, 72, function()
       if runner or visible_page ~= "reset" or not reset_pending then return end
       if state.preview_action then return end
@@ -374,31 +375,60 @@ local function build_ui()
     end)
   end
 
-  -- The P67 settings export has an empty left slot. Use the same native
-  -- 72px back artwork as Chaos and keep its hit above the scrollable image.
-  if settings and TARGET_DEVICE == "p67" then
-    local icon = lvgl.Image(settings, {
-      x = 6, y = 6, src = SCRIPT_PATH .. "nav_back.bin", zoom = lvgl.IMG_ZOOM_NONE,
-      outline_width = 0, border_width = 0, pad_all = 0, shadow_width = 0, shadow_opa = 0,
-    })
-    icon:clear_flag(lvgl.FLAG.CLICKABLE)
-    icon:clear_flag(lvgl.FLAG.SCROLLABLE)
-    local function back_to_main()
-      if visible_page == "settings" then show_page("main") end
+  if TARGET_DEVICE == "p67" then
+    -- P67 uses the same 72px slot on every loader page. The reset export
+    -- already contains its own Back_B and the separate destructive action.
+    local function add_back(name, go)
+      local page = views[name]
+      if not page then return end
+      local function back()
+        if visible_page == name then go() end
+      end
+      if name ~= "reset" then
+        local icon = lvgl.Image(page, {
+          x = 6, y = 6, src = SCRIPT_PATH .. "nav_back.bin", zoom = lvgl.IMG_ZOOM_NONE,
+          outline_width = 0, border_width = 0, pad_all = 0, shadow_width = 0, shadow_opa = 0,
+        })
+        icon:clear_flag(lvgl.FLAG.CLICKABLE)
+        icon:clear_flag(lvgl.FLAG.SCROLLABLE)
+      end
+      make_hit(page, 6, 6, 72, 72, back)
+      if name ~= "main" and name ~= "reset" then
+        -- Preserve title taps without overlapping the clock or action buttons.
+        make_hit(page, 78, 35, 195, 42, back)
+      end
     end
-    make_hit(settings, 6, 6, 72, 72, back_to_main)
-    -- Keep the original title action (Figma 7:504) beside the icon.
-    make_hit(settings, 78, 35, 195, 42, back_to_main)
-  end
-  for _, page in pairs({ settings, log_page, auto_page }) do
-    if page ~= settings or TARGET_DEVICE ~= "p67" then
+
+    -- The loader is itself a watch face. Its parent is the firmware's
+    -- long-press picker. Keep event bubbling and never change faces silently.
+    local hint_timer
+    add_back("main", function()
+      if hint_timer then return end
+      CLOCK_LABELS[1]:set { text = "长按切换表盘" }
+      hint_timer = optional_timer {
+        period = 1800, repeat_count = 1, paused = false,
+        cb = function()
+          CLOCK_LABELS[1]:set { text = clock_text() }
+          hint_timer = nil
+        end,
+      }
+    end)
+    add_back("settings", function() show_page("main") end)
+    add_back("auto", function() show_page("settings") end)
+    add_back("log", function() show_page(log_parent) end)
+    add_back("reset", function() show_page("settings") end)
+  else
+    for _, page in pairs({ settings, log_page, auto_page }) do
       make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end)
     end
+    if views.reset then
+      make_hit(views.reset, 6, 6, 72, 72, function() show_page("settings") end)
+    end
+    make_hit(main, 0, 0, 60, 56, function()
+      append_log("[INFO] 已在顶层页面")
+      refresh_log_label()
+    end)
   end
-  make_hit(main, 0, 0, 60, 56, function()
-    append_log("[INFO] 已在顶层页面")
-    refresh_log_label()
-  end)
 
   if state.input_unavailable then set_status("当前表盘点击受限", V_ERR) end
 

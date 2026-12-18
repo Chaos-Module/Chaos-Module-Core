@@ -213,9 +213,14 @@ local function scenario(options)
   end
   local api=assert(load(options.alpha_fixture and alpha_script or script,'packaged-loader','t',env))()
   local function hit(y,x)
+    local hidden
     for _,n in ipairs(mock.__tree.nodes) do
-      if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then return n end
+      if n.on_clicked and n.props.align and n.props.align.y_ofs==y and (not x or n.props.align.x_ofs==x) then
+        if n.parent.props.align.y_ofs==0 then return n end
+        hidden=hidden or n -- Some tests deliberately deliver stale hidden events.
+      end
     end
+    if hidden then return hidden end
     error('missing hit '..y)
   end
   local function drain(observe)
@@ -271,6 +276,39 @@ local function cleared(s)
 end
 
 if not native then
+  test('P67 loader back slots use one icon each and return to the caller',function()
+    local s=scenario{}
+    local function check(page,embedded)
+      assert(s.visible('loader_'..page))
+      local hit=s.hit(6,6)
+      assert(hit.props.w==72 and hit.props.h==72)
+      local count=0
+      for _,node in ipairs(hit.parent.children) do
+        if node.props.src=='/package/nav_back.bin' then
+          assert(node.props.x==6 and node.props.y==6)
+          count=count+1
+        end
+      end
+      assert(count==(embedded and 0 or 1))
+      return hit
+    end
+    local root=check('main')
+    root:click()
+    assert(s.visible('loader_main') and s.loads()==0)
+    s.click(402)
+    local settings=check('settings')
+    s.click(429)
+    local log=check('log')
+    settings:click();assert(s.visible('loader_log'))
+    log:click();check('settings')
+    s.click(263)
+    check('autostart'):click();check('settings')
+    s.click(347)
+    check('reset',true):click()
+    check('settings'):click()
+    check('main')
+    assert(s.loads()==0 and s.files['/data/chaos/user.cfg']=='keep-user-data')
+  end)
   test('P67 settings back artwork and hit share the original 72px slot',function()
     local s=scenario{}
     s.click(402)
@@ -278,7 +316,7 @@ if not native then
     local page,icon,back,title
     for _,n in ipairs(s.tree.nodes) do
       if n.props.src=='/package/loader_settings.bin' then page=n.parent end
-      if n.props.src=='/package/nav_back.bin' then icon=n end
+      if n.parent==page and n.props.src=='/package/nav_back.bin' then icon=n end
       local a=n.props.align
       if page and n.parent==page and n.on_clicked and a then
         if a.x_ofs==6 and a.y_ofs==6 then back=n end
@@ -352,7 +390,7 @@ test('installer controls cancel press feedback and reverse from the live switch 
   assert(knob.props.align.x_ofs == 4 and timer.deleted)
   hit:click()
   local leave_timer = s.tree.nodes[#s.tree.nodes].timer
-  s.hit(0):click()
+  if native then s.hit(0):click() else s.hit(6,6):click() end
   assert(leave_timer.deleted and knob.props.align.x_ofs == 32)
 end)
 
@@ -640,7 +678,7 @@ end)
 test('backing out or replacing startup content invalidates confirmation',function()
   local s=scenario{manager=true,registration='unknown startup',alpha_fixture=true}
   s.click(402);s.click(263);s.click(319)
-  s.click(0);s.click(402);s.click(263);s.click(319)
+  s.click(6,6);assert(s.visible('loader_settings'));s.click(263);s.click(319)
   assert(s.files[RC]=='unknown startup' and not s.files[BACKUP])
   s.files[RC]='new startup'
   s.click(319)
