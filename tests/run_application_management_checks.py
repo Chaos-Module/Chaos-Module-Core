@@ -126,7 +126,7 @@ class Watch(ToolsProbe):
         assert self.ui_phase
         if self.pending_context == self.name(name):
             return 0
-        return self.entries[self.name(name)][1]
+        return self.entries[self.name(name)][1] if self.name(name) in self.entries else 0
 
     def register(self, ident, info):
         assert self.ui_phase and ident not in self.native
@@ -288,6 +288,30 @@ def verify(ap, build):
     assert "Item7" in m.texts() and m.files[VISIBLE] == oversized
     m.press("上一页")
     m.files[VISIBLE] = original
+    for bad in (b"", b'{"InstalledApps":['):
+        m.files[HIDDEN] = bad
+        m.press("刷新列表")
+        assert m.cards("只读模式") and set(NAMES).issubset(m.texts()), m.texts()
+        assert m.files.pop(HIDDEN) == bad and m.files[VISIBLE] == original
+    mixed = json.loads(original)
+    mixed["InstalledApps"].insert(1, {"package": "../unsafe"})
+    mixed["InstalledApps"].append({"package": "org.variant", "locked": 1})
+    m.files[VISIBLE] = json.dumps(mixed).encode()
+    m.press("刷新列表")
+    assert set(NAMES + ["org.variant", "部分应用记录格式不兼容"]).issubset(m.texts()), m.texts()
+    assert not m.cards("深度隐藏") and not m.cards("批量操作->")
+    m.files[VISIBLE] = b'{"InstalledApps":['
+    m.press("刷新列表")
+    assert m.cards("只读模式") and m.cards(clock) and not m.cards(package("Native")), m.texts()
+    m.press(clock)
+    assert m.cards("只读模式") and not m.cards("打开应用") and not m.cards("卸载应用")
+    m.back()
+    m.press("系统应用")
+    assert m.cards(package("Native")), m.texts()
+    m.back()
+    assert m.files[VISIBLE] == b'{"InstalledApps":[' and len(m.commands) == 1
+    m.files[VISIBLE] = original
+    print("ARM applications: isolated malformed rows, hidden source and registry fallback passed.")
     m.files[EXCL] = b"bad"
     m.press("刷新列表")
     assert "隐藏或排除配置异常" in m.texts() and m.files.pop(EXCL) == b"bad"

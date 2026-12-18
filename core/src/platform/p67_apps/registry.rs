@@ -58,6 +58,27 @@ unsafe fn walk(mut visit: impl FnMut(Node, u32)) -> Result<u32> {
     }
     Err(BAD)
 }
+// Read-only fallback for a missing or unparseable active catalog. Require
+// matching registry, lookup and quick-app context. A broken walk contributes
+// nothing, even if the first few nodes appeared valid.
+pub(super) unsafe fn supplement(book: &mut Book) {
+    // Validate the bounded chain before using firmware lookups that walk it.
+    if !valid_registry() || signature().is_err() { return; }
+    let before = book.count;
+    let result = walk(|node, key| {
+        if book.count == super::catalog::LIMIT || !(256..0xffff).contains(&node.id) {
+            return;
+        }
+        let Some(pkg) = copy_name(key) else { return };
+        if book.find(&pkg).is_none() && target(node.id) == Some(pkg) {
+            book.append_registered(pkg, node.hidden());
+        }
+    });
+    if result.is_err() {
+        book.count = before;
+    }
+}
+
 pub(super) unsafe fn signature() -> Result<u32> {
     // Skip string reads and allocation on the idle path. Include the hidden bit so
     // a firmware re-registration that reused the same node is also observed.

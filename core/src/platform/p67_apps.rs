@@ -324,6 +324,17 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     } else {
         Snapshot::load()?
     };
+    if !reader && s.issues & catalog::INVALID_ACTIVE != 0 {
+        let start = s.book().count;
+        registry::supplement(s.book_mut());
+        // Bind detail indices to the exact registry order as well as the files.
+        let mut hash = Sha256::new();
+        hash.update(s.revision);
+        for row in &s.book().entries()[start..] {
+            hash.update(row.entry.package);
+        }
+        s.revision = hash.finalize().into();
+    }
     if matches!(op, LIST | SYSTEM) {
         return read(state, &s, c, op == SYSTEM);
     }
