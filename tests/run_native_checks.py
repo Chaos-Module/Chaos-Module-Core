@@ -88,8 +88,10 @@ def main():
         run([dictionary])
         apps = ROOT / "modules/Chaos-Module-ApplicationManagement"
         app_model = out / ("selection.lib" if os.name == "nt" else "selection.a")
+        # Match the Cube's no_std entry on Windows to avoid linking Rust std into the C test.
+        model = "src/bridge.rs" if os.name == "nt" else "src/model.rs"
         run(["rustc", "--edition=2021", "--crate-type=staticlib", "-C", "panic=abort",
-             apps / "src/model.rs", "-o", app_model])
+             "-C", "opt-level=2", apps / model, "-o", app_model])
         run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", "sdk/include",
              apps / "tests/pages.c", app_model, "-o", out / "application_pages"])
         run([out / "application_pages"])
