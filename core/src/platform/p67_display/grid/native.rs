@@ -274,6 +274,33 @@ unsafe fn position_callback(obj: u32) -> bool {
     descriptor(obj, SYMBOLS.launcher_position_event as u32) != 0
 }
 
+// .043 0x0C515444 skips individual animated icons even after the
+// grid-wide pending counter reaches zero. Do not mix two curve sets.
+#[cfg(not(chaos_p67_v4))]
+pub(super) unsafe fn curves_ready(grid: u32) -> bool {
+    if grid == 0 || !matches_grid(grid) || !supported(grid)
+        || word(grid, geometry::PENDING) != 0 || !super::super::home::launcher_still()
+    {
+        return false;
+    }
+    let count = obj_child_count(grid);
+    if !(0..=MAX_ICONS as i32 + 8).contains(&count) {
+        return false;
+    }
+    for i in 0..count as u32 {
+        let icon = obj_get_child(grid, i);
+        if !super::super::data_range(icon as usize, 48) || parent(icon) != grid {
+            return false;
+        }
+        if word(icon, 0x2c) & 0x40000 != 0 { continue; }
+        let data = word(icon, 0x18);
+        if !safe_ptr(data) || ((data + 0x13) as *const u8).read_volatile() != 0 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Rebind the native layout and recompute current icon geometry after RW table
 /// changes, even if no scroll arrives. Never refresh the honeycomb subclass.
 pub(super) unsafe fn refresh_native(grid: u32) -> bool {

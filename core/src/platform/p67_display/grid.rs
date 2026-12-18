@@ -39,6 +39,9 @@ pub(crate) type Model = unsafe extern "C" fn(u32, u32, i32, i32, *mut Frame) -> 
 static mut PROVIDER: u32 = 0;
 static mut MODEL: Option<Model> = None;
 static mut CURVES: Option<[u32; 126]> = None;
+// Pending changes own a copy. No Cube memory is borrowed across UI ticks.
+#[cfg(not(chaos_p67_v4))]
+static mut PENDING_CURVES: Option<Option<[u32; 126]>> = None;
 static mut APPLIED_GRID: u32 = 0;
 static mut APPLIED_MODE: u32 = 0;
 static mut ORIGINAL: [u32; 126] = [0; 126];
@@ -146,6 +149,26 @@ unsafe fn restore_curves() {
     APPLIED_MODE = 0;
 }
 unsafe fn update_curves(grid: u32) {
+    #[cfg(not(chaos_p67_v4))]
+    {
+        // Avoid a tree walk on steady-state polls. Only a new request, a
+        // recreated grid or a stock table reset needs a geometry transaction.
+        let pending = (&*ptr::addr_of!(PENDING_CURVES)).is_some();
+        if !pending && !REFRESH && grid != 0 && grid == APPLIED_GRID
+            && fw::mode(grid) == APPLIED_MODE
+        {
+            if let (Some((_, base)), Some(active)) = (curve_base(grid), (&*ptr::addr_of!(CURVES)).as_ref()) {
+                if (0..126).all(|i| ptr::read_volatile(base.add(i)) == active[i]) {
+                    return;
+                }
+            }
+        }
+        if !fw::curves_ready(grid) { return; }
+        if let Some(request) = (&mut *ptr::addr_of_mut!(PENDING_CURVES)).take() {
+            restore_curves();
+            CURVES = request;
+        }
+    }
     if let Some(next) = (&*ptr::addr_of!(CURVES)).as_ref() {
         let base = curve_base(grid);
         if APPLIED_GRID != grid || base.map(|b| b.0) != Some(APPLIED_MODE) {
@@ -206,6 +229,19 @@ pub(crate) unsafe extern "C" fn register(
             }
         }
     }
+    #[cfg(not(chaos_p67_v4))]
+    if model.is_none() && !active() {
+        // Coalesce rapid edits and refresh only the final geometry. Switching
+        // off can also wait for a safe frame without retaining a provider.
+        PROVIDER = if curves.is_null() { 0 } else { owner };
+        PENDING_CURVES = Some(if curves.is_null() {
+            None
+        } else {
+            Some((curves as *const [u32; 126]).read())
+        });
+        poll();
+        return 0;
+    }
     release();
     if model.is_none() && curves.is_null() {
         return 0;
@@ -219,6 +255,8 @@ pub(crate) unsafe extern "C" fn register(
     0
 }
 unsafe fn release() {
+    #[cfg(not(chaos_p67_v4))]
+    { PENDING_CURVES = None; }
     fw::frame_timer_active(false);
     if OWNER != 0 && OWNER == fw::launcher() {
         restore()
@@ -247,7 +285,11 @@ pub(crate) unsafe fn poll() {
         return;
     }
     if !active() {
-        if (&*ptr::addr_of!(CURVES)).is_some() || REFRESH {
+        #[cfg(not(chaos_p67_v4))]
+        let queued = (&*ptr::addr_of!(PENDING_CURVES)).is_some();
+        #[cfg(chaos_p67_v4)]
+        let queued = false;
+        if queued || (&*ptr::addr_of!(CURVES)).is_some() || REFRESH {
             update_curves(fw::launcher());
         }
     } else {

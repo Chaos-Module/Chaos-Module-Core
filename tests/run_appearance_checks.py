@@ -485,7 +485,22 @@ def check(ap, build, identifier="system_appearance"):
         and curve()[85] != 256
     ), (refresh, curve()[:6])
     tap("应用列表设置")
+    # A per-icon move can outlive the grid-wide animation counter.
+    icon = native(grid, "home_img_class", 0, 0, 112, 112)
+    data = m.alloc(32)
+    word(icon + 24, data)
+    word(data + 16, 1 << 24)
+    before = table()
+    word(grid + 0x8B4, 1)
     tap(labels[3])
+    assert table() == before and refresh == [grid]
+    word(grid + 0x8B4, 0)
+    m.tick(150)
+    assert table() == before and refresh == [grid]
+    word(data + 16, 0)
+    m.tick(150)
+    assert refresh == [grid, grid]
+    del m.nodes[icon]
     assert curve()[1] == 54 and curve()[43] == 3
     tap(labels[2])
     assert curve()[43] == -46 and curve()[85] != 256
