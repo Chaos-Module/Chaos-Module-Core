@@ -176,6 +176,10 @@ local function show_page(name)
   visible_page = views[name] and name or "main"
   -- Leaving/re-entering a page never carries a previous destructive consent.
   reset_pending = false
+  if ui.purge_action then
+    ui.purge_action:set { text = "彻底清除 Chaos" }
+    ui.purge_hint:set { text = "" }
+  end
   pending_rc_backup = nil
   for _, v in pairs(views) do
     v:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0,
@@ -348,14 +352,25 @@ local function build_ui()
     CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(reset_page, L.clock, clock)
     if state.preview_action then
       make_label(reset_page, {mid = true, y = 400, size = 24, color = V_TXT2}, "仅预览，不清除数据")
+    elseif purge_installation and state.compatible then
+      ui.purge_action = make_label(reset_page, {mid = true, y = 400, size = 26, color = V_ERR}, "彻底清除 Chaos")
+      ui.purge_hint = make_label(reset_page, {mid = true, y = 436, size = 22, color = V_TXT}, "")
+      make_hit(reset_page, 24, 388, SCREEN_W - 48, 72, function()
+        if runner or visible_page ~= "reset" or reset_pending ~= true then return end
+        reset_pending = "purge"
+        ui.purge_action:set { text = "含模块、配置和录屏" }
+        ui.purge_hint:set { text = "右上角确认，返回取消" }
+      end)
     end
     make_hit(reset_page, 6, 6, 72, 72, function() show_page("settings") end)
     make_hit(reset_page, SCREEN_W - 78, 6, 72, 72, function()
       if runner or visible_page ~= "reset" or not reset_pending then return end
-      -- Consume the confirmation before any IO; duplicate/late clicks cannot retry.
-      reset_pending = false
+      if state.preview_action then return end
+      -- Consume consent before IO. Returning to this screen always defaults
+      -- to the existing reset, including after a failed uninstall.
+      local full = reset_pending == "purge"
       show_page("main")
-      reset_data(apply_settings_switch, apply_launcher_switch)
+      reset_data(apply_settings_switch, apply_launcher_switch, full)
     end)
   end
 

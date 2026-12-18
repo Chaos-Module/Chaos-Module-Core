@@ -794,22 +794,38 @@ local function install_core()
   end
 end
 
-local function reset_data(apply_settings_switch, apply_launcher_switch)
-  local ok, err = start_runner({ { name = "正在清除数据", body = function()
+-- @CHAOS_PURGE@
+
+local function reset_data(apply_settings_switch, apply_launcher_switch, full)
+  local steps = {fast = full}
+  steps[1] = { name = full and "正在彻底清除" or "正在清除数据", body = function()
     local ready, reason = ready_for_changes()
     if not ready then return false, reason end
-    local unregistered, why = unregister_autostart()
-    if not unregistered then return false, why end
+    if full then
+      if not purge_installation or state.preview_action or not state.compatible
+          or state.detected_fw ~= TARGET_FIRMWARE then return false, "固件不匹配" end
+      local removed, why = purge_installation(steps)
+      if not removed then return false, why end
+    else
+      local unregistered, why = unregister_autostart()
+      if not unregistered then return false, why end
+    end
     if not exec("rm -rf " .. CHAOS_DIR) then return false, "安装目录删除失败" end
     state.inject_settings, state.inject_launcher = true, true
     settings_dirty = true
     apply_settings_switch(true)
     apply_launcher_switch(true)
     log_lines = {}
-    append_log("安装目录已删除，请重启设备")
+    if steps.skipped then
+      success_message = "已清理，请看日志"
+      append_log("未发现归属凭据，已跳过" .. steps.skipped)
+    else
+      append_log(full and "Chaos 及模块数据已清除，可移除安装器表盘" or "安装目录已删除，请重启设备")
+    end
     if AUTOSTART_SUPPORTED then append_log("自启动已撤销，请到管理器应用/重建") end
     return true
-  end } }, "清除完成")
+  end }
+  local ok, err = start_runner(steps, full and "已彻底清除" or "清除完成")
   if not ok then set_status(err, V_ERR) end
 end
 

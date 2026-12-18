@@ -27,6 +27,11 @@ class CoreVersionTests(unittest.TestCase):
                                                PAYLOADS, firmware_version=version)
                 self.assertEqual("p67.os.recover.v4" in rendered, restricted)
                 self.assertNotIn("@CHAOS_P67_V4_", rendered)
+                self.assertNotIn("@CHAOS_PURGE", rendered)
+                self.assertEqual("local function purge_installation(" in rendered, not restricted)
+                if not restricted:
+                    _, profile, _ = build.load_target_config("p67-3.101.043")
+                    self.assertIn(profile["ap_sha256"], rendered)
 
     def test_standard_installer_omits_business_home_image_but_probe_keeps_it(self):
         import tempfile

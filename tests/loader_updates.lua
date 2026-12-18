@@ -168,10 +168,17 @@ local function scenario(options)
       end
       return 0
     end
+    if cmd=='rmdir /data/cube' or cmd=='rmdir /data/cube/feature_pack' then
+      local path=cmd:sub(7)
+      for _,tree in ipairs({files,dirs}) do
+        for name in pairs(tree) do if name:sub(1,#path+1)==path..'/' then return 1 end end
+      end
+      dirs[path]=nil;return 0
+    end
     local removed=cmd:match('^rm %-f (.+)$')
     if removed then files[removed]=nil;return 0 end
     removed=cmd:match('^rm %-rf (.+)$')
-    if removed and options.reset_fail then return 1 end
+    if removed and (options.reset_fail or options.fail_tree==removed) then return 1 end
     if removed then
       for name in pairs(files) do if name==removed or name:sub(1,#removed+1)==removed..'/' then files[name]=nil end end
       for name in pairs(dirs) do if name==removed or name:sub(1,#removed+1)==removed..'/' then dirs[name]=nil end end
@@ -757,5 +764,125 @@ test('fresh confirmation tolerates an already absent directory',function()
   for i=1,2 do
     s.click(347);s.click(6,258);cleared(s);assert(s.action_text()=='清除完成')
   end
+end)
+
+local CATALOG='/data/chaos/cube.catalog'
+local AP=assert(script:match('local ap = "([a-f0-9]+)"'))
+local HEADER='chaos-cube 1 p67-3.101.043 '..AP..'\n'
+local function row(id) return id..' '..string.rep('a',64)..'\n' end
+local function confirm_purge(s)
+  s.click(402);s.click(347);s.click(388);s.click(6,258)
+end
+local function sample(s)
+  s.dirs['/data/cube']=true
+  s.files[CATALOG]=HEADER..row('file_management')..row('feature_pack')..row('keyboard')
+  s.files['/data/cube/file_management/package.cube']=payloads['/package/cube-file_management.bin']
+    or 'PK\3\4'..string.rep('\0',26)..'manifest.cbmCBM1'..string.rep('\0',12)
+      ..AP:gsub('..',function(s) return string.char(tonumber(s,16)) end)..'file_management'..string.rep('\0',17)
+  s.files['/data/cube/file_management/settings/choice']='keep until confirmation'
+  s.files['/data/cube/feature_pack/update.bin']='journal'
+  s.files['/data/cube/keyboard/enabled']='0'
+  s.files['/data/cube/keyboard/load.state']='disabled\n'
+  s.files['/data/chaos/media/test']='capture'
+end
+test('purge opt-in cancels on back and never leaks into ordinary reset',function()
+  local s=scenario{};sample(s)
+  local before=snapshot(s.files)
+  s.click(402);s.click(347);s.click(388);s.click(6,6);s.click(6,258)
+  expect_files_equal(before,s.files)
+  s.click(347);s.click(6,258);cleared(s)
+  assert(s.files['/data/cube/keyboard/enabled']=='0')
+end)
+test('confirmed purge removes owned cubes, media and RC once while preserving neighbors',function()
+  local p=scenario{manager=true};p.click(324);p.click(205)
+  local s=scenario{manager=true,registration=assert(p.files[RC])};sample(s)
+  for _,path in ipairs({'/data/apps.json','/data/rc','/data/rc.d/.autorun.on','/data/chaos-other/file',
+    '/data/cube/keyboard_other/x','/data/cube/browser/x','/data/cube/brightness/foreign'}) do s.files[path]='neighbor' end
+  s.files[CATALOG]=s.files[CATALOG]..row('browser')
+  confirm_purge(s);cleared(s)
+  assert(s.api.status().last_result and not s.files[RC] and s.action_text()=='已清理，请看日志')
+  assert(not s.files['/data/cube/keyboard/enabled'] and not s.files['/data/cube/feature_pack/update.bin'])
+  assert(not s.files['/data/cube/file_management/settings/choice'] and s.dirs['/data/cube'])
+  for name,value in pairs(s.files) do
+    if name:match('^/data/') then assert(value=='neighbor',name) end
+  end
+  for _,path in ipairs({'/data/apps.json','/data/rc','/data/rc.d/.autorun.on','/data/chaos-other/file',
+    '/data/cube/keyboard_other/x','/data/cube/browser/x','/data/cube/brightness/foreign'}) do assert(s.files[path]=='neighbor') end
+  local count=#s.commands;s.click(6,258);assert(#s.commands==count)
+end)
+test('complete purge removes an empty extension slot and never recurses through an unowned directory',function()
+  local s=scenario{};sample(s)
+  s.files['/data/cube/feature_pack/update.bin']=nil
+  s.dirs['/data/cube/feature_pack']=true
+  confirm_purge(s)
+  assert(s.action_text()=='已彻底清除' and not s.dirs['/data/cube'])
+  local f=scenario{};sample(f)
+  f.files['/data/cube/feature_pack/update.bin']=nil
+  f.files['/data/cube/feature_pack/unrelated']='preserve'
+  confirm_purge(f)
+  assert(f.files['/data/cube/feature_pack/unrelated']=='preserve')
+end)
+test('resident or uncertain purge unregisters but defers disk removal to a cold confirmation',function()
+  local p=scenario{manager=true};p.click(324);p.click(205)
+  for _,options in ipairs({{loaded=true},{legacy_loaded=true},{proc_missing=true}}) do
+    options.registration=assert(p.files[RC])
+    local s=scenario(options);sample(s);confirm_purge(s)
+    assert(not s.files[RC] and s.files[CATALOG] and s.files['/data/cube/keyboard/enabled'])
+    assert(s.action_text()=='重启后再彻底清除' and not s.api.status().last_result)
+    for _,cmd in ipairs(s.commands) do assert(not cmd:match('^rm %-rf') and not cmd:match('^rmmod')) end
+  end
+end)
+test('purge rejects damaged catalogs, unsafe paths and mismatched archive owners',function()
+  for _,data in ipairs({HEADER..row('../x'),HEADER..row('file_management;rm'),HEADER..row('a')..row('a'),
+    HEADER..row(string.rep('b',32)),HEADER..'cut short',HEADER:gsub('3%.101%.043','3.101.044'),
+    HEADER:gsub(AP,string.rep('0',64)),HEADER..row('keyboard')}) do
+    local s=scenario{};sample(s);s.files[CATALOG]=data
+    s.files['/data/cube/keyboard/package.cube']='wrong owner'
+    confirm_purge(s)
+    assert(s.files[CATALOG] and s.files['/data/cube/keyboard/enabled'] and not s.api.status().last_result)
+  end
+end)
+test('foreign startup, backup and pending app recovery are preserved',function()
+  for _,opts in ipairs({{foreign=true},{backup='foreign'},{unreadable=CATALOG},{journal=true}}) do
+    local s=scenario(opts);sample(s)
+    if opts.journal then s.files['/data/chaos/apps.commit']='recover' end
+    local before=snapshot(s.files);confirm_purge(s);expect_files_equal(before,s.files)
+    assert(not s.api.status().last_result)
+  end
+end)
+test('purge rechecks the inventory and registration after yielding',function()
+  for _,path in ipairs({CATALOG,RC}) do
+    local s=scenario{};sample(s)
+    s.click(347);s.click(388);s.hit(6,258):click()
+    local ticks=0
+    s.drain(function()
+      ticks=ticks+1
+      if ticks==5 then s.files[path]='changed' end
+    end)
+    assert(not s.api.status().last_result and s.files[path]=='changed')
+    assert(s.files['/data/cube/keyboard/enabled'] and s.files['/data/chaos/media/test'])
+  end
+end)
+test('purge retry retains its catalog until removal completes and drops only an empty shared root',function()
+  local opts={fail_tree='/data/cube/file_management'}
+  local s=scenario(opts);sample(s);confirm_purge(s)
+  assert(s.files[CATALOG] and not s.api.status().last_result)
+  opts.fail_tree=nil;confirm_purge(s);cleared(s)
+  assert(s.api.status().last_result and not s.dirs['/data/cube'])
+end)
+test('043 full bundle can identify exact CBM1 remnants after ordinary reset',function()
+  local s=scenario{}
+  local archives=0
+  for _,name in ipairs(names) do
+    local id=name:match('^cube%-([a-z][a-z0-9_%-]*)%.bin$')
+    if id then
+      s.files['/data/cube/'..id..'/package.cube']=payloads['/package/'..name]
+      archives=archives+1
+    end
+  end
+  confirm_purge(s)
+  assert(s.api.status().last_result)
+  for path in pairs(s.files) do assert(not path:match('^/data/cube/.+/package.cube$'),path) end
+  print('CBM1 archives checked',archives)
 end)
 print(string.format('ALL %d UPDATE/AUTORUN/RESET SCENARIOS PASSED',cases))

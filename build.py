@@ -429,6 +429,14 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     compat, after = block.split(end)
     source = before + (compat if (device_id, firmware_version) == ("p67", "4.103.053") else "") + after
     source = render_presentation(source, core_version, device_id, firmware_version)
+    purge = "local purge_installation = nil"
+    if (device_id, firmware_version) == ("p67", "3.101.043"):
+        _, profile, _ = load_target_config(f"{device_id}-{firmware_version}")
+        purge = (ROOT / "loader/watchface/purge.lua").read_text("utf-8")
+        purge = purge.replace("@CHAOS_PURGE_AP@", profile["ap_sha256"])
+    if source.count("-- @CHAOS_PURGE@") != 1:
+        raise ValueError("missing or duplicate purge template")
+    source = source.replace("-- @CHAOS_PURGE@", purge)
     asset_marker = 'false -- @CHAOS_ASSET_DIR@'
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
