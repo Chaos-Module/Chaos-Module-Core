@@ -86,6 +86,8 @@ struct State {
     delay: u8,
     last: Option<u32>,
     scan: Option<size::Scan>,
+    preview: Option<Snapshot>,
+    recheck: bool,
     detail: bool,
     watching: bool,
     retries: u8,
@@ -98,6 +100,8 @@ impl State {
         delay: 0,
         last: None,
         scan: None,
+        preview: None,
+        recheck: false,
         detail: false,
         watching: true,
         retries: 0,
@@ -106,12 +110,15 @@ impl State {
     };
 }
 static mut STATE: State = State::EMPTY;
-// One rendering callback, one catalog read. Only the approved manager can
-// reuse its host-owned LIST for SIZE. Never trust mutable Cube row data, or
-// reuse this for a launch, edit, confirmation, event or subsequent render.
+// Only the manager's LIST and same-render SIZE can see these rows.
+// Actions, confirmations, system lists and extension readers always reload.
 static mut RENDER_LIST: Option<(u32, Snapshot)> = None;
 pub(crate) unsafe fn finish_render() {
-    RENDER_LIST = None;
+    let Some((owner, list)) = (*ptr::addr_of_mut!(RENDER_LIST)).take() else { return; };
+    let state = &mut *ptr::addr_of_mut!(STATE);
+    if owner == state.owner && list.issues == 0 && !state.removal.busy() {
+        state.preview = list.display_only().ok();
+    }
 }
 // A separately approved reader owns only its incremental size scan. It can
 // never attach as the manager, consume uninstall permits or change preferences.
@@ -326,11 +333,27 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         return Err(-115);
     }
     let rendering = !reader && !cube_pages::event_owner(owner);
-    let recent = (*ptr::addr_of_mut!(RENDER_LIST)).take();
-    let mut s = match recent {
-        Some((source, snapshot)) if rendering && op == SIZE && source == owner => snapshot,
-        _ if matches!(op, LIST | SYSTEM | SIZE) => Snapshot::listing()?,
-        _ => Snapshot::load()?,
+    if rendering && op == SIZE {
+        if let Some((_, list)) = (&*ptr::addr_of!(RENDER_LIST)).as_ref()
+            .filter(|(source, _)| *source == owner)
+        {
+            if c.version != 1 { return Err(-71); }
+            let bits = c.mask();
+            list.validate(&c.revision, bits, false)?;
+            return calculate(state, list, c, bits);
+        }
+    }
+    RENDER_LIST = None;
+    // This is a visual handoff only. Consuming the preview here prevents
+    // any later operation from using it as a source of authority.
+    let preview = state.preview.take().filter(|_| {
+        rendering && op == LIST && !state.removal.busy() && cube_pages::changing_page(owner)
+    });
+    state.recheck = preview.is_some();
+    let mut s = match preview {
+        Some(rows) => rows,
+        None if matches!(op, LIST | SYSTEM | SIZE) => Snapshot::listing()?,
+        None => Snapshot::load()?,
     };
     if matches!(op, LIST | SYSTEM) {
         let result = read(state, &s, c, op == SYSTEM)?;
@@ -398,6 +421,22 @@ pub(crate) unsafe fn tick() {
         return;
     }
     let visible = cube_pages::visible_owner(state.owner);
+    if !visible {
+        state.preview = None;
+        state.recheck = false;
+    } else if !moving && state.recheck {
+        state.recheck = false;
+        // Do not walk an outdated package directory. A change or read
+        // error gets a normal verified render, including read-only warnings.
+        let current = state.preview.as_ref().is_some_and(|previous| {
+            Snapshot::listing().is_ok_and(|now| now.issues == 0 && now.revision == previous.revision)
+        });
+        if !current {
+            state.scan = None;
+            state.preview = None;
+            cube_pages::refresh_owner(state.owner);
+        }
+    }
     if !visible || !state.detail {
         state.scan = None;
     } else if !moving && state.scan.as_mut().is_some_and(|s| s.advance()) {

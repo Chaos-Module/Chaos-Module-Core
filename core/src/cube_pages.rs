@@ -180,6 +180,8 @@ struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,a
 
 struct Render {
     owner: u32,
+    #[cfg(chaos_application_service)]
+    changing_page: bool,
     content: *mut c_void,
     title: *mut c_void,
     directory: bool,
@@ -378,6 +380,11 @@ pub(crate) unsafe fn destroy() {
 }
 
 #[cfg(chaos_application_service)]
+pub(crate) unsafe fn changing_page(owner: u32) -> bool {
+    (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)
+}
+
+#[cfg(chaos_application_service)]
 pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
     VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_,id)|id==owner)
 }
@@ -554,6 +561,11 @@ pub(crate) unsafe fn repaint() {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
+            #[cfg(chaos_application_service)]
+            changing_page: previous.as_ref().is_some_and(|p| {
+                p.route.owner == Some(owner) && p.route.depth != route.depth
+                    && !p.route.input && !route.input && !was_confirmation
+            }),
             content,
             title: header.title,
             directory: resident.directory,

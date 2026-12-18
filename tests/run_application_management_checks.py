@@ -269,7 +269,7 @@ def verify(ap, build):
     m.catalog_reads = m.detail_opens = 0
     m.event(m.card("Clock"), 7)
     m.frame()
-    assert m.catalog_reads == 1 and m.detail_opens == 0
+    assert m.catalog_reads == 0 and m.detail_opens == 0
     assert "正在计算" in m.texts()
     outgoing = set(m.nodes)
     front_id, = (h for h, n in m.nodes.items() if n.get("size") == (336, 480)
@@ -295,13 +295,13 @@ def verify(ap, build):
         assert abs(3 * (left + rear["style"][7]) - left) <= 2
         if frame in (4, 12):
             m.tick(150)
-            assert m.catalog_reads == 1 and m.detail_opens == 0
+            assert m.catalog_reads == 0 and m.detail_opens == 0
             assert outgoing <= m.nodes.keys()
             assert any(entry[1] == 15 for entry in m.timers.values())
     m.frame(4000)
     for _ in range(3):
         m.settle()
-    assert m.detail_opens > 0
+    assert m.catalog_reads > 0 and m.detail_opens > 0
     assert {"应用详情", "1.5 KB", "2.1"}.issubset(m.texts()), m.texts()
     m.press("打开应用")
     assert m.commands == [("launch", package("Clock").encode())]
@@ -316,7 +316,11 @@ def verify(ap, build):
     damaged = json.loads(original)
     damaged["InstalledApps"].append(damaged["InstalledApps"][0])
     m.files[VISIBLE] = json.dumps(damaged).encode()
+    m.catalog_reads = 0
     m.back()
+    assert m.catalog_reads == 0
+    m.tick(150)
+    assert m.catalog_reads > 0
     assert "重复包名已合并显示" in m.texts() and m.texts().count("Clock") == 1
     assert not m.cards("深度隐藏") and not m.cards("批量操作->")
     m.press("Clock")
