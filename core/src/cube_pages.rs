@@ -323,7 +323,7 @@ pub(crate) unsafe fn pause() {
     #[cfg(chaos_scoped_files)]
     deferred::invalidate();
     #[cfg(chaos_scoped_files)]
-    if deferred::pending() { DIRTY = true; }
+    if SELECTED.is_some_and(|i| crate::cube_intake::service_role(i) == 8) { DIRTY = true; }
     cards::cancel_masked();
     #[cfg(chaos_application_service)]
     { DIRTY |= platform::p67_apps::access::suspend(); }

@@ -73,6 +73,17 @@ m.wait_for('开始清理')
 m.card('5 个文件 / 15 B')
 m.tap(m.card('开始清理'))
 m.tap(m.card('取消'))
+# Both an idle result and a pending confirmation must survive suspension
+# as a fresh read-only scan, with no stale destructive action.
+for confirm in (False, True):
+    if confirm:
+        m.tap(m.card('开始清理'))
+    m.ui_phase = True
+    for offset in (92, 80):
+        m.call(m.words(m.pages[3] + offset)[0], m.pages[3])
+    m.ui_phase = False
+    m.wait_for('开始清理')
+    assert not m.cards('再次点击确认清理')
 m.tap(m.card('开始清理'))
 m.tick(10000)
 m.wait_for('开始清理')
