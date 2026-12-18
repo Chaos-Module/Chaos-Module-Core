@@ -379,6 +379,13 @@ pub(crate) unsafe fn destroy() {
     DIRTY = true;
 }
 
+// The UI-owner timer can run between an input event and its one-shot
+// redraw. Avoid revalidating the outgoing page in that gap.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn pending_redraw() -> bool {
+    VISIBLE && DIRTY
+}
+
 #[cfg(chaos_application_service)]
 pub(crate) unsafe fn changing_page(owner: u32) -> bool {
     (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)

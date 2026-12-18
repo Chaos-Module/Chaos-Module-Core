@@ -407,7 +407,7 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// without hidden records does no registry or filesystem work.
 pub(crate) unsafe fn tick() {
     access::tick();
-    let moving = cube_pages::transitioning();
+    let moving = cube_pages::pending_redraw() || cube_pages::transitioning();
     let reader = &mut *ptr::addr_of_mut!(READER);
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {
