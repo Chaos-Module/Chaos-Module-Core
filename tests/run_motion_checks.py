@@ -21,6 +21,7 @@ class MotionProbe(CubeUiProbe):
         self.milliseconds = 91_680_000
         self.pointer = (-1, -1)
         self.swipe_direction = 0
+        self.slide_writes = {}
         self.consumed_swipes = 0
         super().__init__(ap, package)
         address = 0x0C3DADB0
@@ -34,6 +35,8 @@ class MotionProbe(CubeUiProbe):
         return len(value)
 
     def gui(self, name, a, b, c, d):
+        if name in ('lvx_object_align', 'lvx_object_set_size', 'lv_obj_set_style_bg_opa'):
+            self.slide_writes[a] = self.slide_writes.get(a, 0) + 1
         if name == 'lv_obj_get_scroll_bottom':
             return self.nodes[a].get('scroll_bottom', 0)
         if name == 'lv_indev_active':
@@ -185,6 +188,12 @@ def check_navigation(probe, n67):
     assert -112 < home_x < 0 < before < 336
     assert shown(home_more) and shown(home_back) and shown(settings_back)
     assert 0 < probe.nodes[scrim]['style'][33] < 148
+    if not n67:
+        # Two callbacks at the same timestamp must not invalidate either page.
+        layers = (home, settings, scrim)
+        writes = [probe.slide_writes[h] for h in layers]
+        probe.frame(0)
+        assert [probe.slide_writes[h] for h in layers] == writes
     probe.frame(64)
     assert 0 < probe.nodes[settings]['style'][7] < before and shown(home)
     probe.frame(4_000)

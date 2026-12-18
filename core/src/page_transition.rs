@@ -7,8 +7,8 @@ use core::{ffi::c_void, ptr};
 pub(crate) struct Layers {
     pub background: *mut c_void,
     pub foreground: *mut c_void,
-    /// The incoming lower page is newer when a Cube view pops. Clip its
-    /// viewport to the exposed area so the outgoing page stays above it.
+    /// The lower page only draws the area left of the front page. Its
+    /// canvas stays full-size so clipping never reflows text or rows.
     pub clip: *mut c_void,
 }
 
@@ -47,7 +47,7 @@ impl PageLayer {
         Layers {
             background: previous.canvas,
             foreground: next.canvas,
-            clip: if forward { ptr::null_mut() } else { previous.clip },
+            clip: previous.clip,
         }
     }
 }
@@ -58,6 +58,7 @@ pub(crate) struct PageTransition {
     layers: Layers,
     shade: *mut c_void,
     last_ms: Option<u32>,
+    painted: Option<PagePush>,
 }
 
 impl PageTransition {
@@ -81,7 +82,7 @@ impl PageTransition {
         }
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
         let mut transition = Self { timer, spring, layers, shade,
-            last_ms: platform::motion_milliseconds() };
+            last_ms: platform::motion_milliseconds(), painted: None };
         transition.retarget(forward, Preset::Navigation);
         transition.paint();
         Some(transition)
@@ -143,18 +144,29 @@ impl PageTransition {
         false
     }
 
-    unsafe fn paint(&self) {
+    unsafe fn paint(&mut self) {
         let b = components::backend();
         // Both pages use the same bounded progress even when the spring has
         // release velocity. The previous page can only approach x=0 from left.
         let frame = PagePush::at(self.spring.value());
-        PagePush::place(&b, self.layers.background, frame.background_x);
-        PagePush::place(&b, self.layers.foreground, frame.foreground_x);
-        let clip = self.layers.clip;
-        if !clip.is_null() {
-            (b.object_set_size)(clip, frame.foreground_x.max(1), THEME.screen_h);
+        // Repeated drag samples and slow spring tails often round to the
+        // same pixels. Avoid invalidating a whole page for an identical value.
+        let old = self.painted.as_ref();
+        if old.is_none_or(|p| p.background_x != frame.background_x) {
+            PagePush::place(&b, self.layers.background, frame.background_x);
         }
-        platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
+        if old.is_none_or(|p| p.foreground_x != frame.foreground_x) {
+            PagePush::place(&b, self.layers.foreground, frame.foreground_x);
+        }
+        let clip = self.layers.clip;
+        let width = frame.foreground_x.max(1);
+        if !clip.is_null() && old.is_none_or(|p| p.foreground_x.max(1) != width) {
+            (b.object_set_size)(clip, width, THEME.screen_h);
+        }
+        if old.is_none_or(|p| p.shade != frame.shade) {
+            platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
+        }
+        self.painted = Some(frame);
     }
 
     pub(crate) unsafe fn finish(self) {
