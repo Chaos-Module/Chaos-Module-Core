@@ -274,6 +274,12 @@ def verify(ap, build):
     outgoing = set(m.nodes)
     for frame in range(1, 13):
         m.frame()
+        # Only the viewport may shrink. Both pages must retain full-width
+        # content and the lower viewport must stop at the moving front edge.
+        pages = [n for n in m.nodes.values() if n.get("size") == (336, 480)]
+        rear, = [n for n in pages if n["style"].get(7, 0) > 0x7fffffff]
+        front, = [n for n in pages if 0 < n["style"].get(7, 0) < 336]
+        assert m.nodes[rear["parent"]]["size"] == (front["style"][7], 480)
         if frame in (4, 12):
             m.tick(150)
             assert m.catalog_reads == 1 and m.detail_opens == 0
