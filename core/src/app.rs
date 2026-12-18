@@ -496,6 +496,25 @@ unsafe fn owns_pages(installed: *mut c_void, id: u16, pages: &[*const c_void]) -
         })
 }
 
+// A settings row still needs a registered application and page zero. Only
+// publication of the launcher icon is optional. Missing or invalid legacy
+// preferences retain the default icon, including on first installation.
+#[cfg(all(feature = "cube-intake", chaos_application_service))]
+static LAUNCHER_PUBLISHED: AtomicBool = AtomicBool::new(false);
+
+unsafe fn launcher_enabled() -> bool {
+    #[cfg(chaos_manual_entry)]
+    return true;
+    #[cfg(not(chaos_manual_entry))]
+    {
+        let mut value = [0u8; 2];
+        let n = crate::io::chaos_fs_read(
+            b"/data/chaos/launcher.cfg\0".as_ptr(), value.as_mut_ptr(), 2,
+        );
+        n != 1 || value[0] != 0
+    }
+}
+
 pub fn register() -> i32 {
     if REGISTERED.load(Ordering::Acquire) {
         return 0;
@@ -589,7 +608,11 @@ pub fn register() -> i32 {
         // `app_launcher_add` is what the old supervisor calls "init_buffer":
         // registering the record is not enough, the launcher row has to be
         // built from it or the app never appears in the app list.
-        platform::app_launcher_add(chosen);
+        if launcher_enabled() {
+            platform::app_launcher_add(chosen);
+            #[cfg(all(feature = "cube-intake", chaos_application_service))]
+            LAUNCHER_PUBLISHED.store(true, Ordering::Release);
+        }
         0
     }
 }
@@ -611,6 +634,11 @@ pub(crate) unsafe fn suppress_entries(hide: bool) -> bool {
     } else if !platform::about::install_shortcut() {
         suppress_entries(false);
         return false;
+    }
+    // An alternate entry must never restore an icon the installer omitted.
+    if !LAUNCHER_PUBLISHED.load(Ordering::Acquire) {
+        crate::settings_entry::suppress(hide);
+        return true;
     }
     let id = app_id();
     if !registered() || id == 0 { return false; }

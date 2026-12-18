@@ -9,6 +9,7 @@ from run_p67_v4_about import About
 
 PROBE = '''
 #[path = "@CORE@/app.rs"] mod app;
+#[path = "@CORE@/io.rs"] mod io;
 #[path = "@CORE@/components.rs"] mod components;
 #[path = "@CORE@/ui.rs"] mod ui;
 #[path = "@CORE@/platform/about.rs"] mod about;

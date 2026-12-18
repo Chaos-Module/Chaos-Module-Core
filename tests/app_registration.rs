@@ -9,6 +9,14 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[path = "../core/src/app.rs"]
 mod app;
 
+mod io {
+    pub unsafe fn chaos_fs_read(path: *const u8, _: *mut u8, size: u32) -> i32 {
+        assert_eq!(core::ffi::CStr::from_ptr(path.cast()).to_bytes(), b"/data/chaos/launcher.cfg");
+        assert_eq!(size, 2);
+        -1 // Existing installs without the switch retain their launcher icon.
+    }
+}
+
 mod core_pages {
     use super::*;
     pub const SETTINGS_ID:u16=1;
