@@ -78,7 +78,7 @@ class MotionProbe(CubeUiProbe):
 
     def frame(self, elapsed=16):
         self.milliseconds += elapsed
-        if any(entry[1] == 16 for entry in self.timers.values()):
+        if any(entry[1] in (1, 15, 16) for entry in self.timers.values()):
             self.tick(16)
 
 
@@ -178,7 +178,14 @@ def check_navigation(probe, n67):
     home_back = header(6)
     probe.event(header(258), 7)
     assert not rows('关于')
-    probe.frame()
+    if n67:
+        probe.frame()
+    else:
+        assert sum(rate == 1 for _, rate in probe.timers.values()) == 1
+        probe.milliseconds += 1
+        probe.tick(1)
+        assert not any(rate == 1 for _, rate in probe.timers.values())
+        assert sum(rate == 15 for _, rate in probe.timers.values()) == 1
     home, settings = pages()
 
     def shade_of(page):
@@ -196,7 +203,16 @@ def check_navigation(probe, n67):
     assert shown(home_more) and shown(home_back) and shown(settings_back)
     scrim = shade_of(home)
     assert shown(home) and shown(settings) and probe.nodes[settings]['style'][7] == 336
-    probe.frame(64)
+    if n67:
+        probe.frame(64)
+    else:
+        previous = 336
+        for elapsed in (15, 16, 15, 18):
+            probe.milliseconds += elapsed
+            probe.tick(15)
+            assert 0 < offset(settings) < previous
+            previous = offset(settings)
+            rear_position(home, settings)
     before = probe.nodes[settings]['style'][7]
     home_x = rear_position(home, settings)
     assert -112 < home_x < 0 < before < 336

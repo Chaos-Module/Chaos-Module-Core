@@ -75,7 +75,10 @@ impl PageTransition {
         if crate::motion::reduced_motion() { return None; }
         let shade = chaos_ui::page_scrim(&components::backend(), layers.background);
         if shade.is_null() { return None; }
-        let timer = platform::lv_timer_create(tick, 16, core::ptr::null_mut());
+        // Allow a 15 ms display tick to present a frame instead of waiting
+        // until 30 ms. Physics always uses measured elapsed time.
+        let period = if cfg!(chaos_application_service) { 15 } else { 16 };
+        let timer = platform::lv_timer_create(tick, period, core::ptr::null_mut());
         if timer.is_null() {
             if !shade.is_null() { platform::lvx_object_delete(shade); }
             return None;

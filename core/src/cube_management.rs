@@ -263,7 +263,7 @@ impl Page {
         self.screen = screen;
         if self.navigation_timer.is_null() {
             // Defer tree changes until after the event dispatch returns.
-            self.navigation_timer = platform::lv_timer_create(navigation_tick, 16, ptr::null_mut());
+            self.navigation_timer = platform::lv_timer_create(navigation_tick, crate::core_pages::DISPATCH_MS, ptr::null_mut());
         }
     }
 

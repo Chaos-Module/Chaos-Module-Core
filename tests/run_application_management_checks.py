@@ -288,7 +288,7 @@ def verify(ap, build):
             m.tick(150)
             assert m.catalog_reads == 1 and m.detail_opens == 0
             assert outgoing <= m.nodes.keys()
-            assert any(entry[1] == 16 for entry in m.timers.values())
+            assert any(entry[1] == 15 for entry in m.timers.values())
     m.frame(4000)
     for _ in range(3):
         m.settle()

@@ -165,7 +165,7 @@ pub(crate) unsafe fn back() -> bool {
 // Keep the tree alive until the touch or module callback returns.
 unsafe fn enqueue(request: Request) {
     if !TIMER.is_null() { return; }
-    TIMER = platform::lv_timer_create(dispatch, 16, ptr::null_mut());
+    TIMER = platform::lv_timer_create(dispatch, crate::core_pages::DISPATCH_MS, ptr::null_mut());
     if !TIMER.is_null() {
         PENDING = Some(request);
         if DEPTH == 0 && matches!(request, Request::Open(..)) {

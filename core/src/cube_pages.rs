@@ -1347,7 +1347,7 @@ unsafe fn input_routes() {
 // Rebuild after dispatch so LVGL can finish using the key or row it hit.
 unsafe fn schedule_repaint() {
     if VISIBLE && DIRTY && REPAINT_TIMER.is_null() {
-        REPAINT_TIMER = platform::lv_timer_create(repaint_tick, 16, ptr::null_mut());
+        REPAINT_TIMER = platform::lv_timer_create(repaint_tick, crate::core_pages::DISPATCH_MS, ptr::null_mut());
     }
 }
 

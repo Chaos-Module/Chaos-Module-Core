@@ -2,6 +2,11 @@
 use core::{ffi::c_void, ptr, sync::atomic::{AtomicBool, AtomicPtr, Ordering}};
 use crate::{about_data, app, components, platform, ui};
 
+// Keep UI mutations out of the input callback. On 043 a one-shot timer
+// can dispatch on the next UI turn without waiting for a full motion frame.
+#[cfg(feature = "cube-intake")]
+pub(crate) const DISPATCH_MS: u32 = if cfg!(chaos_application_service) { 1 } else { 16 };
+
 pub const SETTINGS_ID:u16=1;
 pub const ABOUT_ID:u16=2;
 pub const TOOLS_ID:u16=3;
