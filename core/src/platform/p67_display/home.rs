@@ -337,3 +337,33 @@ pub(crate) unsafe fn notification_image() -> u32 {
     clean(asset);
     asset.header.as_ptr() as u32
 }
+
+pub(crate) unsafe fn invalidate(obj: u32) {
+    let f: unsafe extern "C" fn(u32) = transmute(S.surface_invalidate);
+    f(obj);
+}
+
+pub(crate) unsafe fn draw_glass(
+    event: *mut core::ffi::c_void, target: u32, texture: u32,
+    width: usize, height: usize, scale: usize,
+) {
+    let e = event.cast::<u32>();
+    if target == 0 || e.read() != target || e.add(1).read() != target {
+        return;
+    }
+    let layer = e.add(4).read();
+    let (x, y, w, h) = rect(target);
+    if !data_range(layer as usize, 120) || w != (width * scale) as i32
+        || h != (height * scale) as i32 || x.unsigned_abs() > 4096 || y.unsigned_abs() > 4096 {
+        return;
+    }
+    let init: unsafe extern "C" fn(*mut u32) = transmute(S.surface_image_init);
+    let submit: unsafe extern "C" fn(u32, *const u32, *const i32) = transmute(S.surface_draw_image);
+    let mut d = [0u32; 28];
+    init(d.as_mut_ptr());
+    d[7] = texture;
+    d[12] = 256 * scale as u32;
+    d[13] = d[12];
+    let area = [x, y, x + width as i32 - 1, y + height as i32 - 1];
+    submit(layer, d.as_ptr(), area.as_ptr());
+}

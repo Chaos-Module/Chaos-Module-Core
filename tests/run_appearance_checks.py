@@ -327,6 +327,7 @@ def check(ap, build, identifier="system_appearance"):
         [25, 10, 0, 0, 96, 0, 96, 0, 96, 0, 0, 0, 0, 0, 0, 255, 0, 1, 0, 255]
     ) + bytes(10232)
     button = native(control, "home_button_class", 14, 100, 156, 128)
+    dnd = native(button, "home_img_class", 68, 140, 48, 48)
     m.nodes[button]["style"][12] = 36
     grid = m.alloc(0x900)
     word(symbols["launcher_grid_slot"], grid)
@@ -511,7 +512,11 @@ def check(ap, build, identifier="system_appearance"):
     layer = m.alloc(128)
     draws = []
     def submit(dst, desc, area):
-        assert dst == layer and m.words(area, 4) == (0, 0, 335, 479)
+        assert dst == layer
+        rect = m.words(area, 4)
+        if rect != (0, 0, 335, 479):
+            assert rect in ((14, 100, 91, 163), (78, 360, 167, 399)), rect
+            assert m.words(desc + 48, 2) == (512, 512)
         draws.append((m.words(desc+28)[0], m.words(layer+24,4)))
         return 0
     stub("surface_invalidate", lambda p: 0)
@@ -585,7 +590,11 @@ def check(ap, build, identifier="system_appearance"):
     assert texture(button) and m.nodes[button]["style"][29] == 97
     first = texture(launcher)
     assert m.words(first[0], 4) == (0x1019, 480 << 16 | 336, 1344, 645120)
-    sprite, = texture(button)
+    for icon in (0x3C010900, 0x3C010A00, 0x3C010900):
+        assert children(button) == [dnd]
+        word(dnd + 52, icon)
+        sprite, = texture(button)
+        assert m.words(dnd + 52)[0] == icon and children(button) == [dnd]
     assert m.words(sprite, 4) == (0x11019, 64 << 16 | 78, 312, 19968)
     texels = m.words(sprite + 16)[0]
     assert m.words(texels)[0] == 0

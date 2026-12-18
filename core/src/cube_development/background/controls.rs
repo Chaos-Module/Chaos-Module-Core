@@ -2,14 +2,13 @@
 //! Local glass sits above the stock state surface, below its icons. Keep
 //! shape discovery and allocation outside the short scrolling callback.
 use super::{
-    components, display, home, pixels::Sprite, platform, ptr, selector, Batch, Obj, Texture, ATLAS,
+    display, home, pixels::Sprite, platform, ptr, selector, Batch, Obj, Texture, ATLAS,
     DELETE,
 };
 const ITEMS: usize = 17; // sixteen control-centre views plus one layout button
 #[derive(Clone, Copy, Default)]
 struct Glass {
     target: u32,
-    view: u32,
     epoch: u32,
     region: usize,
     pos: (i32, i32),
@@ -20,7 +19,6 @@ struct Glass {
 }
 static mut ROWS: [Glass; ITEMS] = [Glass {
     target: 0,
-    view: 0,
     epoch: 0,
     region: 0,
     pos: (0, 0),
@@ -37,8 +35,6 @@ unsafe extern "C" fn gone(e: Obj) {
         if id == row.target {
             *row = Glass::default();
             super::RETIRED = true;
-        } else if id == row.view {
-            row.view = 0;
         }
     }
 }
@@ -51,9 +47,8 @@ unsafe fn drop_glass(i: usize) {
     if home::style(old.target, 29) == old.tint {
         home::set(old.target, 29, old.original);
     }
-    if home::contains(old.target, old.view) {
-        platform::lvx_object_delete(old.view as Obj);
-    }
+    home::unlisten(old.target, draw);
+    home::invalidate(old.target);
     super::RETIRED = true;
 }
 pub(super) unsafe fn clear() {
@@ -119,7 +114,7 @@ unsafe extern "C" fn scroll(timer: Obj) {
         let Some(shape) = old.sprite else {
             continue;
         };
-        if old.view == 0 || old.target == 0 || old.epoch != super::GENERATION {
+        if old.target == 0 || old.epoch != super::GENERATION {
             continue;
         }
         let (x, y, w, h) = home::rect(old.target);
@@ -130,10 +125,10 @@ unsafe extern "C" fn scroll(timer: Obj) {
         {
             continue;
         }
-        if let Some(src) = TEXTURES[i].paint(&mut batch, shape.w, shape.h, true, |out| {
+        if let Some(_) = TEXTURES[i].paint(&mut batch, shape.w, shape.h, true, |out| {
             shape.paint(out, atlas, x, y, false)
         }) {
-            platform::lv_image_set_src(old.view as Obj, src as _);
+            home::invalidate(old.target);
             ROWS[i].pos = (x, y);
         }
     }
@@ -221,7 +216,6 @@ pub(super) unsafe fn update(
         let opacity = atlas[0] >> 24;
         let remask = old.sprite != Some(shape) || old.opacity != opacity;
         if !remask
-            && old.view != 0
             && old.epoch == epoch
             && same_origin(old.pos, (x, y), shape)
             && current == old.tint
@@ -231,7 +225,7 @@ pub(super) unsafe fn update(
         if old.target == 0 && !home::listen(p, gone, DELETE) {
             continue;
         }
-        let Some(src) = TEXTURES[i].paint(batch, shape.w, shape.h, true, |out| {
+        let Some(_) = TEXTURES[i].paint(batch, shape.w, shape.h, true, |out| {
             shape.paint(out, atlas, x, y, remask)
         }) else {
             if old.target == 0 {
@@ -239,34 +233,16 @@ pub(super) unsafe fn update(
             }
             continue;
         };
-        let mut view = old.view as Obj;
-        if view.is_null() {
-            view = (components::image_backend().create)(p as Obj, src as _);
-            if view.is_null() || !home::listen(view as u32, gone, DELETE) {
-                if !view.is_null() {
-                    platform::lvx_object_delete(view);
-                }
-                if old.target == 0 {
-                    home::unlisten(p, gone);
-                } else {
-                    drop_glass(i);
-                }
-                super::RETIRED = true;
-                continue;
-            }
-            display::fit_image(view, (256 * shape.scale) as i32);
-        } else {
-            platform::lv_image_set_src(view, src as _);
-            if old.sprite != Some(shape) {
-                display::scale_corner(view, (256 * shape.scale) as i32);
-            }
+        if old.target == 0 && !home::listen(p, draw, 25) {
+            home::unlisten(p, gone);
+            super::RETIRED = true;
+            continue;
         }
         if tint != current {
             home::set(p, 29, tint);
         }
         ROWS[i] = Glass {
             target: p,
-            view: view as u32,
             epoch,
             region,
             pos: (x, y),
@@ -275,7 +251,24 @@ pub(super) unsafe fn update(
             original,
             tint,
         };
+        home::invalidate(p);
         dirty |= 1 << region;
     }
     dirty
+}
+
+// DRAW_MAIN_END is after the native state fill and before the icon children.
+// Firmware state changes must always find the original icon at child zero.
+unsafe extern "C" fn draw(event: Obj) {
+    if event.is_null() { return; }
+    let target = platform::motion_event_object(event) as u32;
+    for i in 0..ITEMS {
+        let row = ROWS[i];
+        if row.target == target {
+            if let Some(sprite) = row.sprite {
+                home::draw_glass(event, target, TEXTURES[i].handle(), sprite.w, sprite.h, sprite.scale);
+            }
+            break;
+        }
+    }
 }
