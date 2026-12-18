@@ -374,9 +374,23 @@ local function build_ui()
     end)
   end
 
-  -- ---- 返回：子页点标题栏回主页；主页返回键无系统退路，只记录 ----
+  -- The P67 settings export has an empty left slot. Use the same native
+  -- 72px back artwork as Chaos and keep its hit above the scrollable image.
+  if settings and TARGET_DEVICE == "p67" then
+    local icon = lvgl.Image(settings, {
+      x = 6, y = 6, src = SCRIPT_PATH .. "nav_back.bin", zoom = lvgl.IMG_ZOOM_NONE,
+      outline_width = 0, border_width = 0, pad_all = 0, shadow_width = 0, shadow_opa = 0,
+    })
+    icon:clear_flag(lvgl.FLAG.CLICKABLE)
+    icon:clear_flag(lvgl.FLAG.SCROLLABLE)
+    make_hit(settings, 6, 6, 72, 72, function()
+      if visible_page == "settings" then show_page("main") end
+    end)
+  end
   for _, page in pairs({ settings, log_page, auto_page }) do
-    make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end)
+    if page ~= settings or TARGET_DEVICE ~= "p67" then
+      make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end)
+    end
   end
   make_hit(main, 0, 0, 60, 56, function()
     append_log("[INFO] 已在顶层页面")
