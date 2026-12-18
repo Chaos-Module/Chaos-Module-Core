@@ -112,6 +112,8 @@ struct HostV1 {
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
     local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
+    #[cfg(chaos_log_mask)]
+    log_mask: unsafe extern "C" fn(u32, i32) -> i32,
 }
 
 #[cfg(feature = "signed-updates")]
@@ -134,7 +136,7 @@ const _: () = {
     #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_application_service)))]
     assert!(mem::size_of::<HostV1>() == 244);
     #[cfg(chaos_application_service)]
-    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::size_of::<HostV1>() == 252);
+    assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::size_of::<HostV1>() == 256);
     #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -214,6 +216,8 @@ impl HostV1 {
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]
             local:local::command,
+            #[cfg(chaos_log_mask)]
+            log_mask,
         }
     }
 }
@@ -397,6 +401,20 @@ unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
     if !wrote || !closed || !platform::native_modules::rename_path(&stage,&path) {return -5;}
     0
 }
+#[cfg(chaos_log_mask)]
+unsafe extern "C" fn log_mask(owner: u32, value: i32) -> i32 {
+    let Some(index) = owner_index(owner) else { return -13 };
+    if crate::cube_intake::service_role(index) != 7 { return -13; }
+    if value != -1 {
+        let Ok(mask) = u8::try_from(value) else { return -22 };
+        if !STARTING.is_some_and(|(_, id)| id == owner) && !cube_pages::event_owner(owner) {
+            return -13;
+        }
+        platform::log_mask::apply(mask);
+    }
+    i32::from(platform::log_mask::current())
+}
+
 unsafe extern "C" fn set_system_about(owner:u32,field:u32,text:*const u8,length:u32)->i32 {
     if owner_index(owner).is_none() || !STARTING.is_some_and(|(_,id)|id==owner) && !cube_pages::event_owner(owner) {return -13;}
     if length>63 || length!=0 && text.is_null() {return -22;}
