@@ -9,6 +9,7 @@ use std::{
 struct Fs {
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     handles: BTreeMap<i32, (Vec<u8>, usize)>,
+    clock: std::collections::VecDeque<u32>,
     fail_rename: bool,
     fail_on: Option<Vec<u8>>,
     interrupt_on: Option<Vec<u8>>,
@@ -73,6 +74,9 @@ mod p67_storage;
 mod platform {
     use super::*;
     pub(crate) use crate::p67_storage;
+    pub unsafe fn motion_milliseconds() -> Option<u32> {
+        fs(|s| s.clock.pop_front())
+    }
     pub const O_RDONLY: i32 = 1;
     pub const O_WRONLY: i32 = 2;
     pub const O_CREAT: i32 = 4;
