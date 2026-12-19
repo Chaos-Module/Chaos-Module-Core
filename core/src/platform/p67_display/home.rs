@@ -162,6 +162,11 @@ pub(crate) unsafe fn style_button(root: u32) -> u32 {
         0
     }
 }
+/// A watch launcher is already a full activity. Band launchers need the
+/// surrounding scroll container to escape the home-box clip.
+pub(crate) unsafe fn selector_parent(root: u32) -> u32 {
+    if cfg!(chaos_p65) { root } else { parent(root) }
+}
 /// The overlay belongs to the panel content. All stock coordinates are
 /// absolute, including when the home box is part-way through a scroll.
 pub(crate) unsafe fn selector_anchor(button: u32, parent: u32) -> Option<(i32, i32)> {

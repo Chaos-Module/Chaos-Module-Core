@@ -95,7 +95,7 @@ pub(super) unsafe fn release() {
     }
     REQUEST.store(3, Ordering::Release);
     if old.parent != 0 {
-        home::unlisten(old.parent, gone);
+        if old.parent != old.root { home::unlisten(old.parent, gone); }
         if home::contains(old.parent, old.layer) {
             platform::lvx_object_delete(old.layer as Obj);
         }
@@ -119,12 +119,12 @@ pub(super) unsafe fn retire(batch: &mut Batch) -> bool {
     BAR.glass != 0 || (&mut *ptr::addr_of_mut!(BACK)).retire(batch)
 }
 unsafe fn mount(root: u32, button: u32, index: usize) -> bool {
-    let parent = home::parent(root);
-    if parent == 0 || !home::contains(parent, root) || !home::listen(root, gone, DELETE) {
+    let parent = home::selector_parent(root);
+    if parent == 0 || (parent != root && !home::contains(parent, root)) || !home::listen(root, gone, DELETE) {
         return false;
     }
     BAR.root = root;
-    if !home::listen(parent, gone, DELETE) {
+    if parent != root && !home::listen(parent, gone, DELETE) {
         return false;
     }
     BAR.parent = parent;
@@ -222,7 +222,7 @@ pub(super) unsafe fn poll(root: u32, now: u32, batch: &mut Batch) -> bool {
     let hits = BAR.hits;
     if BAR.root != root
         || BAR.button != button
-        || BAR.parent != home::parent(root)
+        || BAR.parent != home::selector_parent(root)
         || BAR.mode != pref
         || BAR.track == 0
         || hits.contains(&0)
