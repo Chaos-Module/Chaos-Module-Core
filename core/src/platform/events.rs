@@ -4,12 +4,13 @@ const UNKNOWN: u32 = u32::MAX;
 
 #[inline(always)]
 pub(crate) const fn filter(code: u32) -> Option<u32> {
-    // .031 keeps the original touch/scroll numbers. Its lifecycle events
-    // start one slot earlier. Reject unverified intermediate draw events.
+    // .031 ROM 3857B4 sends input reset 19. 383938..38394C draws
+    // 22/23/24 before children, followed by 25/26/27 after children.
+    // Do not map a background listener to the first post-draw event.
     if cfg!(chaos_p65) {
         return match code {
-            0..=27 => Some(code),
-            36..=47 => Some(code - 1),
+            0..=18 => Some(code),
+            20..=28 | 36..=47 => Some(code - 1),
             _ => None,
         };
     }
@@ -29,8 +30,8 @@ pub(crate) const fn filter(code: u32) -> Option<u32> {
 pub(crate) const fn received(code: u32) -> u32 {
     if cfg!(chaos_p65) {
         return match code {
-            0..=27 => code,
-            35..=46 => code + 1,
+            0..=18 => code,
+            19..=27 | 35..=46 => code + 1,
             _ => UNKNOWN,
         };
     }
@@ -72,7 +73,7 @@ mod tests {
         ] {
             assert_eq!(
                 filter(code),
-                Some(if cfg!(chaos_p67_v4) { native } else if cfg!(chaos_p65) && code == 36 { 35 } else { code })
+                Some(if cfg!(chaos_p67_v4) { native } else if cfg!(chaos_p65) && code >= 20 { code - 1 } else { code })
             );
         }
     }
@@ -86,6 +87,10 @@ mod tests {
             assert_eq!(received(36), 33);
             assert_eq!(filter(0x7fff), None);
         } else if cfg!(chaos_p65) {
+            assert_eq!(filter(19), None);
+            assert_eq!(received(19), 20);
+            assert_eq!(filter(25), Some(24));
+            assert_eq!(received(25), 26);
             assert_eq!(received(35), 36);
             assert_eq!(received(36), 37);
             assert_eq!(received(32), UNKNOWN);

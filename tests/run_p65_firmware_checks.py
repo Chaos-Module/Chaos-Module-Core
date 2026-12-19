@@ -495,6 +495,13 @@ def verify(ap, rom=None):
         assert hashlib.sha256(rom).hexdigest() == "0c6de4bb49c30eddb696405a6299f106c995060f5c29ed248b496d5ab210c37e"
         cpu.mem_map(0x300000, len(rom))
         cpu.mem_write(0x300000, rom)
+        # Every draw phase brackets the recursive child walk. In particular
+        # the background listener must run at 24, before any children.
+        for pc, event in ((0x3857B4, 19), (0x384560, 20), (0x383938, 22), (0x383942, 23),
+                          (0x38394C, 24), (0x3839EC, 25), (0x3839F6, 26), (0x383A00, 27)):
+            op = next(md.disasm(rom[pc-0x300000:pc-0x300000+4], pc))
+            assert op.mnemonic == "bl" and op.operands[0].imm == 0x387F74
+            assert bytes([event, 0x21]) in rom[pc-0x300000-12:pc-0x300000]
         # Exercise the stock borrow/render/return logic, including the
         # three busy bits. Model only the dial renderer and LVGL leaves.
         dial, pool, view = 0x3C46C060, 0x3C4793E4, ram+0xB700
