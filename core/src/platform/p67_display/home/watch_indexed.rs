@@ -85,7 +85,7 @@ pub(crate) fn remove_black(payload: &mut [u8], white: u8) {
     }
 }
 
-/// Stock controls bake a white glyph into a solid blue or grey circle. Recover
+/// Stock controls bake a neutral glyph into a solid blue or grey circle. Recover
 /// the glyph coverage before reducing only the native state fill. Preserve the
 /// palette index raster so a DND toggle never moves its icon.
 pub(crate) fn soften_tile(payload: &mut [u8], percent: u32) -> bool {
@@ -97,29 +97,47 @@ pub(crate) fn soften_tile(payload: &mut [u8], percent: u32) -> bool {
     if !matches!(fill, [34, 34, 34, 255] | [247, 122, 39, 255]) {
         return false;
     }
+    // Disabled flight and mobile data controls use grey ink. Only inspect
+    // the 256 palette entries, never the 16K pixels in the index raster.
+    let ink = match payload[..1024]
+        .chunks_exact(4)
+        .filter(|p| p[3] == 255 && p[0] == p[1] && p[1] == p[2])
+        .map(|p| p[0])
+        .max()
+    {
+        Some(255) => 255u32,
+        Some(102) if fill[2] == 34 => 102,
+        _ => return false,
+    };
+    if percent == 100 {
+        return true;
+    }
+    let span = ink - u32::from(fill[2]);
     let opacity = (percent * 255 + 50) / 100;
     for pixel in payload[..1024].chunks_exact_mut(4) {
-        if pixel[3] == 0 {
+        // Only the outside rim has native partial alpha. Its quantized
+        // colour must not be mistaken for faint lettering at zero opacity.
+        if pixel[3] < 255 {
+            pixel[3] = ((u32::from(pixel[3]) * opacity + 127) / 255) as u8;
             continue;
         }
-        // Red has the most headroom in both palettes. Treat non-white
-        // coloured art as foreground rather than changing its hue.
-        let span = 255 - u32::from(fill[2]);
-        let glyph = (u32::from(pixel[2].saturating_sub(fill[2])) * 255 + span / 2) / span;
+        // Red has the most headroom in both palettes.
+        let delta = u32::from(pixel[2].saturating_sub(fill[2])).min(span);
+        let glyph = (delta * 255 + span / 2) / span;
         let base = ((255 - glyph) * opacity + 127) / 255;
         let alpha = glyph + base;
         if alpha != 0 {
             for channel in 0..3 {
                 let original = u32::from(pixel[channel]);
                 let normalized =
-                    (u32::from(fill[channel]) * (255 - glyph) + 255 * glyph + 127) / 255;
+                    (u32::from(fill[channel]) * (255 - glyph) + ink * glyph + 127) / 255;
                 if normalized.abs_diff(original) <= 6 {
                     pixel[channel] =
-                        ((u32::from(fill[channel]) * base + 255 * glyph + alpha / 2) / alpha) as u8;
+                        ((u32::from(fill[channel]) * base + ink * glyph + alpha / 2) / alpha) as u8;
                 }
             }
         }
-        pixel[3] = ((u32::from(pixel[3]) * alpha + 127) / 255) as u8;
+        pixel[3] = alpha as u8;
     }
     true
 }
@@ -191,6 +209,30 @@ mod tests {
         ] {
             assert_eq!(status_level(other), None);
         }
+    }
+    #[test]
+    fn disabled_glyph_keeps_its_ink_and_outer_rim_follows_the_fill() {
+        let mut original = vec![0; MAX];
+        original[..16].copy_from_slice(&[
+            34, 34, 34, 255, 102, 102, 102, 255, 68, 68, 68, 255, 40, 40, 40, 32,
+        ]);
+        original[1024..1027].copy_from_slice(&[1, 2, 3]);
+        for (percent, fill, rim) in [(0, 0, 0), (38, 97, 12), (100, 255, 32)] {
+            let mut art = original.clone();
+            assert!(soften_tile(&mut art, percent));
+            assert_eq!(art[3], fill);
+            assert_eq!(art[4..8], [102, 102, 102, 255]);
+            assert_eq!(art[15], rim);
+            assert_eq!(art[1024..], original[1024..]);
+            if percent == 0 {
+                assert_eq!(art[8..12], [102, 102, 102, 128]);
+            } else if percent == 100 {
+                assert_eq!(art, original);
+            }
+        }
+        assert!(!soften_tile(&mut original, 101));
+        original[4..8].fill(0);
+        assert!(!soften_tile(&mut original, 38));
     }
     #[test]
     fn glyph_position_and_coverage_survive_both_states() {
