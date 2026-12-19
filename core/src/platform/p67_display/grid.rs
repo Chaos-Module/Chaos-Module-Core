@@ -4,7 +4,9 @@
 
 //! Native object lifetime, transitions and input dispatch. Geometry and gesture
 //! decisions come from the registered Cube. No native object pointers enter it.
+#[cfg_attr(chaos_p65, path = "grid/watch_geometry.rs")]
 mod geometry;
+use geometry::WORDS;
 pub(crate) mod live;
 mod native;
 use crate::{cube_runtime, platform};
@@ -38,13 +40,13 @@ impl Frame {
 pub(crate) type Model = unsafe extern "C" fn(u32, u32, i32, i32, *mut Frame) -> u32;
 static mut PROVIDER: u32 = 0;
 static mut MODEL: Option<Model> = None;
-static mut CURVES: Option<[u32; 126]> = None;
+static mut CURVES: Option<[u32; WORDS]> = None;
 // Pending changes own a copy. No Cube memory is borrowed across UI ticks.
 #[cfg(not(chaos_p67_v4))]
-static mut PENDING_CURVES: Option<Option<[u32; 126]>> = None;
+static mut PENDING_CURVES: Option<Option<[u32; WORDS]>> = None;
 static mut APPLIED_GRID: u32 = 0;
 static mut APPLIED_MODE: u32 = 0;
-static mut ORIGINAL: [u32; 126] = [0; 126];
+static mut ORIGINAL: [u32; WORDS] = [0; WORDS];
 static mut REFRESH: bool = false;
 
 unsafe fn send(op: u32, n: usize, x: i32, y: i32, f: *mut Frame) -> u32 {
@@ -137,8 +139,8 @@ unsafe fn restore_curves() {
                 return;
             };
             let base = (grid + offset) as *mut u32;
-            if (0..126).all(|i| ptr::read_volatile(base.add(i)) == previous[i]) {
-                for i in 0..126 {
+            if (0..WORDS).all(|i| ptr::read_volatile(base.add(i)) == previous[i]) {
+                for i in 0..WORDS {
                     ptr::write_volatile(base.add(i), ORIGINAL[i]);
                 }
                 REFRESH = true;
@@ -158,7 +160,7 @@ unsafe fn update_curves(grid: u32) {
             && fw::mode(grid) == APPLIED_MODE
         {
             if let (Some((_, base)), Some(active)) = (curve_base(grid), (&*ptr::addr_of!(CURVES)).as_ref()) {
-                if (0..126).all(|i| ptr::read_volatile(base.add(i)) == active[i]) {
+                if (0..WORDS).all(|i| ptr::read_volatile(base.add(i)) == active[i]) {
                     return;
                 }
             }
@@ -181,17 +183,17 @@ unsafe fn update_curves(grid: u32) {
                 if !geometry::stock(mode, base) {
                     return;
                 }
-                for i in 0..126 {
+                for i in 0..WORDS {
                     ORIGINAL[i] = ptr::read_volatile(base.add(i));
                 }
                 APPLIED_GRID = grid;
                 APPLIED_MODE = mode;
             }
-            if first || (0..126).any(|i| ptr::read_volatile(base.add(i)) != next[i]) {
-                if !first && !(0..126).all(|i| ptr::read_volatile(base.add(i)) == ORIGINAL[i]) {
+            if first || (0..WORDS).any(|i| ptr::read_volatile(base.add(i)) != next[i]) {
+                if !first && !(0..WORDS).all(|i| ptr::read_volatile(base.add(i)) == ORIGINAL[i]) {
                     return;
                 }
-                for i in 0..126 {
+                for i in 0..WORDS {
                     ptr::write_volatile(base.add(i), next[i]);
                 }
                 REFRESH = true;
@@ -202,7 +204,30 @@ unsafe fn update_curves(grid: u32) {
         REFRESH = false;
     }
 }
+#[cfg(chaos_p65)]
+pub(crate) unsafe extern "C" fn planes(owner: u32, columns: u32, count: u32, curves: *const f32) -> i32 {
+    if columns != 4 || count != WORDS as u32 || curves.is_null()
+        || !super::data_range(curves as usize, WORDS * 4)
+    {
+        return -22;
+    }
+    configure(owner, curves, None)
+}
+
 pub(crate) unsafe extern "C" fn register(
+    owner: u32,
+    curves: *const f32,
+    model: Option<Model>,
+) -> i32 {
+    // Legacy callers guarantee exactly 126 values. Never read a fourth
+    // column from that buffer. Camera and release calls carry no planes.
+    if WORDS != 126 && !curves.is_null() {
+        return -95;
+    }
+    configure(owner, curves, model)
+}
+
+unsafe fn configure(
     owner: u32,
     curves: *const f32,
     model: Option<Model>,
@@ -222,7 +247,7 @@ pub(crate) unsafe extern "C" fn register(
         if (curves as usize) & 3 != 0 {
             return -22;
         }
-        for i in 0..126 {
+        for i in 0..WORDS {
             let magnitude = curves.cast::<u32>().add(i).read() & 0x7fff_ffff;
             if magnitude > (if i % 2 == 0 { 16f32 } else { 4096f32 }).to_bits() {
                 return -22;
@@ -237,7 +262,7 @@ pub(crate) unsafe extern "C" fn register(
         PENDING_CURVES = Some(if curves.is_null() {
             None
         } else {
-            Some((curves as *const [u32; 126]).read())
+            Some((curves as *const [u32; WORDS]).read())
         });
         poll();
         return 0;
@@ -249,7 +274,7 @@ pub(crate) unsafe extern "C" fn register(
     PROVIDER = owner;
     MODEL = model;
     if !curves.is_null() {
-        CURVES = Some((curves as *const [u32; 126]).read());
+        CURVES = Some((curves as *const [u32; WORDS]).read());
     }
     poll();
     0
