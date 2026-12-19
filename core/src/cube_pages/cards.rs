@@ -68,6 +68,10 @@ pub(super) unsafe extern "C" fn status_card(owner: u32, data: *const Status) -> 
     ) else {
         return -22;
     };
+    #[cfg(chaos_application_service)]
+    if let Some(h) = status_rows::defer(frame, spec.flags, [title, value, left, right]) {
+        return finish(frame, &ids, h + 8);
+    }
     let [open, a, b] = slots(frame, ids);
     let spec = chaos_ui::StatusCard {
         info: chaos_ui::InfoCardSpec {

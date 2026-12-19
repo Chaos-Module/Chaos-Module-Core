@@ -170,6 +170,8 @@ impl Window {
 /// Use the logical list position instead of rewinding the thumb whenever
 /// the first eight cards are recycled. Until EOF reserve one batch of travel.
 pub(crate) unsafe fn indicator(object: *mut c_void, y: i32, bottom: i32) -> (i32, i32) {
+    #[cfg(chaos_application_service)]
+    status_rows::scrolled(object, y);
     let Some(window) = (&*ptr::addr_of!(PRESENTED))
         .as_ref()
         .filter(|view| view.content == object)

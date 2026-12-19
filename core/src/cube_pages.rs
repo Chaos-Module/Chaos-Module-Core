@@ -15,6 +15,8 @@ mod transition;
 
 mod cards;
 #[cfg(chaos_application_service)]
+mod status_rows;
+#[cfg(chaos_application_service)]
 mod app_confirm;
 #[cfg(chaos_application_service)]
 pub(crate) mod provider_route;
@@ -166,6 +168,12 @@ static mut READING: [Option<(Route, i32)>; PAGE_DEPTH + 2] = [None; PAGE_DEPTH +
 static mut BOOKMARKS: [Option<ListBookmark>; LIST_BOOKMARKS] = [None; LIST_BOOKMARKS];
 
 #[cfg(chaos_target_generated)]
+unsafe fn bookmark_y(route: Route, list: ListIdentity) -> Option<i32> {
+    (&*ptr::addr_of!(BOOKMARKS)).iter().flatten().find(|bookmark|
+        bookmark.route == route && bookmark.list == list).map(|bookmark| bookmark.y)
+}
+
+#[cfg(chaos_target_generated)]
 unsafe fn remember_list(route: Route, list: ListIdentity, y: i32) {
     let bookmarks = &mut *ptr::addr_of_mut!(BOOKMARKS);
     let end = bookmarks.iter().position(|entry|
@@ -279,6 +287,8 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 }
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    #[cfg(chaos_application_service)]
+    status_rows::clear();
     #[cfg(chaos_scoped_files)]
     deferred::invalidate();
     cards::cancel_masked();
@@ -328,9 +338,13 @@ pub(crate) unsafe fn resume() {
     #[cfg(chaos_application_service)]
     if provider_route::recreated() { return; }
     repaint();
+    #[cfg(chaos_application_service)]
+    status_rows::resume();
 }
 
 pub(crate) unsafe fn pause() {
+    #[cfg(chaos_application_service)]
+    status_rows::pause();
     #[cfg(chaos_scoped_files)]
     deferred::invalidate();
     #[cfg(chaos_scoped_files)]
@@ -349,6 +363,8 @@ pub(crate) unsafe fn pause() {
 }
 
 pub(crate) unsafe fn destroy() {
+    #[cfg(chaos_application_service)]
+    status_rows::clear();
     #[cfg(chaos_application_service)]
     provider_route::destroy();
     cards::cancel_masked();
@@ -479,6 +495,8 @@ pub(crate) unsafe fn repaint() {
     let interrupted = transition::finish();
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
+    #[cfg(chaos_application_service)]
+    status_rows::begin(route, previous.as_ref());
     #[cfg(chaos_target_generated)]
     let previous_choices = {
         let old = ptr::replace(ptr::addr_of_mut!(CHOICES), [None; ROWS]);
@@ -673,8 +691,7 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     if !route.input {
         let y = match list {
-            Some(list) => (&*ptr::addr_of!(BOOKMARKS)).iter().flatten().find(|bookmark|
-                bookmark.route == route && bookmark.list == list).map(|bookmark| bookmark.y),
+            Some(list) => bookmark_y(route, list),
             None => READING[route.reading_slot()].filter(|&(saved, _)| saved == route)
                 .map(|(_, y)| y),
         };
@@ -718,6 +735,8 @@ pub(crate) unsafe fn repaint() {
     });
     #[cfg(chaos_target_generated)]
     keyboard_motion::finish_render();
+    #[cfg(chaos_application_service)]
+    status_rows::resume();
 }
 
 unsafe extern "C" fn back(event: *mut c_void) {
