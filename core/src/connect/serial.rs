@@ -57,6 +57,10 @@ impl<'a, F: Mailboxes> Carrier<'a, F> {
         self.session.decide(epoch, permit_upload, now_ms)
     }
 
+    pub(crate) fn set_grants(&mut self, epoch: u32, choices: Option<u8>, now: u64) -> bool {
+        self.attached && self.session.set_grants(epoch, choices, now)
+    }
+
     pub(crate) fn decide_media(&mut self, epoch: u32, now_ms: u64) -> bool {
         self.session.decide_media(epoch, now_ms)
     }

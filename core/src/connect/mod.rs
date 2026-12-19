@@ -19,6 +19,42 @@ const READ: u32 = 1;
 const WRITE: u32 = 2;
 const RENAME: u32 = 4;
 const MEDIA_READ: u32 = 64;
+const NSH: u32 = 32;
+const FILE_READ: u32 = 128;
+const FILE_WRITE: u32 = 256;
+const FILE_CHANGE: u32 = 512;
+const INSTALL: u32 = 1024;
+
+// UI selections are separate from legacy wire bits. In particular, Cube
+// staging rights must never grant ordinary file writes (or vice versa).
+pub(crate) mod grants {
+    pub const CUBES: u8 = 1;
+    pub const CAPTURES: u8 = 2;
+    pub const BROWSE: u8 = 4;
+    pub const UPLOAD: u8 = 8;
+    pub const CHANGE: u8 = 16;
+    pub const THEMES: u8 = 32;
+    pub const TERMINAL: u8 = 64;
+    pub const ENABLED: u8 = CUBES | CAPTURES;
+    pub(super) fn mask(selected: u8) -> u32 {
+        use super::*;
+        let mut mask = READ;
+        for (bit, rights) in [
+            (CUBES, WRITE | RENAME),
+            (CAPTURES, MEDIA_READ),
+            (BROWSE, FILE_READ),
+            (UPLOAD, FILE_READ | FILE_WRITE),
+            (CHANGE, FILE_READ | FILE_CHANGE),
+            (THEMES, INSTALL),
+            (TERMINAL, NSH),
+        ] {
+            if selected & bit != 0 {
+                mask |= rights
+            }
+        }
+        mask
+    }
+}
 const ASK: u8 = 2;
 const APPROVAL_MS: u64 = 60_000;
 const IDLE_MS: u64 = 15_000;
@@ -66,6 +102,11 @@ pub(crate) trait Mailboxes {
     // Optional virtual tree. Neither a read grant nor a Cube upload grant
     // authorizes browsing. Carriers without an isolated backend stay closed.
     const MEDIA: bool = false;
+    const SELECTABLE: u8 = 0;
+    fn revoke_services(&mut self) {}
+    fn request_settings(&mut self, _epoch: u32) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
     fn list_media(&mut self, _: &[u8], _: u32, _: u8, _: &mut [u8]) -> Result<usize, Error> {
         Err(Error::Access)
     }
@@ -188,6 +229,38 @@ impl<'a, F: Mailboxes> Session<'a, F> {
         true
     }
 
+    /// Only the local UI may create or replace a grant. Old handles must
+    /// not survive a downgrade or be reused after a new phone connects.
+    pub(crate) fn set_grants(&mut self, epoch: u32, choices: Option<u8>, now: u64) -> bool {
+        self.state.expire(now);
+        let state = &mut self.state;
+        if F::SELECTABLE == 0
+            || state.closed
+            || state.epoch != epoch
+            || !matches!(state.auth, Authorization::Pending | Authorization::Allowed)
+            || choices.is_some_and(|v| v & !F::SELECTABLE != 0)
+        {
+            return false;
+        }
+        let next = choices.map_or(0, grants::mask);
+        if state.mask & !next != 0 {
+            state.close_reader();
+            state.abort();
+            state.files.revoke_services();
+        }
+        state.mask = next;
+        state.auth = if choices.is_some() {
+            Authorization::Allowed
+        } else {
+            Authorization::Denied
+        };
+        state.idle_deadline = now.saturating_add(IDLE_MS);
+        if choices.is_none() {
+            state.approval_deadline = now;
+        }
+        true
+    }
+
     pub(crate) fn decide_media(&mut self, epoch: u32, now_ms: u64) -> bool {
         if !F::MEDIA || !self.decide(epoch, Some(false), now_ms) {
             return false;
@@ -231,7 +304,7 @@ impl<'a, F: Mailboxes> Session<'a, F> {
     /// and cleared approval state per connection.
     pub(crate) fn attach(&mut self, epoch: u32) {
         assert_ne!(epoch, 0);
-        self.stream.reset();
+        self.disconnect();
         let state = &mut self.state;
         state.epoch = epoch;
         state.prefix = None;
@@ -313,6 +386,7 @@ impl<F: Mailboxes> State<'_, F> {
     fn close(&mut self) {
         self.close_reader();
         self.abort();
+        self.files.revoke_services();
         self.closed = true;
         self.auth = Authorization::NoRequest;
         self.mask = 0;
@@ -364,6 +438,20 @@ impl<F: Mailboxes> State<'_, F> {
             if F::MEDIA {
                 out[..11].copy_from_slice(&[1, 0, 8, 0x10, 0, 254, 0, 4, 0, 0, 0]);
                 out[11..16].copy_from_slice(b"CUBE\x01");
+                if F::SELECTABLE != 0 {
+                    out[15] |= 0x10; // in-session permissions
+                    if F::SELECTABLE & grants::BROWSE != 0 {
+                        out[15] |= 2;
+                        out[3] |= 2;
+                    }
+                    if F::SELECTABLE & grants::TERMINAL != 0 {
+                        out[15] |= 4;
+                    }
+                    if F::SELECTABLE & grants::THEMES != 0 {
+                        out[15] |= 8;
+                        out[3] |= 0x20;
+                    }
+                }
                 return Ok(16);
             }
             out[..11].copy_from_slice(&[1, 0, 8, 0, 0, 254, 0, 1, 0, 0, 0]);
@@ -510,6 +598,11 @@ impl<F: Mailboxes> State<'_, F> {
             0x23 if self.mask & WRITE != 0 => {
                 require_empty(data)?;
                 self.abort();
+                Ok(0)
+            }
+            0x44 if F::SELECTABLE != 0 => {
+                require_empty(data)?;
+                self.files.request_settings(self.epoch)?;
                 Ok(0)
             }
             0x31 => {

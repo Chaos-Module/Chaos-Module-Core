@@ -87,6 +87,10 @@ impl Mailboxes for Store {
     type Stage = Vec<u8>;
 
     const MEDIA: bool = true;
+    const SELECTABLE: u8 = connect::grants::ENABLED;
+    fn request_settings(&mut self, _: u32) -> Result<(), Error> {
+        Ok(())
+    }
     fn list_media(
         &mut self,
         path: &[u8],
@@ -471,7 +475,7 @@ fn media_needs_a_distinct_local_grant_and_never_grants_writes() {
     let file = path(b"/data/chaos/media/chaos-1680000000000.png");
     let mut s = Session::new(Store::default(), &module, 80);
     let hello = request(&mut s, 1, 1, b"CCA1").1;
-    assert_eq!(&hello[11..], b"CUBE\x01");
+    assert_eq!(&hello[11..], b"CUBE\x11");
     assert_eq!(hello[7], 4);
     assert!(!s.decide_media(79, 2));
     assert!(s.decide(80, Some(true), 3));
@@ -518,4 +522,27 @@ fn first_reply_starts_in_the_same_poll_and_authority_ends_on_disconnect() {
     assert!(carrier.authorized());
     carrier.disconnect();
     assert!(!carrier.authorized());
+}
+
+#[test]
+fn watch_can_combine_and_revoke_rights_but_the_peer_cannot() {
+    use connect::grants::*;
+    let mut session = Session::new(Store::default(), &module, 7);
+    request(&mut session, 1, 1, b"CCA1");
+    assert_eq!(request(&mut session, 2, 0x44, &[]).0, 3);
+    assert!(!session.set_grants(6, Some(CUBES), 2));
+    assert!(!session.set_grants(7, Some(0x80), 2));
+    assert!(session.set_grants(7, Some(CUBES | CAPTURES), 3));
+    assert_eq!(request(&mut session, 4, 0x42, &[]).1[4], 71);
+    assert_eq!(request(&mut session, 5, 0x44, &[255]).0, 1);
+    assert_eq!(request(&mut session, 6, 0x44, &[]).0, 0);
+    assert_eq!(open_write(&mut session, 7, TEMP, 9), 0);
+    assert!(session.set_grants(7, Some(0), 8));
+    assert_eq!(request(&mut session, 9, 0x42, &[]).1[4], 1);
+    assert_eq!(request(&mut session, 10, 0x21, &[0; 5]).0, 3);
+    assert!(session.set_grants(7, Some(CUBES), 11));
+    assert_eq!(request(&mut session, 12, 0x21, &[0; 5]).0, 11);
+    assert!(session.set_grants(7, None, 13));
+    assert!(!session.set_grants(7, Some(CUBES), 14));
+    assert_eq!(request(&mut session, 14, 0x42, &[]).1[12], 0);
 }
