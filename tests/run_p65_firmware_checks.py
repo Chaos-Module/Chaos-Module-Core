@@ -32,7 +32,10 @@ def verify(ap):
         for item in table["symbol"]:
             assert item["name"] not in symbols and item["evidence"]
             assert item["status"] in ("static_recovered", "device_proven")
-            if item["isa"] == "data":
+            if item.get("kind") == "constant":
+                assert item["isa"] == "data"
+                assert item["address"] == {"native_about_page_id": 0x19}[item["name"]]
+            elif item["isa"] == "data":
                 assert 0x20000000 <= item["address"] < 0x21000000 or DATA <= item["address"] < 0x3E000000
             else:
                 assert item["isa"] == "thumb" and item["address"] & 1
@@ -50,6 +53,10 @@ def verify(ap):
     assert word(0x37BEA8) == 0x0CA56E4D
     assert word(0x3CF98C+0x2FDC4) == DATA+0x380954-0x2FDC4
     assert symbols["app_launcher_add"] == 0x0C7EC491
+    about = symbols["native_about_descriptor"] - DATA
+    for offset, expected in ((20, 0x160000 | symbols["native_about_page_id"]),
+                             (52, symbols["native_about_signal"]), (76, symbols["native_about_create"])):
+        assert struct.unpack_from("<I", copied, about + offset)[0] == expected
     page = symbols["settings_page"] - DATA
     assert struct.unpack_from("<I", copied, page + 20)[0] == 0x00160000
     assert struct.unpack_from("<I", copied, page + 76)[0] == symbols["settings_create"]
@@ -96,6 +103,7 @@ def verify(ap):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0C83EAE4, "native_about_align_to"), (0x0C83EC08, "native_about_align_to"),
         (0x0CA66D8A, "brightness_apply"), (0x0CA6792E, "brightness_auto_set"),
         (0x0C84713A, "screen_dimmer_timeout_set"), (0x0CA69ABE, "screen_touch_palm_refresh"),
         (0x0C604D90, "calendar_gmtime"), (0x0C604DDE, "calendar_localtime"),
@@ -117,6 +125,8 @@ def verify(ap):
         assert op.mnemonic.startswith("ldr") and "[pc" in op.op_str
         return word(((pc + 4) & ~3) - XIP + op.operands[1].mem.disp)
 
+    for index, label in enumerate(("name", "model", "system", "version"), 1):
+        assert literal(0x0C83EA9C) + 16 * index == symbols["native_about_" + label + "_slot"]
     assert literal(0x0CA665EC) == literal(0x0CA66DFC) == symbols["brightness_state"]
     assert literal(0x0CA695FC) + 0xD4 == symbols["screen_dimmer_timeout_ms"]
     assert literal(0x0CA67A10) + 0xD2 == symbols["screen_touch_palm"]
