@@ -128,6 +128,7 @@ def main():
         tests = [
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("page_settling", "core/src/page_transition/settling.rs", ["chaos_ui"]),
+            ("page_transition", "tests/page_transition.rs", ["chaos_ui"]),
             ("navigation_gesture", "tests/navigation_gesture.rs", ["chaos_ui"]),
             ("status_rows", "tests/status_rows.rs", ["chaos_ui"]),
             ("transition_runtime", "tests/transition_runtime.rs", []),
@@ -172,6 +173,9 @@ def main():
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
             run(command,env=environment)
             run([out / name])
+            if name == "page_transition":
+                run([*command, "--cfg", "chaos_application_service"], env=environment)
+                run([out / name])
             if name in ("lvgl_events", "app_registration"):
                 run([*command, "--cfg", "chaos_p67_v4"], env=environment)
                 run([out / name])
