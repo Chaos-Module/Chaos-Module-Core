@@ -174,6 +174,9 @@ def main():
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
             run(command,env=environment)
             run([out / name])
+            if name in ("scene_pixels", "lvgl_events"):
+                run([*command, "--cfg", "chaos_p65"], env=environment)
+                run([out / name])
             if name == "page_transition":
                 run([*command, "--cfg", "chaos_application_service"], env=environment)
                 run([out / name])

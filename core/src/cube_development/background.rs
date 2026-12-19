@@ -20,7 +20,7 @@ pub(crate) type SplitConfigure =
 #[path = "scene_pixels.rs"]
 mod pixels;
 use display::texture::{Batch, Buffer, Texture};
-use pixels::{AREA, ATLAS, SCREEN};
+use pixels::{AREA, ATLAS, H, SAMPLE_H, SAMPLE_W, SCREEN, W};
 const SPLIT_MATERIAL: u32 = 1 << 8;
 const KEEP_SNAPSHOT: u32 = 1 << 9;
 const DELETE: u32 = 36;
@@ -288,7 +288,7 @@ unsafe fn visible(p: u32) -> bool {
         return false;
     }
     let (x, y, w, h) = home::rect(p);
-    w > 0 && h > 0 && x < 336 && y < 480 && x.saturating_add(w) > 0 && y.saturating_add(h) > 0
+    w > 0 && h > 0 && x < W as i32 && y < H as i32 && x.saturating_add(w) > 0 && y.saturating_add(h) > 0
 }
 
 unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, sliding: bool) {
@@ -343,10 +343,10 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
             bg.publish(id, hash);
         } else if !bg.expired(clock()) {
             working.copy_from_slice(raw);
-            if filter(working.as_mut_ptr().cast(), 84, 120) == 0 && !bg.expired(clock()) {
+            if filter(working.as_mut_ptr().cast(), SAMPLE_W as u32, SAMPLE_H as u32) == 0 && !bg.expired(clock()) {
                 let next = ACTIVE ^ 1;
                 if FRAMES[next]
-                    .paint(batch, 336, 480, false, |out| {
+                    .paint(batch, W, H, false, |out| {
                         pixels::expand::<1>(working, out)
                     })
                     .is_some()
@@ -365,7 +365,7 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
             buttons.publish(id, hash);
         } else if !buttons.expired(clock()) {
             working.copy_from_slice(raw);
-            if filter(working.as_mut_ptr().cast(), 84, 120) != 0 {
+            if filter(working.as_mut_ptr().cast(), SAMPLE_W as u32, SAMPLE_H as u32) != 0 {
                 return;
             }
             let next = FRONT ^ 1;
@@ -373,7 +373,7 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
                 return;
             };
             pixels::expand::<2>(working, atlas);
-            if cfg.flags & SPLIT_MATERIAL != 0 && filter(atlas.as_mut_ptr().cast(), 168, 240) != 0 {
+            if cfg.flags & SPLIT_MATERIAL != 0 && filter(atlas.as_mut_ptr().cast(), (W / 2) as u32, (H / 2) as u32) != 0 {
                 return;
             }
             if !buttons.expired(clock()) {
