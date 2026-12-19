@@ -3,6 +3,8 @@ use crate::{components, platform};
 use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, THEME};
 use core::ffi::c_void;
 
+mod settling;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Layers {
     pub background: *mut c_void,
@@ -62,6 +64,7 @@ pub(crate) unsafe fn animating() -> bool {
 pub(crate) struct PageTransition {
     pub timer: *mut c_void,
     spring: Spring,
+    preset: Preset,
     layers: Layers,
     shade: *mut c_void,
     last_ms: Option<u32>,
@@ -88,7 +91,7 @@ impl PageTransition {
             return None;
         }
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
-        let mut transition = Self { timer, spring, layers, shade,
+        let mut transition = Self { timer, spring, preset: Preset::Navigation, layers, shade,
             last_ms: platform::motion_milliseconds(), painted: None };
         transition.retarget(forward, Preset::Navigation);
         // Mounting a page can already occupy the display interval. Sample the
@@ -116,7 +119,7 @@ impl PageTransition {
     /// An explicit next action can shorten the tail without changing the
     /// currently displayed position or rebuilding either surface.
     pub(crate) fn expedite(&mut self) {
-        self.spring.retarget(self.spring.target(), Preset::Release, Mode::Full);
+        self.retarget(self.going_forward(), Preset::Release);
     }
 
     pub(crate) fn spring(&self) -> Spring { self.spring }
@@ -139,23 +142,19 @@ impl PageTransition {
         if (forward && velocity < 0) || (!forward && velocity > 0) {
             self.spring.follow(self.spring.value(), 0);
         }
+        self.preset = preset;
         self.spring.retarget(if forward { ONE } else { 0 }, preset, Mode::Full);
     }
 
     pub(crate) unsafe fn advance(&mut self) -> bool {
+        if crate::motion::reduced_motion() { return true; }
         let now = platform::motion_milliseconds();
         let elapsed = match (now, self.last_ms) {
             (Some(now), Some(last)) => now.wrapping_sub(last),
             _ => 16,
         };
         self.last_ms = now;
-        let position = self.spring.advance(elapsed);
-        let tolerance = ONE / 64;
-        let near_end = (position - self.spring.target()).abs() <= tolerance
-            && self.spring.velocity().abs() <= i64::from(ONE / 2);
-        if near_end || crate::motion::reduced_motion() {
-            return true;
-        }
+        if settling::advance(&mut self.spring, self.preset, elapsed) { return true; }
         self.paint();
         false
     }
