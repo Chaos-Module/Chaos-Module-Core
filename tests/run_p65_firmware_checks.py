@@ -238,6 +238,17 @@ def verify(ap, rom=None):
     # Only the allocator, deallocator and consumer callback are modeled.
     cpu.mem_map(XIP, (len(ap) + 4095) & ~4095)
     cpu.mem_write(XIP, ap)
+    assert word(0x1B54A4 + 12) == 0x0C5ACC15
+    for pc in range(0x0C5ACC44, 0x0C5ACC8B, 10):
+        ins = next(md.disasm(ap[pc-XIP:pc-XIP+4], pc))
+        assert ins.mnemonic == "bl" and ins.operands[0].imm | 1 == symbols["syslog_exchange"]
+    mask = symbols["syslog_mask"]
+    original = get(mask)
+    previous = original & 255
+    for value in (0, 255, 0x35, original & 255):
+        assert call("syslog_exchange", value) == previous
+        assert get(mask) == (original & ~255) | value
+        previous = value
     first, second, callback = ram + 0x1000, ram + 0x1100, ram + 0x1200
     alloc, free = 0x0C782860, 0x0C78289C
     available = iter([first, second, 0])
