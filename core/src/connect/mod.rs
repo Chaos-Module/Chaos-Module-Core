@@ -614,7 +614,7 @@ impl<F: Mailboxes> State<'_, F> {
             0x05 if self.mask & RENAME != 0 => {
                 let (path, tail) = read_path(data)?;
                 require_empty(tail)?;
-                if self.mask & FILE_CHANGE != 0 && F::FILES && self.mailbox(path).is_err() {
+                if self.mask & FILE_CHANGE != 0 && F::FILES && !cube_path(path) {
                     return self.files.remove_file(path, false).map(|()| 0);
                 }
                 let name = self.upload_name(path)?;
@@ -637,7 +637,7 @@ impl<F: Mailboxes> State<'_, F> {
                 let (from, rest) = read_path(data)?;
                 let (to, tail) = read_path(rest)?;
                 require_empty(tail)?;
-                if self.mask & FILE_CHANGE != 0 && F::FILES && self.mailbox(from).is_err() {
+                if self.mask & FILE_CHANGE != 0 && F::FILES && !cube_path(from) && !cube_path(to) {
                     return self.files.rename_file(from, to).map(|()| 0);
                 }
                 let name = self.upload_name(from)?;
@@ -657,6 +657,9 @@ impl<F: Mailboxes> State<'_, F> {
                 let (from, rest) = read_path(data)?;
                 let (to, tail) = read_path(rest)?;
                 let [overwrite] = tail else { return Err(Error::Bad); };
+                if cube_path(to) {
+                    return Err(Error::Access);
+                }
                 self.files.copy_file(from, to, *overwrite != 0).map(|()| 0)
             }
             0x10 if self.mask & READ != 0 => {
@@ -815,11 +818,11 @@ impl<F: Mailboxes> State<'_, F> {
     }
 
     fn start_upload(&mut self, data: &[u8]) -> Result<usize, Error> {
-        if self.upload.is_some() {
+        if self.upload.is_some() || self.file_upload.is_some() {
             return Err(Error::Busy);
         }
         let (path, trailer) = read_path(data)?;
-        if self.mask & FILE_WRITE != 0 && F::FILES && self.mailbox(path).is_err() {
+        if self.mask & FILE_WRITE != 0 && F::FILES && !cube_path(path) {
             return self.start_file_upload(data);
         }
         let [a, b, c, d, overwrite] = trailer else {
@@ -857,6 +860,9 @@ impl<F: Mailboxes> State<'_, F> {
         let [a, b, c, d, overwrite] = trailer else {
             return Err(Error::Bad);
         };
+        if cube_path(path) {
+            return Err(Error::Access);
+        }
         if path.len() > 255 {
             return Err(Error::TooLarge);
         }
@@ -1011,6 +1017,16 @@ impl<F: Mailboxes> State<'_, F> {
             _ => Err(Error::Access),
         }
     }
+}
+
+// The phone writes <mailbox>.<nonce> before publishing it. Both names
+// belong to the Cube worker, including malformed or unapproved requests.
+fn cube_path(path: &[u8]) -> bool {
+    path.strip_prefix(b"/data/").is_some_and(cube_relative)
+}
+
+fn cube_relative(path: &[u8]) -> bool {
+    path.starts_with(b"chaos/cube.") || path.starts_with(b"chaos/cube-")
 }
 
 fn lower_hex(byte: u8) -> bool {

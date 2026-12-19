@@ -499,6 +499,10 @@ fn relative(path: &[u8]) -> Result<&[u8], Error> {
 }
 
 fn write_allowed(path: &[u8]) -> bool {
+    // Preserve the module namespace even for file operations on its parent.
+    if path == b"chaos" || super::cube_relative(path) {
+        return false;
+    }
     let mut components = path.split(|&byte| byte == b'/');
     let Some(first) = components.next() else { return false; };
     if matches!(first, b"cube" | b"rc.d" | b"app" | b"system" | b"firmware") {

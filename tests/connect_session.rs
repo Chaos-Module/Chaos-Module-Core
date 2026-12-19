@@ -87,6 +87,11 @@ impl Mailboxes for Store {
     type Stage = Vec<u8>;
 
     const MEDIA: bool = true;
+    const FILES: bool = true;
+    fn stage_file(&mut self, _: &[u8], _: u32, _: bool) -> Result<Vec<u8>, Error> {
+        self.0.borrow_mut().calls.push("ordinary file");
+        Ok(Vec::new())
+    }
     const SELECTABLE: u8 = connect::grants::ENABLED;
     fn list_media(
         &mut self,
@@ -539,4 +544,79 @@ fn watch_can_combine_and_revoke_rights_but_the_peer_cannot() {
     assert!(session.set_grants(7, None, 13));
     assert!(!session.set_grants(7, Some(CUBES), 14));
     assert_eq!(request(&mut session, 14, 0x42, &[]).1[12], 0);
+}
+
+#[test]
+fn combined_permissions_always_publish_via_the_cube_worker() {
+    use connect::grants::*;
+    for rights in [CUBES, CUBES | UPLOAD, CUBES | CHANGE, ENABLED] {
+        let store = Store::default();
+        let mut session = Session::new(store.clone(), &module, 77);
+        request(&mut session, 1, 1, b"CCA1");
+        assert!(session.set_grants(77, Some(rights), 2));
+        for (name, dest, bytes) in [
+            (
+                b"/data/chaos/cube.status.request".as_slice(),
+                Mailbox::StatusRequest,
+                b"fedcba9876543210\n".as_slice(),
+            ),
+            (
+                b"/data/chaos/cube-sample.stop",
+                Mailbox::Stop(0),
+                b"1234567890abcdef\n",
+            ),
+            (INCOMING, Mailbox::Incoming(0), b"123456789"),
+            (
+                b"/data/chaos/cube-sample.load",
+                Mailbox::Load(0),
+                b"1234567890abcdef\n",
+            ),
+        ] {
+            let temp = [name, b".0123456789abcdef"].concat();
+            assert_eq!(open_write(&mut session, 3, &temp, bytes.len() as u32), 0);
+            assert_eq!(
+                request(&mut session, 4, 0x21, &[&[0; 4][..], bytes].concat()).0,
+                0
+            );
+            assert_eq!(
+                request(&mut session, 5, 0x22, &crc(bytes).to_le_bytes()).0,
+                0
+            );
+            assert_eq!(
+                request(&mut session, 6, 7, &[path(&temp), path(name)].concat()).0,
+                0
+            );
+            assert_eq!(
+                store.0.borrow_mut().published.take(),
+                Some((dest, bytes.to_vec()))
+            );
+        }
+        assert_eq!(open_write(&mut session, 8, TEMP, 9), 0);
+        assert_eq!(request(&mut session, 9, 5, &path(TEMP)).0, 0);
+        assert_eq!(
+            store.0.borrow().calls,
+            ["stage", "stage", "stage", "stage", "stage", "discard"]
+        );
+    }
+}
+
+#[test]
+fn file_grants_do_not_route_cube_paths_to_the_file_backend() {
+    use connect::grants::*;
+    let store = Store::default();
+    let mut session = Session::new(store.clone(), &module, 77);
+    request(&mut session, 1, 1, b"CCA1");
+    assert!(session.set_grants(77, Some(UPLOAD | CHANGE), 2));
+    for reserved in [
+        TEMP,
+        INCOMING,
+        STATUS,
+        b"/data/chaos/cube.status.request",
+        b"/data/chaos/cube-other.load.0123456789abcdef",
+    ] {
+        assert_eq!(open_write(&mut session, 3, reserved, 9), 3);
+    }
+    assert!(store.0.borrow().calls.is_empty());
+    assert_eq!(open_write(&mut session, 4, b"/data/notes.txt", 9), 0);
+    assert_eq!(store.0.borrow().calls, ["ordinary file"]);
 }
