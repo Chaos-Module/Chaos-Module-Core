@@ -1,0 +1,8 @@
+schema = 1
+target_id = "p65-3.100.031"
+backend = "fixed_children"
+evidence = "Settings page 0x00160000. C85315C creates one title and twelve rows. C853078 clears the title on destroy. On Mirage the pinned title is last in the child order and each native row is 416 by 120."
+page_key = 0x00160000
+rows = 12
+ram_start = 0x3C000000
+ram_end = 0x3E000000

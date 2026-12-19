@@ -151,6 +151,39 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
     return dev_profile, fw_profile, symbols
 
 
+def settings_bindings(abi: dict, target_id: str) -> list[str]:
+    if abi.get("backend") == "fixed_children":
+        keys = ("page_key", "rows", "ram_start", "ram_end")
+        if (target_id != "p65-3.100.031" or any(type(abi.get(key)) is not int for key in keys)
+                or tuple(abi[key] for key in keys) != (0x00160000, 12, 0x3C000000, 0x3E000000)):
+            raise SystemExit("Error: wrong native settings page layout")
+        return [f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};" for key in keys]
+    if target_id == "p65-3.100.031" or abi.get("backend", "adapter") != "adapter":
+        raise SystemExit("Error: unexpected settings ABI backend")
+    original = abi.get("original_vtable", [])
+    if len(original) != 10 or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in original):
+        raise SystemExit("Error: settings ABI needs ten u32 callback words")
+    if any(original[i] & 1 == 0 for i in (1, 2, 3, 5)):
+        raise SystemExit("Error: settings ABI callbacks must be Thumb pointers")
+    scalar_keys = ("live_vtable_offset", "ram_start", "ram_end", "min_rows", "max_rows")
+    if any(type(abi.get(key)) is not int or not 0 <= abi[key] <= 0xffffffff
+           for key in scalar_keys):
+        raise SystemExit("Error: settings ABI fields must be u32 integers")
+    if any(abi[key] % 4 for key in scalar_keys[:3]):
+        raise SystemExit("Error: settings ABI table and RAM bounds must be word aligned")
+    if (abi["ram_start"] == 0 or abi["ram_start"] > abi["ram_end"]
+            or abi["ram_end"] + abi["live_vtable_offset"] + 40 > 0x100000000):
+        raise SystemExit("Error: settings ABI RAM range/table span is invalid")
+    if not 1 <= abi["min_rows"] <= abi["max_rows"] < 0xffffffff:
+        raise SystemExit("Error: settings ABI row range is invalid")
+    return [
+        "pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
+        *[f"    0x{value:08X}," for value in original], "];",
+        *[f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};"
+          for key in scalar_keys],
+    ]
+
+
 def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> None:
     """Emit the target's symbol table.
 
@@ -176,23 +209,7 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         abi = tomllib.load(f)
     if abi.get("schema") != 1 or abi.get("target_id") != target_id:
         raise SystemExit(f"Error: settings ABI target/schema mismatch for {target_id}")
-    original = abi.get("original_vtable", [])
-    if len(original) != 10 or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in original):
-        raise SystemExit("Error: settings ABI needs ten u32 callback words")
-    if any(original[i] & 1 == 0 for i in (1, 2, 3, 5)):
-        raise SystemExit("Error: settings ABI callbacks must be Thumb pointers")
-    scalar_keys = ("live_vtable_offset", "ram_start", "ram_end", "min_rows", "max_rows")
-    if any(type(abi.get(key)) is not int or not 0 <= abi[key] <= 0xffffffff
-           for key in scalar_keys):
-        raise SystemExit("Error: settings ABI fields must be u32 integers")
-    if any(abi[key] % 4 for key in scalar_keys[:3]):
-        raise SystemExit("Error: settings ABI table and RAM bounds must be word aligned")
-    if (abi["ram_start"] == 0 or abi["ram_start"] > abi["ram_end"]
-            or abi["ram_end"] + abi["live_vtable_offset"] + 40 > 0x100000000):
-        raise SystemExit("Error: settings ABI RAM range/table span is invalid")
-    if not 1 <= abi["min_rows"] <= abi["max_rows"] < 0xffffffff:
-        raise SystemExit("Error: settings ABI row range is invalid")
-
+    settings_lines = settings_bindings(abi, target_id)
 
     io_path = FIRMWARES_DIR / target_id / "abi" / "io.toml"
     if not io_path.exists():
@@ -223,10 +240,7 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         *values,
         "};",
         "",
-        "pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
-        *[f"    0x{value:08X}," for value in original], "];",
-        *[f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};"
-          for key in scalar_keys],
+        *settings_lines,
         *[f"pub const FS_{key.upper()}: i32 = 0x{io_abi[key]:X};" for key in io_keys],
         "",
     ]

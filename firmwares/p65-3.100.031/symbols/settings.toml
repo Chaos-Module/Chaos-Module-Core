@@ -1,0 +1,83 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "settings_page"
+address = 0x3C3C21A8
+isa = "data"
+calling_convention = "none"
+prototype = "struct page"
+status = "static_recovered"
+evidence = "AP[3F1F6C] has key 0x00160000, name main, root +48, on_create C85315D and destroy C853079."
+
+[[symbol]]
+name = "settings_title"
+address = 0x3C45D4E0
+isa = "data"
+calling_convention = "none"
+prototype = "void *"
+status = "static_recovered"
+evidence = "C8531B0..BA publishes the settings title, C853078 clears it. Mirage confirmed the title parent is the settings list and is a child of the live root."
+
+[[symbol]]
+name = "settings_row_class"
+address = 0x3C2A31C0
+isa = "data"
+calling_convention = "none"
+prototype = "const struct lv_obj_class"
+status = "static_recovered"
+evidence = "C8531F0 calls 1C129638 which passes this class to 3775BC. Each of the first 12 children has this class in Mirage."
+
+[[symbol]]
+name = "settings_title_class"
+address = 0x3C2A337C
+isa = "data"
+calling_convention = "none"
+prototype = "const struct lv_obj_class"
+status = "static_recovered"
+evidence = "C8531A8 publishes this title. Its object class and parent were checked on two successive settings builds in Mirage."
+
+[[symbol]]
+name = "settings_content_class"
+address = 0x3C34DEE4
+isa = "data"
+calling_convention = "none"
+prototype = "const struct lv_obj_class"
+status = "static_recovered"
+evidence = "1C14FB48 constructs this settings content as a child of the page root. Checked on successive opens in Mirage."
+
+[[symbol]]
+name = "lv_obj_get_child_count"
+address = 0x0C8BD3B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const void *)"
+status = "static_recovered"
+evidence = "Lua CA4FF66 calls 3800C4, which reads the child count from spec_attr +44 or returns zero."
+
+[[symbol]]
+name = "lv_obj_get_child"
+address = 0x0C8BE429
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const void *, int32_t)"
+status = "static_recovered"
+evidence = "Lua CA4FF76 calls 38002C, which checks the index against +44 then returns a pointer from the children array."
+
+[[symbol]]
+name = "lv_obj_align_to"
+address = 0x0C8BC901
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, void *, uint32_t, int32_t, int32_t)"
+status = "static_recovered"
+evidence = "C8531D6..E2 aligns each native row with its preceding sibling at OUT_BOTTOM_MID=14 with an 8 pixel gap."
+
+[[symbol]]
+name = "settings_create"
+address = 0x0C85315D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, void *, void *)"
+status = "static_recovered"
+evidence = "AP[3F1FB8] is the settings page create callback. C8531EE..2BA builds the 12 rows."

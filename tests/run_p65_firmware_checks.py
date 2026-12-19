@@ -50,6 +50,12 @@ def verify(ap):
     assert word(0x37BEA8) == 0x0CA56E4D
     assert word(0x3CF98C+0x2FDC4) == DATA+0x380954-0x2FDC4
     assert symbols["app_launcher_add"] == 0x0C7EC491
+    page = symbols["settings_page"] - DATA
+    assert struct.unpack_from("<I", copied, page + 20)[0] == 0x00160000
+    assert struct.unpack_from("<I", copied, page + 76)[0] == symbols["settings_create"]
+    assert struct.unpack_from("<I", copied, page + 100)[0] == 0x0C853079
+    assert word(0x3FF3B8) == symbols["activity_page_start"]
+    assert word(0x8532F0 - 0xC0000) == symbols["settings_title"]
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
     md.detail = True
     for entry, name, call, binding in (
@@ -90,6 +96,9 @@ def verify(ap):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0C853098, "lv_event_get_code"), (0x0C8531E2, "lv_obj_align_to"),
+        (0x0C853182, "lvx_page_content_create"), (0x0CA4FF66, "lv_obj_get_child_count"),
+        (0x0CA4FF76, "lv_obj_get_child"),
         (0x0C5FF4CE, "nuttx_opendir"), (0x0C5FF534, "nuttx_closedir"),
         (0x0C6000C0, "nuttx_mkdir"), (0x0C600308, "nuttx_rename"),
         (0x0C60042C, "nuttx_unlink"), (0x0C6004D2, "nuttx_rmdir"),

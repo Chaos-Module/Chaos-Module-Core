@@ -45,3 +45,30 @@ calling_convention = "arm-aapcs"
 prototype = "void(void *object)"
 status = "static_recovered"
 evidence = "Lua remove_style_all, AP[37BB2C], CA528F4..900 passes the validated object in R0, discards result."
+
+[[symbol]]
+name = "activity_page_start"
+address = 0x1C133FD1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *)"
+status = "static_recovered"
+evidence = "Stock settings click C8530BC..DA passes a zero-initialized 44-byte request with page key +4 through AP[3FF3B8], the second slot of 3C3CF5F0."
+
+[[symbol]]
+name = "lv_event_get_code"
+address = 0x0C77E615
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const void *)"
+status = "static_recovered"
+evidence = "Stock settings click C853098 checks result against CLICKED=7. C77E614 masks event +8 to 15 bits."
+
+[[symbol]]
+name = "lvx_page_content_create"
+address = 0x0C8BC5E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *)"
+status = "static_recovered"
+evidence = "C853180..86 passes the page root to 1C14FB48 and retains its result as the settings scroll container."
