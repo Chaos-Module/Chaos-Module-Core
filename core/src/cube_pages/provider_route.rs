@@ -122,6 +122,11 @@ pub(super) unsafe fn rendered() {
     }
 }
 
+pub(super) unsafe fn owns_back() -> bool {
+    (&*ptr::addr_of!(RETURN)).is_some() || (&*ptr::addr_of!(CLOSING)).is_some()
+        || (&*ptr::addr_of!(PENDING)).is_some() || (&*ptr::addr_of!(HANDOFF)).is_some()
+}
+
 pub(super) unsafe fn restore() -> bool {
     if !(&*ptr::addr_of!(RETURN))
         .as_ref()

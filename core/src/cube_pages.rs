@@ -729,6 +729,26 @@ unsafe extern "C" fn back(event: *mut c_void) {
     }
 }
 
+/// Only preview a host pop when Back can actually leave this activity.
+/// A directory can have its own parent action even on the module's page zero.
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe fn can_drag_to_parent() -> bool {
+    if !VISIBLE || DIRTY || DEPTH != 0 || !FROM_MANAGER || transition::active()
+        || editor::active() || keyboard_motion::closing() || matches!(INPUT_RETURN, Some(_))
+        || matches!(CONFIRMATION, Some(_)) || matches!(DELETE_PERMIT, Some(_))
+    {
+        return false;
+    }
+    #[cfg(chaos_application_service)]
+    if provider_route::owns_back() { return false; }
+    let Some((_, owner)) = SELECTED.and_then(active_pages) else { return false; };
+    (&*ptr::addr_of!(PRESENTED)).as_ref().is_some_and(|view| {
+        view.route.owner == Some(owner) && view.route.depth == 0 && !view.route.input
+            && view.route.page == STACK[0]
+            && view.list_navigation.and_then(|list| list.back_action).is_none()
+    })
+}
+
 /// Step back within the Tools activity, without dispatching a firmware event.
 pub(crate) unsafe fn back_within_tools() -> bool {
     if !VISIBLE { return false; }
