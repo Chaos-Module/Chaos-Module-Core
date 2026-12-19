@@ -33,6 +33,15 @@ pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
     }
 }
 
+/// Move an already top-left aligned, fixed-size page. On 043 the X setter
+/// in lvx_object_align writes local property 8, selector 0. Page surfaces
+/// keep their original Y and alignment for their entire lifetime.
+#[cfg(chaos_application_service)]
+#[inline(always)]
+pub(crate) unsafe fn page_x(surface: *mut c_void, x: i32) {
+    home::set(surface as u32, 8, x as u32);
+}
+
 pub(crate) fn power() -> u8 {
     unsafe { ptr::read_volatile(SYMBOLS.power_state as *const u8) }
 }

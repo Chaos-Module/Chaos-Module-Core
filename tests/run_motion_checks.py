@@ -35,7 +35,7 @@ class MotionProbe(CubeUiProbe):
         return len(value)
 
     def gui(self, name, a, b, c, d):
-        if name in ('lvx_object_align', 'lvx_object_set_size', 'lv_obj_set_style_bg_opa'):
+        if name in ('lvx_object_align', 'lvx_object_set_size', 'lv_obj_set_style_bg_opa', 'home_style_set'):
             self.slide_writes[a] = self.slide_writes.get(a, 0) + 1
         if name == 'lv_obj_get_scroll_bottom':
             return self.nodes[a].get('scroll_bottom', 0)

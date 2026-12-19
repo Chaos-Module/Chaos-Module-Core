@@ -25,7 +25,7 @@ class Gallery(CoreProbe):
         for path in (ROOT/'firmwares/p67-3.101.043/symbols').glob('*.toml'):
             for item in tomllib.loads(path.read_text()).get('symbol',[]):symbols[item['name']]=item
         for name,item in symbols.items():
-            if item['isa']!='thumb' or not name.startswith(('lv_','lvx_','activity_page_')) or name in ('lv_timer_create','lv_timer_del'):
+            if item['isa']!='thumb' or not (name.startswith(('lv_','lvx_','activity_page_')) or name == 'home_style_set') or name in ('lv_timer_create','lv_timer_del'):
                 continue
             address=item['address']&~1
             if address in self.services:continue
@@ -76,7 +76,11 @@ class Gallery(CoreProbe):
         elif name=='lvx_label_set_text':self.nodes[a]['text']=self.string(b)
         elif name=='lv_image_set_src':self.nodes[a]['source']=self.string(b)
         elif name=='lvx_object_set_size':self.nodes[a]['size']=(b,c)
+        # Geometry keys 7/8/9 are normalized across the GUI models. Native
+        # 043 X is property 8. Keep direct style writes in the same coordinates.
         elif name=='lvx_object_align':self.nodes[a]['style'].update({9:b,7:c,8:d})
+        elif name=='home_style_set':
+            self.nodes[a]['style'][7 if (b,d)==(8,0) else b]=c
         elif name in ('lvx_object_add_flag','lv_obj_add_flag'):self.nodes[a]['flags']|=b
         elif name=='lv_obj_clear_flag':self.nodes[a]['flags']&=~b
         elif name=='lv_obj_set_style_text_color':self.nodes[a]['style'][85]=b|0xff000000

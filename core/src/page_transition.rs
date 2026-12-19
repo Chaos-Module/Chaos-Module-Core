@@ -3,6 +3,7 @@ use crate::{components, platform};
 use chaos_ui::{motion::{Mode, Preset, Spring, ONE}, PagePush, THEME};
 use core::ffi::c_void;
 
+#[path = "page_transition/settling.rs"]
 mod settling;
 
 #[derive(Clone, Copy)]
@@ -69,6 +70,15 @@ pub(crate) struct PageTransition {
     shade: *mut c_void,
     last_ms: Option<u32>,
     painted: Option<PagePush>,
+}
+
+// All three surfaces originate in PageLayer::create, at (0, 0).
+#[inline(always)]
+unsafe fn place(surface: *mut c_void, x: i32) {
+    #[cfg(chaos_application_service)]
+    platform::p67_display::page_x(surface, x);
+    #[cfg(not(chaos_application_service))]
+    PagePush::place(&components::backend(), surface, x);
 }
 
 impl PageTransition {
@@ -160,7 +170,6 @@ impl PageTransition {
     }
 
     unsafe fn paint(&mut self) {
-        let b = components::backend();
         // Both pages use the same bounded progress even when the spring has
         // release velocity. The previous page can only approach x=0 from left.
         let frame = PagePush::at(self.spring.value());
@@ -173,12 +182,14 @@ impl PageTransition {
         // and drawing text, gradients or the dimmer under the other page.
         let viewport_x = frame.foreground_x - THEME.screen_w;
         let rear_x = frame.background_x - viewport_x;
-        if old.is_none_or(|p| p.background_x - (p.foreground_x - THEME.screen_w) != rear_x) {
-            PagePush::place(&b, self.layers.background, rear_x);
+        if old.map_or(0, |p| p.background_x - (p.foreground_x - THEME.screen_w)) != rear_x {
+            place(self.layers.background, rear_x);
         }
-        if old.is_none_or(|p| p.foreground_x != frame.foreground_x) {
-            PagePush::place(&b, self.layers.clip, viewport_x);
-            PagePush::place(&b, self.layers.foreground, frame.foreground_x);
+        if old.map_or(0, |p| p.foreground_x - THEME.screen_w) != viewport_x {
+            place(self.layers.clip, viewport_x);
+        }
+        if old.map_or(0, |p| p.foreground_x) != frame.foreground_x {
+            place(self.layers.foreground, frame.foreground_x);
         }
         if old.is_none_or(|p| p.shade != frame.shade) {
             platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
@@ -200,17 +211,16 @@ impl PageTransition {
 
     unsafe fn restore(self, keep_rear: bool, keep_front: bool) {
         platform::lv_timer_del(self.timer);
-        let b = components::backend();
         if let Some(frame) = self.painted {
             let viewport_x = frame.foreground_x - THEME.screen_w;
             if keep_rear && frame.background_x != viewport_x {
-                PagePush::place(&b, self.layers.background, 0);
+                place(self.layers.background, 0);
             }
             if keep_rear && viewport_x != 0 {
-                PagePush::place(&b, self.layers.clip, 0);
+                place(self.layers.clip, 0);
             }
             if keep_front && frame.foreground_x != 0 {
-                PagePush::place(&b, self.layers.foreground, 0);
+                place(self.layers.foreground, 0);
             }
         }
         // A retiring rear tree already owns the scrim. Let the parent's
