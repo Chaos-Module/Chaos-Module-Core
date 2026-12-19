@@ -51,14 +51,16 @@ class TargetIsolationTests(unittest.TestCase):
     def test_p67_resource_bounds_match_each_ap(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / "identity.rs"
-            for version, size in (("3.101.043", 13795728), ("4.103.053", 14737900)):
-                profile = build.FIRMWARES_DIR / f"p67-{version}" / "profile.toml"
+            for model, version, size in (("p67", "3.101.043", 13795728),
+                                         ("p67", "4.103.053", 14737900),
+                                         ("p65", "3.100.031", 11797884)):
+                profile = build.FIRMWARES_DIR / f"{model}-{version}" / "profile.toml"
                 fw = build.tomllib.loads(profile.read_text())
-                device = build.tomllib.loads((build.DEVICES_DIR / "p67/device.toml").read_text())
+                device = build.tomllib.loads((build.DEVICES_DIR / model / "device.toml").read_text())
                 build.generate_identity(device, fw, out)
                 self.assertIn(f"AP_SIZE_BYTES: u32 = {size};", out.read_text())
                 for bad in (None, True, 0, -1, 0xF40001):
-                    with self.assertRaisesRegex(ValueError, "P67 AP size"):
+                    with self.assertRaisesRegex(ValueError, f"{model.upper()} AP size"):
                         build.generate_identity(device, dict(fw, ap_size_bytes=bad), out)
 
     def test_invalid_target_and_backend_never_select_an_implicit_default(self):

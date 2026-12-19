@@ -289,10 +289,10 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
     for key,value in fields.items():
         literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
         lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
-    if device["device_id"] == "p67":
+    if device["device_id"] in ("p65", "p67"):
         ap_size = firmware.get("ap_size_bytes")
         if type(ap_size) is not int or not 0 < ap_size <= 0x0D000000 - 0x0C0C0000:
-            raise ValueError("invalid P67 AP size")
+            raise ValueError(f"invalid {device['device_id'].upper()} AP size")
         lines.append(f"pub const AP_SIZE_BYTES: u32 = {ap_size};")
     cells = firmware["boot_identity"]
     build_key = cells.get("build_property", "ro.build.customer_version")
