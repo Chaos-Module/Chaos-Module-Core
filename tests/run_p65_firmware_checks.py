@@ -30,7 +30,12 @@ def verify(ap):
         table = tomllib.loads(path.read_text())
         assert table["target_id"] == TARGET
         for item in table["symbol"]:
-            assert item["address"] & 1 and item["name"] not in symbols
+            assert item["name"] not in symbols and item["evidence"]
+            assert item["status"] in ("static_recovered", "device_proven")
+            if item["isa"] == "data":
+                assert 0x20000000 <= item["address"] < 0x21000000 or DATA <= item["address"] < 0x3E000000
+            else:
+                assert item["isa"] == "thumb" and item["address"] & 1
             symbols[item["name"]] = item["address"]
 
     # Startup copy loop C0C0314..352. Test the published execution aliases.
@@ -83,6 +88,21 @@ def verify(ap):
         assert ins.mnemonic == "bl" and ins.operands[0].imm | 1 == symbols[binding]
         assert word(symbols[binding]-1-XIP) == 0xF000F85F
 
+    # NSH, device registration, system properties and the stock task startup path.
+    for call, key in (
+        (0x0C5FF4CE, "nuttx_opendir"), (0x0C5FF534, "nuttx_closedir"),
+        (0x0C6000C0, "nuttx_mkdir"), (0x0C600308, "nuttx_rename"),
+        (0x0C60042C, "nuttx_unlink"), (0x0C6004D2, "nuttx_rmdir"),
+        (0x0C600346, "nuttx_errno_location"), (0x0C4CC130, "nuttx_register_driver"),
+        (0x0CB94D8A, "property_get"), (0x0C4C3024, "nuttx_spawnattr_init"),
+        (0x0C52FB24, "nuttx_spawnattr_setstacksize"), (0x0C4C3042, "nuttx_task_spawn"),
+    ):
+        ins = next(md.disasm(ap[call-XIP:call-XIP+4], call))
+        assert ins.mnemonic == "bl" and ins.operands[0].imm | 1 == symbols[key], key
+    assert word(0x4022D4) == symbols["nuttx_running_task"]
+    assert word(0x402640) == symbols["nuttx_running_task"]
+    assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
+    assert symbols["nuttx_usleep"] == 0x0C5098F1
     for key, target in {
         "lv_obj_create": 0x387B79, "lv_obj_set_local_style_prop": 0x37E409,
         "lv_obj_add_event_cb": 0x388099, "lv_obj_set_scroll_dir": 0x37AFD9,

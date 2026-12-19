@@ -1,0 +1,47 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "nuttx_running_task"
+address = 0x201738F8
+isa = "data"
+calling_convention = "none"
+prototype = "void *volatile"
+status = "static_recovered"
+evidence = "C4C6202 reads this current TCB slot to get TLS for pid 0, independently read by C4C22C2 for the current environment."
+
+[[symbol]]
+name = "nuttx_spawnattr_init"
+address = 0x0C4FDD09
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *)"
+status = "static_recovered"
+evidence = "C4C3024 passes a stack attribute record. C4FDD08..46 initializes priority +1, policy +2, signals +4, stack size +12 and stack base +16."
+
+[[symbol]]
+name = "nuttx_spawnattr_setstacksize"
+address = 0x0C4FDDA9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *, uint32_t)"
+status = "static_recovered"
+evidence = "C52FB24 and C5AC9A4 pass options and size. C4FDDA8 stores the size at +12, then returns zero."
+
+[[symbol]]
+name = "nuttx_task_spawn"
+address = 0x0C4C9735
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, void *, const void *, const void *, const void *, const void *)"
+status = "static_recovered"
+evidence = "C4C3028..46 supplies name, entry, actions, initialized attributes, argv, envp and checks for positive pid. C4C974A reads priority, stack and optional stack base."
+
+[[symbol]]
+name = "nuttx_usleep"
+address = 0x0C5098F1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t)"
+status = "static_recovered"
+evidence = "C5098F0..92 returns 0 for zero. C5098F4..992A splits microseconds at 1000000 and passes seconds and the remainder times 1000 to clock sleep."

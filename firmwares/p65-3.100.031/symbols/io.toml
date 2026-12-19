@@ -36,3 +36,84 @@ calling_convention = "arm-aapcs"
 prototype = "int(const char *path, struct statfs *result)"
 status = "static_recovered"
 evidence = "AP C9D4B18 and C9D4B80 pass /data and result to veneer 1C159759. Stock VFS zeros 64 bytes. Block size +8, 64-bit total +16 and available +32."
+
+[[symbol]]
+name = "nuttx_opendir"
+address = 0x0C4F78C5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *)"
+status = "static_recovered"
+evidence = "NSH directory walk C5FF4CE. Allocates 104 bytes, opens with 0xC01 and stores the fd at +0. C4F792C reads one 98 byte record into +4."
+
+[[symbol]]
+name = "nuttx_closedir"
+address = 0x0C4F7901
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *)"
+status = "static_recovered"
+evidence = "NSH C5FF534. Closes fd at +0 then frees the directory object."
+
+[[symbol]]
+name = "nuttx_mkdir"
+address = 0x0C8BD561
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, uint32_t)"
+status = "static_recovered"
+evidence = "NSH mkdir C6000C0, C6000E2, C600120 pass path and mode to 1C157C5C."
+
+[[symbol]]
+name = "nuttx_rename"
+address = 0x0C8BE0E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, const char *)"
+status = "static_recovered"
+evidence = "NSH mv C600308 passes source and destination to 1C1587C8."
+
+[[symbol]]
+name = "nuttx_unlink"
+address = 0x0C8BC501
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *)"
+status = "static_recovered"
+evidence = "NSH rm C60042C and file branch C5FF544 call 1C159914."
+
+[[symbol]]
+name = "nuttx_rmdir"
+address = 0x0C8BCE99
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *)"
+status = "static_recovered"
+evidence = "NSH rmdir C6004D2 and recursive directory branch C5FF568 call 1C158B08."
+
+[[symbol]]
+name = "nuttx_errno_location"
+address = 0x0C4F797D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int *(void)"
+status = "static_recovered"
+evidence = "NSH mv error at C600346. C4F797C obtains TLS +40 or the early-boot errno slot."
+
+[[symbol]]
+name = "nuttx_register_driver"
+address = 0x0C8BD289
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, const void *, uint32_t, void *)"
+status = "static_recovered"
+evidence = "C4CC126..130 registers input operations, mode 0666. /dev/kmsg uses same ABI at C4D9768. 1C15A982..9A stores ops +16, private +24. Write at 1C159A50..5E dispatches slot +12."
+
+[[symbol]]
+name = "property_get"
+address = 0x0CB9454D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, char *, const char *)"
+status = "static_recovered"
+evidence = "getprop CB94D7E..8A passes key, 256-byte output, fallback. CB9454C checks key limit 127 and copies fallback on miss."
