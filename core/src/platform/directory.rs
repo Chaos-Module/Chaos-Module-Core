@@ -7,6 +7,8 @@ use chaos_sdk::{
     DIRECTORY_PAGE_SIZE, ENTRY_DIRECTORY, ENTRY_FILE, ENTRY_OTHER, INVALID,
 };
 use core::mem;
+#[cfg(feature = "cube-intake")]
+use super::p67_storage::File;
 
 const IO_ERROR: i32 = -5;
 const RECORD_BYTES: usize = 98;
@@ -325,10 +327,40 @@ fn operation_status(result: i32) -> i32 {
     }
 }
 
-fn open_data_directory(
+pub(crate) fn open_data_directory(
     path: &[u8],
 ) -> Result<(i32, [u8; DATA_RELATIVE_PATH_BYTES + 7], usize), i32> {
     open_data_directory_status(path, false)
+}
+
+/// Resolve a relative `/data` path after checking every parent directory with
+/// `O_NOFOLLOW`. This is shared by the authenticated ChaosConnect file reader
+/// and never accepts an absolute or traversal component.
+#[cfg(feature = "cube-intake")]
+pub(crate) fn data_file_path(path: &[u8]) -> Result<[u8; DATA_RELATIVE_PATH_BYTES + 7], i32> {
+    if path.is_empty() || !valid_data_relative_path(path) {
+        return Err(INVALID);
+    }
+    let (parent, name) = match path.iter().rposition(|&byte| byte == b'/') {
+        Some(index) => (&path[..index], &path[index + 1..]),
+        None => (&[][..], path),
+    };
+    if name.is_empty() {
+        return Err(INVALID);
+    }
+    let (fd, mut absolute, end) = open_data_directory(parent)?;
+    if unsafe { fs_close(fd) } != 0 {
+        return Err(IO_ERROR);
+    }
+    absolute[end] = b'/';
+    absolute[end + 1..end + 1 + name.len()].copy_from_slice(name);
+    Ok(absolute)
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) fn open_data_file(path: &[u8], flags: i32) -> Result<File, i32> {
+    let absolute = data_file_path(path)?;
+    File::open(&absolute, flags)
 }
 
 pub(crate) fn open_data_directory_status(path: &[u8], distinguish_missing: bool)

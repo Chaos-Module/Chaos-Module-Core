@@ -100,6 +100,9 @@ static STATUS: AtomicU8 = AtomicU8::new(Status::Off as u8);
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static DECISION: AtomicU32 = AtomicU32::new(0);
 static RESOLVED: AtomicU32 = AtomicU32::new(0);
+static GRANT_DECISION: AtomicU32 = AtomicU32::new(0);
+static GRANTS_RESOLVED: AtomicU32 = AtomicU32::new(0);
+
 static EVENTS: ProxyEvents = ProxyEvents::new();
 static CALLBACKS: Callbacks = Callbacks::new(connection_callback, proxy_callback);
 
@@ -162,9 +165,35 @@ pub(crate) fn decide(epoch: u32, permission: Permission) -> bool {
             .is_ok()
 }
 
+/// Replace the current connection grant set from the watch UI. The value is
+/// kept separate from the legacy one-choice decision so older diagnostics and
+/// clients retain their original epoch encoding.
+pub(crate) fn decide_grants(epoch: u32, selected: u8) -> bool {
+    if selected & !super::grants::ENABLED != 0 {
+        return false;
+    }
+    let live = pending() == Some(epoch) || authorized_epoch() == Some(epoch);
+    live && GRANT_DECISION
+        .compare_exchange(
+            0,
+            (epoch << 8) | u32::from(selected),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
 pub(crate) fn authorized_epoch() -> Option<u32> {
     let epoch = RESOLVED.load(Ordering::Acquire) >> 3;
-    (status() == Status::Connected && epoch != 0 && enabled()).then_some(epoch)
+    let grants = GRANTS_RESOLVED.load(Ordering::Acquire) >> 8;
+    (status() == Status::Connected && enabled())
+        .then_some(if grants != 0 { grants } else { epoch })
+        .filter(|value| *value != 0)
+}
+
+pub(crate) fn granted_mask(epoch: u32) -> Option<u8> {
+    let value = GRANTS_RESOLVED.load(Ordering::Acquire);
+    (value >> 8 == epoch && epoch != 0 && enabled()).then_some(value as u8)
 }
 
 pub(crate) fn resolved(epoch: u32) -> Option<Permission> {
@@ -198,6 +227,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         if stopping || !ENABLED.load(Ordering::Acquire) {
             end_session(&server, carrier, &mut active);
             RESOLVED.store(0, Ordering::Release);
+            GRANTS_RESOLVED.store(0, Ordering::Release);
             listening = false;
             match unsafe { server.stop() } {
                 Ok(()) => {
@@ -253,6 +283,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                     if let Some(socket) = unsafe { server.open_peer(event) } {
                         epoch += 1;
                         RESOLVED.store(0, Ordering::Release);
+                        GRANTS_RESOLVED.store(0, Ordering::Release);
                         carrier.attach(epoch, now);
                         active = Some((event.peer, socket));
                     } else {
@@ -278,6 +309,17 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         #[cfg(chaos_application_service)]
         update_discovery(&mut server, active.is_none(), Some(now));
         let decision = DECISION.swap(0, Ordering::AcqRel);
+        let grants = GRANT_DECISION.swap(0, Ordering::AcqRel);
+        let grants_epoch = grants >> 8;
+        let grants_applied = if grants != 0 {
+            carrier.set_grants(grants_epoch, Some(grants as u8), now)
+        } else {
+            false
+        };
+        if grants_applied {
+            GRANTS_RESOLVED.store(grants, Ordering::Release);
+            RESOLVED.store(0, Ordering::Release);
+        }
         let requested_epoch = decision >> 3;
         let applied = match decision & 7 {
             1 => carrier.decide(requested_epoch, None, now),
@@ -289,6 +331,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         };
         if applied {
             RESOLVED.store(decision, Ordering::Release);
+            GRANTS_RESOLVED.store(0, Ordering::Release);
         }
         if let Some((_, socket)) = active.as_mut() {
             if !carrier.poll(socket, now) {
@@ -328,6 +371,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
 fn clear_session(carrier: &mut Carrier<'_, DeviceMailboxes>, active: &mut Option<(Peer, Socket)>) {
     PENDING.store(0, Ordering::Release);
     DECISION.store(0, Ordering::Release);
+    GRANT_DECISION.store(0, Ordering::Release);
+    GRANTS_RESOLVED.store(0, Ordering::Release);
     // Only a rejection can remain visible after the transport is gone.
     if RESOLVED.load(Ordering::Acquire) & 7 != Permission::Deny as u32 {
         RESOLVED.store(0, Ordering::Release);

@@ -35,10 +35,10 @@ pub(crate) mod grants {
     pub const CHANGE: u8 = 16;
     pub const THEMES: u8 = 32;
     pub const TERMINAL: u8 = 64;
-    pub const ENABLED: u8 = CUBES | CAPTURES;
+    pub const ENABLED: u8 = CUBES | CAPTURES | BROWSE | UPLOAD | CHANGE | THEMES | TERMINAL;
     pub(super) fn mask(selected: u8) -> u32 {
         use super::*;
-        let mut mask = READ;
+        let mut mask = if selected == 0 { 0 } else { READ };
         for (bit, rights) in [
             (CUBES, WRITE | RENAME),
             (CAPTURES, MEDIA_READ),
@@ -102,11 +102,9 @@ pub(crate) trait Mailboxes {
     // Optional virtual tree. Neither a read grant nor a Cube upload grant
     // authorizes browsing. Carriers without an isolated backend stay closed.
     const MEDIA: bool = false;
+    const FILES: bool = false;
     const SELECTABLE: u8 = 0;
     fn revoke_services(&mut self) {}
-    fn request_settings(&mut self, _epoch: u32) -> Result<(), Error> {
-        Err(Error::Unsupported)
-    }
     fn list_media(&mut self, _: &[u8], _: u32, _: u8, _: &mut [u8]) -> Result<usize, Error> {
         Err(Error::Access)
     }
@@ -114,6 +112,33 @@ pub(crate) trait Mailboxes {
         Err(Error::Access)
     }
     fn open_media(&mut self, _: &[u8]) -> Result<(Self::Reader, u32), Error> {
+        Err(Error::Access)
+    }
+    fn list_files(&mut self, _: &[u8], _: u32, _: u8, _: &mut [u8]) -> Result<usize, Error> {
+        Err(Error::Access)
+    }
+    fn stat_file(&mut self, _: &[u8]) -> Result<(bool, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    fn open_file(&mut self, _: &[u8]) -> Result<(Self::Reader, u32), Error> {
+        Err(Error::Access)
+    }
+    fn remove_file(&mut self, _: &[u8], _: bool) -> Result<(), Error> {
+        Err(Error::Access)
+    }
+    fn mkdir_file(&mut self, _: &[u8]) -> Result<(), Error> {
+        Err(Error::Access)
+    }
+    fn rename_file(&mut self, _: &[u8], _: &[u8]) -> Result<(), Error> {
+        Err(Error::Access)
+    }
+    fn copy_file(&mut self, _: &[u8], _: &[u8], _: bool) -> Result<(), Error> {
+        Err(Error::Access)
+    }
+    fn stage_file(&mut self, _: &[u8], _: u32, _: bool) -> Result<Self::Stage, Error> {
+        Err(Error::Access)
+    }
+    fn publish_file(&mut self, _: &mut Self::Stage, _: &[u8]) -> Result<(), Error> {
         Err(Error::Access)
     }
     fn size(&mut self, path: Mailbox) -> Result<u32, Error>;
@@ -146,6 +171,15 @@ struct Upload<S> {
     committed: bool,
 }
 
+struct FileUpload<S> {
+    stage: S,
+    path: [u8; 255],
+    path_len: usize,
+    expected: u32,
+    written: u32,
+    crc: u32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Authorization {
@@ -161,6 +195,7 @@ struct State<'a, F: Mailboxes> {
     modules: &'a dyn Fn(usize) -> Option<Module>,
     reader: Option<F::Reader>,
     upload: Option<Upload<F::Stage>>,
+    file_upload: Option<FileUpload<F::Stage>>,
     epoch: u32,
     prefix: Option<u16>,
     auth: Authorization,
@@ -192,6 +227,7 @@ impl<'a, F: Mailboxes> Session<'a, F> {
                 epoch,
                 reader: None,
                 upload: None,
+                file_upload: None,
                 prefix: None,
                 auth: Authorization::NoRequest,
                 mask: 0,
@@ -237,7 +273,8 @@ impl<'a, F: Mailboxes> Session<'a, F> {
         if F::SELECTABLE == 0
             || state.closed
             || state.epoch != epoch
-            || !matches!(state.auth, Authorization::Pending | Authorization::Allowed)
+            || !(matches!(state.auth, Authorization::Pending | Authorization::Allowed)
+                || (state.auth == Authorization::Denied && state.approval_deadline > now))
             || choices.is_some_and(|v| v & !F::SELECTABLE != 0)
         {
             return false;
@@ -249,7 +286,7 @@ impl<'a, F: Mailboxes> Session<'a, F> {
             state.files.revoke_services();
         }
         state.mask = next;
-        state.auth = if choices.is_some() {
+        state.auth = if choices.is_some_and(|value| value != 0) {
             Authorization::Allowed
         } else {
             Authorization::Denied
@@ -312,6 +349,7 @@ impl<'a, F: Mailboxes> Session<'a, F> {
         state.mask = 0;
         state.reader = None;
         state.upload = None;
+        state.file_upload = None;
         state.approval_deadline = 0;
         state.idle_deadline = 0;
         state.closed = false;
@@ -410,6 +448,9 @@ impl<F: Mailboxes> State<'_, F> {
         if let Some(upload) = self.upload.take() {
             self.files.discard(upload.stage);
         }
+        if let Some(upload) = self.file_upload.take() {
+            self.files.discard(upload.stage);
+        }
     }
 
     fn dispatch(
@@ -487,7 +528,7 @@ impl<F: Mailboxes> State<'_, F> {
             return Err(Error::Access);
         }
         match request.op {
-            0x02 if self.mask & MEDIA_READ != 0 => {
+            0x02 => {
                 let (path, rest) = read_path(data)?;
                 let [a, b, c, d, limit @ 1..=16] = rest else {
                     return Err(Error::Bad);
@@ -496,7 +537,13 @@ impl<F: Mailboxes> State<'_, F> {
                 if offset > u16::MAX as u32 {
                     return Err(Error::Bad);
                 }
-                let size = self.files.list_media(path, offset, *limit, out)?;
+                let size = if self.mask & FILE_READ != 0 && F::FILES {
+                    self.files.list_files(path, offset, *limit, out)?
+                } else if self.mask & MEDIA_READ != 0 {
+                    self.files.list_media(path, offset, *limit, out)?
+                } else {
+                    return Err(Error::Access);
+                };
                 if !(6..=out.len()).contains(&size) {
                     return Err(Error::Io);
                 }
@@ -507,6 +554,9 @@ impl<F: Mailboxes> State<'_, F> {
                 require_empty(rest)?;
                 let (directory, size) = match self.mailbox(path) {
                     Ok(mailbox) => (false, self.files.size(mailbox)?),
+                    Err(Error::Access) if self.mask & FILE_READ != 0 && F::FILES => {
+                        self.files.stat_file(path).map(|(dir, size, _)| (dir, size))?
+                    }
                     Err(Error::Access) if self.mask & MEDIA_READ != 0 => {
                         self.files.stat_media(path)?
                     }
@@ -520,6 +570,9 @@ impl<F: Mailboxes> State<'_, F> {
             0x05 if self.mask & RENAME != 0 => {
                 let (path, tail) = read_path(data)?;
                 require_empty(tail)?;
+                if self.mask & FILE_CHANGE != 0 && F::FILES && self.mailbox(path).is_err() {
+                    return self.files.remove_file(path, false).map(|()| 0);
+                }
                 let name = self.upload_name(path)?;
                 if self
                     .upload
@@ -531,8 +584,18 @@ impl<F: Mailboxes> State<'_, F> {
                 self.abort();
                 Ok(0)
             }
+            0x06 if self.mask & FILE_CHANGE != 0 && F::FILES => {
+                let (path, tail) = read_path(data)?;
+                require_empty(tail)?;
+                self.files.remove_file(path, true).map(|()| 0)
+            }
             0x07 if self.mask & RENAME != 0 => {
                 let (from, rest) = read_path(data)?;
+                let (to, tail) = read_path(rest)?;
+                require_empty(tail)?;
+                if self.mask & FILE_CHANGE != 0 && F::FILES && self.mailbox(from).is_err() {
+                    return self.files.rename_file(from, to).map(|()| 0);
+                }
                 let name = self.upload_name(from)?;
                 let destination = self.exact_mailbox(rest)?;
                 if name.destination != destination {
@@ -545,6 +608,12 @@ impl<F: Mailboxes> State<'_, F> {
                 self.files.publish(&mut upload.stage, destination)?;
                 self.upload = None;
                 Ok(0)
+            }
+            0x08 if self.mask & FILE_CHANGE != 0 && F::FILES => {
+                let (from, rest) = read_path(data)?;
+                let (to, tail) = read_path(rest)?;
+                let [overwrite] = tail else { return Err(Error::Bad); };
+                self.files.copy_file(from, to, *overwrite != 0).map(|()| 0)
             }
             0x10 if self.mask & READ != 0 => {
                 if self.reader.is_some() {
@@ -559,6 +628,9 @@ impl<F: Mailboxes> State<'_, F> {
                         | Mailbox::StatusReply
                         | Mailbox::Result(_)),
                     ) => self.files.open(mailbox)?,
+                    Err(Error::Access) if self.mask & FILE_READ != 0 && F::FILES => {
+                        self.files.open_file(path)?
+                    }
                     Err(Error::Access) if self.mask & MEDIA_READ != 0 => {
                         self.files.open_media(path)?
                     }
@@ -593,16 +665,19 @@ impl<F: Mailboxes> State<'_, F> {
                 Ok(0)
             }
             0x20 if self.mask & WRITE != 0 => self.start_upload(data),
+            0x20 if self.mask & FILE_WRITE != 0 && F::FILES => self.start_file_upload(data),
+            0x21 if self.file_upload.is_some() => self.write_file(data),
             0x21 if self.mask & WRITE != 0 => self.write(data),
+            0x22 if self.file_upload.is_some() => self.commit_file(data),
             0x22 if self.mask & WRITE != 0 => self.commit(data),
             0x23 if self.mask & WRITE != 0 => {
                 require_empty(data)?;
                 self.abort();
                 Ok(0)
             }
-            0x44 if F::SELECTABLE != 0 => {
+            0x23 if self.file_upload.is_some() && self.mask & FILE_WRITE != 0 => {
                 require_empty(data)?;
-                self.files.request_settings(self.epoch)?;
+                self.abort();
                 Ok(0)
             }
             0x31 => {
@@ -614,7 +689,7 @@ impl<F: Mailboxes> State<'_, F> {
                 out[0] = 0;
                 Ok(1)
             }
-            0x02 | 0x03 | 0x05 | 0x07 | 0x10..=0x12 | 0x20..=0x23 => Err(Error::Access),
+            0x03 | 0x04 | 0x05 | 0x06 | 0x07 | 0x08 | 0x10..=0x12 | 0x20..=0x23 => Err(Error::Access),
             _ => Err(Error::Unsupported),
         }
     }
@@ -624,6 +699,9 @@ impl<F: Mailboxes> State<'_, F> {
             return Err(Error::Busy);
         }
         let (path, trailer) = read_path(data)?;
+        if self.mask & FILE_WRITE != 0 && F::FILES && self.mailbox(path).is_err() {
+            return self.start_file_upload(data);
+        }
         let [a, b, c, d, overwrite] = trailer else {
             return Err(Error::Bad);
         };
@@ -650,6 +728,75 @@ impl<F: Mailboxes> State<'_, F> {
         });
         Ok(0)
     }
+
+    fn start_file_upload(&mut self, data: &[u8]) -> Result<usize, Error> {
+        if self.upload.is_some() || self.file_upload.is_some() {
+            return Err(Error::Busy);
+        }
+        let (path, trailer) = read_path(data)?;
+        let [a, b, c, d, overwrite] = trailer else {
+            return Err(Error::Bad);
+        };
+        if path.len() > 255 {
+            return Err(Error::TooLarge);
+        }
+        let expected = u32::from_le_bytes([*a, *b, *c, *d]);
+        let stage = self
+            .files
+            .stage_file(path, expected, *overwrite != 0)?;
+        let mut stored = [0; 255];
+        stored[..path.len()].copy_from_slice(path);
+        self.file_upload = Some(FileUpload {
+            stage,
+            path: stored,
+            path_len: path.len(),
+            expected,
+            written: 0,
+            crc: CRC_START,
+        });
+        Ok(0)
+    }
+
+    fn write_file(&mut self, data: &[u8]) -> Result<usize, Error> {
+        let (offset, bytes) = data.split_at_checked(4).ok_or(Error::Bad)?;
+        let offset = u32::from_le_bytes(offset.try_into().map_err(|_| Error::Bad)?);
+        let upload = self.file_upload.as_mut().ok_or(Error::Sequence)?;
+        if offset != upload.written
+            || bytes.is_empty()
+            || bytes.len() > CHUNK
+            || bytes.len() as u32 > upload.expected.saturating_sub(upload.written)
+        {
+            return Err(Error::Sequence);
+        }
+        if let Err(error) = self.files.append(&mut upload.stage, bytes) {
+            self.abort();
+            return Err(error);
+        }
+        upload.written += bytes.len() as u32;
+        upload.crc = crc_update(upload.crc, bytes);
+        Ok(0)
+    }
+
+    fn commit_file(&mut self, data: &[u8]) -> Result<usize, Error> {
+        let checksum = u32::from_le_bytes(data.try_into().map_err(|_| Error::Bad)?);
+        let upload = self.file_upload.take().ok_or(Error::Sequence)?;
+        let invalid = upload.written != upload.expected || !upload.crc != checksum;
+        if invalid {
+            self.files.discard(upload.stage);
+            self.abort();
+            return Err(if upload.written != upload.expected {
+                Error::Sequence
+            } else {
+                Error::Crc
+            });
+        }
+        let path = upload.path;
+        let path_len = upload.path_len;
+        let mut stage = upload.stage;
+        self.files.publish_file(&mut stage, &path[..path_len])?;
+        Ok(0)
+    }
+
 
     fn write(&mut self, data: &[u8]) -> Result<usize, Error> {
         let (offset, bytes) = data.split_at_checked(4).ok_or(Error::Bad)?;

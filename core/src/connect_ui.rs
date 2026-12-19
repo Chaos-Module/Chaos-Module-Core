@@ -19,6 +19,7 @@ enum Approval {
     Waiting,
     Submitted,
     Resolved(Permission),
+    Granted(u8),
     Closed,
 }
 
@@ -29,7 +30,7 @@ enum View {
         status: &'static [u8],
         waiting: bool,
     },
-    Approval(Approval),
+    Approval(Approval, u8),
 }
 
 struct Page {
@@ -43,6 +44,7 @@ struct Page {
     failed: bool,
     epoch: Option<u32>,
     submitted: bool,
+    selected: u8,
     view: Option<View>,
 }
 
@@ -59,6 +61,7 @@ impl Page {
             failed: false,
             epoch: None,
             submitted: false,
+            selected: 0,
             view: None,
         }
     }
@@ -103,6 +106,7 @@ pub extern "C" fn on_create(page: *mut c_void, root: *mut c_void, _: *mut c_void
             page.supported = p67::supported();
             if approval {
                 page.epoch = p67::pending().or_else(p67::authorized_epoch);
+                page.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
             }
             if !root.is_null() {
                 let title = if approval {
@@ -188,6 +192,10 @@ unsafe extern "C" fn approval_tick(timer: *mut c_void) {
         // A blank permissions page may pick up its first request only.
         if state.epoch.is_none() {
             state.epoch = p67::pending();
+            state.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
+        } else if p67::pending() != state.epoch && !state.submitted {
+            state.epoch = p67::pending().or_else(p67::authorized_epoch);
+            state.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
         }
         refresh(state, true);
     }
@@ -204,11 +212,13 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
             None => Approval::Missing,
             Some(epoch) => match p67::resolved(epoch) {
                 Some(choice) => Approval::Resolved(choice),
+                None if p67::granted_mask(epoch).is_some() => {
+                    Approval::Granted(p67::granted_mask(epoch).unwrap_or(0))
+                }
                 None if p67::pending() != Some(epoch) => Approval::Closed,
                 None if page.submitted => Approval::Submitted,
                 None => Approval::Waiting,
-            },
-        })
+            }}, page.selected)
     } else {
         let enabled = p67::enabled();
         let waiting = p67::pending().is_some();
@@ -321,7 +331,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Some(open_approval),
             );
         }
-        View::Approval(approval) => {
+        View::Approval(approval, _selected) => {
             let value = match approval {
                 Approval::Missing => "暂无连接请求\0",
                 Approval::Waiting => "仅本次连接\0",
@@ -331,6 +341,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Approval::Resolved(Permission::Transfer) => "已允许投递\0",
                 #[cfg(chaos_application_service)]
                 Approval::Resolved(Permission::Media) => "可下载截录屏\0",
+                Approval::Granted(_) => "已按选择授权\0",
                 Approval::Closed => "连接请求已结束\0",
             };
             chaos_ui::info_card(
@@ -345,19 +356,16 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
             if approval == Approval::Waiting {
                 for (y, title, action) in [
                     (
-                        121,
-                        "允许投递模块\0",
-                        allow_transfer as unsafe extern "C" fn(*mut c_void),
+                        43,
+                        "完整访问\0",
+                        allow_full as unsafe extern "C" fn(*mut c_void),
                     ),
+                    (121, "允许投递模块\0", allow_transfer),
                     (199, "仅查看模块状态\0", allow_read),
                     #[cfg(chaos_application_service)]
                     (277, "下载截图与录屏\0", allow_media),
                     (
-                        if cfg!(chaos_application_service) {
-                            355
-                        } else {
-                            277
-                        },
+                        if cfg!(chaos_application_service) { 355 } else { 277 },
                         "拒绝连接\0",
                         deny,
                     ),
@@ -394,6 +402,8 @@ unsafe extern "C" fn toggle_discovery(event: *mut c_void) {
 unsafe extern "C" fn open_approval(event: *mut c_void) {
     if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
         (*ptr::addr_of_mut!(CONNECT)).epoch = p67::pending();
+        (*ptr::addr_of_mut!(APPROVAL)).selected =
+            crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
         core_pages::open(APPROVAL_ID);
     }
 }
@@ -410,6 +420,23 @@ unsafe fn apply_choice(event: *mut c_void, choice: Permission) {
 unsafe extern "C" fn allow_transfer(event: *mut c_void) {
     apply_choice(event, Permission::Transfer);
 }
+
+unsafe fn apply_grants(event: *mut c_void, selected: u8) {
+    let page = &mut *ptr::addr_of_mut!(APPROVAL);
+    if page.visible && !page.submitted && core_pages::clicked(event) {
+        if let Some(epoch) = page.epoch {
+            page.submitted = p67::decide_grants(epoch, selected);
+            if page.submitted {
+                page.selected = selected;
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn allow_full(event: *mut c_void) {
+    apply_grants(event, crate::connect::grants::ENABLED);
+}
+
 #[cfg(chaos_application_service)]
 unsafe extern "C" fn allow_media(event: *mut c_void) {
     apply_choice(event, Permission::Media);
@@ -420,3 +447,4 @@ unsafe extern "C" fn allow_read(event: *mut c_void) {
 unsafe extern "C" fn deny(event: *mut c_void) {
     apply_choice(event, Permission::Deny);
 }
+
