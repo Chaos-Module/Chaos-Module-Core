@@ -57,6 +57,18 @@ pub(crate) fn decode(file: &[u8], w: u8, h: u8, out: &mut [u8]) -> bool {
     offset == total
 }
 
+/// Only these two .031 status images have a baked black backdrop. The
+/// remaining radio, headphone and flight indicators already carry alpha.
+pub(crate) fn status_level(name: &[u8]) -> Option<u8> {
+    if name.starts_with(b"phone_conn.bin\0") {
+        Some(229)
+    } else if name.starts_with(b"phone_disconn.bin\0") {
+        Some(102)
+    } else {
+        None
+    }
+}
+
 /// The neutral headers and empty state were rendered against black. Extract
 /// their coverage so antialiased edges also admit the live background.
 pub(crate) fn remove_black(payload: &mut [u8], white: u8) {
@@ -164,6 +176,20 @@ mod tests {
             let mut bad = file.clone();
             bad[offset] = byte;
             assert!(!decode(&bad, 2, 2, &mut [0; 1028]), "offset {offset}");
+        }
+    }
+    #[test]
+    fn only_matted_phone_states_need_a_replacement() {
+        assert_eq!(status_level(b"phone_conn.bin\0\0"), Some(229));
+        assert_eq!(status_level(b"phone_disconn.bin\0"), Some(102));
+        for other in [
+            &b"earphone.bin\0"[..],
+            b"air_mode_conn.bin\0",
+            b"network_4g.bin\0",
+            b"phone_conn.bin.bak\0",
+            b"phone_conn.bin",
+        ] {
+            assert_eq!(status_level(other), None);
         }
     }
     #[test]

@@ -242,26 +242,20 @@ impl Scan<'_> {
                 }
                 paint_mask(i, p, frame, self.epoch, self.batch)
             }
-            Kind::Status | Kind::Tile(_) => {
-                if matches!(kind, Kind::Status) && (w, h) != (48, 48) {
+            Kind::Tile(opacity) => IMAGES[i].indexed(self.batch, 128, 128, |buf| {
+                read_indexed(&path, 128, 128, buf) && watch_indexed::soften_tile(buf, opacity)
+            }),
+            Kind::Status => {
+                if (w, h) != (48, 48) {
                     return;
                 }
-                IMAGES[i].indexed(self.batch, w as u8, h as u8, |buf| {
-                    if !read_indexed(&path, w as u8, h as u8, buf) {
+                let Some(white) = watch_indexed::status_level(&path[PREFIX.len()..]) else {
+                    return;
+                };
+                IMAGES[i].indexed(self.batch, 48, 48, |buf| {
+                    if !read_indexed(&path, 48, 48, buf) {
                         return false;
                     }
-                    if let Kind::Tile(opacity) = kind {
-                        return watch_indexed::soften_tile(buf, opacity);
-                    }
-                    let white = buf[1024..]
-                        .iter()
-                        .map(|&index| usize::from(index) * 4)
-                        .filter(|&k| {
-                            buf[k + 3] == 255 && buf[k] == buf[k + 1] && buf[k] == buf[k + 2]
-                        })
-                        .map(|k| buf[k])
-                        .max()
-                        .unwrap_or(0);
                     watch_indexed::remove_black(buf, white);
                     true
                 })
