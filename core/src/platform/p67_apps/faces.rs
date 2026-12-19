@@ -103,12 +103,36 @@ pub(crate) unsafe fn catalog(out: &mut [u8]) -> Result<i32> {
 // face and its neighbours. Never compact the native array: sorting rebinds
 // every page by its original index. Cover only the inner preview container
 // (including its caption), leaving the tile and swipe geometry intact.
-use crate::platform::{self, p67_transitions::cursor_page};
+#[cfg(not(chaos_p65))]
+use crate::platform::p67_transitions::cursor_page;
+#[cfg(chaos_p65)]
+use crate::platform::watch_display::cursor_page;
+use crate::platform::{self};
 use core::{ffi::c_void, mem::transmute};
 
 const HIDDEN: u32 = 1;
 const PICKER: u32 = 0x0002_0001;
 const MAX_TILES: u32 = 128;
+#[cfg(chaos_p65)]
+const PAGE_BYTES: u32 = 0x20;
+#[cfg(not(chaos_p65))]
+const PAGE_BYTES: u32 = 0x30;
+#[cfg(chaos_p65)]
+const NODE_OFFSET: u32 = 0x14;
+#[cfg(not(chaos_p65))]
+const NODE_OFFSET: u32 = 0x24;
+#[cfg(chaos_p65)]
+const TILE_OFFSET: u32 = 0x18;
+#[cfg(not(chaos_p65))]
+const TILE_OFFSET: u32 = 0x28;
+#[cfg(chaos_p65)]
+const CHILD_COUNT: usize = S.lv_obj_get_child_count;
+#[cfg(chaos_p65)]
+const CHILD_AT: usize = S.lv_obj_get_child;
+#[cfg(not(chaos_p65))]
+const CHILD_COUNT: usize = S.child_count;
+#[cfg(not(chaos_p65))]
+const CHILD_AT: usize = S.child_at;
 #[derive(Clone, Copy)]
 struct Picker {
     view: u32,
@@ -127,12 +151,19 @@ impl Picker {
         let [page, id, root, _] = cursor_page();
         let ctx = word(S.face_picker_context as u32, 0);
         if id != PICKER
-            || !valid(page, 0x50)
+            || !valid(page, if cfg!(chaos_p65) { 0x20 } else { 0x50 })
             || !valid(root, 56)
-            || word(page, 0x4c) != S.face_picker_create as u32
-            || !valid(ctx, 0x20)
-            || word(ctx, 0x1c) != page
-            || word(ctx, 0) != root
+            || !valid(ctx, if cfg!(chaos_p65) { 0x48 } else { 0x20 })
+        {
+            return None;
+        }
+        #[cfg(chaos_p65)]
+        let context_root = word(ctx, 0x0c);
+        #[cfg(not(chaos_p65))]
+        let context_root = word(ctx, 0);
+        if (!cfg!(chaos_p65) && word(page, 0x4c) != S.face_picker_create as u32)
+            || (!cfg!(chaos_p65) && word(ctx, 0x1c) != page)
+            || context_root != root
             || word(view, 0) != S.face_view_class as u32
             || word(view, 4) != root
             || byte(view, 0x8d) & 1 == 0
@@ -143,12 +174,15 @@ impl Picker {
         let count = word(view, 0x70);
         let active = word(view, 0x64);
         let pages = word(view, 0x68);
+        #[cfg(chaos_p65)]
+        let sorting = false;
+        #[cfg(not(chaos_p65))]
         let sorting = byte(S.face_picker_sorting as u32, 0) != 0;
         if count == 0
             || count > MAX_TILES
             || active >= count
             || !valid(pages, count * 4)
-            || (!sorting && word(ctx, 0x14).checked_add(1) != Some(count))
+            || (!cfg!(chaos_p65) && !sorting && word(ctx, 0x14).checked_add(1) != Some(count))
         {
             return None;
         }
@@ -160,7 +194,7 @@ impl Picker {
             sorting,
         };
         let active_page = picker.page(active)?;
-        let tile = word(active_page, 0x28);
+        let tile = word(active_page, TILE_OFFSET);
         if !valid(tile, 0x38)
             || word(view, 0x60) != tile
             || word(tile, 0x34) != active_page
@@ -177,15 +211,18 @@ impl Picker {
             return None;
         }
         let p = word(self.pages, index * 4);
-        if !valid(p, 0x30) {
+        if !valid(p, PAGE_BYTES) {
             return None;
         }
         let handler = word(p, 0);
-        if handler == S.face_preview_create as u32
+        #[cfg(chaos_p65)]
+        let recognized = handler == S.face_preview_create as u32;
+        #[cfg(not(chaos_p65))]
+        let recognized = handler == S.face_preview_create as u32
             || (handler == S.face_options_create as u32
                 && index + 1 == self.count
-                && word(p, 0x24) == 0)
-        {
+                && word(p, NODE_OFFSET) == 0);
+        if recognized {
             Some(p)
         } else {
             None
@@ -194,19 +231,20 @@ impl Picker {
 
     unsafe fn suppressed(self, index: u32) -> Option<bool> {
         let page = self.page(index)?;
+        #[cfg(not(chaos_p65))]
         if word(page, 0) == S.face_options_create as u32 {
             return Some(false);
         }
-        let Some(id) = eligible(word(page, 0x24)).ok()? else {
+        let Some(id) = eligible(word(page, NODE_OFFSET)).ok()? else {
             return Some(false);
         };
         Some(super::access::face_query(&id))
     }
 
-    // Child 0 is the single container constructed by tv_watchface_page_create.
-    // Re-resolve it through LVGL for every change; no retained pointer is called.
+    // P65 mounts preview, edit and delete actions in each native face tile.
+    // Cover only the preview subtree and validate all siblings before use.
     unsafe fn content(self, p: u32) -> Option<u32> {
-        let tile = word(p, 0x28);
+        let tile = word(p, TILE_OFFSET);
         if !valid(tile, 0x38)
             || word(tile, 0) != S.face_tile_class as u32
             || word(tile, 4) != self.view
@@ -215,13 +253,28 @@ impl Picker {
         {
             return None;
         }
-        let count: unsafe extern "C" fn(u32) -> u32 = transmute(S.child_count);
-        let child: unsafe extern "C" fn(u32, i32) -> u32 = transmute(S.child_at);
-        if count(tile) != 1 {
+        let count: unsafe extern "C" fn(u32) -> u32 = transmute(CHILD_COUNT);
+        let child: unsafe extern "C" fn(u32, i32) -> u32 = transmute(CHILD_AT);
+        let children = count(tile);
+        #[cfg(chaos_p65)]
+        let expected = 3;
+        #[cfg(not(chaos_p65))]
+        let expected = 1;
+        if children != expected {
             return None;
         }
         let obj = child(tile, 0);
-        (valid(obj, 0x38) && word(obj, 4) == tile).then_some(obj)
+        if !valid(obj, 0x38) || word(obj, 4) != tile {
+            return None;
+        }
+        #[cfg(chaos_p65)]
+        for index in 1..children {
+            let sibling = child(tile, index as i32);
+            if !valid(sibling, 0x38) || word(sibling, 4) != tile {
+                return None;
+            }
+        }
+        Some(obj)
     }
 
     unsafe fn destination(self, forward: bool) -> Option<u32> {
@@ -246,12 +299,12 @@ struct State {
     previous: u32,
     // Identity comparisons only. Re-resolve the whole live view before
     // clearing a flag, and never clear a pre-existing native hidden flag.
-    owned: [(u32, u32); 3],
+    owned: [(u32, u32); if cfg!(chaos_p65) { 9 } else { 3 }],
 }
 const EMPTY: State = State {
     view: 0,
     previous: 0,
-    owned: [(0, 0); 3],
+    owned: [(0, 0); if cfg!(chaos_p65) { 9 } else { 3 }],
 };
 static mut STATE: State = EMPTY;
 static mut TIMER: *mut c_void = ptr::null_mut();
@@ -272,7 +325,7 @@ unsafe fn update(picker: Picker, release: bool) {
         let Some(p) = picker.page(i) else {
             continue;
         };
-        if word(p, 0x28) == 0 {
+        if word(p, TILE_OFFSET) == 0 {
             continue;
         }
         let Some(inner) = picker.content(p) else {
@@ -280,7 +333,8 @@ unsafe fn update(picker: Picker, release: bool) {
         };
         let owned = old.owned.contains(&(p, inner));
         let hidden = word(inner, 0x2c) & HIDDEN != 0;
-        if !release && picker.suppressed(i) == Some(true) && mounted < 3 {
+        let capacity = next.owned.len();
+        if !release && picker.suppressed(i) == Some(true) && mounted < capacity {
             if !hidden {
                 platform::lvx_object_add_flag(inner as _, HIDDEN);
             }

@@ -23,6 +23,12 @@ const NAME: usize = 80;
 const MAX_NAMES: usize = 64;
 const TAG: usize = 32;
 const DIR: i32 = 0xc01;
+const PROXY_BYTES: u32 = if cfg!(chaos_p65) { 0x7c } else { 0x74 };
+const MUTEX_OFFSET: u32 = if cfg!(chaos_p65) { 0x58 } else { 0x4c };
+const BUSY_OFFSET: u32 = if cfg!(chaos_p65) { 0x38 } else { 0x2c };
+const ARRAY_START: u32 = if cfg!(chaos_p65) { 0x70 } else { 0x68 };
+const ARRAY_END: u32 = if cfg!(chaos_p65) { 0x74 } else { 0x6c };
+const ARRAY_CAP: u32 = if cfg!(chaos_p65) { 0x78 } else { 0x70 };
 
 fn manifest(row: &Row) -> Result<[u8; 32]> {
     let package = name(&row.entry.package);
@@ -31,11 +37,21 @@ fn manifest(row: &Row) -> Result<[u8; 32]> {
     }
     // Check both parents with O_NOFOLLOW as well as the leaf. Read a
     // fixed, installed manifest, not a path obtained from its contents.
+    #[cfg(chaos_p65)]
+    let _quickapp = disk::File::open(b"/data/quickapp\0", DIR)?;
+    #[cfg(chaos_p65)]
+    let _root = disk::File::open(b"/data/quickapp/app\0", DIR)?;
+    #[cfg(not(chaos_p65))]
     let _root = disk::File::open(b"/data/app\0", DIR)?;
     let mut path = [0; 96];
-    path[..10].copy_from_slice(b"/data/app/");
-    let end = 10 + package.len();
-    path[10..end].copy_from_slice(package);
+    #[cfg(chaos_p65)]
+    let prefix = b"/data/quickapp/app/";
+    #[cfg(not(chaos_p65))]
+    let prefix = b"/data/app/";
+    path[..prefix.len()].copy_from_slice(prefix);
+    let end = prefix.len() + package.len();
+    path[prefix.len()..end].copy_from_slice(package);
+    path[end] = 0;
     let _home = disk::File::open(&path[..=end], DIR)?;
     let suffix = b"/manifest.json\0";
     path[end..end + suffix.len()].copy_from_slice(suffix);
@@ -59,7 +75,7 @@ fn manifest(row: &Row) -> Result<[u8; 32]> {
 
 unsafe fn proxy() -> Result<u32> {
     let base = word(S.quickapp_proxy_slot as u32, 0);
-    if base & 3 != 0 || !ram(base, 0x74) {
+    if base & 3 != 0 || !ram(base, PROXY_BYTES) {
         return Err(-11);
     }
     Ok(base)
@@ -69,14 +85,32 @@ struct Manager(u32);
 impl Manager {
     unsafe fn acquire() -> Result<Self> {
         let p = proxy()?;
-        let lock: unsafe extern "C" fn(u32) -> i32 = transmute(S.quickapp_mutex_trylock);
-        // The PackageManager starts at proxy+16. Its mutex protects the
-        // installed array. Never block the UI thread on a concurrent edit.
-        if lock(p + 0x4c) != 0 {
+        // P67 exposes a nonblocking manager lock. P65 only exports pthread's
+        // timed lock, so first prove that its recursive-owner fields are idle
+        // and pass an already-expired absolute deadline to avoid UI blocking.
+        #[cfg(not(chaos_p65))]
+        let locked = {
+            let lock: unsafe extern "C" fn(u32) -> i32 = transmute(S.quickapp_mutex_trylock);
+            lock(p + MUTEX_OFFSET)
+        };
+        #[cfg(chaos_p65)]
+        let locked = {
+            let mutex = p + MUTEX_OFFSET;
+            if ptr::read_volatile((mutex + 4) as *const i16) != 1
+                || ptr::read_volatile((mutex + 16) as *const u32) != u32::MAX
+            {
+                return Err(-16);
+            }
+            let lock: unsafe extern "C" fn(u32, *const i64) -> i32 =
+                transmute(S.quickapp_mutex_timedlock);
+            let expired_deadline = [0i64; 2];
+            lock(mutex, expired_deadline.as_ptr())
+        };
+        if locked != 0 {
             return Err(-16);
         }
         let guard = Self(p);
-        if proxy()? != p || ptr::read_volatile((p + 0x2c) as *const u8) == 2 {
+        if proxy()? != p || ptr::read_volatile((p + BUSY_OFFSET) as *const u8) == 2 {
             return Err(-16);
         }
         Ok(guard)
@@ -86,7 +120,7 @@ impl Drop for Manager {
     fn drop(&mut self) {
         unsafe {
             let unlock: unsafe extern "C" fn(u32) -> i32 = transmute(S.quickapp_mutex_unlock);
-            unlock(self.0 + 0x4c);
+            unlock(self.0 + MUTEX_OFFSET);
         }
     }
 }
@@ -209,9 +243,9 @@ unsafe fn append(
     slots: &mut Bytes,
 ) -> Result<(bool, u32)> {
     let p = manager.0;
-    let start = word(p, 0x68);
-    let end = word(p, 0x6c);
-    let cap = word(p, 0x70);
+    let start = word(p, ARRAY_START);
+    let end = word(p, ARRAY_END);
+    let cap = word(p, ARRAY_CAP);
     let size = end.checked_sub(start).ok_or(BAD)?;
     let capacity = cap.checked_sub(start).ok_or(BAD)?;
     if size > capacity
@@ -267,17 +301,17 @@ unsafe fn append(
     if lock() != 0 {
         return Err(-16);
     }
-    let unchanged = word(p, 0x68) == start
-        && word(p, 0x6c) == end
-        && word(p, 0x70) == cap
-        && ptr::read_volatile((p + 0x2c) as *const u8) != 2;
+    let unchanged = word(p, ARRAY_START) == start
+        && word(p, ARRAY_END) == end
+        && word(p, ARRAY_CAP) == cap
+        && ptr::read_volatile((p + BUSY_OFFSET) as *const u8) != 2;
     if unchanged {
         ((next + size) as *mut u32).write_volatile(rp);
         if next != start {
-            ((p + 0x68) as *mut u32).write_volatile(next);
-            ((p + 0x70) as *mut u32).write_volatile(next + slots.len() as u32);
+            ((p + ARRAY_START) as *mut u32).write_volatile(next);
+            ((p + ARRAY_CAP) as *mut u32).write_volatile(next + slots.len() as u32);
         }
-        ((p + 0x6c) as *mut u32).write_volatile(next + size + 4);
+        ((p + ARRAY_END) as *mut u32).write_volatile(next + size + 4);
     }
     unlock();
     if !unchanged {

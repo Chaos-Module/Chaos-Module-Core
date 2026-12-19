@@ -211,7 +211,6 @@ pub(super) unsafe fn visibility(row: &Row, force: bool) -> Result<()> {
 }
 /// Only explicit admission or authenticated removal of the last protection
 /// can request a missing registration. Existing owners are left untouched.
-#[cfg(not(chaos_p65))]
 pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8], hide: bool) -> Result<bool> {
     if row.entry.locked() {
         return Err(-13);

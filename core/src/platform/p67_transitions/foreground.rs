@@ -3,17 +3,19 @@
 use super::memory::{half, ram, word};
 #[cfg(chaos_p67_v4)]
 use crate::generated_symbols::SYMBOLS as S;
-#[cfg(not(chaos_p65))]
-use core::mem::transmute;
 #[cfg(chaos_p65)]
 pub(super) use crate::platform::watch_display::top_page;
+#[cfg(not(chaos_p65))]
+use core::mem::transmute;
 
 #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 const MANAGER: u32 = 0x2013ede4;
+#[cfg(chaos_p65)]
+const MANAGER: u32 = crate::generated_symbols::SYMBOLS.activity_manager as u32;
 
 /// The original .043 activity may discard its LVGL tree on pause. Match
 /// both tail nodes and their stamp, never dereference a stored address.
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) unsafe fn activity_instance(ids: u32) -> Option<[u32; 3]> {
     let page = top_page();
     if page == 0 || word(page, 0x14) != ids || word(MANAGER, 4) != 48 {

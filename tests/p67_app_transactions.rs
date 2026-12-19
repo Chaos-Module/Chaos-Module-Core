@@ -16,9 +16,6 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).into()
 }
-#[cfg(chaos_p65)]
-const EXTENSION_RECORD: &[u8] = b"\0";
-#[cfg(not(chaos_p65))]
 const EXTENSION_RECORD: &[u8] = b"/data/cube/fixture/settings/local.bin\0";
 #[cfg(chaos_p65)]
 const A: &[u8] = b"/data/quickapp/apps.json\0";
@@ -397,7 +394,6 @@ fn bounded_inspection_cannot_publish_truncated_duplicate_or_invalid_data() {
     }
 }
 
-#[cfg(not(chaos_p65))]
 #[test]
 fn sealed_record_and_visibility_commit_recover_as_one_unit() {
     let scope = b"/data/chaos/appmgr_scope.bin\0";
@@ -446,7 +442,6 @@ fn previous_five_file_journal_still_recovers() {
     fs(|s| assert_eq!(s.files.len(), 2));
 }
 
-#[cfg(not(chaos_p65))]
 #[test]
 fn independent_scopes_survive_manager_changes_and_reboots() {
     use catalog::{name, HIDDEN};
@@ -516,7 +511,6 @@ fn independent_scopes_survive_manager_changes_and_reboots() {
     }
 }
 
-#[cfg(not(chaos_p65))]
 #[test]
 fn legacy_scope_upgrade_keeps_manual_bits_and_links_receipts_by_package() {
     use snapshot::Snapshot;
@@ -574,7 +568,6 @@ fn legacy_scope_upgrade_keeps_manual_bits_and_links_receipts_by_package() {
     assert!(read_only.book().entries().iter().all(|r| !r.scoped));
 }
 
-#[cfg(not(chaos_p65))]
 #[test]
 fn native_republication_removes_only_the_attested_visible_copy() {
     use snapshot::Snapshot;
@@ -706,21 +699,34 @@ fn inspection_isolates_incompatible_records_and_unreadable_sources() {
 
 #[cfg(chaos_p65)]
 #[test]
-fn p65_never_writes_a_foreign_policy_or_root_level_catalog() {
-    let foreign = b"/data/apps.json\0";
-    let policy = b"/data/chaos/appmgr_scope.bin\0";
-    put(foreign, b"unrelated");
-    put(A, catalog::EMPTY);
-    let original = journal::snapshot().unwrap();
-    assert_eq!(journal::commit_with_record(&original, &update(), Some((b"", b"data"))), Err(-13));
-    put(policy, b"unknown");
+fn p65_rejects_unknown_scope_data_before_listing_or_publication() {
+    setup();
+    put(b"/data/chaos/appmgr_scope.bin\0", b"unknown policy data");
+
     assert!(snapshot::Snapshot::load().is_err());
     assert_ne!(snapshot::Snapshot::listing().unwrap().issues, 0);
+    fs(|s| assert!(s.handles.is_empty()));
+}
+
+#[cfg(chaos_p65)]
+#[test]
+fn p65_catalog_transaction_uses_the_quickapp_paths_and_preserves_root_files() {
+    let foreign = b"/data/apps.json\0";
+    put(foreign, b"unrelated");
+    put(A, b"active");
+    put(B, b"hidden");
+    put(EXTENSION_RECORD, b"old record");
+    let original = journal::snapshot().unwrap();
+    let mut plan = update();
+    plan[5] = Some(bytes(b"managed"));
+    journal::commit_with_record(&original, &plan, Some((b"old record", b"new record"))).unwrap();
+    p67_storage::matches(A, b"all").unwrap();
+    p67_storage::matches(B, b"none").unwrap();
+    p67_storage::matches(EXTENSION_RECORD, b"new record").unwrap();
+    p67_storage::matches(b"/data/chaos/appmgr_scope.bin\0", b"managed").unwrap();
     fs(|s| {
         assert_eq!(s.files[foreign.as_slice()], b"unrelated");
-        assert_eq!(s.files[policy.as_slice()], b"unknown");
-        assert_eq!(s.files[A], catalog::EMPTY);
-        assert_eq!(s.files.len(), 3);
+        assert_eq!(s.files.len(), 6);
         assert!(s.handles.is_empty());
     });
 }

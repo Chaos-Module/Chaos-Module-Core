@@ -39,13 +39,13 @@ pub(crate) fn visible() -> bool {
 fn valid_list(list: u32) -> bool {
     // The stock .043 settings list also lives in PSRAM while covered by
     // About. Require the entire adapter to lie in one known data region.
-    #[cfg(all(feature = "cube-intake", chaos_application_service))]
+    #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
     return platform::live_record(list, SETTINGS_LIVE_VTABLE_OFFSET + 40);
-    #[cfg(not(all(feature = "cube-intake", chaos_application_service)))]
+    #[cfg(not(all(feature = "cube-intake", any(chaos_application_service, chaos_p65))))]
     return list & 3 == 0 && (SETTINGS_RAM_START..=SETTINGS_RAM_END).contains(&list);
 }
 
-#[cfg(all(feature = "cube-intake", chaos_application_service))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
 pub(crate) unsafe fn suppress(hide: bool) {
     if SUPPRESSED.swap(hide, Ordering::AcqRel) == hide || !INSTALLED.load(Ordering::Acquire) {
         return;

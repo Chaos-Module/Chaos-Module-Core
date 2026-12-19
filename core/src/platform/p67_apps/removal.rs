@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native uninstall call is asynchronous and returns void. Never equate
 //! dispatch with success or release preferences on the strength of a timeout.
-#[cfg(not(chaos_p65))]
 use super::access::snapshot;
 use super::{bit, catalog::Package, registry, Catalog, LIMIT};
 
@@ -72,8 +71,6 @@ impl Removal {
         self.delay = INTERVAL;
         self.remaining -= 1;
         self.removed = 0;
-        #[cfg(chaos_p65)]
-        let snapshot = super::Snapshot::load;
         let Ok(s) = snapshot() else {
             if !self.busy() {
                 self.status = RESULT | CLEANUP_FAILED;

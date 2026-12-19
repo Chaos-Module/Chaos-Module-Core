@@ -470,7 +470,10 @@ pub(super) unsafe fn tick() {
                 REVOKED = (late.ttl > 0).then_some(late);
             }
         }
-        if b.flags & ABOUT != 0 && PREVIOUS == 0x00160018 && ids >> 16 == 0x33 {
+        if b.flags & ABOUT != 0
+            && PREVIOUS == crate::platform::about::PAGE_ID
+            && ids >> 16 == 0x33
+        {
             let page = notify(ABOUT_OPEN, None);
             if page > 0 {
                 PAGE = Some(page as u32);

@@ -55,7 +55,7 @@ unsafe extern "C" fn click(event: *mut c_void) {
         || !app::registered()
         || app::app_id() == 0
         || platform::lv_event_get_code(event) != 7
-        || platform::p67_transitions::current_ids() != 0x00160018
+        || platform::p67_transitions::current_ids() != platform::about::PAGE_ID
     {
         return;
     }

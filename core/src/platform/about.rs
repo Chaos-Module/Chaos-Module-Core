@@ -2,13 +2,15 @@
 //! always build/populate first. Neither properties nor firmware identity change.
 use crate::generated_symbols::SYMBOLS;
 use core::ffi::c_void;
+pub(crate) const PAGE_ID: u32 =
+    (0x16 << 16) | crate::generated_symbols::SYMBOLS.native_about_page_id as u32;
 static mut OWNER: Option<u32> = None;
 static mut VALUES: [[u8; 64]; 4] = [[0; 64]; 4];
 static mut INSTALLED: bool = false;
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 #[path = "about/shortcut.rs"]
 mod shortcut;
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) use shortcut::install as install_shortcut;
 // The P65 and v4 callbacks can return directly without setting a result register.
 #[cfg(any(chaos_p67_v4, chaos_p65))]
@@ -150,7 +152,7 @@ unsafe extern "C" fn create(
     if root.is_null() || !owns_callbacks() {
         return result;
     }
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     shortcut::attach();
     apply();
     #[cfg(chaos_lvgl8)]
@@ -228,7 +230,7 @@ pub unsafe fn remove(owner: u32) {
     }
     VALUES = [[0; 64]; 4];
     OWNER = None;
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     if shortcut::registered() {
         return;
     }

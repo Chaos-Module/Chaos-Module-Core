@@ -451,8 +451,9 @@ pub(crate) fn internal_page(id: u16) -> Option<*mut FirmwarePageDescriptor> {
         crate::core_pages::SETTINGS_ID => core::ptr::addr_of_mut!(SETTINGS_DESC),
         crate::core_pages::ABOUT_ID => core::ptr::addr_of_mut!(ABOUT_DESC),
         crate::core_pages::GROUPS_ID => core::ptr::addr_of_mut!(GROUPS_DESC),
-        crate::core_pages::PURCHASE_ID if crate::cube_pages::extension::slot().is_some() =>
-            core::ptr::addr_of_mut!(PURCHASE_DESC),
+        crate::core_pages::PURCHASE_ID if crate::cube_pages::extension::slot().is_some() => {
+            core::ptr::addr_of_mut!(PURCHASE_DESC)
+        }
         crate::core_pages::TOOLS_ID => core::ptr::addr_of_mut!(TOOLS_DESC),
         crate::cube_management::PAGE_ID => core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC),
         crate::motion_gallery::PAGE_ID => core::ptr::addr_of_mut!(MOTION_GALLERY_DESC),
@@ -491,15 +492,16 @@ unsafe fn owns_pages(installed: *mut c_void, id: u16, pages: &[*const c_void]) -
     platform::live_record(table as u32, 8 + 4 * pages.len() as u32)
         && table.cast::<u16>().read_volatile() as usize == pages.len()
         && table.add(1).read_volatile() != 0
-        && pages.iter().enumerate().all(|(i, &page)| {
-            table.add(2 + i).read_volatile() == page as u32
-        })
+        && pages
+            .iter()
+            .enumerate()
+            .all(|(i, &page)| table.add(2 + i).read_volatile() == page as u32)
 }
 
 // A settings row still needs a registered application and page zero. Only
 // publication of the launcher icon is optional. Missing or invalid legacy
 // preferences retain the default icon, including on first installation.
-#[cfg(all(feature = "cube-intake", chaos_application_service))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
 static LAUNCHER_PUBLISHED: AtomicBool = AtomicBool::new(false);
 
 unsafe fn launcher_enabled() -> bool {
@@ -610,7 +612,7 @@ pub fn register() -> i32 {
         // built from it or the app never appears in the app list.
         if launcher_enabled() {
             platform::app_launcher_add(chosen);
-            #[cfg(all(feature = "cube-intake", chaos_application_service))]
+            #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
             LAUNCHER_PUBLISHED.store(true, Ordering::Release);
         }
         0
@@ -624,7 +626,7 @@ pub fn registered() -> bool {
 /// Only our own installed launcher record may be changed. Suppression is
 /// UI-thread local to this registration and can always be released without
 /// an active provider. The loader's original settings switch is independent.
-#[cfg(all(feature = "cube-intake", chaos_application_service))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
 pub(crate) unsafe fn suppress_entries(hide: bool) -> bool {
     static OWNED: AtomicBool = AtomicBool::new(false);
     let owned = OWNED.load(Ordering::Acquire);

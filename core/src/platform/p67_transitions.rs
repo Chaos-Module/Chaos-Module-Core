@@ -2,9 +2,9 @@
 //! Firmware facts and validation scope are recorded in abi/transitions.md.
 mod foreground;
 mod frame;
+use super::p67_memory as memory;
 pub(crate) use frame::frame_fence;
 pub(crate) use frame::frame_idle;
-use super::p67_memory as memory;
 #[cfg_attr(chaos_p67_v4, path = "p67_transitions/navigation_v4.rs")]
 mod navigation;
 mod recipe;
@@ -16,11 +16,11 @@ use core::{
     ptr,
     sync::atomic::{AtomicU32, Ordering},
 };
+#[cfg(any(chaos_application_service, chaos_p65))]
+pub(crate) use foreground::activity_instance;
 #[cfg(not(chaos_p65))]
 pub(crate) use foreground::cursor_page;
 pub(crate) use foreground::foreground_resource_root;
-#[cfg(chaos_application_service)]
-pub(crate) use foreground::activity_instance;
 use foreground::{page_view, top_id, top_page};
 use memory::{half, put, ram, readable, word};
 use navigation::{record, CREATE, DESTROY, FOREGROUND, HIDE, OFFSETS, PAGE_BYTES};
@@ -34,14 +34,14 @@ const CHILD_COUNT: usize = S.child_count;
 const CHILD_AT: usize = S.child_at;
 pub type Handler = unsafe extern "C" fn(u32, u32, u32) -> u32;
 static mut OWNER: u32 = 0;
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 static mut OBSERVING: bool = false;
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) unsafe fn current_ids() -> u32 {
     let page = top_page();
     if page == 0 { 0 } else { word(page, 0x14) }
 }
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) unsafe fn observe_routes(enable: bool) -> i32 {
     if enable {
         let rc = navigation::observe();
@@ -266,8 +266,10 @@ unsafe fn try_open(id: u32, arg: u32, input: u32, output: u32) -> bool {
 
 #[cfg(not(chaos_p67_v4))]
 unsafe extern "C" fn on_show(id: u32, arg: u32, input: u32, output: u32) -> u32 {
-    #[cfg(chaos_application_service)]
-    if OBSERVING && super::p67_apps::access::intercept(id) { return 0; }
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    if OBSERVING && super::p67_apps::access::intercept(id) {
+        return 0;
+    }
     if try_open(id, arg, input, output) {
         0
     } else {
@@ -307,9 +309,13 @@ pub unsafe fn configure(owner: u32, handler: Option<Handler>) -> i32 {
         HANDLER = None;
         OWNER = 0;
         CONTEXT = None;
-        #[cfg(chaos_application_service)]
-        if OBSERVING { navigation::restore_pages(); } else { navigation::disable(); }
-        #[cfg(not(chaos_application_service))]
+        #[cfg(any(chaos_application_service, chaos_p65))]
+        if OBSERVING {
+            navigation::restore_pages();
+        } else {
+            navigation::disable();
+        }
+        #[cfg(not(any(chaos_application_service, chaos_p65)))]
         navigation::disable();
         // Keep the single maintenance timer alive to retire in-flight native
         // animations. It holds Core callbacks only, never the stopped Cube.
@@ -330,10 +336,10 @@ impl Backend for Native {
         unsafe { crate::platform::motion_milliseconds().unwrap_or(0) }
     }
     fn screen_on(&mut self) -> bool {
-        #[cfg(chaos_p65)]
-        use crate::platform::watch_display as display;
         #[cfg(not(chaos_p65))]
         use crate::platform::p67_display as display;
+        #[cfg(chaos_p65)]
+        use crate::platform::watch_display as display;
         display::power() == 2
     }
     fn home(&mut self) -> bool {
