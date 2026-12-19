@@ -17,130 +17,7 @@
 -- @CHAOS_PRESENTATION@
 
 -- @CHAOS_P67_V4_BEGIN@
--- p67-4.103.053 os.execute 恢复
--- 完全按照 Canopus recover_execute.lua 逻辑实现
--- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
-_G._p67_recover_result = (function()
-    local D = debug
-    if type(D) ~= "table" or type(D.getinfo) ~= "function" then
-        return "debug unavail"
-    end
-    local registry = D.getregistry()
-    if type(registry) ~= "table" then return "no registry" end
-    local STATE_KEY = "p67.os.recover.v4"
-    if rawget(registry, STATE_KEY) then return "already attempted" end
-
-    -- pmain 地址（从设备实测，固件 4.103.053 专用）
-    local PMAIN_ADDR = 0x0c8e89c8
-
-    local function address(fn)
-        if type(fn) ~= "function" then return nil end
-        local text = tostring(fn)
-        local hex = text:match("^function:%s*0[xX](%x+)$") or text:match("^function:%s*(%x+)$")
-        local value = hex and tonumber(hex, 16)
-        return value and value - value % 2
-    end
-
-    local old_os = os
-    if type(old_os) ~= "table" then return "no os table" end
-    -- 如果 execute 已经可用（其他固件），直接返回
-    if type(old_os.execute) == "function" then return "execute already available" end
-
-    local init, path, loop, root
-    for level = 1, 32 do
-        local info = D.getinfo(level, "fS")
-        if not info then break end
-        if info.what == "C" and address(info.func) == PMAIN_ADDR then
-            init = info.func
-            local _, v1 = D.getlocal(level, 1)
-            local _, v2 = D.getlocal(level, 2)
-            local _, v3 = D.getlocal(level, 3)
-            path, loop, root = v1, v2, v3
-            break
-        end
-    end
-    if not init then return "pmain not in stack" end
-
-    -- 关键：当 root=function 时，说明这是 pmain_error_handler（slot 3）
-    -- 真正的 root (userdata) 在 registry["luavgl_key"]
-    local cached_root = false
-    if type(path) == "string" and type(loop) == "userdata" and type(root) == "function" then
-        root = rawget(registry, "luavgl_key")
-        if type(root) ~= "userdata" then
-            return "luavgl_key not userdata: "..type(root)
-        end
-        cached_root = true
-    end
-    if type(path) ~= "string" or type(loop) ~= "userdata" or type(root) ~= "userdata" then
-        return "bad args: path="..type(path).." loop="..type(loop).." root="..type(root)
-    end
-
-    local loaded = rawget(registry, "_LOADED")
-    if type(loaded) ~= "table" or rawget(loaded, "os") ~= old_os then
-        return "unexpected _LOADED state"
-    end
-    if D.getmetatable(loaded) ~= nil then return "_LOADED already has metatable" end
-
-    local stop, saved_ex, saved_rm, saved_rename = {}, nil, nil, nil
-    rawset(registry, STATE_KEY, {status="attempted"})
-
-    D.setmetatable(loaded, {
-        __newindex = function(t, key, value)
-            if key == "os" then
-                if type(value) == "table" then
-                    saved_ex = rawget(value, "execute")
-                    saved_rm = rawget(value, "remove")
-                    saved_rename = rawget(value, "rename")
-                end
-                error(stop, 0)
-            end
-            rawset(t, key, value)
-        end,
-    })
-    rawset(loaded, "os", nil)
-
-    -- 保护 dataman.meta（Canopus pmain-startup-fix，防止写坏数据管理器）
-    local old_dataman = rawget(registry, "dataman.meta")
-    if cached_root then rawset(registry, "dataman.meta", nil) end
-
-    local ok, err = pcall(init, path, loop, root)
-
-    if cached_root then rawset(registry, "dataman.meta", old_dataman) end
-    D.setmetatable(loaded, nil)
-    rawset(loaded, "os", old_os)
-    rawset(_G, "os", old_os)
-
-    if ok or err ~= stop then
-        rawset(registry, STATE_KEY, {status="failed"})
-        return "intercept failed ok="..tostring(ok).." err="..tostring(err)
-    end
-    if type(saved_ex) ~= "function" then
-        rawset(registry, STATE_KEY, {status="no_execute"})
-        return "execute not captured type="..type(saved_ex)
-    end
-
-    rawset(old_os, "execute", saved_ex)
-    if type(saved_rm) == "function" then rawset(old_os, "remove", saved_rm) end
-    if type(saved_rename) == "function" then rawset(old_os, "rename", saved_rename) end
-    rawset(registry, STATE_KEY, {status="recovered"})
-    return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm).." rename="..tostring(saved_rename)
-end)()
-
--- 立即验证所有 os 函数是否正确恢复（用于调试）
-print("[chaos-loader] os.recover: " .. tostring(_G._p67_recover_result))
-print("[chaos-loader] os.execute type: " .. type(os.execute))
-print("[chaos-loader] os.remove type: " .. type(os.remove))
-print("[chaos-loader] os.rename type: " .. type(os.rename))
-if type(os.execute) == "function" then
-  print("[chaos-loader] os.execute=" .. tostring(os.execute))
-end
-if type(os.remove) == "function" then
-  print("[chaos-loader] os.remove=" .. tostring(os.remove))
-end
-if type(os.rename) == "function" then
-  print("[chaos-loader] os.rename=" .. tostring(os.rename))
-end
-
+-- 内容由 build.py 从 loader/watchface/p67_v4.lua 注入。
 -- @CHAOS_P67_V4_END@
 
 -- build.py inserts the version from the same Cargo package that builds Core.
@@ -794,7 +671,13 @@ local function deployment_steps()
         local command = "insmod " .. (direct_package and PACKAGE_CORE or CORE_KO_PATH) .. " " .. MODULE_NAME
         -- P65 NSH foreground execution returns the loader status. Only
         -- 10 Pro acknowledges a separate background dispatch here.
+        -- 4.103.053 runs inside the restricted watchface Lua environment:
+        -- a foreground insmod would block the LVGL timer driving the UI.
+-- @CHAOS_COMPAT_BEGIN@
+        local background = TARGET_DEVICE == "p67"
+-- @CHAOS_DIRECT_043@
         local background = direct_package and TARGET_DEVICE == "p67"
+-- @CHAOS_COMPAT_END@
         if not exec(background and command .. " &" or command) then
           return false, "insmod失败，请查看日志"
         end

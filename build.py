@@ -436,9 +436,21 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         source = source.replace(token, (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8"))
     # Only use the package directly on targets with a verified absolute path.
     direct = direct_asset_directory(device_id, firmware_version) is not None
+    p67_v4_is_target = (device_id, firmware_version) == ("p67", "4.103.053")
+    _p67_v4_source: str | None = None
+    def _get_p67_v4() -> str:
+        nonlocal _p67_v4_source
+        if _p67_v4_source is None:
+            _p67_v4_source = (ROOT / "loader/watchface/p67_v4.lua").read_text("utf-8")
+        return _p67_v4_source
     def select_loader_path(match):
         compat, _, standard = match[1].partition("-- @CHAOS_DIRECT_043@\n")
-        return standard if direct else compat
+        if direct:
+            return standard
+        # For p67-4.103.053 preview: replace the recovery placeholder with p67_v4.lua.
+        if p67_v4_is_target and "-- @CHAOS_P67_V4_RECOVERY@" in compat:
+            return _get_p67_v4()
+        return compat
 
     source = re.sub(r"(?ms)^-- @CHAOS_COMPAT_BEGIN@\n(.*?)^-- @CHAOS_COMPAT_END@\n",
                     select_loader_path, source)
@@ -487,8 +499,11 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
         raise ValueError("invalid P67 v4 loader markers")
     before, block = source.split(start)
-    compat, after = block.split(end)
-    source = before + (compat if (device_id, firmware_version) == ("p67", "4.103.053") else "") + after
+    _, after = block.split(end)
+    if (device_id, firmware_version) == ("p67", "4.103.053"):
+        source = before + (ROOT / "loader/watchface/p67_v4.lua").read_text("utf-8") + after
+    else:
+        source = before + after
     source = render_presentation(source, core_version, device_id, firmware_version)
     purge = "local purge_installation = nil"
     if (device_id, firmware_version) == ("p67", "3.101.043"):
