@@ -120,6 +120,8 @@ def verify(ap, rom=None):
         (0x0C853098, "lv_event_get_code"), (0x0C8531E2, "lv_obj_align_to"),
         (0x0C853182, "lvx_page_content_create"), (0x0CA4FF66, "lv_obj_get_child_count"),
         (0x0CA4FF76, "lv_obj_get_child"),
+        (0x0C72FD4A, "pointer_create"), (0x0C72FD54, "pointer_type"),
+        (0x0C72FD5C, "pointer_reader"),
         (0x0C5FF4CE, "nuttx_opendir"), (0x0C5FF534, "nuttx_closedir"),
         (0x0C6000C0, "nuttx_mkdir"), (0x0C600308, "nuttx_rename"),
         (0x0C60042C, "nuttx_unlink"), (0x0C6004D2, "nuttx_rmdir"),
@@ -151,6 +153,9 @@ def verify(ap, rom=None):
     assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
     assert symbols["nuttx_usleep"] == 0x0C5098F1
     for key, target in {
+        "system_layer": 0x3752A5, "pointer_create": 0x38556D, "pointer_type": 0x3856AD,
+        "pointer_reader": 0x3856C5, "pointer_next": 0x385655, "pointer_reset": 0x385761,
+        "surface_invalidate": 0x3796A5,
         "display_get_default": 0x374F7D, "display_set_rotation": 0x375AC1,
         "lvx_object_set_size": 0x378739, "lvx_object_delete": 0x37FF29,
         "lv_obj_set_style_bg_color": 0x37EFB1, "lv_obj_set_style_bg_opa": 0x37EFDD,
@@ -295,7 +300,7 @@ def verify(ap, rom=None):
     def timer_service(cpu, pc, size, user):
         arg = cpu.reg_read(UC_ARM_REG_R0)
         if pc == alloc:
-            assert arg == 32
+            assert arg in (32, 0xC8)
             cpu.reg_write(UC_ARM_REG_R0, next(available))
         elif pc == free:
             freed.append(arg)
@@ -334,6 +339,21 @@ def verify(ap, rom=None):
     call(dispatch)
     assert not get(timer_list+4) and not get(timer_list+8)
     assert freed == [first, second] and len(events) == 4
+    # Traverse a real nested activity list. The group count differs from
+    # the page count when e.g. Settings opens its About page.
+    manager, group, one, two = symbols["activity_manager"], ram+0x3100, ram+0x3200, ram+0x3300
+    put(manager, 0x20001, 48, group, group)
+    put(group+4, 2, manager, 4, one, two)
+    put(one, page_list[0], 0, two)
+    put(two, page_list[1], one, 0)
+    leaves[0x0C504A94] = 0  # out-of-bounds diagnostic
+    cpu.hook_add(UC_HOOK_CODE, leaf, begin=0x0C504A94, end=0x0C504A94)
+    assert [call("activity_lookup_page", manager, i) for i in range(3)] == page_list + [0]
+    assert literal(0x0C7A71F2) == symbols["cursor_arc_class"]
+    assert get(symbols["cursor_arc_class"]+4) == 0x0C7A7081
+    assert word(0x1D58BC + 4) == 24 and copied.startswith(b"sensor_gyro\0", word(0x1D58BC)-DATA)
+    assert literal(0x0C4D4A86) == 0x3C16A518
+    assert get(0x3C16A518 + 8) == 0x0C4D42FD
     # Stock NSH and PTY. The scheduler and semaphore leaves are modeled.
     assert symbols["terminal_task_spawn"] == symbols["nuttx_task_spawn"]
     assert symbols["terminal_attr_init"] == symbols["nuttx_spawnattr_init"]
@@ -393,7 +413,35 @@ def verify(ap, rom=None):
             assert operations[-1][0] == display
             assert call("display_get_rotation", display) == angle
             assert get(display + 0x2EC) == 0xE9 | (angle << 1)
-        print("P65 ROM default display and rotation roundtrip passed")
+        layer = ram + 0x9800
+        put(display + 0x2C4, layer)
+        assert call("system_layer", display) == call("system_layer", 0) == layer
+        inputs, touch, reader = 0x3C452F54, ram+0xA800, ram+0xA900
+        put(inputs, 0xC0, touch, touch)
+        put(touch, 1, reader | 1, 1)
+        put(touch+0x20, display)
+        # Leave the stock touch device pressed while creating and deleting
+        # two independent virtual devices. Use the AP timer and list code.
+        for i in range(2):
+            dev, timer = ram+0xB000+i*0x200, ram+0xB100+i*0x200
+            available = iter([dev, timer])
+            assert call("pointer_create") == dev
+            assert get(dev+0x20) == display and get(dev+0x24) == timer
+            assert get(timer) == 8 and get(timer+12) == dev
+            assert call("pointer_next") == dev and call("pointer_next", dev) == touch
+            assert call("pointer_next", touch) == 0
+            call("pointer_type", dev, 1)
+            call("pointer_reader", dev, reader | 1)
+            for ms in (20, 1000, 20):
+                call("pointer_period", timer, ms)
+                assert get(timer) == ms and get(timer+12) == dev
+            assert get(dev) == 1 and get(dev+4) == reader | 1
+            call("pointer_reset", dev, 0)
+            call("pointer_delete", dev)
+            assert freed[-2:] == [timer, dev]
+            assert call("pointer_next") == touch and get(touch+8) == 1
+            assert not get(timer_list+4) and not get(timer_list+8)
+        print("P65 ROM rotation, system layer and virtual pointer lifecycle passed")
     print(f"{TARGET}: identity, {len(symbols)} bindings, registry, two pages and timer lifecycle passed")
 
 

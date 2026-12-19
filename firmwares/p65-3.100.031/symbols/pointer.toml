@@ -1,0 +1,101 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "system_layer"
+address = 0x0C8BEA31
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *display)"
+status = "static_recovered"
+evidence = "Lua get_layer_sys at CA54194. ROM 3752A4 returns display + 0x2C4."
+
+[[symbol]]
+name = "pointer_create"
+address = 0x0C8BCEE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "C72FD4A creates the touch input. ROM 38556C clears 192 bytes, saves the default display at +32 and the 8 ms timer at +36."
+
+[[symbol]]
+name = "pointer_type"
+address = 0x0C8BDD69
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t)"
+status = "static_recovered"
+evidence = "C72FD54 selects a pointer. ROM 3856AC writes byte zero and resets the device."
+
+[[symbol]]
+name = "pointer_reader"
+address = 0x0C8BD159
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, void *reader)"
+status = "static_recovered"
+evidence = "C72FD5C registers the reader at +4. ROM 386368 dispatches a 20-byte packet with state at +18 and continuation at +19."
+
+[[symbol]]
+name = "pointer_next"
+address = 0x0C8BEB01
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *)"
+status = "static_recovered"
+evidence = "ROM 385654 iterates the live input list at 3C452F54, starting at the head for a null argument."
+
+[[symbol]]
+name = "pointer_reset"
+address = 0x0C8BEAC9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, void *)"
+status = "static_recovered"
+evidence = "ROM 385760 marks an input for reset at +10. Null second argument resets all pressed targets on the specified input."
+
+[[symbol]]
+name = "pointer_delete"
+address = 0x003855E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "ROM 3855E8 clears the delete argument, sends event 35, retires the read timer, unlinks from 3C452F54 and frees the input."
+
+[[symbol]]
+name = "pointer_period"
+address = 0x0C7822FD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t)"
+status = "static_recovered"
+evidence = "AP C7822FC updates the period field at timer+0. The AP scheduler reads this field independently of last tick and pause state."
+
+[[symbol]]
+name = "cursor_arc_create"
+address = 0x0C7A71ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *)"
+status = "static_recovered"
+evidence = "C7A71EC allocates class 3C22EA50 and initializes it. Constructor C7A7080 writes rotation +34, start/end +38/+3C and track angles +40/+44. C7A7208 and C7A7350 read the angle pair as floats."
+
+[[symbol]]
+name = "cursor_arc_class"
+address = 0x3C22EA50
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "AP[25E814] copies the native arc class to RAM. Constructor C7A7080 and event dispatcher C7A7E80."
+
+[[symbol]]
+name = "surface_invalidate"
+address = 0x0C8BCBA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "Native widget setters 1C141BFA and 1C141C06 use ROM 3796A4 to invalidate the updated object."
