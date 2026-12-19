@@ -18,8 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 RUST_TARGET = "thumbv8m.main-none-eabi"
 
 
-def compile_sources(source: Path, output: Path, rust_model: Path | None = None) -> list[Path]:
+def compile_sources(source: Path, output: Path, rust_model: Path | None = None, *,
+                    display: tuple[int, int] = (336, 480)) -> list[Path]:
     """Compile business code only. No target entry point, constructor or packaging."""
+    if display not in ((336, 480), (432, 514)):
+        raise ValueError(f"Unsupported Cube display {display}")
+    width, height = display
+    geometry = ["--cfg", f'feature="display-{width}x{height}"']
     if rust_model is not None and (source.suffix != ".c" or rust_model.suffix != ".rs"):
         raise ValueError("Cube rust_model requires a C entry and Rust model")
     library = output / "module.a"
@@ -28,6 +33,7 @@ def compile_sources(source: Path, output: Path, rust_model: Path | None = None) 
         subprocess.run([
             "clang",f"--target={RUST_TARGET}","-mcpu=cortex-m33","-mthumb","-mfloat-abi=soft",
             "-Oz","-ffreestanding","-fno-builtin","-ffunction-sections","-fdata-sections",
+            f"-DCHAOS_DISPLAY_WIDTH={width}", f"-DCHAOS_DISPLAY_HEIGHT={height}",
             "-I",str(ROOT/"sdk/include"),"-c",str(source),"-o",str(library),
         ],cwd=ROOT,check=True)
     elif source.suffix == ".rs":
@@ -37,7 +43,7 @@ def compile_sources(source: Path, output: Path, rust_model: Path | None = None) 
             str(ROOT/"sdk/src/lib.rs"),"-o",str(sdk)],cwd=ROOT,check=True)
         subprocess.run([
             "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=chaos_feature",
-            "--target", RUST_TARGET, "--cfg", 'feature="cube"', "-C", "opt-level=z",
+            "--target", RUST_TARGET, "--cfg", 'feature="cube"', *geometry, "-C", "opt-level=z",
             "-C", "panic=abort", "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
             "--extern",f"chaos_sdk={sdk}",str(source), "-o", str(library),
         ], cwd=ROOT, check=True)
@@ -48,7 +54,7 @@ def compile_sources(source: Path, output: Path, rust_model: Path | None = None) 
         model = output / "model.a"
         subprocess.run([
             "rustc", "--edition=2021", "--crate-type=staticlib", "--crate-name=cube_model",
-            "--target", RUST_TARGET, "-C", "opt-level=z", "-C", "panic=abort",
+            "--target", RUST_TARGET, *geometry, "-C", "opt-level=z", "-C", "panic=abort",
             "-C", "relocation-model=static", "-C", "force-unwind-tables=no",
             "--remap-path-prefix", f"{rust_model.parent}=src", str(rust_model), "-o", str(model),
         ], cwd=ROOT, check=True)
@@ -60,7 +66,10 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
                    rust_model: Path | None = None) -> bytes:
     if firmware.get("native_ready", True) is not True or not firmware.get("cube_target"):
         raise ValueError("Cube native ABI is not enabled for this firmware")
-    return link_native(compile_sources(source, output, rust_model), output, firmware, symbols)
+    device = ROOT / "devices" / firmware["device_id"] / "device.toml"
+    display = tomllib.loads(device.read_text(encoding="utf-8"))["display"]
+    inputs = compile_sources(source, output, rust_model, display=(display["width"], display["height"]))
+    return link_native(inputs, output, firmware, symbols)
 
 
 def link_native(inputs: list[Path], output: Path, firmware: dict, symbols: list[dict]) -> bytes:

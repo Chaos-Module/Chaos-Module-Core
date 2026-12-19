@@ -56,6 +56,22 @@ class OfficialCubeModules(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cube_modules.discover(self.root, 'p67')
 
+    def test_display_geometry_reaches_c_and_both_rust_entry_types(self):
+        from toolchain import cube_authoring
+        with patch.object(cube_authoring.subprocess, "run") as run:
+            for w, h in ((336, 480), (432, 514)):
+                args = {"display": (w, h)}
+                cube_authoring.compile_sources(self.root / "main.c", self.root, self.root / "model.rs", **args)
+                c, model = [call.args[0] for call in run.call_args_list[-2:]]
+                self.assertIn(f"-DCHAOS_DISPLAY_WIDTH={w}", c)
+                self.assertIn(f"-DCHAOS_DISPLAY_HEIGHT={h}", c)
+                flag = f'feature="display-{w}x{h}"'
+                self.assertIn(flag, model)
+                cube_authoring.compile_sources(self.root / "lib.rs", self.root, **args)
+                self.assertIn(flag, run.call_args.args[0])
+            with self.assertRaisesRegex(ValueError, "Unsupported Cube display"):
+                cube_authoring.compile_sources(self.root / "main.c", self.root, display=(432, 480))
+
     def test_pending_native_abi_is_rejected_before_compiling_sources(self):
         from toolchain import cube_authoring
         with patch.object(cube_authoring, "compile_sources") as compile_sources:
