@@ -15,6 +15,10 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(chaos_application_service)]
+#[path = "p67_discovery.rs"]
+mod discovery;
+
 const CHANNEL: u16 = 19;
 const UUID: ServiceUuid = ServiceUuid {
     kind: 16,
@@ -230,6 +234,8 @@ pub(crate) struct Server {
     app: Option<NonNull<c_void>>,
     listening: bool,
     uncertain: bool,
+    #[cfg(chaos_application_service)]
+    window: discovery::Window,
 }
 
 impl Server {
@@ -239,6 +245,8 @@ impl Server {
             app: None,
             listening: false,
             uncertain: false,
+            #[cfg(chaos_application_service)]
+            window: discovery::Window::Idle,
         }
     }
 
@@ -337,6 +345,29 @@ impl Server {
         Ok(())
     }
 
+    /// Call on the SPP owner task only. Pass false on connection or cancel.
+    #[cfg(chaos_application_service)]
+    pub(crate) unsafe fn discovery(
+        &mut self,
+        requested: bool,
+        now_ms: Option<u64>,
+    ) -> Result<bool, ()> {
+        if !requested && matches!(self.window, discovery::Window::Idle) {
+            return Ok(false);
+        }
+        let client = self.client.filter(|_| self.listening && !self.uncertain).ok_or(())?;
+        let get: unsafe extern "C" fn(*mut c_void) -> u8 =
+            mem::transmute(SYMBOLS.bt_scan_mode_get);
+        let set: unsafe extern "C" fn(*mut c_void, u8, u8) -> u8 =
+            mem::transmute(SYMBOLS.bt_scan_mode_set);
+        self.window.update(
+            requested,
+            now_ms,
+            || get(client.as_ptr()),
+            |mode| set(client.as_ptr(), mode, 1) == 0,
+        )
+    }
+
     /// The owner closes any data connection before stopping the service.
     pub(crate) unsafe fn stop(&mut self) -> Result<(), Error> {
         if self.uncertain {
@@ -345,6 +376,9 @@ impl Server {
         let Some(client) = self.client else {
             return Ok(());
         };
+        // Keep the registered client alive while a restoration needs retrying.
+        #[cfg(chaos_application_service)]
+        self.discovery(false, None).map_err(|_| Error::StopFailed(-5))?;
         if let Some(app) = self.app {
             if self.listening {
                 let stop: unsafe extern "C" fn(*mut c_void, *mut c_void, u16) -> i32 =

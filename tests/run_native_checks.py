@@ -144,6 +144,7 @@ def main():
             ("bluetooth_name","tests/bluetooth_name.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),
             ("cube_dispatch", "core/src/cube_dispatch.rs", []),
+            ("p67_discovery", "core/src/platform/p67_discovery.rs", []),
             ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),
             ("app_registration", "tests/app_registration.rs", []),
