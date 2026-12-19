@@ -332,15 +332,16 @@ end
 
 -- @CHAOS_COMPAT_BEGIN@
 -- 资源部署（净室方案，行为规格来自对 Canopus band-11 安装器的只读研究）：
---   • p67-4.103.053 真机事实：market 目录 io.open 不可读（VFS 审计包装拒绝），
---     SCRIPT_PATH 是虚拟前缀，io.open 与 nsh cp 都可能 open_rdfd failed: 2，
---     nsh 无 find 命令；ls > 重定向到 /data/chaos 可用，条目带尾斜杠。
---   • Canopus 方案：固件把 io.open 换成 Lua 包装闭包，原始 C opener 保留为
---     该闭包的第 1 个上值；恢复原始 opener 后即可直读受限路径。
---     本目标符号库无实测 opener 地址，故由 p67_v4.lua 以「上值 + C 函数性状」
---     恢复出 _G._chaos_open，不做地址强校验；错拿上值只会读失败。
---   • 安全兜底：无论直读还是 cp，落盘产物一律经 staged_matches 的
---     size + Adler-32 清单校验后才提交，错读不可能写坏目标。
+--   • p67-4.103.053 真机实测（2026-12-19 部署日志）：NSH cp 对所有候选源
+--     一律 open_rdfd failed: 2——虚拟前缀 B:5/_lua/_Lua/、market 解包目录
+--     /data/app/watchface/market/<id>/ 全部被 VFS 读审计拒绝。cp/mv 通道
+--     在该固件上不可用，已彻底移除。
+--   • 可用通道（Canopus 同思路独立实现）：固件把 io.open 换成 Lua 包装
+--     闭包，原始 C opener 保留为第 1 个上值；p67_v4.lua 恢复出
+--     _G._chaos_open 后即可直读受限路径，再经 io.open("wb") 暂存写盘。
+--     本目标符号库无实测 opener 地址，不做地址强校验；错拿上值只会读失败。
+--   • 安全兜底：落盘产物一律经 staged_matches 的 size + Adler-32 清单校验
+--     后才提交，错读不可能写坏目标。
 local MARKET_ROOT = "/data/app/watchface/market"
 local LUA_SUBDIR = "_lua/_Lua/"
 
@@ -378,7 +379,7 @@ local function package_sources(name)
   return sources
 end
 
-local cp_source_prefix
+local read_source_prefix
 
 local function stage_body(body, tmp, expected)
   local out, _, code = io.open(tmp, "wb")
@@ -414,47 +415,37 @@ local function read_package_resource(src, expected)
   return body
 end
 
-local function commit_staged(tmp, dest)
-  local ok, err = commit_file(tmp, dest)
-  if not ok then pcall(os.remove, tmp) end
-  return ok, err
-end
-
-local function deploy_via_cp(name, dest)
-  append_log("[调试] 部署 " .. name)
+local function deploy_resource(name, dest)
+  append_log("[调试] 直读部署 " .. name)
   local tmp = dest .. ".new"
   local expected = PAYLOADS and PAYLOADS[name]
+  local open = _G._chaos_open
+  if type(open) ~= "function" then
+    return false, "io直读通道不可用(" .. tostring(_G._p67_io_recover_result) .. ")"
+  end
   local sources = {}
-  if cp_source_prefix then sources[#sources + 1] = cp_source_prefix .. name end
+  if read_source_prefix then sources[#sources + 1] = read_source_prefix .. name end
   for _, src in ipairs(package_sources(name)) do sources[#sources + 1] = src end
   local failures = {}
   for _, src in ipairs(sources) do
     pcall(os.remove, tmp)
-    -- 通道一：原始 opener 直读 + 暂存校验。
     local body = read_package_resource(src, expected)
-    if type(body) == "string" and stage_body(body, tmp, expected) then
-      cp_source_prefix = src:match("^(.*)/[^/]+$")
-      append_log("[调试] 源路径(直读): " .. src)
-      local ok, err = commit_staged(tmp, dest)
-      if ok then append_log("[调试] ✓ 直读部署成功: " .. dest) end
-      return ok, err
-    end
-    -- 通道二：nsh cp + 暂存校验（opener 不可用或直读失败时）。
-    if body == nil and exec("cp " .. src .. " " .. tmp) and staged_matches(tmp, expected) then
-      cp_source_prefix = src:match("^(.*)/[^/]+$")
-      append_log("[调试] 源路径(cp): " .. src)
-      if not exec("mv " .. tmp .. " " .. dest) then
-        pcall(os.remove, tmp)
-        return false, "mv 失败: " .. dest
+    if type(body) == "string" then
+      if stage_body(body, tmp, expected) then
+        read_source_prefix = src:match("^(.*)/[^/]+$")
+        append_log("[调试] 源路径(直读): " .. src)
+        local ok, err = commit_file(tmp, dest)
+        if not ok then pcall(os.remove, tmp) end
+        if ok then append_log("[调试] ✓ 直读部署成功: " .. dest) end
+        return ok, err
       end
-      append_log("[调试] ✓ cp部署成功: " .. dest)
-      return true
+      failures[#failures + 1] = src .. "(校验失败)"
+    else
+      failures[#failures + 1] = src .. "(不可读)"
     end
-    pcall(os.remove, tmp)
-    failures[#failures + 1] = src
   end
   append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
-  return false, "部署失败: " .. name
+  return false, "资源直读失败: " .. name
 end
 
 -- @CHAOS_COMPAT_END@
@@ -509,42 +500,6 @@ local function staged_matches(path, expected, source)
   local closed, result = pcall(file.close, file)
   return valid and matches and closed and result
 end
-
--- @CHAOS_COMPAT_BEGIN@
--- cp 部署：逐候选源实测。market 目录 io.open 不可读、SCRIPT_PATH 是
--- 虚拟前缀，都无法预先探测；唯一可靠的判定是把文件 cp 到 /data/chaos
--- 下的暂存路径（io.open 可读），再按清单校验大小与 Adler-32。
--- 校验通过的源路径缓存下来：同一安装流程里后续资源直接优先复用。
-local cp_source_prefix
-
-local function deploy_via_cp(name, dest)
-  append_log("[调试] cp方式部署 " .. name)
-  local tmp = dest .. ".new"
-  local expected = PAYLOADS and PAYLOADS[name]
-  local sources = {}
-  if cp_source_prefix then sources[#sources + 1] = cp_source_prefix .. name end
-  for _, src in ipairs(package_sources(name)) do sources[#sources + 1] = src end
-  local failures = {}
-  for _, src in ipairs(sources) do
-    pcall(os.remove, tmp)
-    if exec("cp " .. src .. " " .. tmp) and staged_matches(tmp, expected) then
-      cp_source_prefix = src:match("^(.*)/[^/]+$")
-      append_log("[调试] 源路径: " .. src)
-      if not exec("mv " .. tmp .. " " .. dest) then
-        pcall(os.remove, tmp)
-        return false, "mv 失败: " .. dest
-      end
-      append_log("[调试] ✓ cp部署成功: " .. dest)
-      return true
-    end
-    pcall(os.remove, tmp)
-    failures[#failures + 1] = src
-  end
-  append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
-  return false, "cp 失败: " .. name
-end
-
--- @CHAOS_COMPAT_END@
 -- @CHAOS_COMPAT_BEGIN@
 -- @CHAOS_DIRECT_043@
 -- Keep the boot manager on a verified private image. Manual loading never
@@ -603,7 +558,7 @@ local function deployment_steps()
           if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name] then
             ok, err = stage_resource(name, ASSETS_DIR .. "/" .. name)
           else
-            ok, err = deploy_via_cp(name, ASSETS_DIR .. "/" .. name)
+            ok, err = deploy_resource(name, ASSETS_DIR .. "/" .. name)
           end
           if not ok then return false, err end
           if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
@@ -657,11 +612,11 @@ local function deployment_steps()
         -- Commit last. New KO references only the deployed asset directory.
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
-            local ok, err = deploy_via_cp(name, CHAOS_DIR .. "/" .. name)
+            local ok, err = deploy_resource(name, CHAOS_DIR .. "/" .. name)
             if not ok then return false, err end
           end
         end
-        local ok, err = deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
+        local ok, err = deploy_resource("chaos_core.bin", CORE_KO_PATH)
         if ok then append_log("核心校验通过，已提交") end
         return ok, err
       end },
