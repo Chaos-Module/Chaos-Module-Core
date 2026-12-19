@@ -287,7 +287,7 @@ class Theme:
         m.tick(20)
         assert len(self.frames) == n
         print(
-            "ARM: 98-byte launcher path, real DGF frames and press/hide/sleep pause passed."
+            f"ARM: {len(name)}-byte launcher path, real DGF frames and press/hide/sleep pause passed."
         )
 
     def original_delivery(self, settle, tap):
