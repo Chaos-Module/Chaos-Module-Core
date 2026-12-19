@@ -116,9 +116,10 @@ def main():
         run([out/"scene_cache"])
         for suite in ("grid", "blur"):
             target = out / ("appearance_" + suite)
-            run(["rustc", "--edition=2021", "--test",
-                 f"modules/Chaos-Module-SystemAppearance/tests/{suite}.rs", "-o", target])
-            run([target])
+            for shape in ("336x480", "432x514"):
+                run(["rustc", "--edition=2021", "--test", "--cfg", f'feature="display-{shape}"',
+                     f"modules/Chaos-Module-SystemAppearance/tests/{suite}.rs", "-o", target])
+                run([target])
         for module in ("DateSettings", "TimeSettings"):
             binary=out/("cube_"+module)
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include","-I",str(ROOT),
