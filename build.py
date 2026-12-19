@@ -1022,7 +1022,11 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
 
     from toolchain.elf_postprocess import validate_and_postprocess
 
-    ko_report = validate_and_postprocess(elf_out, ko_out)
+    if target_id == "p67-3.101.043":
+        from toolchain.core_branches import resolve_core
+        ko_report = resolve_core(elf_out, ko_out, shutil.which("ld.lld") or "/opt/homebrew/bin/ld.lld")
+    else:
+        ko_report = validate_and_postprocess(elf_out, ko_out)
     print(f"[build] Generated {ko_out.name} ({ko_report['size_bytes']} bytes, "
           f"{ko_report['sections']} sections)")
 
