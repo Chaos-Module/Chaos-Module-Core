@@ -28,3 +28,16 @@ The functions return no status; Core verifies the configured readback and
 requires the current module's UI event. The exact-AP probe executes setter,
 unchanged/invalid input refusal and refresh; property/log/timer boundaries
 remain modeled. Actual timeout and persistence across reboot require hardware.
+
+### Transfer keep-on
+
+On this AP the MiWearScreen routines at CA72A54, CA72D64, CA72B6C and
+CA72ACC respectively allocate a named 32-byte session, set keep-on (1 is
+ENABLED at 2CDBBF48), start it with the boolean flag clear and destroy
+it. The name is retained, so its storage must be static. Destruction also
+stops active sessions. These UI operations take pointers or integer arguments
+in R0/R1. Only the allocator returns a value used by Core. Keep-on folds
+active handles at CA71A98 independently of the configured dimmer timeout.
+The exact-AP test runs both list transitions and the keep-on fold with
+two owners, allocation failure and no setting writes. Physical panel timing,
+gesture handling and active display timers remain hardware checks.
