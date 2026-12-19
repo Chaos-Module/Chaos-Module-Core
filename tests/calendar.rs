@@ -39,6 +39,18 @@ fn initialize() {unsafe {
     assert_eq!(calendar::month_days(2000,2),29);assert_eq!(calendar::month_days(2100,2),28);
     assert_eq!(calendar::month_days(2024,0),0);assert_eq!(calendar::month_days(2024,12),31);
 }
+#[test] fn cold_boot_year_is_target_specific() {
+    let _guard=LOCK.lock().unwrap();initialize();
+    unsafe { INPUT=[0,0,8,31,11,99,5,364,0,28800,0]; }
+    assert_eq!(calendar::now().map(|v|v.year),cfg!(chaos_p65).then_some(1999));
+    if cfg!(chaos_p65) {
+        assert_eq!(calendar::set_date(2,29),-22);
+        assert_eq!(calendar::set_time(8,1),0);
+        unsafe { assert_eq!(WRITTEN,100060); }
+    }
+    unsafe { INPUT[5]=98; }
+    assert!(calendar::now().is_none());
+}
 
 #[test] fn setting_hhmm_resets_seconds_even_for_the_current_minute() {
     let _guard=LOCK.lock().unwrap();initialize();

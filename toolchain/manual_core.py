@@ -76,6 +76,9 @@ def compile_core(build, target, ota):
         if table["target_id"] != target or table["schema"] != 1:
             raise ValueError("Wrong symbol table identity")
         for row in table["symbol"]:
+            # The manual adapter exports function addresses only.
+            if row["isa"] == "data":
+                continue
             if (
                 row["status"] not in ("static_recovered", "device_proven")
                 or row["isa"] != "thumb"

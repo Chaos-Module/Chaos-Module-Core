@@ -116,9 +116,10 @@ def main():
         run([out/"scene_cache"])
         for suite in ("grid", "blur"):
             target = out / ("appearance_" + suite)
-            run(["rustc", "--edition=2021", "--test",
-                 f"modules/Chaos-Module-SystemAppearance/tests/{suite}.rs", "-o", target])
-            run([target])
+            for shape in ("336x480", "432x514"):
+                run(["rustc", "--edition=2021", "--test", "--cfg", f'feature="display-{shape}"',
+                     f"modules/Chaos-Module-SystemAppearance/tests/{suite}.rs", "-o", target])
+                run([target])
         for module in ("DateSettings", "TimeSettings"):
             binary=out/("cube_"+module)
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include","-I",str(ROOT),
@@ -133,6 +134,8 @@ def main():
             ("status_rows", "tests/status_rows.rs", ["chaos_ui"]),
             ("transition_runtime", "tests/transition_runtime.rs", []),
             ("theme_indexed","tests/theme_indexed.rs",[]),
+            ("watch_geometry", "tests/watch_geometry.rs", []),
+            ("dial_pixels", "core/src/platform/p67_display/dial_pixels.rs", []),
             ("scene_pixels","tests/scene_pixels.rs",[]),
             ("card_order","tests/card_order.rs",[]),
             ("health_views","tests/health_views.rs",[]),
@@ -178,15 +181,21 @@ def main():
                 command += ["--extern", f"{dependency}={libraries[dependency]}"]
             run(command,env=environment)
             run([out / name])
+            if name in ("scene_pixels", "lvgl_events"):
+                run([*command, "--cfg", "chaos_p65"], env=environment)
+                run([out / name])
             if name == "page_transition":
                 run([*command, "--cfg", "chaos_application_service"], env=environment)
                 run([out / name])
             if name in ("lvgl_events", "app_registration"):
                 run([*command, "--cfg", "chaos_p67_v4"], env=environment)
                 run([out / name])
-        run(["cargo", "test", "--locked", "--offline", "-p", "chaos_core",
-             "--features", "cube-intake", "--test", "p67_app_transactions",
-             "--target-dir", out / "storage-tests"])
+        transactions = ["cargo", "test", "--locked", "--offline", "-p", "chaos_core",
+                        "--features", "cube-intake", "--test", "p67_app_transactions",
+                        "--target-dir", out / "storage-tests"]
+        run(transactions)
+        flags = os.environ.get("RUSTFLAGS", "")
+        run(transactions, env={**os.environ, "RUSTFLAGS": f"{flags} --cfg chaos_p65".strip()})
         if options.native_only:
             run([sys.executable, "-m", "unittest", *(f"tests/test_{s}.py" for s in NATIVE_SUITES)])
         else:

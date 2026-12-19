@@ -11,6 +11,23 @@ static mut FAMILY: [u8; 16] = *b"ChaosUI-0000000\0";
 static mut GEN: u32 = 0;
 static mut SLOT: u8 = 0;
 static mut READY: bool = false;
+static mut REPAINT: bool = false;
+
+unsafe fn repaint() {
+    if !REPAINT {
+        return;
+    }
+    // A quick app may already have drawn its labels before the face was
+    // available. Re-resolve the mounted view after a busy frame.
+    let root = crate::platform::p67_transitions::foreground_resource_root();
+    if root == 0 {
+        REPAINT = false;
+    } else if super::super::frame_idle() {
+        REPAINT = false;
+        super::super::home::invalidate(root);
+    }
+}
+
 unsafe fn manager() -> Result<u32, i32> {
     let fm = word(S.type_manager as u32, 0);
     if !valid(fm, 32) {
@@ -87,6 +104,7 @@ pub(super) unsafe fn release() -> Result<(), i32> {
             *v = 0;
         }
     }
+    REPAINT = false;
     SLOT = 0;
     READY = false;
     Ok(())
@@ -160,6 +178,7 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
             let replacement = body(ours);
             if current == body(base) {
                 put(p, replacement);
+                REPAINT = true;
                 applied += 1
             } else if current == replacement {
                 applied += 1
@@ -169,5 +188,6 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
         }
     })?;
     READY = applied != 0 && complete;
+    repaint();
     Ok(READY)
 }

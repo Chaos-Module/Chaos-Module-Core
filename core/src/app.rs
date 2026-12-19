@@ -473,7 +473,7 @@ static mut PLUGINS_DESC:FirmwarePageDescriptor=FirmwarePageDescriptor {
 
 /// The v4 installer copies the app but retains the original page pointers.
 /// Verify ownership before the launcher or any background service sees it.
-#[cfg(all(chaos_p67_v4, chaos_target_generated))]
+#[cfg(all(any(chaos_p67_v4, chaos_p65), chaos_target_generated))]
 unsafe fn owns_pages(installed: *mut c_void, id: u16, pages: &[*const c_void]) -> bool {
     if !platform::live_record(installed as u32, core::mem::size_of::<LauncherAppDescriptor>() as u32) {
         return false;
@@ -595,7 +595,7 @@ pub fn register() -> i32 {
         // is not there walks an empty pointer and takes the system down.
         let installed = platform::app_lookup(chosen as u32);
         let rejected = installed.is_null();
-        #[cfg(all(chaos_p67_v4, chaos_target_generated))]
+        #[cfg(all(any(chaos_p67_v4, chaos_p65), chaos_target_generated))]
         let rejected = rejected || !owns_pages(installed, chosen, &pages);
         #[cfg(chaos_manual_entry)]
         let rejected = rejected || !platform::owns_page(installed, pages[0]);

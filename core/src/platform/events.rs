@@ -4,6 +4,16 @@ const UNKNOWN: u32 = u32::MAX;
 
 #[inline(always)]
 pub(crate) const fn filter(code: u32) -> Option<u32> {
+    // .031 ROM 3857B4 sends input reset 19. 383938..38394C draws
+    // 22/23/24 before children, followed by 25/26/27 after children.
+    // Do not map a background listener to the first post-draw event.
+    if cfg!(chaos_p65) {
+        return match code {
+            0..=18 => Some(code),
+            20..=28 | 36..=47 => Some(code - 1),
+            _ => None,
+        };
+    }
     if !cfg!(chaos_p67_v4) {
         return Some(code);
     }
@@ -18,6 +28,13 @@ pub(crate) const fn filter(code: u32) -> Option<u32> {
 
 #[inline(always)]
 pub(crate) const fn received(code: u32) -> u32 {
+    if cfg!(chaos_p65) {
+        return match code {
+            0..=18 => code,
+            19..=27 | 35..=46 => code + 1,
+            _ => UNKNOWN,
+        };
+    }
     if !cfg!(chaos_p67_v4) {
         return code;
     }
@@ -56,7 +73,7 @@ mod tests {
         ] {
             assert_eq!(
                 filter(code),
-                Some(if cfg!(chaos_p67_v4) { native } else { code })
+                Some(if cfg!(chaos_p67_v4) { native } else if cfg!(chaos_p65) && code >= 20 { code - 1 } else { code })
             );
         }
     }
@@ -68,6 +85,15 @@ mod tests {
                 assert_eq!(received(code), UNKNOWN);
             }
             assert_eq!(received(36), 33);
+            assert_eq!(filter(0x7fff), None);
+        } else if cfg!(chaos_p65) {
+            assert_eq!(filter(19), None);
+            assert_eq!(received(19), 20);
+            assert_eq!(filter(25), Some(24));
+            assert_eq!(received(25), 26);
+            assert_eq!(received(35), 36);
+            assert_eq!(received(36), 37);
+            assert_eq!(received(32), UNKNOWN);
             assert_eq!(filter(0x7fff), None);
         } else {
             assert_eq!(received(36), 36);

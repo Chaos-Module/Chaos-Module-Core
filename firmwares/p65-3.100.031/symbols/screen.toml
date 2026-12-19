@@ -1,0 +1,65 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "brightness_state"
+address = 0x3C4965F8
+isa = "data"
+calling_convention = "none"
+prototype = "struct brightness_state"
+status = "static_recovered"
+evidence = "CA665EC and CA66DFC share the same base. Controller fd +28, target nits +16 and auto mode +4. Confirmed in Mirage."
+
+[[symbol]]
+name = "brightness_apply"
+address = 0x0CA665E9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "CA665E8 checks controller fd, stores the single target argument at +16 and schedules the smooth transition. Call at CA66D8A."
+
+[[symbol]]
+name = "brightness_auto_set"
+address = 0x0CA66DF9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "CA66DF8 compares R0 with byte +4 and updates automatic adjustment. CA6792E passes the selected mode."
+
+[[symbol]]
+name = "screen_dimmer_timeout_ms"
+address = 0x3C496914
+isa = "data"
+calling_convention = "none"
+prototype = "int32_t"
+status = "static_recovered"
+evidence = "CA695FC and CA6886A use screen state 3C496840 + D4 as the configured timeout. Session leases are applied separately."
+
+[[symbol]]
+name = "screen_dimmer_timeout_set"
+address = 0x0CA695F5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "CA695F4 rejects nonpositive values, updates +D4, persists persist.screen.dimmer_timeout then calls CA68864. Stock timeout page call C84713A."
+
+[[symbol]]
+name = "screen_touch_palm"
+address = 0x3C496912
+isa = "data"
+calling_convention = "none"
+prototype = "uint8_t"
+status = "static_recovered"
+evidence = "CA69A8C stores the configured touch palm flag at screen state +D2. CA67A0C reads it before applying session constraints."
+
+[[symbol]]
+name = "screen_touch_palm_refresh"
+address = 0x0CA67A0D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "CA69ABE passes one for recomputing the effective flags. CA67A0C skips configuration if R0 is zero."

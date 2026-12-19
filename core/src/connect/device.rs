@@ -71,17 +71,7 @@ impl DeviceMailboxes {
     // allocates the session off the stack of the firmware Bluetooth callback.
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     pub(crate) const fn carrier() -> Carrier<'static, Self> {
-        Carrier::new(
-            Self {
-                snapshot: [0; SNAPSHOT_LIMIT + 1],
-                length: 0,
-                terminal: None,
-                next_terminal_lease: 1,
-                delivery: None,
-                next_delivery_token: 1,
-            },
-            &connect_module,
-        )
+        Carrier::new(Self::new(), &connect_module)
     }
 
     fn read_snapshot(&mut self, path: Mailbox) -> Result<usize, Error> {
@@ -117,7 +107,6 @@ impl DeviceMailboxes {
 }
 
 impl Mailboxes for DeviceMailboxes {
-    #[cfg(chaos_application_service)]
     type Reader = Reader;
     type Stage = Option<i32>;
 

@@ -107,7 +107,9 @@ local function stage_resource(res, dest, expected)
       local reason = type(code) == "number" and (" (" .. tostring(code) .. ")") or ""
       return false, "无法打开 " .. embedded_name .. reason
     end
-    local ok_read, content = pcall(src.read, src, "*a")
+    -- A manifest bounds the allocation even for an oversized watchface file.
+    -- Read one extra byte to distinguish an exact match from a truncated prefix.
+    local ok_read, content = pcall(src.read, src, expected and expected.size + 1 or "*a")
     local ok_close, closed, close_err = pcall(src.close, src)
     if not ok_read or type(content) ~= "string" then
       return false, "读取失败 " .. embedded_name
@@ -129,6 +131,7 @@ local function stage_resource(res, dest, expected)
   -- 会瞬间吃掉数 MB 堆，是部署期 OOM 的主要来源之一。
   if expected then
     append_log("[调试] 验证: 大小 " .. #body .. "/" .. expected.size)
+    if #body > expected.size then return false, "资源超出清单大小 " .. embedded_name end
     if #body ~= expected.size then
       append_log("[调试] 大小不符!")
       return false, "资源大小不符 " .. res .. ": " .. #body .. " != " .. expected.size
@@ -192,7 +195,8 @@ end
 -- The optional P67 font compatibility endpoint can exist only while Core
 -- is resident. Older deployments may also own the path. Neither permits reload.
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
-local direct_043 = TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043"
+local direct_package = (TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043")
+                    or (TARGET_DEVICE == "p65" and TARGET_FIRMWARE == "3.100.031")
 local function module_loaded()
   if NATIVE_LOADER then
     local ok, native = pcall(io.open, "/dev/chaos_core", "rb")
@@ -209,7 +213,7 @@ local function module_loaded()
     if ok and legacy then legacy:close(); return true end
     -- P67 procfs can interleave records during concurrent registrations.
     -- A torn read is never evidence that a second load or removal is safe.
-    if direct_043 and modules:find("\0", 1, true) then return nil end
+    if direct_package and modules:find("\0", 1, true) then return nil end
     return false
   end
   local ok, legacy = pcall(io.open, DEVICE_PATH, "rb")

@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+mod ui {
+    pub const SCREEN_W: i32 = if cfg!(chaos_p65) { 432 } else { 336 };
+    pub const SCREEN_H: i32 = if cfg!(chaos_p65) { 514 } else { 480 };
+}
 use std::{
     alloc::{alloc_zeroed, dealloc, Layout},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::*},

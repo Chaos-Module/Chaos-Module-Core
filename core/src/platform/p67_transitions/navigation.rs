@@ -1,22 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
-//! P67 v3 uses a read-only navigation table and a two-word animation pair.
+//! LVGL 9 v3 routing. Validate the navigation table against immutable AP data.
 use super::memory::{half, put, ram, readable, word};
 use super::{on_show, patch, timer};
 use core::{mem::transmute, ptr};
 
-const REGISTRY: u32 = 0x200eb640;
-const TABLE_SLOT: u32 = 0x200eb688;
-const TABLE_STOCK: u32 = 0x2cde7d18;
-const SHOW: u32 = 0x0ca6cc99;
-pub(super) const CREATE: u32 = 0x0c547699;
-pub(super) const FOREGROUND: u32 = 0x0c547765;
-pub(super) const HIDE: u32 = 0x0c5475f9;
-pub(super) const DESTROY: u32 = 0x0c54751d;
+#[cfg(not(chaos_p65))]
+mod layout {
+    pub(super) const REGISTRY: u32 = 0x200eb640;
+    pub(super) const TABLE_SLOT: u32 = 0x200eb688;
+    pub(super) const TABLE_STOCK: u32 = 0x2cde7d18;
+    pub(super) const SHOW: u32 = 0x0ca6cc99;
+    pub(super) const CREATE: u32 = 0x0c547699;
+    pub(super) const FOREGROUND: u32 = 0x0c547765;
+    pub(super) const HIDE: u32 = 0x0c5475f9;
+    pub(super) const DESTROY: u32 = 0x0c54751d;
+}
+#[cfg(chaos_p65)]
+mod layout {
+    use crate::generated_symbols::SYMBOLS as S;
+    pub(super) const REGISTRY: u32 = S.theme_registry as u32;
+    pub(super) const TABLE_SLOT: u32 = S.transition_table_slot as u32;
+    // The live table is writable on .031. Compare every word against
+    // its immutable startup source, including the intentionally null slot.
+    pub(super) const TABLE_STOCK: u32 = 0x2c0efdc4 + (S.transition_table as u32 - 0x3c000000);
+    pub(super) const SHOW: u32 = S.transition_show as u32;
+    pub(super) const CREATE: u32 = S.transition_create as u32;
+    pub(super) const FOREGROUND: u32 = S.transition_foreground as u32;
+    pub(super) const HIDE: u32 = S.transition_hide as u32;
+    pub(super) const DESTROY: u32 = S.transition_destroy as u32;
+}
+use layout::{REGISTRY, SHOW, TABLE_SLOT, TABLE_STOCK};
+pub(super) const CREATE: u32 = layout::CREATE;
+pub(super) const FOREGROUND: u32 = layout::FOREGROUND;
+pub(super) const HIDE: u32 = layout::HIDE;
+pub(super) const DESTROY: u32 = layout::DESTROY;
 static mut ORIGINAL: u32 = 0;
 static mut TABLE: [u32; 15] = [0; 15];
 
 pub(super) const OFFSETS: [u32; 4] = [0x4c, 0x50, 0x5c, 0x64];
-pub(super) const PAGE_BYTES: u32 = 0x68;
+pub(super) const PAGE_BYTES: u32 = if cfg!(chaos_p65) { 0x74 } else { 0x68 };
 
 pub(super) unsafe fn record(id: u32) -> u32 {
     let table = word(REGISTRY, 0x18);
@@ -27,9 +49,15 @@ pub(super) unsafe fn record(id: u32) -> u32 {
     if address & 1 == 0 || !readable(address, 2) {
         return 0;
     }
+    #[cfg(chaos_p65)]
+    if table != crate::generated_symbols::SYMBOLS.transition_registry_api as u32
+        || address != crate::generated_symbols::SYMBOLS.transition_page as u32
+    {
+        return 0;
+    }
     let lookup: unsafe extern "C" fn(u32) -> u32 = transmute(address as usize);
     let app = lookup(id);
-    if app & 3 == 0 && ram(app, 0x68) && half(app, 0x16) == id {
+    if app & 3 == 0 && ram(app, PAGE_BYTES) && half(app, 0x16) == id {
         app
     } else {
         0
@@ -98,7 +126,9 @@ pub(super) unsafe fn disable() {
     ORIGINAL = 0;
 }
 pub(super) unsafe fn enable() -> i32 {
-    if !timer() {return -12;}
+    if !timer() {
+        return -12;
+    }
     observe()
 }
 pub(super) unsafe fn observe() -> i32 {

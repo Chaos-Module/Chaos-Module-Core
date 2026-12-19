@@ -11,15 +11,30 @@ use core::ffi::c_void;
 use crate::generated_symbols::*;
 #[cfg(all(feature="cube-intake", chaos_log_mask))]
 pub(crate) mod log_mask;
-#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_display;
-#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
+pub(crate) use p67_display as watch_display;
+#[cfg(all(feature="cube-intake",chaos_p65))]
+#[path = "platform/p65_display.rs"]
+pub(crate) mod watch_display;
+#[cfg(all(feature="cube-intake", any(chaos_surface_services, chaos_p65)))]
+pub(crate) mod framebuffer;
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_health;
-#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(all(feature="cube-intake", any(chaos_surface_services, chaos_scoped_files)))]
 pub(crate) mod p67_storage;
-#[cfg(all(feature="cube-intake",chaos_application_service))]
+#[cfg(all(feature="cube-intake", any(chaos_application_service, chaos_p65)))]
 pub(crate) mod p67_apps;
 pub mod identity;
+#[cfg(chaos_p65)]
+mod p65_usage;
+#[cfg(all(chaos_p65, feature = "cube-intake"))]
+mod p65_pty;
+#[cfg(chaos_p65)]
+pub(crate) unsafe fn read_data_usage(output: *mut u8, len: u32) -> i32 {
+    p65_usage::read(SYMBOLS.nuttx_statfs, output, len)
+}
 mod events;
 #[cfg(feature = "cube-intake")]
 pub(crate) mod cube_registration;
@@ -35,9 +50,12 @@ pub(crate) mod p67_proxy;
 pub(crate) mod p67_spp;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67_local_name;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", any(chaos_surface_services, chaos_p65)))]
 pub(crate) mod p67_transitions;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_surface_services))]
+pub(crate) mod p67_memory;
+#[cfg(all(feature = "cube-intake", chaos_p65))]
+#[path = "platform/p65_memory.rs"]
 pub(crate) mod p67_memory;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod directory;
@@ -91,6 +109,12 @@ pub fn runtime_property(key: &[u8], value: &mut [u8;256]) -> bool {
     let n=unsafe { get(key.as_ptr(),value.as_mut_ptr(),b"\0".as_ptr()) };
     n > 0 && n <= 255 && value[n as usize] == 0
         && core::str::from_utf8(&value[..n as usize]).is_ok()
+}
+
+#[cfg(chaos_p65)]
+pub(crate) fn live_record(p: u32, size: u32) -> bool {
+    p & 3 == 0 && p >= SETTINGS_RAM_START
+        && p.checked_add(size).is_some_and(|end| end <= SETTINGS_RAM_END)
 }
 
 /// UI-owned lists and application records on P67 v4 can reside
@@ -151,12 +175,25 @@ pub unsafe fn app_launcher_add(app_id: u16) {
     f(app_id);
 }
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn activity_page_finish(page_desc: *mut c_void) {
     let f: ActivityPageFinishFn = core::mem::transmute(SYMBOLS.activity_page_finish);
     f(page_desc);
 }
 
+/// The .031 settings dispatcher takes one 44-byte stack request. All
+/// current Core routes start a page by key without a payload.
+#[cfg(chaos_p65)]
+pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) {
+    if start_data | param | callbacks != 0 { return; }
+    let mut request = [0u32; 11];
+    request[1] = page_key;
+    let start: unsafe extern "C" fn(*const u32) = core::mem::transmute(SYMBOLS.activity_page_start);
+    start(request.as_ptr());
+}
+
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) {
     let f: ActivityPageGotoFn = core::mem::transmute(SYMBOLS.activity_page_goto);
@@ -240,6 +277,21 @@ pub unsafe fn lvx_object_delete(obj: *mut c_void) {
     f(obj)
 }
 
+#[cfg(chaos_p65)]
+mod p65_font;
+#[cfg(chaos_p65)]
+pub unsafe fn lvx_style_apply(obj: *mut c_void, size: usize, opacity: u8, selector: u32) {
+    let font = p65_font::get(SYMBOLS.lvx_font_create, size as i32);
+    if !font.is_null() {
+        let apply: unsafe extern "C" fn(*mut c_void, *const c_void, u32) =
+            core::mem::transmute(SYMBOLS.lv_obj_set_style_text_font);
+        apply(obj, font, selector);
+    }
+    text_color(obj, chaos_ui::THEME.text);
+    text_opacity(obj, opacity);
+}
+
+#[cfg(not(chaos_p65))]
 /// Apply one of the firmware's own style objects (MiSans font sizes) to an object.
 #[inline(always)]
 pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, opacity: u8, selector: u32) {
@@ -268,18 +320,21 @@ pub type LvBarCreateFn = unsafe extern "C" fn(parent: *mut c_void) -> *mut c_voi
 pub type LvBarSetRangeFn = unsafe extern "C" fn(bar: *mut c_void, min: i32, max: i32);
 pub type LvBarSetValueFn = unsafe extern "C" fn(bar: *mut c_void, value: i32, anim: u32);
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn lv_bar_create(parent: *mut c_void) -> *mut c_void {
     let f: LvBarCreateFn = core::mem::transmute(SYMBOLS.lv_bar_create);
     f(parent)
 }
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn lv_bar_set_range(bar: *mut c_void, min: i32, max: i32) {
     let f: LvBarSetRangeFn = core::mem::transmute(SYMBOLS.lv_bar_set_range);
     f(bar, min, max)
 }
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn lv_bar_set_value(bar: *mut c_void, value: i32, anim: u32) {
     let f: LvBarSetValueFn = core::mem::transmute(SYMBOLS.lv_bar_set_value);

@@ -150,7 +150,7 @@ unsafe extern "C" fn read(key: u32, out: *mut u8, len: u32) -> i32 {
     let path: &[u8] = match key {
         cube::CPU_USAGE => b"/proc/cpuload\0",
         cube::USER_MEMORY => b"/proc/meminfo\0",
-        cube::DATA_STORAGE => b"/proc/fs/usage\0",
+        cube::DATA_STORAGE => return platform::read_storage(out, len),
         _ => return -22,
     };
     platform::chaos_fs_read(path.as_ptr(), out, len)

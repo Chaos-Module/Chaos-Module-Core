@@ -116,6 +116,9 @@ unsafe extern "C" fn read_source(field:u32,output:*mut u8,capacity:u32)->i32 {
     let path:&[u8]=match field {
         chaos_sdk::cube::CPU_USAGE=>b"/proc/cpuload\0",
         chaos_sdk::cube::USER_MEMORY=>b"/proc/meminfo\0",
+        #[cfg(chaos_p65)]
+        chaos_sdk::cube::DATA_STORAGE=>return crate::platform::read_data_usage(output, capacity),
+        #[cfg(not(chaos_p65))]
         chaos_sdk::cube::DATA_STORAGE=>b"/proc/fs/usage\0",
         _=>return -22,
     };

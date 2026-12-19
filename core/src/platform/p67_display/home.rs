@@ -3,7 +3,7 @@
 // b2dcd6b9315552d5becce52a2181cc322f8f9a51 supervisor/src/fw_api/home.rs and fw_api/honeycomb.rs (panel identity and selector anchor)
 
 //! Resolve every native panel independently. Never walk an old panel pointer
-//! after teardown. Scene views are children of verified P67 containers only.
+//! after teardown. Scene views are children of verified native containers only.
 use super::data_range;
 use crate::{generated_symbols::SYMBOLS as S, platform};
 use core::{mem::transmute, ptr};
@@ -53,6 +53,13 @@ pub(crate) unsafe fn object(p: u32) -> bool {
 pub(crate) unsafe fn widget_list(p: u32) -> bool {
     valid(p) && word(p, 0) == S.home_widget_list_class as u32
 }
+#[cfg(chaos_p65)]
+#[path = "home/watch.rs"]
+mod watch;
+#[cfg(chaos_p65)]
+pub(crate) use watch::{dial_id, launcher_still, launcher_view, preview, refresh, roots};
+
+#[cfg(not(chaos_p65))]
 pub(crate) unsafe fn dial_id() -> u32 {
     word(S.home_dial_id as u32, 0)
 }
@@ -82,7 +89,7 @@ mod panels;
 #[cfg(chaos_p67_v4)]
 pub(crate) use panels::{launcher_still, roots};
 
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 unsafe fn page(desc: u32, key: u32) -> u32 {
     let p = word(desc, 0x30);
     if word(desc, 0x14) == key && word(desc, 0x28) & 255 != 4 && valid(p) {
@@ -91,7 +98,7 @@ unsafe fn page(desc: u32, key: u32) -> u32 {
         0
     }
 }
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(crate) unsafe fn roots() -> [u32; 5] {
     let mut out = [0; 5];
     out[4] = page(S.home_notifications as u32, 0x140001);
@@ -160,7 +167,7 @@ pub(crate) unsafe fn style_button(root: u32) -> u32 {
 pub(crate) unsafe fn selector_anchor(button: u32, parent: u32) -> Option<(i32, i32)> {
     let (left, top, w, h) = rect(button);
     let (px, py, _, _) = rect(parent);
-    if !(1..=336).contains(&w) || !(1..=480).contains(&h) {
+    if !(1..=crate::ui::SCREEN_W).contains(&w) || !(1..=crate::ui::SCREEN_H).contains(&h) {
         return None;
     }
     let x = left.checked_add((w - 288) / 2)?.checked_sub(px)?;
@@ -187,7 +194,7 @@ pub(crate) unsafe fn drop_image(p: u32) {
     let invalidate: unsafe extern "C" fn(u32) = transmute(S.image_cache_drop);
     invalidate(p);
 }
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(super) unsafe fn launcher_still() -> bool {
     ptr::read_volatile(S.launcher_transition_slot as *const u8) == 0
 }
@@ -196,7 +203,7 @@ pub(crate) unsafe fn stable() -> bool {
 }
 #[cfg(chaos_p67_v4)]
 pub(crate) use panels::refresh;
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(crate) unsafe fn preview(i: usize, root: u32) -> Option<(u32, u32)> {
     if root == 0 || !(1..=3).contains(&i) {
         return None;
@@ -230,7 +237,7 @@ pub(crate) unsafe fn preview(i: usize, root: u32) -> Option<(u32, u32)> {
     if i != 3 || root == 0 { return None; }
     panels::preview(root)
 }
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(crate) unsafe fn refresh(i: usize, root: u32) {
     let Some((image, buffer)) = preview(i, root) else { return };
     let capture: unsafe extern "C" fn(u32, u32, u32) -> u32 = transmute(S.home_redraw);
@@ -254,7 +261,7 @@ pub(crate) unsafe fn moving(roots: &[u32; 5]) -> bool {
             continue;
         }
         let (x, y, _, _) = rect(p);
-        if x.unsigned_abs() < 336 && y.unsigned_abs() < 480 && (x != 0 || y != 0) {
+        if x.unsigned_abs() < crate::ui::SCREEN_W as u32 && y.unsigned_abs() < crate::ui::SCREEN_H as u32 && (x != 0 || y != 0) {
             return true;
         }
     }
@@ -343,7 +350,7 @@ pub(crate) unsafe fn draw_glass(
     submit(layer, d.as_ptr(), area.as_ptr());
 }
 
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(crate) mod battery;
 
 unsafe fn read_indexed(path: &[u8], w: u8, h: u8, payload: &mut [u8]) -> bool {

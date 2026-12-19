@@ -3,13 +3,14 @@
 //! immutable texture. Drawing must never request a snapshot or run Cube code.
 use super::super::{data_range, home};
 use super::{fw, platform};
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 use crate::cube_runtime;
 use crate::generated_symbols::SYMBOLS;
 use core::{ffi::c_void, mem::transmute, ptr};
 
 const DRAW_MAIN_END: u32 = 25;
-const SCREEN: [i32; 4] = [0, 0, 335, 479];
+use crate::ui::{SCREEN_H as H, SCREEN_W as W};
+const SCREEN: [i32; 4] = [0, 0, W - 1, H - 1];
 #[derive(Clone, Copy)]
 struct Binding {
     root: u32,
@@ -55,7 +56,7 @@ unsafe extern "C" fn scroll(event: *mut c_void) {
 }
 
 unsafe fn watch_panel(i: usize, root: u32) {
-    if !(1..=3).contains(&i) || (cfg!(chaos_p67_v4) && i != 3) {
+    if !(1..=3).contains(&i) || (cfg!(chaos_p67_v4) && i != 3) || (cfg!(chaos_p65) && i == 1) {
         return;
     }
     let panel = home::parent(home::parent(root));
@@ -82,10 +83,10 @@ unsafe fn unwatch(i: usize) {
 /// retains ownership of the two objects and of the preview allocation.
 unsafe fn reveal(i: usize, root: u32) -> bool {
     let (x, y, w, h) = home::rect(root);
-    if w != 336
-        || h != 480
-        || x.unsigned_abs() >= 336
-        || y.unsigned_abs() >= 480
+    if w != W
+        || h != H
+        || x.unsigned_abs() >= W as u32
+        || y.unsigned_abs() >= H as u32
         || (x == 0 && y == 0)
     {
         return false;
@@ -103,7 +104,7 @@ unsafe fn reveal(i: usize, root: u32) -> bool {
     true
 }
 
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(super) unsafe fn uses(grid: u32) -> bool {
     BINDINGS[0].is_some_and(|b| grid != 0 && fw::parent(grid) == b.root)
 }
@@ -131,7 +132,7 @@ pub(crate) unsafe fn bind(i: usize, root: u32, owner: u32, texture: u32) -> bool
     watch_panel(i, root);
     // Only v3 hands scrolling off to a private screenshot. The v4 panel
     // stays mounted, so the draw listener must leave navigation untouched.
-    #[cfg(not(chaos_p67_v4))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     if i == 0 && (!fw::watch_entry(grid) || !fw::position_bound(grid)) {
         detach(i, root, false);
         return false;
@@ -151,14 +152,14 @@ pub(crate) unsafe fn sampling(i: usize, root: u32) -> bool {
     if i != 0 {
         return reveal(i, root);
     }
-    #[cfg(chaos_p67_v4)]
+    #[cfg(any(chaos_p67_v4, chaos_p65))]
     {
         let grid = fw::launcher();
         if grid == 0 || fw::parent(grid) != root || !matches!(fw::mode(grid), 1..=3) {
             return false;
         }
     }
-    !home::launcher_still() && home::flags(root) & 1 == 0 && (1..480).contains(&home::rect(root).1)
+    !home::launcher_still() && home::flags(root) & 1 == 0 && (1..H).contains(&home::rect(root).1)
 }
 
 pub(crate) unsafe fn present(i: usize, root: u32, texture: u32) {
@@ -184,7 +185,7 @@ pub(crate) unsafe fn detach(i: usize, root: u32, deleting: bool) {
     if !deleting {
         home::unlisten(root, draw);
         invalidate(root);
-        #[cfg(not(chaos_p67_v4))]
+        #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
         if i == 0 && !super::active() {
             fw::stop_watch();
         }
@@ -193,7 +194,7 @@ pub(crate) unsafe fn detach(i: usize, root: u32, deleting: bool) {
 
 /// Only the watched scroll owner may take this path. In particular a
 /// bubbled icon scroll does not own a transition, nor does a stale Cube.
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(super) unsafe fn begin(grid: u32, event: u32) -> bool {
     let Some(b) = BINDINGS[0] else { return false };
     uses(grid)
@@ -231,8 +232,11 @@ unsafe extern "C" fn draw(event: *mut c_void) {
     // LVGL areas have inclusive endpoints. Preserve a narrower damage
     // rectangle and intersect both moving containers, including overscroll.
     let page = home::parent(b.root);
-    // Only the independently mounted notification page may be a screen.
-    if page == 0 && !BINDINGS[4].is_some_and(|item| item.root == root) {
+    // P65 also uses top-level activity views for the control centre
+    // and launcher. The identity check has already matched their page.
+    if page == 0 && !BINDINGS[4].is_some_and(|item| item.root == root)
+        && !(cfg!(chaos_p65) && BINDINGS[..2].iter().flatten().any(|item| item.root == root))
+    {
         return;
     }
     if page != 0 && !data_range(page as usize, 64) {

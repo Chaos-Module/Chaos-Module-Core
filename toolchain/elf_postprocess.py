@@ -89,6 +89,60 @@ def _check_memory_helper_calls(data: bytes, sections: list[dict]) -> int:
     return len(roots)
 
 
+def validate_explicit_entry(data: bytes, entry_symbol: str) -> None:
+    """Validate the ET_REL contract shared by the .031 Core and Cube adapters."""
+    from elftools.elf.elffile import ELFFile
+    import io
+
+    elf = ELFFile(io.BytesIO(data))
+    symbols = elf.get_section_by_name(".symtab")
+    entries = symbols.get_symbol_by_name(entry_symbol) if symbols else None
+    if (not entries or len(entries) != 1 or
+            any((sec.name == ".init_array" or sec["sh_type"] == "SHT_INIT_ARRAY")
+                and sec["sh_size"] for sec in elf.iter_sections())):
+        raise ValueError("Expected one explicit ET_REL entry and no constructors")
+    fn = entries[0]
+    entry = elf["e_entry"]
+    text = elf.get_section_by_name(".text")
+    if (fn["st_info"]["type"] != "STT_FUNC" or fn["st_info"]["bind"] != "STB_GLOBAL"
+            or fn["st_shndx"] != 1 or not text or elf.get_section(1).name != ".text"
+            or text["sh_flags"] & 7 != 6 or not entry & 1 or entry != fn["st_value"]
+            or not fn["st_size"] or (entry & ~1) + fn["st_size"] > text["sh_size"]):
+        raise ValueError("Invalid ET_REL Thumb entry in executable .text")
+    for section in elf.iter_sections():
+        if section["sh_type"] == "SHT_RELA":
+            raise ValueError("Explicit-entry loader requires REL relocations")
+        if section["sh_type"] == "SHT_REL":
+            target = elf.get_section(section["sh_info"])
+            for item in section.iter_relocations():
+                if item["r_info_type"] in (47, 48):  # THM_MOVW_ABS_NC / THM_MOVT_ABS
+                    at = item["r_offset"]
+                    operand = elf.get_section(section["sh_link"]).get_symbol(item["r_info_sym"])
+                    if (section["sh_info"] != 1 or at & 1 or at + 4 > text["sh_size"]
+                            or not isinstance(operand["st_shndx"], int)
+                            or not elf.get_section(operand["st_shndx"])["sh_flags"] & 2):
+                        raise ValueError("Invalid Thumb address relocation")
+                    first, second = struct.unpack_from("<HH", text.data(), at)
+                    opcode = 0xf240 if item["r_info_type"] == 47 else 0xf2c0
+                    if first & 0xfbf0 != opcode or second & 0x8000:
+                        raise ValueError("Unexpected instruction for Thumb address relocation")
+                    continue
+                if item["r_info_type"] == 30:  # R_ARM_THM_JUMP24
+                    callee = elf.get_section(section["sh_link"]).get_symbol(item["r_info_sym"])
+                    at = item["r_offset"]
+                    if (section["sh_info"] != 1 or callee["st_shndx"] != 1
+                            or callee["st_info"]["type"] != "STT_FUNC"
+                            or not callee["st_value"] & 1 or at & 1
+                            or callee["st_value"] >= text["sh_size"]
+                            or abs((callee["st_value"] & ~1) - at - 4) >= 1 << 24
+                            or text.data()[at:at+4] != bytes.fromhex("fff7febf")):
+                        raise ValueError("Invalid explicit-entry Thumb tail branch")
+                    continue
+                if (item["r_info_type"] not in (2, 10)
+                        or item["r_offset"] + 4 > target["sh_size"]):
+                    raise ValueError("Unverified explicit-entry relocation")
+
+
 def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None,
                       entry_symbol: str | None = None) -> dict:
     data = elf_path.read_bytes()
@@ -157,42 +211,9 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None,
                     descriptors.append((st_shndx, st_value, st_size, st_info))
 
     if entry_symbol is not None:
-        from elftools.elf.elffile import ELFFile
-        import io
-
-        elf = ELFFile(io.BytesIO(data))
-        symbols = elf.get_section_by_name(".symtab")
-        entries = symbols.get_symbol_by_name(entry_symbol) if symbols else None
-        if descriptor_id is not None or has_init_array or not entries or len(entries) != 1:
-            raise ValueError("Expected one explicit ET_REL entry and no constructors")
-        fn = entries[0]
-        entry = elf["e_entry"]
-        text = elf.get_section_by_name(".text")
-        if (fn["st_info"]["type"] != "STT_FUNC" or fn["st_info"]["bind"] != "STB_GLOBAL"
-                or fn["st_shndx"] != 1 or not text or elf.get_section(1).name != ".text"
-                or text["sh_flags"] & 7 != 6 or not entry & 1 or entry != fn["st_value"]
-                or not fn["st_size"] or (entry & ~1) + fn["st_size"] > text["sh_size"]):
-            raise ValueError("Invalid ET_REL Thumb entry in executable .text")
-        for section in elf.iter_sections():
-            if section["sh_type"] == "SHT_RELA":
-                raise ValueError("Manual loader requires REL relocations")
-            if section["sh_type"] == "SHT_REL":
-                target = elf.get_section(section["sh_info"])
-                for item in section.iter_relocations():
-                    if item["r_info_type"] == 30:  # R_ARM_THM_JUMP24
-                        callee = elf.get_section(section["sh_link"]).get_symbol(item["r_info_sym"])
-                        at = item["r_offset"]
-                        if (section["sh_info"] != 1 or callee["st_shndx"] != 1
-                                or callee["st_info"]["type"] != "STT_FUNC"
-                                or not callee["st_value"] & 1 or at & 1
-                                or callee["st_value"] >= text["sh_size"]
-                                or abs((callee["st_value"] & ~1) - at - 4) >= 1 << 24
-                                or text.data()[at:at+4] != bytes.fromhex("fff7febf")):
-                            raise ValueError("Invalid manual Thumb tail branch")
-                        continue
-                    if (item["r_info_type"] not in (2, 10)
-                            or item["r_offset"] + 4 > target["sh_size"]):
-                        raise ValueError("Unverified manual Core relocation")
+        if descriptor_id is not None:
+            raise ValueError("An explicit entry cannot also be a descriptor-only image")
+        validate_explicit_entry(data, entry_symbol)
     if entry_symbol is None and descriptor_id is None and not has_init_array:
         raise ValueError("Missing non-empty .init_array section required for NuttX insmod")
     if descriptor_id is not None:
@@ -243,8 +264,8 @@ def validate_artifact(elf_path: Path, *, descriptor_id: str | None = None,
     }
 
 
-def validate_and_postprocess(elf_path: Path, ko_path: Path) -> dict:
-    report = validate_artifact(elf_path)
+def validate_and_postprocess(elf_path: Path, ko_path: Path, *, entry_symbol: str | None = None) -> dict:
+    report = validate_artifact(elf_path, entry_symbol=entry_symbol)
     ko_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(elf_path, ko_path)
     return report

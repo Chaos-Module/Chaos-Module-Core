@@ -62,13 +62,13 @@ fn apply(disable: bool) {
             (!disable) as u8,
         );
         let address = crate::generated_symbols::SYMBOLS.screen_touch_palm_refresh;
-        #[cfg(chaos_p67_v4)]
+        #[cfg(any(chaos_p67_v4, chaos_p65))]
         {
             // The new service recomputes the four touch flags only for R0 != 0.
             let refresh: unsafe extern "C" fn(u32) = core::mem::transmute(address);
             refresh(1);
         }
-        #[cfg(not(chaos_p67_v4))]
+        #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
         {
             let refresh: unsafe extern "C" fn() = core::mem::transmute(address);
             refresh();

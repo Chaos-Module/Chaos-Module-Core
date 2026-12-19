@@ -39,7 +39,9 @@ fn read_scope(book: &mut Book, data: &[u8]) -> Result<()> {
     if data.is_empty() {
         return Ok(());
     }
-    if !(36..=prefs::SCOPE_LEN).contains(&data.len()) {
+    // This target has no scoped policy provider. Refuse a foreign
+    // nonempty scope instead of applying its selections or receipts.
+    if cfg!(chaos_p65) || !(36..=prefs::SCOPE_LEN).contains(&data.len()) {
         return Err(BAD);
     }
     let (body, hash) = data.split_at(data.len() - 32);

@@ -1,19 +1,25 @@
-//! Exact P67 local stream used by the Bluetooth service's named proxy.
+//! Task-owned Bluetooth service stream. P65 provides a PTY, P67 a local socket.
 
 use crate::generated_symbols::SYMBOLS;
 use core::{ffi::c_void, marker::PhantomData, mem};
 
+#[cfg(not(chaos_p65))]
 const AF_LOCAL: u16 = 1;
+#[cfg(not(chaos_p65))]
 const SOCK_STREAM: i32 = 1;
+#[cfg(not(chaos_p65))]
 pub(crate) const NONBLOCK: i32 = 0x800;
+#[cfg(not(chaos_p65))]
 pub(crate) const CLOEXEC: i32 = 0x80000;
 
+#[cfg(not(chaos_p65))]
 #[repr(C)]
 pub(crate) struct Address {
     family: u16,
     name: [u8; 108],
 }
 
+#[cfg(not(chaos_p65))]
 impl Address {
     pub(crate) fn new(name: &[u8]) -> Option<Self> {
         let nul = name.iter().position(|&byte| byte == 0)?;
@@ -33,6 +39,7 @@ impl Address {
     }
 }
 
+#[cfg(not(chaos_p65))]
 const _: () = assert!(mem::size_of::<Address>() == 110);
 
 pub(crate) fn monotonic_ms() -> Option<u64> {
@@ -79,6 +86,25 @@ pub(crate) struct Socket {
 }
 
 impl Socket {
+    #[cfg(chaos_p65)]
+    pub(crate) unsafe fn open(name: &[u8]) -> Result<Self, Error> {
+        if !super::p65_pty::valid_path(name) {
+            return Err(Error::InvalidName);
+        }
+        // RDWR | NONBLOCK | CLOEXEC. No create flag, and Drop closes on
+        // every failure after open, including either termios operation.
+        let fd = super::fs_open(name.as_ptr(), 0x443, 0);
+        if fd < 0 {
+            return Err(Error::Os(errno()));
+        }
+        let stream = Self::from_owned_fd(fd);
+        if !super::p65_pty::configure(fd, mem::transmute(SYMBOLS.nuttx_ioctl)) {
+            return Err(Error::Os(errno()));
+        }
+        Ok(stream)
+    }
+
+    #[cfg(not(chaos_p65))]
     /// The caller has validated the exact firmware and owns the proxy event.
     /// Radio identity and user approval are checked by the session owner.
     pub(crate) unsafe fn open(name: &[u8]) -> Result<Self, Error> {
@@ -93,6 +119,7 @@ impl Socket {
         }
     }
 
+    #[cfg(not(chaos_p65))]
     pub(crate) unsafe fn new() -> Result<Self, Error> {
         let create: unsafe extern "C" fn(i32, i32, i32) -> i32 =
             mem::transmute(SYMBOLS.nuttx_socket);

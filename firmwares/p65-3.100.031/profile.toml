@@ -7,10 +7,15 @@ ap_sha256 = "ad3701867dd2c6a74cfefd2f8506269471822a521479c92825c9d26558a13620"
 ap_size_bytes = 11797884
 ota_sha256 = "29136140c15c9493b496795e4eb9beda8a9b40d010f7ae31c5fcd0d9237530a8"
 os_family = "nuttx-derived"
-native_ready = false
+native_ready = true
+module_abi = 1
+ui_abi = "lvgl9"
+cube_target = "redmiwatch6-3.100.031"
 preview = "installer"
 
 [boot_identity]
+build_prop_bytes = 159
+build_prop_sha256 = "593b05440a67720c201d90871aa4d94ad46d58638662e1179d52144682bd7cd4"
 match_build = true
 terminator = "lf"
 readable_start = 0x2C0C0000
@@ -20,6 +25,16 @@ build_address = 0x2CC00550
 
 [loader]
 type = "nuttx-modlib-elf32-rel"
+elf_class = 32
+elf_machine = "ARM"
+elf_type = "ET_REL"
+endianness = "little"
+constructor_discovery = "elf_entry"
+symbol_imports = "none"
+alignment = 4
+load_command = "insmod <path> <name>"
+accepted_relocations = ["R_ARM_ABS32", "R_ARM_THM_CALL", "R_ARM_THM_JUMP24",
+                        "R_ARM_THM_MOVW_ABS_NC", "R_ARM_THM_MOVT_ABS"]
 persistent_autoload = false
 
 [loader.manual]
@@ -35,11 +50,18 @@ status_mode = 0o666
 [loader.resident_image]
 text_address_offset = 0x78
 text_size_offset = 0x84
+data_address_offset = 0x7C
+data_size_offset = 0x88
 
 [installer]
-container_version = 0x00010000
+container_version = 0x00020000
 container_flags = 0x00000800
 theme_word = 0x00400001
 watchface_id = "990000000065"
 watchface_style = "样式1"
+watchface_title = "Chaos 安装器 RW6 3.100.031"
+
+[installer.preview]
+watchface_id = "990000000165"
 watchface_title = "Chaos RW6 界面预览"
+container_version = 0x00010000

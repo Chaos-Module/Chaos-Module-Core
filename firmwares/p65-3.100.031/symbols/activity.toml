@@ -1,0 +1,20 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "activity_manager"
+address = 0x3C494120
+isa = "data"
+calling_convention = "none"
+prototype = "const struct activity_manager"
+status = "static_recovered"
+evidence = "1C133A18 and 1C1335BA check activity count at +0 and total page count at +2 before looking up the final page."
+
+[[symbol]]
+name = "activity_lookup_page"
+address = 0x1C131405
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *, uint32_t)"
+status = "static_recovered"
+evidence = "app_list_get_page at 1C131404 bounds the page index and walks the nested lists. 1C133A2A requests total pages minus one. IDs at +20, view at +48."

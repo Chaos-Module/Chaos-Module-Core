@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! P67 virtual pointer, packed input and arc ABI. Called on the UI owner.
+//! Native LVGL 9 virtual pointer, packed input and arc ABI. Called on the UI owner.
 use super::{data_range, ioctl, platform, SYMBOLS as S};
 use chaos_ui::cursor::CursorBackend;
 use core::{ffi::c_void, mem::transmute, ptr};
 type Obj = *mut c_void;
 type Reader = unsafe extern "C" fn(u32, Obj);
+
+// The 031 indev has a smaller header. Its packet, arc and timer formats
+// are independently verified against the 031 AP and ROM.
+const DISPLAY: u32 = if cfg!(chaos_p65) { 0x20 } else { 0x24 };
+const TIMER: u32 = DISPLAY + 4;
+const PRESSED: u32 = if cfg!(chaos_p65) { 8 } else { 12 };
 
 pub(crate) unsafe fn release(input: u32) {
     let reset: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_reset);
@@ -33,8 +39,8 @@ pub(crate) unsafe fn set_period(timer: u32, period: u32) -> bool {
     ptr::read_volatile(t) == period
 }
 pub(crate) unsafe fn cadence(input: u32, ms: u32) -> bool {
-    data_range(input as usize, 0x2c)
-        && set_period(ptr::read_volatile((input + 0x28) as *const u32), ms)
+    data_range(input as usize, TIMER as usize + 4)
+        && set_period(ptr::read_volatile((input + TIMER) as *const u32), ms)
 }
 #[cfg(not(chaos_p67_v4))]
 pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
@@ -42,7 +48,7 @@ pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
     let kind: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_type);
     let bind: unsafe extern "C" fn(u32, Reader) = transmute(S.pointer_reader);
     let input = new();
-    if !data_range(input as usize, 0xcc) {
+    if !data_range(input as usize, if cfg!(chaos_p65) { 0xc0 } else { 0xcc }) {
         return None;
     }
     if !cadence(input, 20) {
@@ -55,7 +61,7 @@ pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
 }
 pub(crate) unsafe fn touching(input: u32) -> bool {
     let next: unsafe extern "C" fn(u32) -> u32 = transmute(S.pointer_next);
-    let display = ptr::read_volatile((input + 0x24) as *const u32);
+    let display = ptr::read_volatile((input + DISPLAY) as *const u32);
     let mut at = next(0);
     for _ in 0..16 {
         if at == 0 {
@@ -66,8 +72,8 @@ pub(crate) unsafe fn touching(input: u32) -> bool {
         }
         if at != input
             && ptr::read_volatile(at as *const u8) == 1
-            && ptr::read_volatile((at + 0x24) as *const u32) == display
-            && ptr::read_volatile((at + 12) as *const u8) == 1
+            && ptr::read_volatile((at + DISPLAY) as *const u32) == display
+            && ptr::read_volatile((at + PRESSED) as *const u8) == 1
         {
             return true;
         }
@@ -96,6 +102,8 @@ const _: () = {
     assert!(core::mem::size_of::<Packet>() == if cfg!(chaos_p67_v4) { 36 } else { 20 });
 };
 
+// .031 AP C2958BC describes 24-byte gyro events. C4D4340 checks file
+// flag bit 6 before waiting. C605B68 forwards a scalar interval to 0xA81.
 pub(crate) unsafe fn open() -> i32 {
     let fd = platform::fs_open(
         b"/dev/uorb/sensor_gyro0\0".as_ptr(),
@@ -148,7 +156,11 @@ pub(crate) unsafe fn poll(fd: i32) -> Sample {
 }
 
 unsafe fn style(obj: Obj, key: u32, value: u32, part: u32) {
-    let set: unsafe extern "C" fn(Obj, u32, u32, u32) = transmute(S.home_style_set);
+    #[cfg(chaos_p65)]
+    let address = S.lv_obj_set_local_style_prop;
+    #[cfg(not(chaos_p65))]
+    let address = S.home_style_set;
+    let set: unsafe extern "C" fn(Obj, u32, u32, u32) = transmute(address);
     set(obj, key, value, part);
 }
 unsafe fn arc(parent: Obj, width: i32, color: u32) -> Obj {

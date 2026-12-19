@@ -182,6 +182,10 @@ def verify(ap, elf):
     entry = struct.unpack_from("<I", image, 24)[0]
     assert base in m.allocations and 0 < entry < size <= m.allocations[base]
     assert m.word(handle + 0x64) == base + entry
+    data = m.word(handle + resident["data_address_offset"])
+    writable = m.word(handle + resident["data_size_offset"])
+    assert data in m.allocations and 0 < writable <= m.allocations[data]
+    assert base + size <= data or data + writable <= base
     # Check every actual tail branch after .031 modlib has relocated it.
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
     from elftools.elf.elffile import ELFFile

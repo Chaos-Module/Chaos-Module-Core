@@ -367,7 +367,7 @@ local function build_ui()
     end
     make_hit(reset_page, SCREEN_W - 78, 6, 72, 72, function()
       if runner or visible_page ~= "reset" or not reset_pending then return end
-      if state.preview_action then return end
+      if state.preview_action and not state.preview_ram_only then return end
       -- Consume consent before IO. Returning to this screen always defaults
       -- to the existing reset, including after a failed uninstall.
       local full = reset_pending == "purge"

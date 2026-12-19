@@ -1,0 +1,83 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "home_cache_clean"
+address = 0x0C8BD2C1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint32_t, const void *, uint32_t)"
+status = "static_recovered"
+evidence = "C9657B4 cleans bank 1 before graphics submission. ROM 36FAB4 accepts cached PSRAM and writes 64-byte lines or the whole-bank register above 0x7FC0 bytes."
+
+[[symbol]]
+name = "battery_level"
+address = 0x0CA62E89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "CA62E88 reads the cached percentage at 3C496340 + C0. Stock low battery threshold at C8125A4 and battery reporting at C78DE8C."
+
+[[symbol]]
+name = "vibration_runtime_disabled"
+address = 0x3C49765C
+isa = "data"
+calling_convention = "none"
+prototype = "uint8_t"
+status = "static_recovered"
+evidence = "CA747E0 checks the byte before playback and CA74A7C reads it. The persistent setter at CA74A90 is deliberately not called."
+
+[[symbol]]
+name = "vibration_disabled"
+address = 0x0CA74A7D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "The 031 playback cache getter at CA74A7C reads a single byte."
+
+[[symbol]]
+name = "property_get_bool"
+address = 0x0CB94A6D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const char *, int32_t)"
+status = "static_recovered"
+evidence = "CA7489E reads persist.vibration_disable using CB94A6C with a default of zero during native initialization."
+
+[[symbol]]
+name = "home_panels_reset"
+address = 0x0C7DE05D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "Stock return to the watchface at C8B96D8 resets the four scrolling panels without animation."
+
+[[symbol]]
+name = "home_prepare"
+address = 0x0C7E26A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "C8B96DE passes zero to C7E26A0 before the home request."
+
+[[symbol]]
+name = "home_request_slot"
+address = 0x3C3CF600
+isa = "data"
+calling_convention = "none"
+prototype = "void (*)(uint32_t)"
+status = "static_recovered"
+evidence = "C8B96E2..E8 dispatches 3C3CF5F0 + 16. Check the exact target before calling."
+
+[[symbol]]
+name = "home_request"
+address = 0x1C133F9D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "1C133F9C calls 1C133868 to compose a native 44-byte request for com.xiaomi.miwear.home."

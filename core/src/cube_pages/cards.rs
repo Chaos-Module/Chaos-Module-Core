@@ -68,7 +68,7 @@ pub(super) unsafe extern "C" fn status_card(owner: u32, data: *const Status) -> 
     ) else {
         return -22;
     };
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     if let Some(h) = status_rows::defer(frame, spec.flags, [title, value, left, right]) {
         return finish(frame, &ids, h + 8);
     }
@@ -88,7 +88,7 @@ pub(super) unsafe extern "C" fn status_card(owner: u32, data: *const Status) -> 
     let Some((_surface, h)) = chaos_ui::status_card(&components::backend(), frame.content, spec) else {
         return -12;
     };
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     status_rows::mounted(frame.content, _surface);
     finish(frame, &ids, h + 8)
 }

@@ -4,7 +4,7 @@ use crate::page_transition::{PageLayer, PageTransition};
 use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) mod retire;
 mod touch_back;
 pub(crate) use touch_back::pointer_event;
@@ -396,10 +396,10 @@ unsafe fn show_layers(upper_visible: bool) {
 unsafe fn pop(hidden: bool) {
     let outgoing = STACK[DEPTH];
     outgoing.pause();
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     let retiring = hidden && (*outgoing.descriptor).page_id == crate::core_pages::TOOLS_ID
         && crate::cube_pages::retire_hidden_list(outgoing.layer);
-    #[cfg(not(chaos_application_service))]
+    #[cfg(not(any(chaos_application_service, chaos_p65)))]
     let retiring = { let _ = hidden; false };
     // Release Cube timers and input ownership immediately. Only the hidden
     // native controls can outlive this callback.
@@ -435,7 +435,7 @@ pub(crate) unsafe fn pause() -> bool {
     cancel();
     FOLLOW_UP = None;
     finish_transition();
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     retire::drain();
     if DEPTH == 0 { return false; }
     STACK[DEPTH].pause();
@@ -443,7 +443,7 @@ pub(crate) unsafe fn pause() -> bool {
 }
 
 pub(crate) unsafe fn destroy() {
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     retire::drain();
     touch_back::cancel();
     cancel();

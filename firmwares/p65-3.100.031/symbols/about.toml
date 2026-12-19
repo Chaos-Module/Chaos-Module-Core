@@ -1,0 +1,84 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "native_about_descriptor"
+address = 0x3C3C12B8
+isa = "data"
+calling_convention = "none"
+prototype = "FirmwarePageDescriptor"
+status = "static_recovered"
+evidence = "Settings page 0x19 at AP+0x3F107C, app id 0x16, original callbacks +52/+76."
+
+[[symbol]]
+name = "native_about_signal"
+address = 0x0C83EE9D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (page *, uint32_t, void *, void *)"
+status = "static_recovered"
+evidence = "Native descriptor +52. Locale signal 0x12 refreshes text, other signals return without assigning r0."
+
+[[symbol]]
+name = "native_about_create"
+address = 0x0C83EFA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (page *, void *, void *)"
+status = "static_recovered"
+evidence = "Native descriptor +76. Clears the 0x84-byte page state and creates labels of width 368."
+
+[[symbol]]
+name = "native_about_align_to"
+address = 0x0C8BC901
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (lv_obj_t *, lv_obj_t *, uint32_t, int32_t, int32_t)"
+status = "static_recovered"
+evidence = "Original label flow 0x0C83EAE4..0x0C83EC08 uses the same ROM veneer as Settings."
+
+[[symbol]]
+name = "native_about_name_slot"
+address = 0x3C45C830
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t *"
+status = "static_recovered"
+evidence = "About populate 0x0C83EA90 reads state +0x10 before setting the value at 0x0C83EAD6."
+
+[[symbol]]
+name = "native_about_model_slot"
+address = 0x3C45C840
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t *"
+status = "static_recovered"
+evidence = "About populate 0x0C83EA90 reads state +0x20 before setting the value at 0x0C83EB10."
+
+[[symbol]]
+name = "native_about_system_slot"
+address = 0x3C45C850
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t *"
+status = "static_recovered"
+evidence = "About populate 0x0C83EA90 reads state +0x30 before setting the value at 0x0C83EB46."
+
+[[symbol]]
+name = "native_about_version_slot"
+address = 0x3C45C860
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t *"
+status = "static_recovered"
+evidence = "About populate 0x0C83EA90 reads state +0x40 before setting the value at 0x0C83EB7E."
+
+[[symbol]]
+name = "native_about_page_id"
+address = 0x19
+isa = "data"
+kind = "constant"
+calling_convention = "none"
+prototype = "uint16_t"
+status = "static_recovered"
+evidence = "Lower half of the stock descriptor key 0x00160019 at +20."

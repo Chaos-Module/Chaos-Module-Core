@@ -20,7 +20,10 @@ pub fn now()->Option<DateTime> {snapshot().map(|(_,date)|date)}
 pub fn month_days(year:u32,month:u32)->u32 {
     match month {1|3|5|7|8|10|12=>31,4|6|9|11=>30,2=>if year%4==0 && (year%100!=0 || year%400==0) {29}else{28},_=>0}
 }
-fn valid(v:DateTime)->bool {(2000..=2099).contains(&v.year) && (1..=12).contains(&v.month)
+// The .031 RTC starts at 1999-12-31 UTC on an unsynchronised cold boot.
+// Preserve that local year when editing only the month/day or hour/minute.
+const FIRST_YEAR: u32 = if cfg!(chaos_p65) { 1999 } else { 2000 };
+fn valid(v:DateTime)->bool {(FIRST_YEAR..=2099).contains(&v.year) && (1..=12).contains(&v.month)
     && (1..=month_days(v.year,v.month)).contains(&v.day) && v.hour<24 && v.minute<60 && v.second<60}
 fn ordinal(year:u32,month:u32,day:u32)->i64 {
     let mut days=i64::from(day)-1;

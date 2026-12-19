@@ -1128,6 +1128,10 @@ P67 3.101.043 的 LogLevel Cube 提供八级独立开关、仅开启 EMERG 和�
 - `python tests/run_native_checks.py --native-only`、`python build.py --target p67-3.101.043 --release` 和 `python tests/verify_release.py p67-3.101.043` 通过。完整包内的 21 个 Cube、Core、ELF 和容器校验通过，两款安装器各通过 56 项 Lua 场景。完整包 SHA-256 为 `6d0b4b87cd641d9715c860b0e5d9226d147d3298b07a3f4d9f994051d5ac5f6c`。
 - 未使用虚拟机测试动效。实机待测首页与更多连续切换、应用管理列表与详情、右滑取消和快速反向。60 Hz 的单帧预算约为 16.67 ms，尚未实测是否稳定达到。
 
+### P67 快应用自定义字体重绘（CH-FONT-001..003）
+
+字体管理器链表头变化时提前检查，保留 450 ms 周期检查以覆盖原地重置。实际替换后合并前台重绘，绘制繁忙时延后并重新解析页面。3.101.043 的 ARM 主题模型在修复前复现替换后无重绘，修复后通过双字体、繁忙帧、空闲无重复重绘和原地重置用例。3.101.043 与 4.103.053 均通过 `--approve-cube all` 构建和 `verify_artifacts.py --cube-intake`。两版快应用真机视觉效果待验。
+
 ### P67 3.101.043 · 注入与 ChaosConnect 联调（2026-12-19）
 
 **交付范围**　Core `35af547` 完整包配套 [Android 同步器](https://github.com/Chaos-Module/Chaos-Android-Sync/commit/cc6518dd9e036a1ab1d2b6726341f73bebc084ee) `cc6518d`，版本 2.0.0+21，ARM64 Release。操作步骤见 [README](README.md)。本轮覆盖 CH-CONNECT-002/003/004/006/007 的部分行为，仍待实机验收。

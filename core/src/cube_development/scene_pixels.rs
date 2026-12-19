@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pixel-centre reconstruction of the dial and the button material.
 //! The two output grids coincide at even screen coordinates.
-pub const AREA: usize = 84 * 120;
-pub const SCREEN: usize = AREA * 16;
-pub const ATLAS: usize = AREA * 4;
+pub const W: usize = crate::ui::SCREEN_W as usize;
+pub const H: usize = crate::ui::SCREEN_H as usize;
+pub const SAMPLE_W: usize = W.div_ceil(4);
+pub const SAMPLE_H: usize = H.div_ceil(4);
+pub const AREA: usize = SAMPLE_W * SAMPLE_H;
+pub const SCREEN: usize = W * H;
+pub const ATLAS: usize = SCREEN / 4;
+const _: () = assert!(W % 2 == 0 && H % 2 == 0);
 const PAIR: u32 = 0x00ff00ff;
 
 // Eighths are exact for a fourfold expansion offset by 1.5 display pixels.
@@ -22,14 +27,14 @@ fn interpolate(a: u32, b: u32, c: u32, d: u32, u: u32, v: u32) -> u32 {
 
 pub fn expand<const STEP: usize>(source: &[u32; AREA], dst: &mut [u32]) {
     debug_assert!(matches!(STEP, 1 | 2) && dst.len() == SCREEN / STEP / STEP);
-    for (y, row) in dst.chunks_exact_mut(336 / STEP).enumerate() {
-        let sy = (2 * y * STEP).saturating_sub(3).min(119 * 8);
-        let upper = sy / 8 * 84;
-        let lower = (upper + 84).min(AREA - 84);
+    for (y, row) in dst.chunks_exact_mut(W / STEP).enumerate() {
+        let sy = (2 * y * STEP).saturating_sub(3).min((SAMPLE_H - 1) * 8);
+        let upper = sy / 8 * SAMPLE_W;
+        let lower = (upper + SAMPLE_W).min(AREA - SAMPLE_W);
         for (x, pixel) in row.iter_mut().enumerate() {
-            let sx = (2 * x * STEP).saturating_sub(3).min(83 * 8);
+            let sx = (2 * x * STEP).saturating_sub(3).min((SAMPLE_W - 1) * 8);
             let left = sx / 8;
-            let right = (left + 1).min(83);
+            let right = (left + 1).min(SAMPLE_W - 1);
             *pixel = interpolate(
                 source[upper + left],
                 source[upper + right],
@@ -51,7 +56,7 @@ pub struct Sprite {
 }
 impl Sprite {
     pub fn new(w: i32, h: i32, radius: u32) -> Option<Self> {
-        if !(16..=336).contains(&w) || !(16..=144).contains(&h) {
+        if !(16..=W as i32).contains(&w) || !(16..=144).contains(&h) {
             return None;
         }
         let scale = if (w | h) & 1 == 0 { 2 } else { 1 };
@@ -89,14 +94,14 @@ impl Sprite {
             (origin.saturating_add((i * self.scale) as i32) / 2).clamp(0, max) as usize
         };
         for (y, row) in out.chunks_exact_mut(self.w).enumerate() {
-            let start = index(top, y, 239) * 168;
+            let start = index(top, y, (H / 2 - 1) as i32) * (W / 2);
             for (x, px) in row.iter_mut().enumerate() {
                 let alpha = if remask {
                     (self.coverage(x, y) * opacity + 127) / 255
                 } else {
                     *px >> 24
                 };
-                let source = atlas[start + index(left, x, 167)];
+                let source = atlas[start + index(left, x, (W / 2 - 1) as i32)];
                 *px = match alpha {
                     0 => 0,
                     255 => source,
@@ -114,9 +119,9 @@ impl Sprite {
 /// s541 samples the middle scanline of each 4x4 tile and averages its
 /// four horizontal pixels. The foreground is never part of this source.
 pub fn strip(src: &[u32; SCREEN], x: usize, y: usize, dst: &mut [u32; 72 * 24]) {
-    let (x, y) = (x.min(48), y.min(384));
+    let (x, y) = (x.min(W - 288), y.min(H - 96));
     for (i, px) in dst.iter_mut().enumerate() {
-        let begin = (y + 2 + 4 * (i / 72)) * 336 + x + 4 * (i % 72);
+        let begin = (y + 2 + 4 * (i / 72)) * W + x + 4 * (i % 72);
         let rgb = &src[begin..begin + 4];
         let rb = rgb.iter().map(|p| p & PAIR).sum::<u32>() >> 2 & PAIR;
         let g = rgb.iter().map(|p| p & 0xff00).sum::<u32>() >> 2 & 0xff00;

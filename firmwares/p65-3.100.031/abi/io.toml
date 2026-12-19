@@ -1,0 +1,8 @@
+schema = 1
+target_id = "p65-3.100.031"
+evidence = "AP 1C157D34 consumes mode for bit 2. 1C157D4C extracts bit 12 for the VFS no-follow option, 1C157D98..A4 checks read/write bits 0/1. NSH cp C5FF1EA..F8 creates and truncates with 0x26 and mode 0666."
+o_rdonly = 1
+o_wronly = 2
+o_creat = 4
+o_trunc = 0x20
+o_nofollow = 0x1000

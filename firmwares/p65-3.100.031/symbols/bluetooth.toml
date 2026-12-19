@@ -1,0 +1,101 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "bt_client_create"
+address = 0x1C001B55
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void)"
+status = "static_recovered"
+evidence = "0x1C001B54 allocates a private 176-byte radio client, registers it against the current task and closes IPC if registration fails."
+
+[[symbol]]
+name = "bt_client_destroy"
+address = 0x1C001BF1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (void *)"
+status = "static_recovered"
+evidence = "0x1C001BF0 removes the task, closes IPC then frees the client."
+
+[[symbol]]
+name = "bt_local_name_set"
+address = 0x1C008809
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *, const char *)"
+status = "static_recovered"
+evidence = "Request 0x22 at 0x1C00883E. Zeroes 64 bytes then copies at most 63."
+
+[[symbol]]
+name = "bt_local_name_get"
+address = 0x1C008861
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (void *, char *, unsigned)"
+status = "static_recovered"
+evidence = "Request 0x23 at 0x1C008876. Requires capacity >=64, leaves destination untouched on transport failure."
+
+[[symbol]]
+name = "bt_spp_register"
+address = 0x1C00ABF9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *, const void *)"
+status = "static_recovered"
+evidence = "0x0C65E4CC passes the 12-byte callbacks at 0x3C1B732C. 0x1C00AB4C creates slot +0x8C and sends 0xDA in PTY mode."
+
+[[symbol]]
+name = "bt_spp_unregister"
+address = 0x1C00AC09
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *, void *)"
+status = "static_recovered"
+evidence = "0x0C65E560. Clears +0x8C then sends 0xDB. CLZ/LSRS returns 1 on success only."
+
+[[symbol]]
+name = "bt_spp_listen"
+address = 0x1C00AC55
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *, void *, uint16_t, const void *, uint8_t)"
+status = "static_recovered"
+evidence = "0x0C65E4EE. 0xDC, channel at request+48, 20-byte UUID at +52, peer count at +72."
+
+[[symbol]]
+name = "bt_spp_stop"
+address = 0x1C00ACA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *, void *, uint16_t)"
+status = "static_recovered"
+evidence = "0x0C65E556. Opcode 0xDD takes a 16-bit channel."
+
+[[symbol]]
+name = "bt_spp_disconnect"
+address = 0x1C00AD2D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *, void *, const uint8_t *, uint16_t)"
+status = "static_recovered"
+evidence = "0x0CB9419C calls 0x1C00AD2C with the remote six-byte address and connection port (0xDF)."
+
+[[symbol]]
+name = "bt_device_is_encrypted"
+address = 0x1C008F19
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "bool (void *, const uint8_t *, uint32_t)"
+status = "static_recovered"
+evidence = "bttool IsEnc 0x1C010EEE calls command 0x55. 0x0C65605A supplies Classic transport 1."
+
+[[symbol]]
+name = "bt_device_is_bonded"
+address = 0x1C008FE5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "bool (void *, const uint8_t *, uint32_t)"
+status = "static_recovered"
+evidence = "bttool IsBonded 0x1C010F00 calls command 0x58. 0x0C65B2B2 supplies Classic transport 1."

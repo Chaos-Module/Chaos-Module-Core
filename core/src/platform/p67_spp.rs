@@ -1,4 +1,4 @@
-//! P67 Classic Bluetooth server registration for the ChaosConnect service.
+//! Classic Bluetooth server registration for the ChaosConnect service.
 //!
 //! Client creation, start and shutdown belong to the same dedicated task.
 //! Callback functions have static lifetime and must forward events to the
@@ -27,17 +27,29 @@ const UUID: ServiceUuid = ServiceUuid {
 };
 
 type ConnectionCallback = extern "C" fn(*mut c_void, *const u8, u16, u16, u32);
+type PtyCallback = extern "C" fn(*mut c_void, *const u8, u16, u16, *const u8);
+#[cfg(not(chaos_p65))]
 type ProxyCallback = extern "C" fn(*mut c_void, *const u8, u32, u16, u16, *const u8);
 
 #[repr(C)]
 pub(crate) struct Callbacks {
     size: usize,
-    pty_open: Option<extern "C" fn(*mut c_void, *const u8, u16, u16, *const u8)>,
+    pty_open: Option<PtyCallback>,
     connection: ConnectionCallback,
+    #[cfg(not(chaos_p65))]
     proxy: ProxyCallback,
 }
 
 impl Callbacks {
+    #[cfg(chaos_p65)]
+    pub(crate) const fn new(connection: ConnectionCallback, open: PtyCallback) -> Self {
+        Self {
+            size: mem::size_of::<Self>(),
+            pty_open: Some(open),
+            connection,
+        }
+    }
+    #[cfg(not(chaos_p65))]
     pub(crate) const fn new(connection: ConnectionCallback, proxy: ProxyCallback) -> Self {
         Self {
             size: mem::size_of::<Self>(),
@@ -57,7 +69,7 @@ struct ServiceUuid {
 
 const _: () = assert!(mem::size_of::<ServiceUuid>() == 20);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(mem::size_of::<Callbacks>() == 16);
+const _: () = assert!(mem::size_of::<Callbacks>() == if cfg!(chaos_p65) { 12 } else { 16 });
 
 const PROXY_NAME_BYTES: usize = 24;
 const EVENT_CAPACITY: usize = 4;
@@ -205,15 +217,24 @@ unsafe fn copy_proxy_name(source: *const u8, port: u16) -> Option<[u8; PROXY_NAM
     for (offset, byte) in name.iter_mut().enumerate() {
         *byte = source.add(offset).read();
         if *byte == 0 {
-            let digits = name[..offset].strip_prefix(b"btspp-srv-")?;
-            if digits.is_empty() || (digits[0] == b'0' && digits.len() > 1) {
-                return None;
+            #[cfg(chaos_p65)]
+            {
+                // The request was already matched to the live SPP channel.
+                let _ = port;
+                return super::p65_pty::valid_path(&name).then_some(name);
             }
-            let number = digits.iter().try_fold(0u16, |number, byte| {
-                let digit = byte.checked_sub(b'0').filter(|&digit| digit < 10)?;
-                number.checked_mul(10)?.checked_add(u16::from(digit))
-            })?;
-            return (number == port).then_some(name);
+            #[cfg(not(chaos_p65))]
+            {
+                let digits = name[..offset].strip_prefix(b"btspp-srv-")?;
+                if digits.is_empty() || (digits[0] == b'0' && digits.len() > 1) {
+                    return None;
+                }
+                let number = digits.iter().try_fold(0u16, |number, byte| {
+                    let digit = byte.checked_sub(b'0').filter(|&digit| digit < 10)?;
+                    number.checked_mul(10)?.checked_add(u16::from(digit))
+                })?;
+                return (number == port).then_some(name);
+            }
         }
     }
     None

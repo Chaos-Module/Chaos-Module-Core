@@ -21,7 +21,8 @@ def verify(lua):
     blob = (directory / "chaos-ui.bin").read_bytes()
     report = json.loads((directory / "ui-report.json").read_text())
     profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text())
-    installer = profile["installer"]
+    installer = {**profile["installer"], **profile["installer"]["preview"]}
+    assert installer["watchface_id"] != profile["installer"]["watchface_id"]
     assert report["native"] is False and report["mode"] == "installer-preview"
     assert report["target"] == profile["target_id"] == TARGET
     for key in ("ap_sha256", "ota_sha256"):
@@ -42,7 +43,10 @@ def verify(lua):
         assert decode_for_verify(record["payload"])[1:] == (432, 514)
     assert blob[offset+20:offset+report["preview_bytes"]] == records[1]["payload"][24:]
     source = records[0]["payload"].decode("utf-8")
-    for token in ("io.open", "os.execute", "os.remove", "function install_core", "@CHAOS_", ".ko"):
+    # The shared diagnostics use "io.open=" as a label. There must be
+    # no file calls or deployment helpers in the RAM-only preview.
+    source = source.replace('append_log("io.open=" .. api.open)', '')
+    for token in ("io.open", "read_all(", "os.execute", "os.remove", "function install_core", "@CHAOS_", ".ko"):
         assert token not in source, token
     with tempfile.TemporaryDirectory() as tmp:
         entry = Path(tmp) / "loader.lua"

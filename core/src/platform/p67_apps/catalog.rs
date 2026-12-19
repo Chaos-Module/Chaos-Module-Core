@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The P67 application service stores a JSON object per quick app. The two
+//! The native application service stores a JSON object per quick app. The two
 //! files may have different root metadata. Never rebuild records from labels.
 use super::{json::Value, Result, BAD};
 pub(super) const LIMIT: usize = 64;

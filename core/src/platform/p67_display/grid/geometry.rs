@@ -1,5 +1,6 @@
 //! Per-AP grid fields. The v4 icon at +8B4 belongs to the editor until
 //! destruction. Its address must never be cleared as an animation count.
+pub(super) const WORDS: usize = 126;
 pub(super) const SIZE: usize = if cfg!(chaos_p67_v4) { 0x8f0 } else { 0x8bc };
 pub(super) const BUTTON: u32 = if cfg!(chaos_p67_v4) { 0x7c } else { 0x5c };
 pub(super) const MODE: u32 = if cfg!(chaos_p67_v4) { 0x8c0 } else { 0x89c };

@@ -3,7 +3,7 @@
 use super::capture;
 use crate::{
     brightness, cube_runtime,
-    platform::{self, p67_display as display},
+    platform::{self, watch_display as display},
     screen_timeout,
 };
 use chaos_ui::floating::{chip, surface, Ring};
@@ -33,6 +33,8 @@ const LABELS: [&str; 9] = [
 mod fan;
 pub(crate) use fan::{fan, Fan};
 const INTERVALS: [u32; 3] = [300_000, 600_000, 900_000];
+const W: i32 = chaos_ui::THEME.screen_w;
+const H: i32 = chaos_ui::THEME.screen_h;
 const FLOAT: u32 = 1 << 18;
 const PRESS_LOCK: u32 = 1 << 13;
 struct Dot {
@@ -83,8 +85,8 @@ fn now() -> u32 {
 }
 impl Dot {
     unsafe fn place(&mut self) {
-        self.x = self.x.clamp(2, 334 - self.size);
-        self.y = self.y.clamp(12, 468 - self.size);
+        self.x = self.x.clamp(2, W - 2 - self.size);
+        self.y = self.y.clamp(12, H - 12 - self.size);
         align(self.ring.root, self.x, self.y);
     }
     fn release_timeout(&mut self) -> i32 {
@@ -134,7 +136,7 @@ impl Dot {
     unsafe fn menu(&mut self, ms: u32) {
         self.hide_menu();
         let b = crate::components::backend();
-        let parent = surface(&b, display::layer(), 336, 480, 0, 0, false);
+        let parent = surface(&b, display::layer(), W, H, 0, 0, false);
         if parent.is_null() {
             return;
         }
@@ -152,7 +154,7 @@ impl Dot {
             return;
         }
         listen(parent, menu_event, 7);
-        let y = (self.y + self.size / 2 - 98).clamp(28, 256);
+        let y = (self.y + self.size / 2 - 98).clamp(28, H - 224);
         for i in 0..3 {
             let action = self.actions[i];
             let title = if action == 7 && capture::recording() {
@@ -169,10 +171,10 @@ impl Dot {
             }
             self.buttons[i] = child;
             let offset = if i == 1 { 24 } else { 0 };
-            let x = if self.x * 2 + self.size < 336 {
+            let x = if self.x * 2 + self.size < W {
                 self.size + 14 + offset
             } else {
-                178 - self.size - offset
+                W - 158 - self.size - offset
             };
             align(child, x, y + 68 * i as i32);
             listen(child, menu_event, 7);
@@ -189,7 +191,7 @@ impl Dot {
         );
         if !self.toast.is_null() {
             platform::lvx_object_add_flag(self.toast, FLOAT);
-            align(self.toast, 82, 210);
+            align(self.toast, (W - 172) / 2, (H - 60) / 2);
             self.toast_at = now();
         }
     }
@@ -223,10 +225,10 @@ impl Dot {
         }
         if self.grip.is_none() {
             let (x, y) = self.target.unwrap_or((
-                if self.x * 2 + self.size < 336 {
+                if self.x * 2 + self.size < W {
                     2
                 } else {
-                    334 - self.size
+                    W - 2 - self.size
                 },
                 self.y,
             ));
@@ -341,7 +343,7 @@ unsafe extern "C" fn tick(timer: Obj) {
 fn unpack(point: u32, size: i32) -> Option<(i32, i32)> {
     let x = (point & 65535) as i32;
     let y = (point >> 16) as i32;
-    ((2..=334 - size).contains(&x) && (12..=468 - size).contains(&y)).then_some((x, y))
+    ((2..=W - 2 - size).contains(&x) && (12..=H - 12 - size).contains(&y)).then_some((x, y))
 }
 pub extern "C" fn dock(o: u32, point: u32, cb: Option<Dock>) -> i32 {
     unsafe {
@@ -446,8 +448,8 @@ pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> 
                 panel: null_mut(),
                 buttons: [null_mut(); 3],
                 size,
-                x: 334 - size,
-                y: 216,
+                x: W - 2 - size,
+                y: (H - size) / 2,
                 grip: None,
                 dragged: false,
                 pressed_at: 0,

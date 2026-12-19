@@ -111,6 +111,7 @@ class Theme:
             word(pm + 16, p)
             return p
 
+        self.wrapper = wrapper
         self.base = wrapper(b"MiSans-Regular", 32)
         self.sport = wrapper(b"MiSans-SportVF", 32)
         self.initial = m.words(self.base + 24)[0]
@@ -139,7 +140,7 @@ class Theme:
         stub("type_open", create)
         stub("type_close", close)
 
-    def foreground(self):
+    def mount_page(self):
         m, word, stub, s = self.m, self.word, self.stub, self.symbols
         m.files[ICON + b"01/set_display.bin"] = m.files[ICON + b"01/alarm.bin"]
         page, root, img, source = 0x3C021000, 0x3C021100, 0x3C021200, 0x3C021400
@@ -154,6 +155,43 @@ class Theme:
         word(page + 0x14, 0x830000)
         word(page + 0x30, root)
         word(root, s["home_box_class"])
+        return page, root, display
+
+    def late_fonts(self):
+        m = self.m
+        page, root, display = self.mount_page()
+        opened = len(self.opened)
+        redraws = []
+        self.stub("surface_invalidate", lambda p: redraws.append(p) or 0)
+        # Simulate a quick app that already painted before opening two wrappers.
+        self.word(page + 0x14, 0x810000)
+        faces = [self.wrapper(name, 32) for name in (b"MiSans-Regular", b"MiSans-Medium")]
+        self.word(display + 56, 2 << 16)
+        m.tick(150)
+        assert not redraws
+        self.word(display + 56, 0)
+        m.tick(150)
+        assert all(m.words(p + 24)[0] == m.words(self.base + 24)[0] for p in faces)
+        assert redraws == [root], redraws
+        m.milliseconds += 500
+        m.tick(150)
+        assert redraws == [root] and len(self.opened) == opened
+        # Same list head, but a native wrapper is reset in place.
+        record = m.words(faces[0] + 36)[0]
+        base = m.words(record)[0]
+        m.cpu.mem_write(faces[0], bytes(m.cpu.mem_read(base, 28)))
+        m.milliseconds += 500
+        m.tick(150)
+        assert redraws == [root, root]
+        assert m.words(faces[0] + 24)[0] == m.words(self.base + 24)[0]
+        self.word(0x2013EDE4, 0)
+        print("ARM: late MiSans wrappers trigger one deferred foreground repaint.")
+
+    def foreground(self):
+        m, word, stub, s = self.m, self.word, self.stub, self.symbols
+        page, root, img, source = 0x3C021000, 0x3C021100, 0x3C021200, 0x3C021400
+        word(0x2013EDE4, 0x10001)
+        word(page + 0x14, 0x830000)
         word(img, s["home_img_class"])
         word(img + 4, root)
         word(img + 52, source)
@@ -203,7 +241,8 @@ class Theme:
         word(image + 40, 95)
         m.cpu.mem_write(s["power_state"], bytes([2]))
         name = m.name(m.words(m.app[1] + 12)[0])
-        assert len(name) > 96 and name.endswith(b"/chaos_icon.bin"), name
+        assert (name == b"/data/app/watchface/market/979820260926/_lua/_Lua/chaos_icon.bin"
+                or (len(name) > 96 and name.endswith(b"/chaos_icon.bin"))), name
         m.cpu.mem_write(display + 1024, name + b"\0")
         stub("theme_app_id", lambda p: m.app[0] if p == image else 0)
         stub("child_count", lambda p: int(p in (root, grid)))
@@ -248,7 +287,7 @@ class Theme:
         m.tick(20)
         assert len(self.frames) == n
         print(
-            "ARM: 98-byte launcher path, real DGF frames and press/hide/sleep pause passed."
+            f"ARM: {len(name)}-byte launcher path, real DGF frames and press/hide/sleep pause passed."
         )
 
     def original_delivery(self, settle, tap):
@@ -352,6 +391,7 @@ class Theme:
         ), texts()
         assert m.words(self.sport + 24)[0] == self.untouched
         assert m.files[PREF][5] == 1
+        self.late_fonts()
         tap("TestSans")
         assert "删除字体" in texts(), texts()
         back()

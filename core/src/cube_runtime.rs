@@ -80,44 +80,56 @@ struct HostV1 {
     media: extern "C" fn(u32,u32,u32,u32) -> i32,
     media_state: extern "C" fn(u32) -> i32,
     transitions: extern "C" fn(u32,Option<crate::cube_development::TransitionHandler>) -> i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     launcher: extern "C" fn(u32, i32) -> i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     slots: extern "C" fn(u32,u32,u32,u32)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(chaos_p65)]
+    reserved_background: usize,
+    #[cfg(chaos_surface_services)]
     background: extern "C" fn(u32,Option<crate::cube_development::background::Filter>,u32)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     dock: extern "C" fn(u32,u32,Option<crate::cube_development::dot::Dock>)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-    grid: unsafe extern "C" fn(u32,*const f32,Option<platform::p67_display::grid::Model>)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    grid: unsafe extern "C" fn(u32,*const f32,Option<platform::watch_display::grid::Model>)->i32,
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(chaos_p65)]
+    reserved_scene: usize,
+    #[cfg(chaos_surface_services)]
     scene: crate::cube_development::background::Configure,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     fan: extern "C" fn(u32,Option<crate::cube_development::dot::Fan>)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     media_defaults: extern "C" fn(u32,u32)->i32,
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(chaos_surface_services)]
     scene_split: crate::cube_development::background::SplitConfigure,
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    #[cfg(chaos_surface_services)]
     theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::p67_display::theme::List)->i32,
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    #[cfg(chaos_surface_services)]
     health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    #[cfg(chaos_surface_services)]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
-    #[cfg(chaos_application_service)]
+    #[cfg(chaos_p65)]
+    reserved_services: [usize; 4],
+    #[cfg(any(chaos_application_service, chaos_p65))]
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
     local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
+    // A later service never shifts earlier optional ABI slots. Unavailable
+    // services are null, as required by the SDK capability probes.
+    #[cfg(chaos_p65)]
+    reserved_local: usize,
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(chaos_scoped_files)]
     scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
+    #[cfg(chaos_p65)]
+    grid_planes: unsafe extern "C" fn(u32, u32, u32, *const f32) -> i32,
 }
 
 #[cfg(feature = "signed-updates")]
@@ -133,15 +145,29 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(chaos_surface_services)]
     assert!(mem::offset_of!(HostV1, health) == 236);
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+    #[cfg(chaos_surface_services)]
     assert!(mem::offset_of!(HostV1, health_record) == 240);
-    #[cfg(all(not(chaos_lvgl8),chaos_target_generated,not(chaos_application_service)))]
+    #[cfg(all(chaos_surface_services,not(chaos_application_service)))]
     assert!(mem::size_of::<HostV1>() == 244);
     #[cfg(chaos_application_service)]
     assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
-    #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+    #[cfg(chaos_p65)]
+    assert!(mem::offset_of!(HostV1, launcher) == 184
+            && mem::offset_of!(HostV1, register_encoder) == 188
+            && mem::offset_of!(HostV1, slots) == 192
+            && mem::offset_of!(HostV1, dock) == 204
+            && mem::offset_of!(HostV1, grid) == 208
+            && mem::offset_of!(HostV1, fan) == 220
+            && mem::offset_of!(HostV1, media_defaults) == 224
+            && mem::offset_of!(HostV1, applications) == 244
+            && mem::offset_of!(HostV1, reserved_local) == 248
+            && mem::offset_of!(HostV1, log_mask) == 252
+            && mem::offset_of!(HostV1, scoped_files) == 256
+            && mem::offset_of!(HostV1, grid_planes) == 260
+            && mem::size_of::<HostV1>() == 264);
+    #[cfg(not(any(chaos_surface_services, chaos_p65)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
 
@@ -186,44 +212,54 @@ impl HostV1 {
             media: crate::cube_development::media,
             media_state: crate::cube_development::media_state,
             transitions: crate::cube_development::transitions,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-            launcher: crate::platform::p67_display::launcher,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
+            launcher: crate::platform::watch_display::launcher,
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             register_encoder: crate::cube_development::capture::register,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             slots: crate::cube_development::dot::slots,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(chaos_p65)]
+            reserved_background: 0,
+            #[cfg(chaos_surface_services)]
             background: crate::cube_development::background::register,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             read_legacy,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             dock: crate::cube_development::dot::dock,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
-            grid: platform::p67_display::grid::register,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
+            grid: platform::watch_display::grid::register,
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             legacy_slot,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(chaos_p65)]
+            reserved_scene: 0,
+            #[cfg(chaos_surface_services)]
             scene: crate::cube_development::background::configure,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             fan: crate::cube_development::dot::fan,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             media_defaults: crate::cube_development::capture::defaults,
-            #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(chaos_surface_services)]
             scene_split: crate::cube_development::background::configure_split,
-            #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+            #[cfg(chaos_surface_services)]
             theme:platform::p67_display::theme::command,
-            #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+            #[cfg(chaos_surface_services)]
             health:platform::p67_health::command,
-            #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+            #[cfg(chaos_surface_services)]
             health_record:platform::p67_health::record,
-            #[cfg(chaos_application_service)]
+            #[cfg(chaos_p65)]
+            reserved_services: [0; 4],
+            #[cfg(any(chaos_application_service, chaos_p65))]
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]
             local:local::command,
+            #[cfg(chaos_p65)]
+            reserved_local: 0,
             #[cfg(chaos_log_mask)]
             log_mask,
             #[cfg(chaos_scoped_files)]
             scoped_files: scoped::call,
+            #[cfg(chaos_p65)]
+            grid_planes: platform::watch_display::grid::planes,
         }
     }
 }
@@ -357,7 +393,7 @@ unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
     read_setting(&path,out,capacity)
 }
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some((index,id))=STARTING else{return -13;};
     if !is_ui_owner() || id!=owner {return -13;}
@@ -368,7 +404,7 @@ unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
     }else{return -13;}
     read_setting(path,out,capacity)
 }
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 unsafe extern "C" fn legacy_slot(owner:u32,slot:u32,out:*mut u8,capacity:u32)->i32 {
     if slot==0 {return read_legacy(owner,out,capacity);}
     let Some((index,id))=STARTING else{return -13;};
@@ -393,7 +429,7 @@ unsafe fn read_setting(path:&[u8],out:*mut u8,capacity:u32)->i32 {
 unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
     if !is_ui_owner(){return -13;}
     let allowed=cube_pages::event_owner(owner);
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     let allowed=allowed || crate::cube_development::dot::saving(owner);
     if !allowed{return -13;}
     if bytes.is_null() || length==0 || length>512 {return -22;}
@@ -614,24 +650,30 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    crate::cube_development::capture::refresh();
+    // Input retirement must run even during a page transition.
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    crate::cube_development::maintain_pointer();
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     {
-        // Never defer owner cleanup, clocks or explicit redraws. Only the
-        // visual services can wait while a shared slide advances on a timer.
-        crate::cube_development::maintain_pointer();
-        crate::cube_development::capture::refresh();
         if !crate::page_transition::animating() {
-            platform::p67_display::grid::poll();
+            platform::watch_display::grid::poll();
+            #[cfg(chaos_surface_services)]
             crate::cube_development::background::tick();
+            #[cfg(chaos_surface_services)]
             platform::p67_display::theme::tick();
+            #[cfg(chaos_application_service)]
+            platform::p67_display::control::tick();
         }
     }
     #[cfg(chaos_application_service)]
     {
         crate::screen_timeout::transfer::tick();
         local::tick();
-        platform::p67_apps::tick();
     }
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    platform::p67_apps::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);

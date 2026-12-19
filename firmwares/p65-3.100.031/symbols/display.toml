@@ -1,0 +1,47 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "power_state"
+address = 0x3C49710A
+isa = "data"
+calling_convention = "none"
+prototype = "screen power u8"
+status = "static_recovered"
+evidence = "MiWearScreen CA686BC..D2 indexes OFF/AOD/ON/UNSPECIFIED (3C35421C) with current +8CA and previous +8C9. Mirage reads 2 awake and 0 asleep."
+
+[[symbol]]
+name = "dial_snapshot"
+address = 0x0C8F9E69
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "const lv_image_dsc_t *(void)"
+status = "static_recovered"
+evidence = "AP C8F9E68 uses the live dial, C92D148 three-slot pool and 1C149C14 BGR888 render. NULL on busy or draw failure."
+
+[[symbol]]
+name = "dial_snapshot_return"
+address = 0x0C92D1D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const lv_image_dsc_t *)"
+status = "static_recovered"
+evidence = "AP C92D1D0 matches one of three descriptors, drops its image cache and releases bit 0, returning 1 only for a known slot."
+
+[[symbol]]
+name = "launcher_layout_get"
+address = 0x0C7ECB11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "C7ECB10 returns the persisted layout byte. Stock selector and Mirage .031 show icons=0, labels=2, list=1."
+
+[[symbol]]
+name = "launcher_layout_set"
+address = 0x0C7ECA81
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(uint32_t choice, uint32_t publish)"
+status = "static_recovered"
+evidence = "C7F16FA and C83FFEC call C7ECA80. On successful one-byte preference write, updates the model and publishes to activity 0x10000."

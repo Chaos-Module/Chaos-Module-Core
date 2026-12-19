@@ -493,4 +493,3 @@ unsafe extern "C" fn submit_selected(event: *mut c_void) {
 unsafe extern "C" fn deny(event: *mut c_void) {
     apply_choice(event, Permission::Deny);
 }
-

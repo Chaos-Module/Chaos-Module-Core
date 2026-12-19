@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! UI-owner buffers allocated by the same P67 user heap that releases them.
+//! UI-owner buffers allocated by the same user heap that releases them.
 //! A batch covers one synchronous update with no intervening display draw.
 use super::{data_range, home, platform, SYMBOLS};
 use core::{mem::transmute, ptr, slice};
+const W: usize = crate::ui::SCREEN_W as usize;
+const H: usize = crate::ui::SCREEN_H as usize;
 
 #[derive(Default)]
 pub(crate) struct Batch(Option<bool>);
@@ -24,7 +26,7 @@ impl Buffer {
         capacity: 0,
     };
     pub unsafe fn prepare(&mut self, words: usize) -> Option<&mut [u32]> {
-        if !(1..=336 * 480).contains(&words) {
+        if !(1..=W * H).contains(&words) {
             return None;
         }
         if self.capacity < words {
@@ -91,7 +93,7 @@ impl Texture {
         premultiplied: bool,
         draw: impl FnOnce(&mut [u32]),
     ) -> Option<u32> {
-        if !(1..=336).contains(&w) || !(1..=480).contains(&h) {
+        if !(1..=W).contains(&w) || !(1..=H).contains(&h) {
             return None;
         }
         if self.descriptor[0] != 0 {

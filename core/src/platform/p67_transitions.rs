@@ -1,8 +1,9 @@
-//! P67 application descriptors, native transitions and image lifetime.
+//! Native application descriptors, native transitions and image lifetime.
 //! Firmware facts and validation scope are recorded in abi/transitions.md.
 mod foreground;
 mod frame;
-pub(crate) use frame::{frame_fence, frame_idle};
+pub(crate) use frame::frame_fence;
+pub(crate) use frame::frame_idle;
 use super::p67_memory as memory;
 #[cfg_attr(chaos_p67_v4, path = "p67_transitions/navigation_v4.rs")]
 mod navigation;
@@ -15,12 +16,23 @@ use core::{
     ptr,
     sync::atomic::{AtomicU32, Ordering},
 };
-pub(crate) use foreground::{cursor_page, foreground_resource_root};
+#[cfg(not(chaos_p65))]
+pub(crate) use foreground::cursor_page;
+#[cfg(not(chaos_p65))]
+pub(crate) use foreground::foreground_resource_root;
 #[cfg(chaos_application_service)]
 pub(crate) use foreground::activity_instance;
 use foreground::{page_view, top_id, top_page};
 use memory::{half, put, ram, readable, word};
 use navigation::{record, CREATE, DESTROY, FOREGROUND, HIDE, OFFSETS, PAGE_BYTES};
+#[cfg(chaos_p65)]
+const CHILD_COUNT: usize = S.lv_obj_get_child_count;
+#[cfg(chaos_p65)]
+const CHILD_AT: usize = S.lv_obj_get_child;
+#[cfg(not(chaos_p65))]
+const CHILD_COUNT: usize = S.child_count;
+#[cfg(not(chaos_p65))]
+const CHILD_AT: usize = S.child_at;
 pub type Handler = unsafe extern "C" fn(u32, u32, u32) -> u32;
 static mut OWNER: u32 = 0;
 #[cfg(chaos_application_service)]
@@ -72,8 +84,8 @@ unsafe fn child(parent: u32, object: u32) -> bool {
     if parent & 3 != 0 || !ram(parent, 0x34) || object == 0 {
         return false;
     }
-    let count: unsafe extern "C" fn(u32) -> i32 = transmute(S.child_count);
-    let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(S.child_at);
+    let count: unsafe extern "C" fn(u32) -> i32 = transmute(CHILD_COUNT);
+    let get: unsafe extern "C" fn(u32, u32) -> u32 = transmute(CHILD_AT);
     let n = count(parent);
     if !(0..=128).contains(&n) {
         return false;
@@ -319,10 +331,17 @@ impl Backend for Native {
         unsafe { crate::platform::motion_milliseconds().unwrap_or(0) }
     }
     fn screen_on(&mut self) -> bool {
-        crate::platform::p67_display::power() == 2
+        #[cfg(chaos_p65)]
+        use crate::platform::watch_display as display;
+        #[cfg(not(chaos_p65))]
+        use crate::platform::p67_display as display;
+        display::power() == 2
     }
     fn home(&mut self) -> bool {
-        unsafe { top_id() == 16 }
+        // On .031 the application grid has its own activity. The dial
+        // becomes foreground again when exiting via the side button.
+        let id = unsafe { top_id() };
+        id == 16 || cfg!(chaos_p65) && id == 1
     }
     fn front(&mut self, id: u32) -> bool {
         unsafe { front(id) }
@@ -333,7 +352,7 @@ impl Backend for Native {
             if root == 0 || word(root, 0x2c) & 1 != 0 {
                 return false;
             }
-            let count: unsafe extern "C" fn(u32) -> i32 = transmute(S.child_count);
+            let count: unsafe extern "C" fn(u32) -> i32 = transmute(CHILD_COUNT);
             let ready = count(root) > 0;
             if ready {
                 let invalidate: unsafe extern "C" fn(u32) = transmute(S.surface_invalidate);

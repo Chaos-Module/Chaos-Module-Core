@@ -112,6 +112,9 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
     expected_ui = {"nuttx-modlib-elf32-rel": "lvgl9", "n67-staged-owned-buffer": "lvgl8"}
     if backend not in expected_ui or ui_abi != expected_ui[backend] or dev_profile.get("loader", {}).get("family") != backend:
         raise SystemExit(f"Error: unsupported loader/UI ABI combination for {target_id}")
+    explicit = fw_profile["loader"].get("constructor_discovery") == "elf_entry"
+    if explicit != (target_id == "p65-3.100.031"):
+        raise SystemExit(f"Error: unexpected native entry convention for {target_id}")
     if backend == "n67-staged-owned-buffer":
         from toolchain.n67_loader import AP_SHA256
         if fw_profile.get("ap_sha256") != AP_SHA256.hex():
@@ -148,6 +151,39 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
     return dev_profile, fw_profile, symbols
 
 
+def settings_bindings(abi: dict, target_id: str) -> list[str]:
+    if abi.get("backend") == "fixed_children":
+        keys = ("page_key", "rows", "ram_start", "ram_end")
+        if (target_id != "p65-3.100.031" or any(type(abi.get(key)) is not int for key in keys)
+                or tuple(abi[key] for key in keys) != (0x00160000, 12, 0x3C000000, 0x3E000000)):
+            raise SystemExit("Error: wrong native settings page layout")
+        return [f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};" for key in keys]
+    if target_id == "p65-3.100.031" or abi.get("backend", "adapter") != "adapter":
+        raise SystemExit("Error: unexpected settings ABI backend")
+    original = abi.get("original_vtable", [])
+    if len(original) != 10 or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in original):
+        raise SystemExit("Error: settings ABI needs ten u32 callback words")
+    if any(original[i] & 1 == 0 for i in (1, 2, 3, 5)):
+        raise SystemExit("Error: settings ABI callbacks must be Thumb pointers")
+    scalar_keys = ("live_vtable_offset", "ram_start", "ram_end", "min_rows", "max_rows")
+    if any(type(abi.get(key)) is not int or not 0 <= abi[key] <= 0xffffffff
+           for key in scalar_keys):
+        raise SystemExit("Error: settings ABI fields must be u32 integers")
+    if any(abi[key] % 4 for key in scalar_keys[:3]):
+        raise SystemExit("Error: settings ABI table and RAM bounds must be word aligned")
+    if (abi["ram_start"] == 0 or abi["ram_start"] > abi["ram_end"]
+            or abi["ram_end"] + abi["live_vtable_offset"] + 40 > 0x100000000):
+        raise SystemExit("Error: settings ABI RAM range/table span is invalid")
+    if not 1 <= abi["min_rows"] <= abi["max_rows"] < 0xffffffff:
+        raise SystemExit("Error: settings ABI row range is invalid")
+    return [
+        "pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
+        *[f"    0x{value:08X}," for value in original], "];",
+        *[f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};"
+          for key in scalar_keys],
+    ]
+
+
 def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> None:
     """Emit the target's symbol table.
 
@@ -173,23 +209,7 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         abi = tomllib.load(f)
     if abi.get("schema") != 1 or abi.get("target_id") != target_id:
         raise SystemExit(f"Error: settings ABI target/schema mismatch for {target_id}")
-    original = abi.get("original_vtable", [])
-    if len(original) != 10 or any(type(v) is not int or not 0 <= v <= 0xffffffff for v in original):
-        raise SystemExit("Error: settings ABI needs ten u32 callback words")
-    if any(original[i] & 1 == 0 for i in (1, 2, 3, 5)):
-        raise SystemExit("Error: settings ABI callbacks must be Thumb pointers")
-    scalar_keys = ("live_vtable_offset", "ram_start", "ram_end", "min_rows", "max_rows")
-    if any(type(abi.get(key)) is not int or not 0 <= abi[key] <= 0xffffffff
-           for key in scalar_keys):
-        raise SystemExit("Error: settings ABI fields must be u32 integers")
-    if any(abi[key] % 4 for key in scalar_keys[:3]):
-        raise SystemExit("Error: settings ABI table and RAM bounds must be word aligned")
-    if (abi["ram_start"] == 0 or abi["ram_start"] > abi["ram_end"]
-            or abi["ram_end"] + abi["live_vtable_offset"] + 40 > 0x100000000):
-        raise SystemExit("Error: settings ABI RAM range/table span is invalid")
-    if not 1 <= abi["min_rows"] <= abi["max_rows"] < 0xffffffff:
-        raise SystemExit("Error: settings ABI row range is invalid")
-
+    settings_lines = settings_bindings(abi, target_id)
 
     io_path = FIRMWARES_DIR / target_id / "abi" / "io.toml"
     if not io_path.exists():
@@ -220,10 +240,7 @@ def generate_bindings(symbols: list[dict], target_id: str, out_path: Path) -> No
         *values,
         "};",
         "",
-        "pub const SETTINGS_ORIGINAL_VTABLE: [u32; 10] = [",
-        *[f"    0x{value:08X}," for value in original], "];",
-        *[f"pub const SETTINGS_{key.upper()}: u32 = 0x{abi[key]:X};"
-          for key in scalar_keys],
+        *settings_lines,
         *[f"pub const FS_{key.upper()}: i32 = 0x{io_abi[key]:X};" for key in io_keys],
         "",
     ]
@@ -272,10 +289,10 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
     for key,value in fields.items():
         literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
         lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
-    if device["device_id"] == "p67":
+    if device["device_id"] in ("p65", "p67"):
         ap_size = firmware.get("ap_size_bytes")
         if type(ap_size) is not int or not 0 < ap_size <= 0x0D000000 - 0x0C0C0000:
-            raise ValueError("invalid P67 AP size")
+            raise ValueError(f"invalid {device['device_id'].upper()} AP size")
         lines.append(f"pub const AP_SIZE_BYTES: u32 = {ap_size};")
     cells = firmware["boot_identity"]
     build_key = cells.get("build_property", "ro.build.customer_version")
@@ -315,15 +332,18 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         output.write_text(content)
 
 
-def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> list[str]:
-    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else []) + list(bundled)
+def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = (), *, device_id: str = "p67") -> list[str]:
+    # The watch header is composed from live labels and two independent
+    # actions. The band-only composite is not referenced by the watch Core.
+    common = [name for name in CORE_RESOURCES if device_id != "p65" or name != "home_header.bin"]
+    return common + (["home_content.bin"] if legacy_home else []) + list(bundled)
 
 
 def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False,
                          bundled: tuple[str, ...] = ()) -> str:
     """Immutable resource namespace, shared verbatim by the KO and installer."""
     digest = hashlib.sha256(target_id.encode() + b"\0")
-    for name in sorted(core_resources(legacy_home, bundled)):
+    for name in sorted(core_resources(legacy_home, bundled, device_id=target_id.split("-")[0])):
         body = (source / name).read_bytes()
         digest.update(name.encode() + b"\0" + len(body).to_bytes(8, "little") + body)
     return "/data/chaos/assets/" + digest.hexdigest()
@@ -360,6 +380,24 @@ def watchface_helper(name: str) -> str:
 
 
 def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool = False) -> str:
+    if (device_id, firmware_version) == ("p65", "3.100.031") and not theme:
+        # REV_INFO is not ro.build.id on this image. The full read-only
+        # property file identifies this build; the native entry also checks
+        # both firmware strings in flash before touching any OS service.
+        profile = tomllib.loads((FIRMWARES_DIR / "p65-3.100.031/profile.toml").read_text())
+        cells = profile["boot_identity"]
+        digest = cells["build_prop_sha256"]
+        if (profile["target_id"] != f"{device_id}-{firmware_version}" or cells["build_prop_bytes"] != 159
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("invalid P65 installer identity")
+        return f"""function()
+  local props, err = read_all("/etc/build.prop")
+  if err or not props then return "未知", false, "无法读取固件版本" end
+  local version = props:match("^ro%.build%.version=([^\\r\\n]+)")
+  local ok = #props == {cells['build_prop_bytes']} and version == TARGET_FIRMWARE
+      and sha256(props) == "{digest}"
+  return version or "未知", ok, ok and "" or "固件版本不匹配"
+end"""
     identity = watchface_identity(device_id, firmware_version, theme=theme)
     if identity is None:
         return "false"
@@ -385,7 +423,8 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
     width, height = display["width"], display["height"]
     if (width, height) not in ((336, 480), (432, 514)):
         raise ValueError("unsupported installer display")
-    if "-- @CHAOS_DEPLOYMENT@" in source:
+    deployment = "-- @CHAOS_DEPLOYMENT@" in source
+    if deployment:
         if source.count("-- @CHAOS_DEPLOYMENT@") != 1:
             raise ValueError("duplicate deployment template")
         source = source.replace("-- @CHAOS_DEPLOYMENT@",
@@ -395,12 +434,23 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         if source.count(token) != 1:
             raise ValueError(f"missing shared {key} marker")
         source = source.replace(token, (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8"))
-    # The 3.101.043 watchface already exposes the standard OS library and
-    # an absolute package directory. Omit compatibility code from the BIN.
-    direct = (device_id, firmware_version) == ("p67", "3.101.043")
+    # Only use the package directly on targets with a verified absolute path.
+    direct = direct_asset_directory(device_id, firmware_version) is not None
+    p67_v4_is_target = (device_id, firmware_version) == ("p67", "4.103.053")
+    _p67_v4_source: str | None = None
+    def _get_p67_v4() -> str:
+        nonlocal _p67_v4_source
+        if _p67_v4_source is None:
+            _p67_v4_source = (ROOT / "loader/watchface/p67_v4.lua").read_text("utf-8")
+        return _p67_v4_source
     def select_loader_path(match):
         compat, _, standard = match[1].partition("-- @CHAOS_DIRECT_043@\n")
-        return standard if direct else compat
+        if direct:
+            return standard
+        # For p67-4.103.053 preview: replace the recovery placeholder with p67_v4.lua.
+        if p67_v4_is_target and "-- @CHAOS_P67_V4_RECOVERY@" in compat:
+            return _get_p67_v4()
+        return compat
 
     source = re.sub(r"(?ms)^-- @CHAOS_COMPAT_BEGIN@\n(.*?)^-- @CHAOS_COMPAT_END@\n",
                     select_loader_path, source)
@@ -414,7 +464,9 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         marker: json.dumps(core_version),
     }
     if "-- @CHAOS_READ_TARGET@" in source:
-        replacements["false -- @CHAOS_READ_TARGET@"] = render_firmware_check(device_id, firmware_version)
+        preview_only = not deployment and device_id == "p65"
+        replacements["false -- @CHAOS_READ_TARGET@"] = (
+            "false" if preview_only else render_firmware_check(device_id, firmware_version))
     for marker_name, component in {
         'CHAOS_LOG_VIEW': 'log_view',
         'CHAOS_STAGE_PROGRESS': 'stage_progress',
@@ -429,9 +481,9 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
 
 
 def direct_asset_directory(device_id: str, firmware_version: str) -> str | None:
-    if (device_id, firmware_version) != ("p67", "3.101.043"):
+    if (device_id, firmware_version) not in (("p67", "3.101.043"), ("p65", "3.100.031")):
         return None
-    profile = tomllib.loads((FIRMWARES_DIR / "p67-3.101.043/profile.toml").read_text())
+    profile = tomllib.loads((FIRMWARES_DIR / f"{device_id}-{firmware_version}/profile.toml").read_text())
     face = profile["installer"]["watchface_id"]
     if not re.fullmatch(r"[a-zA-Z0-9]{12}", face):
         raise ValueError("invalid installer directory")
@@ -447,8 +499,11 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
         raise ValueError("invalid P67 v4 loader markers")
     before, block = source.split(start)
-    compat, after = block.split(end)
-    source = before + (compat if (device_id, firmware_version) == ("p67", "4.103.053") else "") + after
+    _, after = block.split(end)
+    if (device_id, firmware_version) == ("p67", "4.103.053"):
+        source = before + (ROOT / "loader/watchface/p67_v4.lua").read_text("utf-8") + after
+    else:
+        source = before + after
     source = render_presentation(source, core_version, device_id, firmware_version)
     purge = "local purge_installation = nil"
     if (device_id, firmware_version) == ("p67", "3.101.043"):
@@ -462,7 +517,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
     asset_dir = direct_asset_directory(device_id, firmware_version) or asset_dir
-    required = set(core_resources(legacy_home, bundled) + ["chaos_core.bin"])
+    required = set(core_resources(legacy_home, bundled, device_id=device_id) + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
     if set(payloads) != required:
@@ -473,7 +528,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         if type(size) is not int or size <= 0 or type(checksum) is not int or not 0 <= checksum <= 0xffffffff:
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
-    assets = core_resources(legacy_home, bundled)
+    assets = core_resources(legacy_home, bundled, device_id=device_id)
     # Only archives in the generated intake catalog have a second, mandatory
     # native verifier. Never defer a KO or an arbitrary presentation resource.
     native_checked = [
@@ -603,19 +658,21 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
     return objs[0]
 
 
-def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = ()) -> None:
+def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = (), *,
+                entry_symbol: str | None = None) -> None:
     ld_lld = shutil.which("ld.lld") or "/opt/homebrew/bin/ld.lld"
     subprocess.run(
-        [ld_lld, "-r", "-T", str(LINKER_SCRIPT), "-o", str(elf_out), str(raw_obj), *map(str,extra_objects)],
+        [ld_lld, "-r", *(["-e", entry_symbol] if entry_symbol else []), "-T", str(LINKER_SCRIPT), "-o", str(elf_out), str(raw_obj), *map(str,extra_objects)],
         check=True,
     )
 
 
-def build_image_decoder(output: Path) -> Path:
+def build_image_decoder(output: Path, *, wide: bool = False) -> Path:
     """Freestanding image viewer dependency, shared with the ARM Core tests."""
     subprocess.run(["clang", "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
                     "-mfloat-abi=soft", "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections",
-                    "-fdata-sections", "-I", str(ROOT / "core/native/freestanding"), "-c",
+                    "-fdata-sections", *(["-DCHAOS_DISPLAY_432X514"] if wide else []),
+                    "-I", str(ROOT / "core/native/freestanding"), "-c",
                     str(ROOT / "core/native/image_decode.c"), "-o", str(output)], check=True)
     return output
 
@@ -699,6 +756,19 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     return output, report
 
 
+def cube_resident_names(target_id: str, identifiers) -> dict[str, str]:
+    # P65 .031 procfs formats each CSV row into 64 bytes (C4C4C86).
+    # A longer name loses its newline and hides the following resident.
+    # Only the NSH handle is shortened. CBR1, package IDs and paths stay intact.
+    if target_id != "p65-3.100.031":
+        return {key: f"chaos.cube.{key}" for key in identifiers}
+    names = {key: "c" + hashlib.sha256(key.encode("ascii")).hexdigest()[:7]
+             for key in identifiers}
+    if len(set(names.values())) != len(names):
+        raise ValueError("P65 Cube resident name collision")
+    return names
+
+
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                         bundled: bool = False, catalog_only: bool = False,
                         official_hashes: dict[str, str] | None = None
@@ -744,6 +814,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         if len(sources) >= 64:
             raise ValueError("No room for the detached Cube approval")
         sources[pin["id"]] = (pin, None)
+    resident_names = cube_resident_names(firmware["target_id"], sources)
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
@@ -776,7 +847,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             (dist / artifact).write_bytes(contents)
         archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
         module_digest = list(bytes.fromhex(deployment["sha256"]))
-        load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
+        load_name = f'load_name: b"{resident_names[identifier]}\\0", ' if suffix == ".ko" else ""
         display_name = "".join(f"\\x{byte:02x}" for byte in metadata["name"].encode("utf-8"))
         display_version = "".join(f"\\x{byte:02x}" for byte in metadata["version"].encode("utf-8"))
         # A bundled package ships inside the installer as an immutable asset, so
@@ -848,7 +919,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
                      + update_spec
-                     + f'#[cfg(chaos_application_service)] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
+                     + f'#[cfg(any(chaos_application_service, chaos_p65))] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
                      + f"pub(crate) const EXTENSION_PAGES: &[u32] = &{routes};\n"
                      + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,
@@ -1009,7 +1080,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
     if cube_approvals is not None:
-        extra_objects.append(build_image_decoder(cube_approvals.parent / "image_decode.o"))
+        extra_objects.append(build_image_decoder(cube_approvals.parent / "image_decode.o",
+                                                  wide=display["width"] == 432))
     module_specs = probe_specs or cube_approvals
     if module_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
         relocator = module_specs.parent / "bundle.o"
@@ -1018,7 +1090,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
             "-mfloat-abi=soft","-Oz","-ffreestanding","-fno-builtin","-ffunction-sections",
             "-c",str(ROOT/"loader/n67/bundle.c"),"-o",str(relocator)],check=True)
         extra_objects.append(relocator)
-    link_module(raw_obj, elf_out, extra_objects)
+    explicit = fw_profile["loader"].get("constructor_discovery") == "elf_entry"
+    entry = "chaos_core_init" if explicit else None
+    link_module(raw_obj, elf_out, extra_objects, entry_symbol=entry)
 
     from toolchain.elf_postprocess import validate_and_postprocess
 
@@ -1026,7 +1100,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         from toolchain.core_branches import resolve_core
         ko_report = resolve_core(elf_out, ko_out, shutil.which("ld.lld") or "/opt/homebrew/bin/ld.lld")
     else:
-        ko_report = validate_and_postprocess(elf_out, ko_out)
+        ko_report = validate_and_postprocess(elf_out, ko_out, entry_symbol=entry)
     print(f"[build] Generated {ko_out.name} ({ko_report['size_bytes']} bytes, "
           f"{ko_report['sections']} sections)")
 
@@ -1065,7 +1139,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     # Copy the resources the loader ships and the core reads.
     resource_bytes = [(name, (assets_out / name).read_bytes())
                       for name in loader_resources(dev_profile["device_id"])
-                      + core_resources(p2_probe, bundled_names)]
+                      + core_resources(p2_probe, bundled_names, device_id=dev_profile["device_id"])]
 
     native_loader = fw_profile["loader"]["type"] == "n67-staged-owned-buffer"
     if native_loader:
@@ -1081,10 +1155,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     core_body = ko_out.read_bytes()
-    # P67 extracts every asset as a file. Duplicating those bytes as Lua
+    # P65 and P67 extract every asset as a file. Duplicating those bytes as Lua
     # instructions keeps several MiB of script data alive at activation and
     # leaves no contiguous buffer for the 336x480 compositor.
-    embedded_res = [] if dev_profile["device_id"] == "p67" else [
+    embedded_res = [] if dev_profile["device_id"] in ("p65", "p67") else [
         (n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and len(b) <= 65536]
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
@@ -1228,7 +1302,7 @@ def main() -> None:
                                    args.regen_assets, args.p2_probe)):
             parser.error("--ui-baseline requires --target only")
         try:
-            if args.target in discover_targets(pending=True):
+            if args.target in discover_targets(pending=True) or args.target == "p65-3.100.031":
                 from toolchain.installer_preview import build_preview
                 result = build_preview(ROOT, args.target, args.ui_baseline,
                                        render_presentation, prepare_target_assets)

@@ -1,0 +1,20 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "syslog_mask"
+address = 0x3C3B9428
+isa = "data"
+calling_convention = "none"
+prototype = "volatile uint8_t"
+status = "static_recovered"
+evidence = "C504AC0..C2 loads and stores a byte. Reading the byte directly avoids invoking the setter with zero."
+
+[[symbol]]
+name = "syslog_exchange"
+address = 0x0C504AB9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int mask)"
+status = "static_recovered"
+evidence = "NSH setlogmask descriptor AP[1B54A4], handler C5ACC15 dispatches each level to C504AB8. LDRB returns the old mask, STRB applies the new mask including zero."

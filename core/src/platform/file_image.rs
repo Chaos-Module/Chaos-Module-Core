@@ -3,9 +3,10 @@
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 
-// One 336x480 BGR screenshot with PNG chunk overhead. Keep the smaller
-// allocation for other files and targets.
+// Ordinary files retain the smaller allocation. The capture limit covers
+// one BGR frame plus the PNG encoder's single stored block per row.
 const INPUT_LIMIT:usize=256*1024;
+const CAPTURE_LIMIT: usize = if cfg!(feature="display-432x514") { 672*1024 } else { 512*1024 };
 unsafe extern "C" fn allocate(length:u32)->*mut u8 {
     let call:unsafe extern "C" fn(u32,u32)->*mut u8=mem::transmute(SYMBOLS.user_memalign);
     call(32,length)
@@ -29,7 +30,7 @@ impl Image {
     pub(crate) fn read(path:&[u8])->Result<Self,i32> {
         let limit=if cfg!(not(chaos_lvgl8)) &&
             (path.starts_with(b"chaos/media/chaos-") || path.starts_with(b"offlinelog/chaos-")) {
-            512*1024
+            CAPTURE_LIMIT
         }else{INPUT_LIMIT};
         unsafe {
             let input=allocate((limit+1) as u32);

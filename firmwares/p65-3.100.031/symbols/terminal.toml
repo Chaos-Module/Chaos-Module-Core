@@ -1,0 +1,67 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "terminal_console_new"
+address = 0x0C5FE231
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t)"
+status = "static_recovered"
+evidence = "0x0C5FE2B2 constructs a 0x5B0-byte interactive console with fd 1/2 at +0x4A8/4AC."
+
+[[symbol]]
+name = "terminal_session"
+address = 0x0C603E3D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *, uint32_t, int, char **)"
+status = "static_recovered"
+evidence = "Stock local NSH console passes (console, 1, argc, argv) at 0x0C5FE2C0."
+
+[[symbol]]
+name = "terminal_attr_init"
+address = 0x0C4FDD09
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (void *)"
+status = "static_recovered"
+evidence = "Launch path 0x0C4C3024. Scheduler priority is a byte at +1, stack size a word at +12."
+
+[[symbol]]
+name = "terminal_task_spawn"
+address = 0x0C4C9735
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (const char *, entry_t, const void *, const void *, char **, char **)"
+status = "static_recovered"
+evidence = "0x0C4C3042. Entry consumes the action list pointer and the original 20-byte spawn attributes."
+
+[[symbol]]
+name = "terminal_waitpid"
+address = 0x0C4C65DD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int (int, int *, int)"
+status = "static_recovered"
+evidence = "0x0C5FD908 stock foreground wait path. Converts negative kernel result to errno."
+
+[[symbol]]
+name = "terminal_exit_offset"
+address = 0x28
+isa = "data"
+kind = "constant"
+calling_convention = "none"
+prototype = "size_t"
+status = "static_recovered"
+evidence = "Stock local NSH console reads the exit callback at 0x0C5FE2C4."
+
+[[symbol]]
+name = "terminal_stack_offset"
+address = 0xC
+isa = "data"
+kind = "constant"
+calling_convention = "none"
+prototype = "size_t"
+status = "static_recovered"
+evidence = "Spawn reads stack at 0x0C4C974E. Init writes default 4096 at 0x0C4FDD40."

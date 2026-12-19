@@ -135,7 +135,7 @@ unsafe fn mount(root: u32, button: u32, index: usize) -> bool {
     BAR.alpha = home::style(button, 95);
     BAR.clickable = home::flags(button) & 2 != 0;
     let backend = components::backend();
-    for (w, h) in [(336, 480), (288, 96)] {
+    for (w, h) in [(crate::ui::SCREEN_W, crate::ui::SCREEN_H), (288, 96)] {
         let first = BAR.layer == 0;
         let container = if first { parent } else { BAR.layer };
         let view = chaos_ui::floating::surface(&backend, container as Obj, w, h, 0, 0, false);
@@ -245,14 +245,14 @@ pub(super) unsafe fn poll(root: u32, now: u32, batch: &mut Batch) -> bool {
     follow(now);
     if BAR.glass == 0 && home::flags(button) & 1 == 0 && home::stable() {
         if let Some((x, y)) = BAR.pos {
-            if (0..=48).contains(&x)
-                && (-95..480).contains(&y)
+            if (0..=crate::ui::SCREEN_W - 288).contains(&x)
+                && (-95..crate::ui::SCREEN_H).contains(&y)
                 && now.wrapping_sub(BAR.moved) >= 160
                 && home::rect(BAR.parent).1 == 0
                 && BAR.attempt.is_none_or(|last| now.wrapping_sub(last) >= 500)
             {
                 BAR.attempt = Some(now);
-                install_glass(x as usize, y.clamp(0, 384) as usize, batch);
+                install_glass(x as usize, y.clamp(0, crate::ui::SCREEN_H - 96) as usize, batch);
             }
         }
     }

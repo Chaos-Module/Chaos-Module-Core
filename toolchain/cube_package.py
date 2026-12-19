@@ -173,7 +173,8 @@ def _validate_icon(icon: bytes) -> None:
                 _expect(icon[15 + (y * 90 + x) * 4] == 0, "Cube icon has opaque pixels outside its circle")
 
 
-def _validate_elf(image: bytes, *, staged: bool = False) -> int:
+def _validate_elf(image: bytes, *, staged: bool = False, explicit: bool = False) -> int:
+    _expect(not (staged and explicit), "Conflicting Cube entry conventions")
     _expect(len(image) >= ARM_ELF_HEADER.size, "Cube module ELF is truncated")
     ident, kind, machine, version, _, program, table, flags, header_size, _, programs, section_size, count, names = (
         ARM_ELF_HEADER.unpack_from(image)
@@ -194,8 +195,8 @@ def _validate_elf(image: bytes, *, staged: bool = False) -> int:
         _expect(alignment == 0 or alignment & (alignment - 1) == 0, "Invalid Cube ELF alignment")
         has_code |= section_type != 8 and section_flags & 6 == 6 and size > 0
         if section_type == 14:
-            if staged:
-                _expect(size == 0, "N67 Cube modules must not contain constructors")
+            if staged or explicit:
+                _expect(size == 0, "This target must not contain constructors")
             else:
                 _expect(section_flags & 3 == 3 and size >= 4 and size % 4 == 0,
                         "Invalid Cube constructor array")
@@ -216,7 +217,10 @@ def _validate_elf(image: bytes, *, staged: bool = False) -> int:
                 _expect(kind in supported_relocations and relocation >> 8 < symbols
                         and (kind == 0 or offset + 4 <= sections[info][5]),
                         "Unsupported or out-of-range Cube ELF relocation")
-    _expect(has_code and has_symbols and (staged or has_constructor), "Incomplete Cube ELF native module")
+    _expect(has_code and has_symbols and (staged or explicit or has_constructor), "Incomplete Cube ELF native module")
+    if explicit:
+        from toolchain.elf_postprocess import validate_explicit_entry
+        validate_explicit_entry(image, "chaos_cube_entry")
     return count
 
 
@@ -285,7 +289,8 @@ def _inspect_contents(data: bytes, firmware: dict) -> tuple[dict, bytes | None]:
     _validate_icon(icon)
     staged = firmware.get("loader", {}).get("type") == "n67-staged-owned-buffer"
     _expect(staged or N67_PLAN not in root, "N67 load plan is not valid for this Cube target")
-    sections = _validate_elf(module, staged=staged)
+    explicit = firmware.get("loader", {}).get("constructor_discovery") == "elf_entry"
+    sections = _validate_elf(module, staged=staged, explicit=explicit)
     load_report = {}
     bundle = None
     if staged:

@@ -17,130 +17,7 @@
 -- @CHAOS_PRESENTATION@
 
 -- @CHAOS_P67_V4_BEGIN@
--- p67-4.103.053 os.execute 恢复
--- 完全按照 Canopus recover_execute.lua 逻辑实现
--- 关键：root=function 时是 pmain_error_handler，真正的 root 在 registry["luavgl_key"]
-_G._p67_recover_result = (function()
-    local D = debug
-    if type(D) ~= "table" or type(D.getinfo) ~= "function" then
-        return "debug unavail"
-    end
-    local registry = D.getregistry()
-    if type(registry) ~= "table" then return "no registry" end
-    local STATE_KEY = "p67.os.recover.v4"
-    if rawget(registry, STATE_KEY) then return "already attempted" end
-
-    -- pmain 地址（从设备实测，固件 4.103.053 专用）
-    local PMAIN_ADDR = 0x0c8e89c8
-
-    local function address(fn)
-        if type(fn) ~= "function" then return nil end
-        local text = tostring(fn)
-        local hex = text:match("^function:%s*0[xX](%x+)$") or text:match("^function:%s*(%x+)$")
-        local value = hex and tonumber(hex, 16)
-        return value and value - value % 2
-    end
-
-    local old_os = os
-    if type(old_os) ~= "table" then return "no os table" end
-    -- 如果 execute 已经可用（其他固件），直接返回
-    if type(old_os.execute) == "function" then return "execute already available" end
-
-    local init, path, loop, root
-    for level = 1, 32 do
-        local info = D.getinfo(level, "fS")
-        if not info then break end
-        if info.what == "C" and address(info.func) == PMAIN_ADDR then
-            init = info.func
-            local _, v1 = D.getlocal(level, 1)
-            local _, v2 = D.getlocal(level, 2)
-            local _, v3 = D.getlocal(level, 3)
-            path, loop, root = v1, v2, v3
-            break
-        end
-    end
-    if not init then return "pmain not in stack" end
-
-    -- 关键：当 root=function 时，说明这是 pmain_error_handler（slot 3）
-    -- 真正的 root (userdata) 在 registry["luavgl_key"]
-    local cached_root = false
-    if type(path) == "string" and type(loop) == "userdata" and type(root) == "function" then
-        root = rawget(registry, "luavgl_key")
-        if type(root) ~= "userdata" then
-            return "luavgl_key not userdata: "..type(root)
-        end
-        cached_root = true
-    end
-    if type(path) ~= "string" or type(loop) ~= "userdata" or type(root) ~= "userdata" then
-        return "bad args: path="..type(path).." loop="..type(loop).." root="..type(root)
-    end
-
-    local loaded = rawget(registry, "_LOADED")
-    if type(loaded) ~= "table" or rawget(loaded, "os") ~= old_os then
-        return "unexpected _LOADED state"
-    end
-    if D.getmetatable(loaded) ~= nil then return "_LOADED already has metatable" end
-
-    local stop, saved_ex, saved_rm, saved_rename = {}, nil, nil, nil
-    rawset(registry, STATE_KEY, {status="attempted"})
-
-    D.setmetatable(loaded, {
-        __newindex = function(t, key, value)
-            if key == "os" then
-                if type(value) == "table" then
-                    saved_ex = rawget(value, "execute")
-                    saved_rm = rawget(value, "remove")
-                    saved_rename = rawget(value, "rename")
-                end
-                error(stop, 0)
-            end
-            rawset(t, key, value)
-        end,
-    })
-    rawset(loaded, "os", nil)
-
-    -- 保护 dataman.meta（Canopus pmain-startup-fix，防止写坏数据管理器）
-    local old_dataman = rawget(registry, "dataman.meta")
-    if cached_root then rawset(registry, "dataman.meta", nil) end
-
-    local ok, err = pcall(init, path, loop, root)
-
-    if cached_root then rawset(registry, "dataman.meta", old_dataman) end
-    D.setmetatable(loaded, nil)
-    rawset(loaded, "os", old_os)
-    rawset(_G, "os", old_os)
-
-    if ok or err ~= stop then
-        rawset(registry, STATE_KEY, {status="failed"})
-        return "intercept failed ok="..tostring(ok).." err="..tostring(err)
-    end
-    if type(saved_ex) ~= "function" then
-        rawset(registry, STATE_KEY, {status="no_execute"})
-        return "execute not captured type="..type(saved_ex)
-    end
-
-    rawset(old_os, "execute", saved_ex)
-    if type(saved_rm) == "function" then rawset(old_os, "remove", saved_rm) end
-    if type(saved_rename) == "function" then rawset(old_os, "rename", saved_rename) end
-    rawset(registry, STATE_KEY, {status="recovered"})
-    return "OK ex="..tostring(saved_ex).." rm="..tostring(saved_rm).." rename="..tostring(saved_rename)
-end)()
-
--- 立即验证所有 os 函数是否正确恢复（用于调试）
-print("[chaos-loader] os.recover: " .. tostring(_G._p67_recover_result))
-print("[chaos-loader] os.execute type: " .. type(os.execute))
-print("[chaos-loader] os.remove type: " .. type(os.remove))
-print("[chaos-loader] os.rename type: " .. type(os.rename))
-if type(os.execute) == "function" then
-  print("[chaos-loader] os.execute=" .. tostring(os.execute))
-end
-if type(os.remove) == "function" then
-  print("[chaos-loader] os.remove=" .. tostring(os.remove))
-end
-if type(os.rename) == "function" then
-  print("[chaos-loader] os.rename=" .. tostring(os.rename))
-end
-
+-- 内容由 build.py 从 loader/watchface/p67_v4.lua 注入。
 -- @CHAOS_P67_V4_END@
 
 -- build.py inserts the version from the same Cargo package that builds Core.
@@ -150,7 +27,6 @@ local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
 local NATIVE_LOADER = false -- @CHAOS_NATIVE_LOADER@
-local read_target = false -- @CHAOS_READ_TARGET@
 local AUTOSTART_SUPPORTED = TARGET_DEVICE == "p67"
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
@@ -196,6 +72,7 @@ end
 
 local autostart_text
 -- @CHAOS_DEPLOYMENT@
+local read_target = false -- @CHAOS_READ_TARGET@
 
 local function settings_state_text()
   if state.read_only then return "只读检查，未访问设置" end
@@ -268,7 +145,7 @@ function autostart_text()
 end
 
 local function backup_registration(body)
-  if direct_043 then exec("mkdir " .. CHAOS_DIR) end
+  if direct_package then exec("mkdir " .. CHAOS_DIR) end
   for slot = 1, 16 do
     local path = CHAOS_DIR .. "/" .. RC_BACKUP_NAME .. (slot == 1 and "" or "." .. slot)
     local backup, err = read_registration(path)
@@ -424,8 +301,8 @@ local function detect_firmware()
 -- @CHAOS_COMPAT_END@
   -- Merely opening the 043 installer after uninstall must not recreate
   -- /data/chaos. Do not overwrite a pre-existing or unreadable probe.
-  local path = direct_043 and "/data/.chaos-043-version.tmp" or CHAOS_DIR .. "/firmware.txt"
-  if direct_043 then
+  local path = direct_package and "/data/.chaos-043-version.tmp" or CHAOS_DIR .. "/firmware.txt"
+  if direct_package then
     local previous, err = read_registration(path)
     if previous or err then return "未知", false end
   end
@@ -454,98 +331,123 @@ local function ready_for_changes()
 end
 
 -- @CHAOS_COMPAT_BEGIN@
--- ===== 表盘包目录解析 =====
--- p67-4.103.053 注入的 SCRIPT_PATH 是 io.open 读不了的虚拟前缀（B:1/_lua/_Lua/），
--- 但安装后的包文件实际落在 /data/app/watchface/market/<id>/。优先信任 SCRIPT_PATH，
--- 读不到 chaos_core.bin 时用 nsh 列目录发现真实解包位置。
--- 注意：nsh 在 os.execute 内支持 > 重定向，但 find -type d 兼容性差；
---       改用 ls 枚举条目名，配合逐一 io.open 探测，始终写到 /tmp/ 保证可写。
+-- 资源部署（净室方案，行为规格来自对 Canopus band-11 安装器的只读研究）：
+--   • p67-4.103.053 真机实测（2026-12-19 部署日志）：NSH cp 对所有候选源
+--     一律 open_rdfd failed: 2——虚拟前缀 B:5/_lua/_Lua/、market 解包目录
+--     /data/app/watchface/market/<id>/ 全部被 VFS 读审计拒绝。cp/mv 通道
+--     在该固件上不可用，已彻底移除。
+--   • 可用通道（Canopus 同思路独立实现）：固件把 io.open 换成 Lua 包装
+--     闭包，原始 C opener 保留为第 1 个上值；p67_v4.lua 恢复出
+--     _G._chaos_open 后即可直读受限路径，再经 io.open("wb") 暂存写盘。
+--     本目标符号库无实测 opener 地址，不做地址强校验；错拿上值只会读失败。
+--   • 安全兜底：落盘产物一律经 staged_matches 的 size + Adler-32 清单校验
+--     后才提交，错读不可能写坏目标。
 local MARKET_ROOT = "/data/app/watchface/market"
-
-local function path_readable(path)
-  local ok, fh = pcall(io.open, path, "rb")
-  if ok and fh then fh:close(); return true end
-  return false
-end
-
--- 安装器以 _lua/_Lua/<name> 打包所有资源；设备解压时保留该子路径，
--- 所以包内文件的真实位置是 MARKET_ROOT/<id>/_lua/_Lua/<name>，
--- 而非 MARKET_ROOT/<id>/<name>。每次探测都同时检查两种布局。
 local LUA_SUBDIR = "_lua/_Lua/"
 
-local function probe_dir(base)
-  -- base 末尾含 /
-  if path_readable(base .. LUA_SUBDIR .. "chaos_core.bin") then
-    return base .. LUA_SUBDIR
-  end
-  if path_readable(base .. "chaos_core.bin") then
-    return base
-  end
-  return nil
-end
-
-local function resolve_package_dir()
-  append_log("[调试] SCRIPT_PATH=" .. tostring(SCRIPT_PATH))
-  -- 1. 非虚拟路径：SCRIPT_PATH 直接可读（其他固件）
-  if type(SCRIPT_PATH) == "string" then
-    if path_readable(SCRIPT_PATH .. "chaos_core.bin") then
-      append_log("[调试] 包目录: SCRIPT_PATH")
-      return SCRIPT_PATH
+local function market_ids()
+  local ids = {}
+  local seen = {}
+  local function add(id)
+    if type(id) == "string" and #id > 0 and id:find("[^%w]") == nil and not seen[id] then
+      seen[id] = true
+      ids[#ids + 1] = id
     end
-    append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin")
   end
-  -- 2. ls 枚举 market 子目录。
-  --    写到 /data/chaos/（由 mkdir 步骤保证存在）而非 /tmp/（NuttX 无此目录）。
   local listing_path = CHAOS_DIR .. "/market.lst"
   pcall(os.remove, listing_path)
   os.execute("ls " .. MARKET_ROOT .. " > " .. listing_path)
   local listing = read_all(listing_path, "r")
-  append_log("[调试] ls结果: " .. tostring(listing and listing:gsub("\n","\\n") or "nil"))
+  pcall(os.remove, listing_path)
   if type(listing) == "string" then
+    append_log("[调试] ls结果: " .. tostring(listing:gsub("\n", "\\n")))
     for entry in listing:gmatch("[^%s\r\n]+") do
-      local base = MARKET_ROOT .. "/" .. entry .. "/"
-      local found = probe_dir(base)
-      if found then
-        append_log("[调试] 包目录(ls): " .. found)
-        return found
-      end
+      add((entry:gsub("/+$", "")))
     end
   end
-  -- 3. find 兜底：搜 chaos_core.bin，从完整路径倒推目录。
-  local find_path = CHAOS_DIR .. "/core_loc.lst"
-  pcall(os.remove, find_path)
-  os.execute("find " .. MARKET_ROOT .. " -name chaos_core.bin > " .. find_path)
-  local found_text = read_all(find_path, "r")
-  if type(found_text) == "string" then
-    for raw_line in found_text:gmatch("[^\r\n]+") do
-      local line = raw_line:match("^%s*(.-)%s*$")
-      local dir = line:match("^(.*)/[^/]+$")
-      if dir and dir ~= "" and dir ~= MARKET_ROOT then
-        append_log("[调试] 包目录(find): " .. dir .. "/")
-        return dir .. "/"
-      end
-    end
-  end
-  -- 4. 已知包 id 兜底（从历史崩溃栈帧提取）；同时检查 _lua/_Lua/ 子目录
-  for _, id in ipairs({"979820260926", "926029268329296"}) do
-    local base = MARKET_ROOT .. "/" .. id .. "/"
-    local found = probe_dir(base)
-    if found then
-      append_log("[调试] 包目录(hardcoded): " .. found)
-      return found
-    end
-  end
-  append_log("[调试] 未找到包目录")
-  return nil
+  for _, id in ipairs({"979820260926", "926029268329296"}) do add(id) end
+  return ids
 end
 
--- ===== 包内大文件复制 =====
--- p67-4.103.053：
---   • io.open 对 market 目录无读权限
---   • find / ls 重定向不可用（find 命令不存在，ls > 重定向无效）
---   • SCRIPT_PATH（如 B:6/_lua/_Lua/）对 io.open 不可读，
---     但 nsh cp 命令可以直接使用该路径（LVGL src= 也用这条路径加载图片）
--- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
+local function package_sources(name)
+  local sources = {}
+  if type(SCRIPT_PATH) == "string" then sources[#sources + 1] = SCRIPT_PATH .. name end
+  for _, id in ipairs(market_ids()) do
+    sources[#sources + 1] = MARKET_ROOT .. "/" .. id .. "/" .. LUA_SUBDIR .. name
+    sources[#sources + 1] = MARKET_ROOT .. "/" .. id .. "/" .. name
+  end
+  return sources
+end
+
+local read_source_prefix
+
+local function stage_body(body, tmp, expected)
+  local out, _, code = io.open(tmp, "wb")
+  if not out and code == 2 then
+    exec("mkdir " .. CHAOS_DIR)
+    out = io.open(tmp, "wb")
+  end
+  if not out then return false end
+  local ok_write = true
+  local offset, length = 1, #body
+  while offset <= length do
+    local chunk_end = math.min(offset + 65535, length)
+    local ok, wrote = pcall(function() return out:write(body:sub(offset, chunk_end)) end)
+    if not ok or not wrote then ok_write = false; break end
+    offset = chunk_end + 1
+    if direct_package then checkpoint(chunk_end - offset + 65635) end
+  end
+  local ok_close, closed = pcall(out.close, out)
+  if not ok_write or not ok_close or not closed then return false end
+  return staged_matches(tmp, expected)
+end
+
+-- 直读通道：经恢复的原始 opener 一次性读出包内资源（清单校验在落盘后进行）。
+local function read_package_resource(src, expected)
+  local open = _G._chaos_open
+  if type(open) ~= "function" then return nil end
+  local ok, file = pcall(open, src, "rb")
+  if not ok or not file then return nil end
+  local ok_read, body = pcall(file.read, file, expected and expected.size + 1 or "*a")
+  local ok_close = pcall(file.close, file)
+  if not ok_read or type(body) ~= "string" or not ok_close then return nil end
+  if expected and #body ~= expected.size then return nil end
+  return body
+end
+
+local function deploy_resource(name, dest)
+  append_log("[调试] 直读部署 " .. name)
+  local tmp = dest .. ".new"
+  local expected = PAYLOADS and PAYLOADS[name]
+  local open = _G._chaos_open
+  if type(open) ~= "function" then
+    return false, "io直读通道不可用(" .. tostring(_G._p67_io_recover_result) .. ")"
+  end
+  local sources = {}
+  if read_source_prefix then sources[#sources + 1] = read_source_prefix .. name end
+  for _, src in ipairs(package_sources(name)) do sources[#sources + 1] = src end
+  local failures = {}
+  for _, src in ipairs(sources) do
+    pcall(os.remove, tmp)
+    local body = read_package_resource(src, expected)
+    if type(body) == "string" then
+      if stage_body(body, tmp, expected) then
+        read_source_prefix = src:match("^(.*)/[^/]+$")
+        append_log("[调试] 源路径(直读): " .. src)
+        local ok, err = commit_file(tmp, dest)
+        if not ok then pcall(os.remove, tmp) end
+        if ok then append_log("[调试] ✓ 直读部署成功: " .. dest) end
+        return ok, err
+      end
+      failures[#failures + 1] = src .. "(校验失败)"
+    else
+      failures[#failures + 1] = src .. "(不可读)"
+    end
+  end
+  append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
+  return false, "资源直读失败: " .. name
+end
+
 -- @CHAOS_COMPAT_END@
 -- 按清单分块校验可读的暂存文件，再提交到目标路径。
 -- Validate bounded blocks. Each string.byte call returns 16 bytes at once,
@@ -584,7 +486,7 @@ local function staged_matches(path, expected, source)
       end
       a, b = adler_block(chunk, a, b)
       left, processed = left - #chunk, processed + #chunk
-      if direct_043 then
+      if direct_package then
         if active_progress and path == PACKAGE_CORE and not source and processed % 16384 == 0 then
           active_progress.steps(26 + 69 * (expected.size - left) / expected.size, 100)
         end
@@ -601,43 +503,6 @@ local function staged_matches(path, expected, source)
   local closed, result = pcall(file.close, file)
   return valid and matches and closed and result
 end
-
--- @CHAOS_COMPAT_BEGIN@
-local function deploy_via_cp(name, dest)
-  append_log("[调试] cp方式部署 " .. name)
-  local tmp = dest .. ".new"
-  pcall(os.remove, tmp)
-  -- 源路径优先级：
-  -- 1. resolve_package_dir（其他固件/非虚拟路径）
-  -- 2. SCRIPT_PATH（p67-4.103.053 虚拟路径，nsh cp 可用）
-  local package_dir = resolve_package_dir()
-  local src
-  if package_dir then
-    src = package_dir .. name
-    append_log("[调试] 源路径(resolve): " .. src)
-  elseif type(SCRIPT_PATH) == "string" then
-    src = SCRIPT_PATH .. name
-    append_log("[调试] 源路径(SCRIPT_PATH): " .. src)
-  else
-    return false, "无法确定源路径: " .. name
-  end
-  if not exec("cp " .. src .. " " .. tmp) then
-    pcall(os.remove, tmp)
-    return false, "cp 失败: " .. src
-  end
-  if not staged_matches(tmp, PAYLOADS and PAYLOADS[name]) then
-    pcall(os.remove, tmp)
-    return false, "暂存资源校验失败 " .. name
-  end
-  if not exec("mv " .. tmp .. " " .. dest) then
-    pcall(os.remove, tmp)
-    return false, "mv 失败: " .. dest
-  end
-  append_log("[调试] ✓ cp部署成功: " .. dest)
-  return true
-end
-
--- @CHAOS_COMPAT_END@
 -- @CHAOS_COMPAT_BEGIN@
 -- @CHAOS_DIRECT_043@
 -- Keep the boot manager on a verified private image. Manual loading never
@@ -694,11 +559,11 @@ local function check_archive(path, expected)
 end
 
 local function deployment_steps()
-  if direct_043 and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
+  if direct_package and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
     return nil, "固件版本不匹配"
   end
   return {
-    fast = direct_043,
+    fast = direct_package,
 -- @CHAOS_COMPAT_BEGIN@
     { name = "1 部署独立资源", body = function()
 -- @CHAOS_DIRECT_043@
@@ -717,7 +582,7 @@ local function deployment_steps()
           if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name] then
             ok, err = stage_resource(name, ASSETS_DIR .. "/" .. name)
           else
-            ok, err = deploy_via_cp(name, ASSETS_DIR .. "/" .. name)
+            ok, err = deploy_resource(name, ASSETS_DIR .. "/" .. name)
           end
           if not ok then return false, err end
           if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
@@ -741,7 +606,7 @@ local function deployment_steps()
 -- @CHAOS_COMPAT_END@
         return true
       end },
-    { name = "2 保存选项", percent = direct_043 and 26, body = function()
+    { name = "2 保存选项", percent = direct_package and 26, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
@@ -772,11 +637,11 @@ local function deployment_steps()
         -- Commit last. New KO references only the deployed asset directory.
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
-            local ok, err = deploy_via_cp(name, CHAOS_DIR .. "/" .. name)
+            local ok, err = deploy_resource(name, CHAOS_DIR .. "/" .. name)
             if not ok then return false, err end
           end
         end
-        local ok, err = deploy_via_cp("chaos_core.bin", CORE_KO_PATH)
+        local ok, err = deploy_resource("chaos_core.bin", CORE_KO_PATH)
         if ok then append_log("核心校验通过，已提交") end
         return ok, err
       end },
@@ -786,7 +651,7 @@ local function deployment_steps()
           return false, "核心校验失败"
         end
         -- A previously registered startup script still uses the private KO.
-        if read_registration() == build_rc() then return sync_boot_core() end
+        if AUTOSTART_SUPPORTED and read_registration() == build_rc() then return sync_boot_core() end
         return true
       end },
 -- @CHAOS_COMPAT_END@
@@ -810,18 +675,27 @@ local function deployment_steps()
 -- @CHAOS_COMPAT_END@
         append_log("加载 Chaos Core")
         local receipt = CHAOS_DIR .. "/core-registration.state"
-        if direct_043 then
+        if direct_package then
           local previous, err = read_registration(receipt)
           if err or (previous and not remove_file(receipt)) then
             return false, "无法清理旧的注册状态"
           end
         end
-        local command = "insmod " .. (direct_043 and PACKAGE_CORE or CORE_KO_PATH) .. " " .. MODULE_NAME
-        if not exec(direct_043 and command .. " &" or command) then
+        local command = "insmod " .. (direct_package and PACKAGE_CORE or CORE_KO_PATH) .. " " .. MODULE_NAME
+        -- P65 NSH foreground execution returns the loader status. Only
+        -- 10 Pro acknowledges a separate background dispatch here.
+        -- 4.103.053 runs inside the restricted watchface Lua environment:
+        -- a foreground insmod would block the LVGL timer driving the UI.
+-- @CHAOS_COMPAT_BEGIN@
+        local background = TARGET_DEVICE == "p67"
+-- @CHAOS_DIRECT_043@
+        local background = direct_package and TARGET_DEVICE == "p67"
+-- @CHAOS_COMPAT_END@
+        if not exec(background and command .. " &" or command) then
           return false, "insmod失败，请查看日志"
         end
-        if direct_043 then
-          -- NSH only acknowledged dispatch. Yield between polls, and never
+        if direct_package then
+          -- Registration is asynchronous. Yield between polls, and never
           -- issue a second insmod if the first job's outcome is uncertain.
           state.load_pending = true
           local deadline = type(os.time) == "function" and os.time() + 6
@@ -831,8 +705,11 @@ local function deployment_steps()
             -- Core writes this receipt from its UI registration timer. A
             -- successful spawn alone does not mean the launcher has an app.
             local status = read_registration(receipt)
-            if status == "registered\n" then state.load_pending = false; break end
-            if status and status:match("\n$") and status ~= "waiting_ui\n" then
+            if status == "registered\n" and (TARGET_DEVICE ~= "p65" or module_loaded() == true) then
+              state.load_pending = false
+              break
+            end
+            if status and status:match("\n$") and status ~= "waiting_ui\n" and status ~= "registered\n" then
               return false, "应用注册失败，请重启后重试"
             end
             if deadline and os.time() >= deadline then break end
@@ -938,7 +815,7 @@ local function run_autostart(register, auto_progress, visible_page)
     if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
     return ok, why
   end
-  local ok, err = start_runner({ fast = direct_043, { name = "处理自启动片段", body = operation } },
+  local ok, err = start_runner({ fast = direct_package, { name = "处理自启动片段", body = operation } },
     "请到管理器重建", auto_progress)
   if not ok then set_status(err, V_ERR) end
 end
@@ -955,7 +832,7 @@ if not ready then
   log_file_api()
   append_log(reason)
 else
-  if not direct_043 then exec("mkdir " .. CHAOS_DIR) end
+  if not direct_package then exec("mkdir " .. CHAOS_DIR) end
   local saved = read_all(SETTINGS_ENTRY_CFG)
   if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
   state.inject_launcher = read_all(LAUNCHER_CFG) ~= string.char(0)

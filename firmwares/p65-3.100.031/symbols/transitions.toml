@@ -1,0 +1,191 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "theme_registry"
+address = 0x3C3CF974
+isa = "data"
+calling_convention = "none"
+prototype = "struct app_registry"
+status = "static_recovered"
+evidence = "1C151108 reads the circular list head. 1C1339AC reads its +24 API table and calls entry 19 with a 16-bit app ID."
+
+[[symbol]]
+name = "transition_registry_api"
+address = 0x3C350B90
+isa = "data"
+calling_convention = "none"
+prototype = "const struct app_api"
+status = "static_recovered"
+evidence = "Stock registry API initialized at AP[3FF750]. Entries +4 and +76 return the registry record and its first page respectively."
+
+[[symbol]]
+name = "transition_page"
+address = 0x1C1512D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t)"
+status = "static_recovered"
+evidence = "1C1512D8 matches a 16-bit ID, checks node+48 and returns page zero. App registration C82FD0E stores a 116-byte page."
+
+[[symbol]]
+name = "transition_table_slot"
+address = 0x3C3CF598
+isa = "data"
+calling_convention = "none"
+prototype = "const struct navigation_api **"
+status = "static_recovered"
+evidence = "Page+44 points at 3C3CF594. 1C132FD0 loads the navigation table at +4. P65 stores the table in the AP startup copy."
+
+[[symbol]]
+name = "transition_table"
+address = 0x3C3CF5B0
+isa = "data"
+calling_convention = "none"
+prototype = "const struct navigation_api"
+status = "static_recovered"
+evidence = "Fifteen entries at AP[3FF374]. Slot 6 is the four-argument application show function, slot 9 is null."
+
+[[symbol]]
+name = "transition_show"
+address = 0x1C1338B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(uint32_t, void *, const void *, const void *)"
+status = "static_recovered"
+evidence = "1C1338B8 checks both activity lists and falls back to the first registered page at 1C1339AC. Animation argument pairs are forwarded to 1C132F4C then 1C13218C."
+
+[[symbol]]
+name = "transition_create"
+address = 0x0C82D651
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *, void *, void *)"
+status = "static_recovered"
+evidence = "C82DD6C initializes the +76 callback. C82D6CC saves the view at proxy+44 and sets proxy+57."
+
+[[symbol]]
+name = "transition_foreground"
+address = 0x0C82DA8D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "C82DD6C initializes +80. C82DA8C marks proxy+60 as foreground."
+
+[[symbol]]
+name = "transition_hide"
+address = 0x0C82DB59
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "C82DD6C stores this at +92. C82DB58 reads the live proxy from page+4."
+
+[[symbol]]
+name = "transition_destroy"
+address = 0x0C82DA11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "C82DD6C stores this at +100. C82DA4E..50 retires proxy+44 and clears proxy+57."
+
+[[symbol]]
+name = "transition_init"
+address = 0x0C8BD109
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t *)"
+status = "static_recovered"
+evidence = "1C136A8C initializes twelve words. 1C13218C allocates two 48-byte contexts and copies the pairs independently."
+
+[[symbol]]
+name = "transition_enter"
+address = 0x1C1375B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, void *, const uint32_t *)"
+status = "static_recovered"
+evidence = "1C1375B0 reads alpha and scale at 0..12, pivot at +28/+32 and duration/delay at +36/+40. 1C137018 calls completion with the original animation."
+
+[[symbol]]
+name = "transition_leave"
+address = 0x1C137641
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, void *, const uint32_t *)"
+status = "static_recovered"
+evidence = "1C137640 reads the same 48-byte context and dispatches exit to 1C1371E8."
+
+[[symbol]]
+name = "transition_top_layer"
+address = 0x0C8BDA41
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(void *)"
+status = "static_recovered"
+evidence = "ROM 375264 returns display+0x2C0, immediately below the system overlay."
+
+[[symbol]]
+name = "transition_buffer_create"
+address = 0x0C719591
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t, uint32_t, uint32_t, uint32_t)"
+status = "static_recovered"
+evidence = "C782708 computes dimensions, passes format in r2 and stride zero in r3. C719590 allocates a 24-byte descriptor."
+
+[[symbol]]
+name = "transition_buffer_destroy"
+address = 0x0C7197D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "C782758 failure cleanup and 1C149C48 release an owned buffer via C7197D8, following image cache eviction."
+
+[[symbol]]
+name = "transition_snapshot"
+address = 0x0C8BCC41
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void *, uint32_t, void *)"
+status = "static_recovered"
+evidence = "C7DC4AC requests BGR888 format 15. 1C149C14 balances the power lease around C782514, which returns one on success."
+
+[[symbol]]
+name = "transition_pm_stay"
+address = 0x0C4D0219
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "1C149C24 acquires the snapshot power lock. C4D0218 increments its +40 reference count."
+
+[[symbol]]
+name = "transition_pm_relax"
+address = 0x0C4D02C5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "1C149C36 releases the snapshot power lock. C4D02C4 decrements its +40 count."
+
+[[symbol]]
+name = "transition_snapshot_lock"
+address = 0x3C3CF838
+isa = "data"
+calling_convention = "none"
+prototype = "struct pm_wakelock"
+status = "static_recovered"
+evidence = "Shared 1C149BE4 and 1C149C14 snapshot PM context."
+
+[[symbol]]
+name = "transition_frame_finish"
+address = 0x0C8BCD09
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(void)"
+status = "static_recovered"
+evidence = "Stock lv_vg_lite_finish C72EF74 waits via ROM 389E40 before retiring pending graphics resources. Zero indicates success."

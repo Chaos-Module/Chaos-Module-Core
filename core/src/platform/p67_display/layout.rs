@@ -34,3 +34,29 @@ pub(crate) unsafe fn select(choice: u32) -> bool {
     };
     result == 1 && preference() == choice
 }
+
+pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
+    if !(-1..=2).contains(&preference) {
+        return -22;
+    }
+    unsafe {
+        if !crate::cube_runtime::is_ui_owner()
+            || !crate::cube_pages::callback_owner(owner)
+            || (preference >= 0 && !crate::cube_pages::event_owner(owner))
+        {
+            return -13;
+        }
+        let current = self::preference();
+        if current > 2 {
+            return -95;
+        }
+        if preference < 0 || preference == current as i32 {
+            return current as i32;
+        }
+        if select(preference as u32) {
+            preference
+        } else {
+            -5
+        }
+    }
+}

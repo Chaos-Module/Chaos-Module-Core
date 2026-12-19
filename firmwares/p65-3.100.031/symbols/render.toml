@@ -47,7 +47,7 @@ status = "static_recovered"
 evidence = "ROM 37AFAC sets scrollbar bits 0..1 at +46."
 
 [[symbol]]
-name = "lv_label_set_text"
+name = "lvx_label_set_text"
 address = 0x0C7B0C39
 isa = "thumb"
 calling_convention = "arm-aapcs"
@@ -74,7 +74,7 @@ status = "static_recovered"
 evidence = "Stock modlib reads fd, buffer, size through 1C158721 in run_p65_stock_module_checks."
 
 [[symbol]]
-name = "clock_gettime"
+name = "nuttx_clock_gettime"
 address = 0x0C4C209D
 isa = "thumb"
 calling_convention = "arm-aapcs"
@@ -90,3 +90,75 @@ calling_convention = "arm-aapcs"
 prototype = "void(void)"
 status = "static_recovered"
 evidence = "lvx_page_title_create 1C12B69A selects stock back handler 1C12B329. It calls 1C153EAC with no arguments. This posts event 0x48 from +12 of a zeroed 32-byte message via 1C152FA4."
+
+[[symbol]]
+name = "lvx_object_set_size"
+address = 0x0C8BC091
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, int32_t, int32_t)"
+status = "static_recovered"
+evidence = "1C153ADA calls ROM 378738 with width and height. ROM calls 37ED10 and 37ED58 for local width and height."
+
+[[symbol]]
+name = "lvx_object_delete"
+address = 0x0C8BE4A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *)"
+status = "static_recovered"
+evidence = "ROM 37FF28 checks deleting flag, sends DELETE=35 at 37FF7C and recursively destroys descendants at 37FF86. Called from C72FB98."
+
+[[symbol]]
+name = "lv_obj_set_style_bg_color"
+address = 0x0C8BCA71
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t, uint32_t)"
+status = "static_recovered"
+evidence = "C85320A. ROM 37EFB0 packs low 24 bits and forwards property 28 to 37E408."
+
+[[symbol]]
+name = "lv_obj_set_style_bg_opa"
+address = 0x0C8BDD51
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint8_t, uint32_t)"
+status = "static_recovered"
+evidence = "C853214. ROM 37EFDC forwards property 29 and the selector."
+
+[[symbol]]
+name = "lv_obj_set_style_radius"
+address = 0x0C8BE6D1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, int32_t, uint32_t)"
+status = "static_recovered"
+evidence = "C85321E. ROM 37F468 forwards property 12 to 37E408."
+
+[[symbol]]
+name = "lv_obj_set_style_text_color"
+address = 0x0C8BE191
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint32_t, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 37F3C4 packs low 24 bits and forwards property 88 to 37E408. AP[37B600] text_color."
+
+[[symbol]]
+name = "lv_obj_set_style_text_opa"
+address = 0x0C8BCDB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, uint8_t, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 37F3F0 forwards property 89. AP[37B608] text_opa."
+
+[[symbol]]
+name = "lv_obj_set_style_text_font"
+address = 0x0C8BEC29
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, const void *, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 37F408 forwards property 90. AP[37B610] text_font."

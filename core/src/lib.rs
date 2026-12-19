@@ -60,7 +60,7 @@ mod cube_runtime;
 mod local_record;
 #[cfg(feature = "cube-intake")]
 mod cube_development;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", any(chaos_surface_services, chaos_p65)))]
 mod transition_runtime;
 #[cfg(feature = "cube-intake")]
 mod cube_input;
@@ -88,6 +88,7 @@ pub mod platform;
 #[cfg(chaos_lvgl8)]
 #[path="platform_lvgl8.rs"]
 pub mod platform;
+#[cfg_attr(chaos_p65, path = "platform/p65_settings.rs")]
 pub mod settings_entry;
 pub mod touch_palm;
 pub mod ui;
@@ -115,9 +116,9 @@ static REGISTRATION_STARTED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(not(chaos_lvgl8))]
-fn report_registration(state: &[u8]) {
+fn report_registration(state: &[u8]) -> bool {
     unsafe {
-        metrics::fs_write_file(b"/data/chaos/core-registration.state\0".as_ptr(), state);
+        metrics::fs_write_file(b"/data/chaos/core-registration.state\0".as_ptr(), state)
     }
 }
 
@@ -176,6 +177,7 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
     if timer.is_null() || timer != SETTINGS_TIMER.load(Ordering::Acquire) {
         return;
     }
+    #[cfg(not(chaos_p65))]
     settings_entry::trace_step(1, b"01 config-read\n");
     // The loader writes this file from the "注入到设置" switch. No file means
     // the user has not asked for the row, so leave the settings page alone.
@@ -184,12 +186,14 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
         return;
     }
     let rc = unsafe { settings_entry::install() };
-    #[cfg(chaos_p67_v4)]
+    #[cfg(any(chaos_p67_v4, chaos_p65))]
     if rc == -304 { return; }
+    #[cfg(not(chaos_p65))]
     settings_entry::trace_step(64, b"07 install-returned\n");
     // Report the outcome where the loader's log page can read it. Without this
     // a refused injection looks exactly like one the user never asked for.
     report_settings_state(rc);
+    #[cfg(not(chaos_p65))]
     settings_entry::trace_step(128, b"08 state-written\n");
     // -301: the vtable is not what we expect on this firmware — never retry.
     // -303: the page is mid-rebuild — retry next tick.
@@ -228,18 +232,18 @@ unsafe fn schedule_settings_entry() {
     SETTINGS_TIMER.store(timer, Ordering::Release);
 }
 
-/// Entry point run by NuttX `insmod` through the `.init_array` section.
-///
-/// Deliberately does nothing but schedule work. Touching the registry here is
-/// what crashed the first on-device attempt.
-#[no_mangle]
+/// Never touch the application registry on the loader thread. A negative
+/// result allows modlib to release this image, so it must leave no callback.
 #[cfg(not(chaos_lvgl8))]
-pub extern "C" fn chaos_core_init() {
-    if !platform::identity::boot_target_matches() { return; }
-    if REGISTRATION_STARTED.swap(true, Ordering::AcqRel) { return; }
+fn schedule_registration() -> i32 {
+    if !platform::identity::boot_target_matches() { return -19; }
+    if REGISTRATION_STARTED.swap(true, Ordering::AcqRel) { return 0; }
     #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
-    report_registration(b"waiting_ui\n");
+    if !report_registration(b"waiting_ui\n") && cfg!(chaos_elf_entry) {
+        REGISTRATION_STARTED.store(false, Ordering::Release);
+        return -5;
+    }
     unsafe {
         // The 043 installer already awaits the UI receipt. Ask for the next
         // display turn without registering from the loader task itself.
@@ -248,16 +252,29 @@ pub extern "C" fn chaos_core_init() {
         if timer.is_null() {
             report_registration(b"timer_unavailable\n");
             REGISTRATION_STARTED.store(false, Ordering::Release);
-            return;
+            return -12;
         }
         REGISTER_TIMER.store(timer, Ordering::Release);
     }
+    0
 }
+
+#[cfg(chaos_elf_entry)]
+#[no_mangle]
+pub extern "C" fn chaos_core_init(info: *mut c_void) -> i32 {
+    if info.is_null() { return -22; }
+    schedule_registration()
+}
+
+#[cfg(not(any(chaos_lvgl8, chaos_elf_entry)))]
+#[no_mangle]
+pub extern "C" fn chaos_core_init() { let _ = schedule_registration(); }
 
 #[cfg(chaos_lvgl8)]
 #[no_mangle]
 pub extern "C" fn chaos_core_init() { let _=control_n67::chaos_n67_load(); }
 
+#[cfg(not(chaos_elf_entry))]
 #[used]
 #[link_section = ".init_array"]
 static INIT_ARRAY: extern "C" fn() = chaos_core_init;

@@ -1,6 +1,15 @@
 //! Typed adapters for the verified manual registration subset.
 use crate::{app::LauncherAppDescriptor, generated_symbols::*};
 use core::{ffi::c_void, mem::transmute, ptr};
+#[path = "p65_usage.rs"]
+mod usage;
+
+pub unsafe fn read_storage(out: *mut u8, len: u32) -> i32 {
+    if out.is_null() || !(1..=1024).contains(&len) {
+        return -22;
+    }
+    usage::read(NUTTX_STATFS, out, len)
+}
 type Obj = *mut c_void;
 type TimerCallback = extern "C" fn(Obj);
 
@@ -75,7 +84,7 @@ unsafe extern "C" fn label(parent: Obj) -> Obj {
     transmute::<usize, unsafe extern "C" fn(Obj) -> Obj>(LVX_LABEL_CREATE)(parent)
 }
 unsafe extern "C" fn set_text(obj: Obj, text: *const u8) {
-    transmute::<usize, unsafe extern "C" fn(Obj, *const u8)>(LV_LABEL_SET_TEXT)(obj, text)
+    transmute::<usize, unsafe extern "C" fn(Obj, *const u8)>(LVX_LABEL_SET_TEXT)(obj, text)
 }
 unsafe extern "C" fn set_size(obj: Obj, w: i32, h: i32) {
     style(obj, 1, w as u32);
@@ -101,23 +110,12 @@ unsafe extern "C" fn color(obj: Obj, c: u32) {
     style(obj, 88, c);
     style(obj, 89, 255)
 }
-// UI thread only. One resident reference per size for the lifetime of the KO.
+#[path = "p65_font.rs"]
+mod p65_font;
 unsafe extern "C" fn font(obj: Obj, size: i32) {
-    static mut FONTS: [Obj; 4] = [ptr::null_mut(); 4];
-    let index = match size {
-        24 => 0,
-        28 => 1,
-        32 => 2,
-        36 => 3,
-        _ => return,
-    };
-    if FONTS[index].is_null() {
-        FONTS[index] = transmute::<usize, unsafe extern "C" fn(*const u8, i32, u32) -> Obj>(
-            LVX_FONT_CREATE,
-        )(b"MiSans-Regular\0".as_ptr(), size, 0);
-    }
-    if !FONTS[index].is_null() {
-        style(obj, 90, FONTS[index] as u32)
+    let face = p65_font::get(LVX_FONT_CREATE, size);
+    if !face.is_null() {
+        style(obj, 90, face as u32)
     }
 }
 type Callback = unsafe extern "C" fn(Obj);
@@ -161,7 +159,7 @@ pub const UI: chaos_ui::Backend = chaos_ui::Backend {
 };
 pub unsafe fn local_time() -> [u8; 6] {
     let mut ts = [0i64; 2];
-    if transmute::<usize, unsafe extern "C" fn(i32, *mut i64) -> i32>(CLOCK_GETTIME)(
+    if transmute::<usize, unsafe extern "C" fn(i32, *mut i64) -> i32>(NUTTX_CLOCK_GETTIME)(
         0,
         ts.as_mut_ptr(),
     ) != 0

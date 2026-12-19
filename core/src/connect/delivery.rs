@@ -344,4 +344,3 @@ unsafe fn clear_stage() {
     }
     platform::directory::remove_empty_directory(STAGE_ROOT);
 }
-

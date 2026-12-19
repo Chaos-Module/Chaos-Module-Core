@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! P67 3.101.043 local application service. The public tail borrows an owned
+//! Local application catalog for the verified v3 adapters. The public tail borrows an owned
 //! writable catalog for one UI callback. Never trust module-supplied metadata.
+#[cfg(not(chaos_p65))]
 pub(crate) mod access;
+#[cfg(not(chaos_p65))]
 pub(crate) mod faces;
+#[cfg(not(chaos_p65))]
 mod wear;
 mod catalog;
+#[cfg(not(chaos_p65))]
 mod installed;
 mod journal;
 mod json;
@@ -131,6 +135,7 @@ pub(crate) unsafe fn finish_render() {
 // A separately approved reader owns only its incremental size scan. It can
 // never attach as the manager, consume uninstall permits or change preferences.
 static mut READER: State = State::EMPTY;
+#[cfg(not(chaos_p65))]
 pub(crate) unsafe fn release_reader(owner: u32) {
     access::release(owner);
     if READER.owner == owner {
@@ -195,6 +200,7 @@ unsafe fn edit(
 ) -> Result<i32> {
     let mode = matches!(op, DEEP | NORMAL);
     let exclusion = matches!(op, EXCLUDE | INCLUDE);
+    #[cfg(not(chaos_p65))]
     let mut released = 0;
     if mode {
         s.deep = op == DEEP;
@@ -209,6 +215,7 @@ unsafe fn edit(
             if matches!(op, HIDE | EXCLUDE) {
                 entry.flags |= flag;
             } else {
+                #[cfg(not(chaos_p65))]
                 if op == SHOW && entry.hidden() {
                     released |= bit(i);
                 }
@@ -226,6 +233,7 @@ unsafe fn edit(
         } {
             continue;
         }
+        #[cfg(not(chaos_p65))]
         if row.scoped && !exclusion {
             // A manager action changes the manual preference. It cannot
             // release a separate active policy by toggling the same item.
@@ -283,11 +291,13 @@ unsafe fn remove(state: &mut State, s: &mut Snapshot, c: &mut Catalog, bits: u64
     Ok(c.accepted())
 }
 unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i32> {
-    if access::querying() || !cube_runtime::service_owner(owner) {
+    #[cfg(not(chaos_p65))]
+    if access::querying() { return Err(-13); }
+    if !cube_runtime::service_owner(owner) {
         return Err(-13);
     }
     let index = cube_runtime::owner_index(owner).ok_or(-13)?;
-    let reader = Some(index) == cube_intake::extension_slot()
+    let reader = !cfg!(chaos_p65) && Some(index) == cube_intake::extension_slot()
         && cube_intake::service_role(index) == 4;
     if reader {
         if !matches!(op, LIST | SIZE | OPEN) || !cube_pages::callback_owner(owner) {
@@ -409,7 +419,10 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
                 return Err(-13);
             }
             s.check()?;
+            #[cfg(not(chaos_p65))]
             access::launch(row, s.receipt(row), reader)?;
+            #[cfg(chaos_p65)]
+            registry::launch(row)?;
             Ok(1)
         }
         HIDE..=REAPPLY => edit(state, &mut s, c, op, bits),
@@ -431,10 +444,13 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// 150 ms owner timer. Bound detail scans and display checks separately.
 /// A hidden manager can prepare rows only while Home or More is settled.
 pub(crate) unsafe fn tick() {
+    #[cfg(not(chaos_p65))]
     access::tick();
     let moving = cube_pages::pending_redraw() || cube_pages::transitioning()
         || crate::navigation::pending();
+    #[cfg(not(chaos_p65))]
     let reader = &mut *ptr::addr_of_mut!(READER);
+    #[cfg(not(chaos_p65))]
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {
             reader.scan = None;

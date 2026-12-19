@@ -155,3 +155,19 @@ isa = "data"
 prototype = "const lv_obj_class_t"
 status = "static_recovered"
 evidence = "AP +0xC598DC: 62x32 class with event 0x0C4C22CD. DRAW_MAIN at 0x0C4C1D68 submits +0x34 mask before +0x38 charging art. Stock ROMFS charge_cont.bin is 64x36 I8."
+
+[[symbol]]
+name = "control_views"
+address = 0x2010fe70
+isa = "data"
+prototype = "control center live view slots[8]"
+status = "static_recovered"
+evidence = "043 AP 0x0c504f40 and 0x0c504880, Mirage confirmed root, both grids and footer parentage."
+
+[[symbol]]
+name = "control_editing"
+address = 0x2010feda
+isa = "data"
+prototype = "control center edit mode byte"
+status = "static_recovered"
+evidence = "043 AP 0x0c505708 and 0x0c5056d0, Mirage observed 0 to 1 on edit."

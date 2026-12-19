@@ -10,10 +10,10 @@ static mut INSTALLED: bool = false;
 mod shortcut;
 #[cfg(chaos_application_service)]
 pub(crate) use shortcut::install as install_shortcut;
-// The v4 callbacks can return directly without setting a result register.
-#[cfg(chaos_p67_v4)]
+// The P65 and v4 callbacks can return directly without setting a result register.
+#[cfg(any(chaos_p67_v4, chaos_p65))]
 type CallbackResult = ();
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 type CallbackResult = i32;
 type Signal = unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void) -> CallbackResult;
 unsafe fn signal_slot() -> *mut u32 {
@@ -55,6 +55,7 @@ unsafe fn apply() {
     if matches!(OWNER, None) {
         return;
     }
+    let width = if cfg!(chaos_p65) { 368 } else { 304 };
     let fields = [
         SYMBOLS.native_about_name_slot,
         SYMBOLS.native_about_model_slot,
@@ -74,8 +75,8 @@ unsafe fn apply() {
                 label,
                 &VALUES[index],
                 chaos_ui::ExistingLabelLayout {
-                    width: 304,
-                    wrap_width: 304,
+                    width,
+                    wrap_width: width,
                     font_size: 32,
                     line_height: 42,
                     bottom_padding: 8,
@@ -92,7 +93,10 @@ unsafe fn reflow() {
     #[cfg(chaos_p67_v4)]
     let (first, titles, alignment, group_gap, value_gap) =
         (0x08, [0x10, 0x20, 0x28, 0x18, 0x30], 14, 20, 0);
-    #[cfg(not(any(chaos_lvgl8, chaos_p67_v4)))]
+    #[cfg(chaos_p65)]
+    let (first, titles, alignment, group_gap, value_gap) =
+        (0x0c, [0x1c, 0x2c, 0x3c, 0x4c, 0x24], 13, 24, 8);
+    #[cfg(not(any(chaos_lvgl8, chaos_p67_v4, chaos_p65)))]
     let (first, titles, alignment, group_gap, value_gap) =
         (0x0c, [0x14, 0x2c, 0x24, 0x1c, 0x44], 14, 20, 0);
     #[cfg(chaos_lvgl8)]
@@ -116,9 +120,11 @@ unsafe fn reflow() {
             previous = current;
         }
     }
-    #[cfg(any(chaos_lvgl8, chaos_p67_v4))]
+    #[cfg(any(chaos_lvgl8, chaos_p67_v4, chaos_p65))]
     {
         // The native trailing menu is part of the same flow on these targets.
+        #[cfg(chaos_p65)]
+        let footer = object(0x54);
         #[cfg(chaos_p67_v4)]
         let footer = object(0x38);
         #[cfg(chaos_lvgl8)]
