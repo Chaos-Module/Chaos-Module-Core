@@ -54,6 +54,9 @@ pub(crate) unsafe fn widget_list(p: u32) -> bool {
     valid(p) && word(p, 0) == S.home_widget_list_class as u32
 }
 #[cfg(chaos_p65)]
+#[path = "home/watch_art.rs"]
+pub(crate) mod watch_art;
+#[cfg(chaos_p65)]
 #[path = "home/watch_indexed.rs"]
 mod watch_indexed;
 #[cfg(chaos_p65)]

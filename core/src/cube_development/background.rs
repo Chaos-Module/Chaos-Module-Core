@@ -53,7 +53,7 @@ static mut LAST_ROOTS: [u32; 5] = [0; 5];
 static mut ASLEEP: bool = false;
 static mut RETIRED: bool = false;
 static mut ACTIVE: usize = 0;
-#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+#[cfg(not(chaos_p67_v4))]
 static mut FRAME_ID: u32 = 0;
 static mut GENERATION: u32 = 0;
 static mut SETTINGS: Option<Config> = None;
@@ -183,6 +183,8 @@ unsafe fn reset() {
     RETIRED = true;
     #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     home::battery::clear();
+    #[cfg(chaos_p65)]
+    home::watch_art::clear();
     controls::clear();
     surfaces::reset();
     for i in 0..5 {
@@ -198,11 +200,15 @@ unsafe fn reset() {
     reclaim();
 }
 unsafe fn reclaim() {
+    #[cfg(chaos_p65)]
+    { RETIRED |= home::watch_art::pending(); }
     if !RETIRED {
         return;
     }
     let mut batch = Batch::default();
     let mut done = controls::retire(&mut batch);
+    #[cfg(chaos_p65)]
+    { done &= home::watch_art::retire(&mut batch); }
     #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     { done &= home::battery::retire(&mut batch); }
     if !SETTINGS.is_some_and(|c| c.back.is_some()) {
@@ -359,7 +365,7 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
                     && !bg.expired(clock())
                 {
                     ACTIVE = next;
-                    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+                    #[cfg(not(chaos_p67_v4))]
                     { FRAME_ID = FRAME_ID.wrapping_add(1); }
                     bg.publish(id, hash);
                 }
@@ -528,6 +534,12 @@ pub(crate) unsafe fn tick() {
                 dirty |= 2;
             }
         }
+    }
+    #[cfg(chaos_p65)]
+    if home::watch_art::update(roots[1], parents[1] != 0,
+        (cfg.flags & 16 != 0 && material().is_some()).then_some(cfg.alpha),
+        backdrop(), FRAME_ID, &mut batch) {
+        dirty |= 2;
     }
     dirty |= surfaces::update(now, parents, transparent);
     if let Some(atlas) = material() {

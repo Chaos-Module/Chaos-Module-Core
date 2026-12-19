@@ -155,6 +155,8 @@ unsafe fn collect(
         let button = home::button(p);
         #[cfg(chaos_application_service)]
         let button = button || display::control::is_tile(p);
+        #[cfg(chaos_p65)]
+        let button = button || home::watch_art::is_tile(p);
         if button {
             nodes[*count] = p;
             *count += 1;
@@ -202,7 +204,10 @@ pub(super) unsafe fn update(
             break;
         };
         let old = ROWS[i];
-        let Some(shape) = Sprite::new(w, h, home::style(p, 12)) else {
+        let radius = home::style(p, 12);
+        #[cfg(chaos_p65)]
+        let radius = if region == 1 && home::watch_art::is_tile(p) { 64 } else { radius };
+        let Some(shape) = Sprite::new(w, h, radius) else {
             drop_glass(i);
             continue;
         };
