@@ -39,7 +39,8 @@ fn main() {
     let mut carrier = Carrier::new(store.clone(), &module);
     let clock = std::time::Instant::now();
     let now = || clock.elapsed().as_millis() as u64;
-    let read_only = std::env::args().any(|arg| arg == "--read-only");
+    let media = std::env::args().any(|arg| arg == "--media");
+    let read_only = media || std::env::args().any(|arg| arg == "--read-only");
     let mut pipe = Pipe {
         input: std::io::stdin().lock(),
         output: std::io::stdout().lock(),
@@ -48,7 +49,11 @@ fn main() {
     while carrier.poll(&mut pipe, now()) {
         // Emulate a local watch confirmation. The Flutter peer cannot call it.
         if let Some(epoch) = carrier.pending_approval(now()) {
-            assert!(carrier.decide(epoch, Some(!read_only), now()));
+            if media {
+                assert!(carrier.decide_media(epoch, now()));
+            } else {
+                assert!(carrier.decide(epoch, Some(!read_only), now()));
+            }
         }
     }
     assert_eq!(
@@ -81,6 +86,62 @@ impl Mailboxes for Store {
     type Reader = Vec<u8>;
     type Stage = Vec<u8>;
 
+    const MEDIA: bool = true;
+    const FILES: bool = true;
+    fn mkdir_file(&mut self, _: &[u8]) -> Result<(), Error> {
+        self.0.borrow_mut().calls.push("mkdir");
+        Ok(())
+    }
+    fn remove_file(&mut self, _: &[u8], _: bool) -> Result<(), Error> {
+        self.0.borrow_mut().calls.push("remove");
+        Ok(())
+    }
+    fn rename_file(&mut self, _: &[u8], _: &[u8]) -> Result<(), Error> {
+        self.0.borrow_mut().calls.push("rename");
+        Ok(())
+    }
+    fn stage_file(&mut self, _: &[u8], _: u32, _: bool) -> Result<Vec<u8>, Error> {
+        self.0.borrow_mut().calls.push("ordinary file");
+        Ok(Vec::new())
+    }
+    const SELECTABLE: u8 = connect::grants::ENABLED;
+    fn list_media(
+        &mut self,
+        path: &[u8],
+        offset: u32,
+        limit: u8,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        if path != b"/data/chaos/media" || offset != 0 || limit == 0 {
+            return Err(Error::Access);
+        }
+        let name = b"chaos-1680000000000.png";
+        let header = [1, 0, 0, 0, 1, 0, name.len() as u8];
+        let listing = [
+            header.as_slice(),
+            name,
+            &[0],
+            &10243u32.to_le_bytes(),
+            &[0; 4],
+        ]
+        .concat();
+        out[..listing.len()].copy_from_slice(&listing);
+        Ok(listing.len())
+    }
+    fn stat_media(&mut self, path: &[u8]) -> Result<(bool, u32), Error> {
+        match path {
+            b"/data/chaos/media" => Ok((true, 0)),
+            b"/data/chaos/media/chaos-1680000000000.png" => Ok((false, 10243)),
+            _ => Err(Error::Access),
+        }
+    }
+    fn open_media(&mut self, path: &[u8]) -> Result<(Vec<u8>, u32), Error> {
+        let (dir, size) = self.stat_media(path)?;
+        if dir {
+            return Err(Error::Access);
+        }
+        Ok(((0..size).map(|i| i as u8).collect(), size))
+    }
     fn size(&mut self, path: Mailbox) -> Result<u32, Error> {
         self.0.borrow_mut().calls.push("stat");
         self.open(path).map(|(_, size)| size)
@@ -420,4 +481,178 @@ fn serial_reconnect_expires_the_old_approval_and_closes_silent_links() {
     assert!(carrier.poll(&mut link, 10_016));
     assert!(!carrier.poll(&mut link, 10_017));
     assert!(store.0.borrow().calls.is_empty());
+}
+
+#[test]
+fn media_needs_a_distinct_local_grant_and_never_grants_writes() {
+    let list = [path(b"/data/chaos/media"), vec![0, 0, 0, 0, 16]].concat();
+    let file = path(b"/data/chaos/media/chaos-1680000000000.png");
+    let mut s = Session::new(Store::default(), &module, 80);
+    let hello = request(&mut s, 1, 1, b"CCA1").1;
+    assert_eq!(&hello[11..], b"CUBE\x1f");
+    assert_eq!(hello[7], 4);
+    assert!(!s.decide_media(79, 2));
+    assert!(s.decide(80, Some(true), 3));
+    assert!(!s.decide_media(80, 4));
+    assert_eq!(request(&mut s, 5, 2, &list).0, 3);
+    assert_eq!(request(&mut s, 6, 0x10, &file).0, 3);
+    s.disconnect();
+    s.attach(81);
+    request(&mut s, 7, 1, b"CCA1");
+    assert!(s.decide_media(81, 8));
+    assert_eq!(request(&mut s, 9, 0x42, &[]).1[4], 65);
+    assert_eq!(request(&mut s, 10, 2, &list).0, 0);
+    for limit in [0, 17, 255] {
+        let mut bad = list.clone();
+        *bad.last_mut().unwrap() = limit;
+        assert_eq!(request(&mut s, 11, 2, &bad).0, 1);
+    }
+    assert_eq!(request(&mut s, 12, 3, &file).0, 0);
+    assert_eq!(request(&mut s, 13, 0x10, &file).0, 0);
+    assert_eq!(
+        request(&mut s, 14, 0x11, &[254, 0, 0, 0, 4, 0]).1,
+        [254, 255, 0, 1]
+    );
+    assert_eq!(open_write(&mut s, 15, TEMP, 9), 3);
+    assert_eq!(request(&mut s, 16, 0x12, &[]).0, 0);
+    assert_eq!(
+        request(&mut s, 17, 0x10, &path(b"/data/chaos/settings.cfg")).0,
+        3
+    );
+}
+
+#[test]
+fn first_reply_starts_in_the_same_poll_and_authority_ends_on_disconnect() {
+    let mut carrier = connect::serial::Carrier::new(Store::default(), &module);
+    carrier.attach(9, 0);
+    let mut link = Link::default();
+    link.input.extend(record(1, b"CCA1"));
+    while !link.input.is_empty() {
+        assert!(carrier.poll(&mut link, 1));
+    }
+    assert_eq!(link.output.len(), 7);
+    assert!(!carrier.authorized());
+    assert!(carrier.decide_media(9, 2));
+    assert!(carrier.authorized());
+    carrier.disconnect();
+    assert!(!carrier.authorized());
+}
+
+#[test]
+fn watch_can_combine_and_revoke_rights_but_the_peer_cannot() {
+    use connect::grants::*;
+    let mut session = Session::new(Store::default(), &module, 7);
+    request(&mut session, 1, 1, b"CCA1");
+    assert!(!session.set_grants(6, Some(CUBES), 2));
+    assert!(!session.set_grants(7, Some(0x80), 2));
+    assert!(session.set_grants(7, Some(CUBES | CAPTURES), 3));
+    assert_eq!(request(&mut session, 4, 0x42, &[]).1[4], 71);
+    assert_eq!(open_write(&mut session, 7, TEMP, 9), 0);
+    assert!(session.set_grants(7, Some(0), 8));
+    assert_eq!(request(&mut session, 9, 0x42, &[]).1[4], 0);
+    assert_eq!(request(&mut session, 10, 0x21, &[0; 5]).0, 3);
+    assert!(session.set_grants(7, Some(CUBES), 11));
+    assert_eq!(request(&mut session, 12, 0x21, &[0; 5]).0, 11);
+    assert!(session.set_grants(7, None, 13));
+    assert!(!session.set_grants(7, Some(CUBES), 14));
+    assert_eq!(request(&mut session, 14, 0x42, &[]).1[12], 0);
+}
+
+#[test]
+fn combined_permissions_always_publish_via_the_cube_worker() {
+    use connect::grants::*;
+    for rights in [CUBES, CUBES | UPLOAD, CUBES | CHANGE, ENABLED] {
+        let store = Store::default();
+        let mut session = Session::new(store.clone(), &module, 77);
+        request(&mut session, 1, 1, b"CCA1");
+        assert!(session.set_grants(77, Some(rights), 2));
+        for (name, dest, bytes) in [
+            (
+                b"/data/chaos/cube.status.request".as_slice(),
+                Mailbox::StatusRequest,
+                b"fedcba9876543210\n".as_slice(),
+            ),
+            (
+                b"/data/chaos/cube-sample.stop",
+                Mailbox::Stop(0),
+                b"1234567890abcdef\n",
+            ),
+            (INCOMING, Mailbox::Incoming(0), b"123456789"),
+            (
+                b"/data/chaos/cube-sample.load",
+                Mailbox::Load(0),
+                b"1234567890abcdef\n",
+            ),
+        ] {
+            let temp = [name, b".0123456789abcdef"].concat();
+            assert_eq!(open_write(&mut session, 3, &temp, bytes.len() as u32), 0);
+            assert_eq!(
+                request(&mut session, 4, 0x21, &[&[0; 4][..], bytes].concat()).0,
+                0
+            );
+            assert_eq!(
+                request(&mut session, 5, 0x22, &crc(bytes).to_le_bytes()).0,
+                0
+            );
+            assert_eq!(
+                request(&mut session, 6, 7, &[path(&temp), path(name)].concat()).0,
+                0
+            );
+            assert_eq!(
+                store.0.borrow_mut().published.take(),
+                Some((dest, bytes.to_vec()))
+            );
+        }
+        assert_eq!(open_write(&mut session, 8, TEMP, 9), 0);
+        assert_eq!(request(&mut session, 9, 5, &path(TEMP)).0, 0);
+        assert_eq!(
+            store.0.borrow().calls,
+            ["stage", "stage", "stage", "stage", "stage", "discard"]
+        );
+    }
+}
+
+#[test]
+fn file_grants_do_not_route_cube_paths_to_the_file_backend() {
+    use connect::grants::*;
+    let store = Store::default();
+    let mut session = Session::new(store.clone(), &module, 77);
+    request(&mut session, 1, 1, b"CCA1");
+    assert!(session.set_grants(77, Some(UPLOAD | CHANGE), 2));
+    for reserved in [
+        TEMP,
+        INCOMING,
+        STATUS,
+        b"/data/chaos/cube.status.request",
+        b"/data/chaos/cube-other.load.0123456789abcdef",
+    ] {
+        assert_eq!(open_write(&mut session, 3, reserved, 9), 3);
+    }
+    assert!(store.0.borrow().calls.is_empty());
+    assert_eq!(open_write(&mut session, 4, b"/data/notes.txt", 9), 0);
+    assert_eq!(store.0.borrow().calls, ["ordinary file"]);
+}
+
+#[test]
+fn ordinary_file_changes_work_with_no_cube_grant_and_cannot_publish_requests() {
+    use connect::grants::*;
+    let store = Store::default();
+    let mut session = Session::new(store.clone(), &module, 77);
+    request(&mut session, 1, 1, b"CCA1");
+    let regular = path(b"/data/notes");
+    let renamed = [regular.clone(), path(b"/data/other")].concat();
+    let publish = [path(TEMP), path(INCOMING)].concat();
+    assert!(session.set_grants(77, Some(UPLOAD), 2));
+    assert_eq!(request(&mut session, 3, 4, &regular).0, 0);
+    assert_eq!(request(&mut session, 4, 4, &path(TEMP)).0, 3);
+    assert_eq!(request(&mut session, 5, 5, &regular).0, 3);
+    assert_eq!(request(&mut session, 6, 7, &renamed).0, 3);
+    assert!(session.set_grants(77, Some(CHANGE), 7));
+    assert_eq!(request(&mut session, 8, 4, &regular).0, 3);
+    assert_eq!(request(&mut session, 9, 5, &regular).0, 0);
+    assert_eq!(request(&mut session, 10, 7, &renamed).0, 0);
+    assert_eq!(request(&mut session, 11, 5, &path(TEMP)).0, 3);
+    assert_eq!(request(&mut session, 12, 6, &path(INCOMING)).0, 3);
+    assert_eq!(request(&mut session, 13, 7, &publish).0, 3);
+    assert_eq!(store.0.borrow().calls, ["mkdir", "remove", "rename"]);
 }

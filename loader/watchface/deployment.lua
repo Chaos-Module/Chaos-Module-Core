@@ -280,7 +280,7 @@ local function run_next_step(timer)
   if not active_step then
     ui.action_label:set { text = item.name, text_color = V_TXT }
     active_step = coroutine.create(item.body)
-    return
+    if not active_pipeline.fast then return end
   end
   if active_pipeline.fast then
     slice_start, slice_bytes = slice_time(), 0

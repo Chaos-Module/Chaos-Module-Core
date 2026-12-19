@@ -101,13 +101,19 @@ local function scenario(options)
     if not value then return nil,'missing',2 end
     local pos=1
     return {
+      seek=function(_,whence,off)
+        if options.no_seek then return nil,'not supported' end
+        assert(whence=='end' and off==0)
+        pos=#value+1
+        return #value
+      end,
       read=function(_,n)
         if options.read_fail==path then return nil,'I/O error' end
         if n=='*a' then local rest=value:sub(pos);pos=#value+1;return rest end
         if pos>#value then return nil end
         local result=value:sub(pos,pos+n-1);pos=pos+#result
         if options.measure and (path:sub(1,#package_root)==package_root or path:match('^/data/chaos/')) then
-          options.measure(#result)
+          options.measure(#result,path)
         end
         return result
       end,
@@ -570,6 +576,39 @@ test('043 opens without recreating the install directory or probing locale',func
   assert(not s.dirs['/data/chaos'] and not s.files['/data/.chaos-043-version.tmp'])
   assert(#s.commands==1 and s.commands[1]=='getprop ro.build.version > /data/.chaos-043-version.tmp')
   assert(s.api.status().compatible)
+end)
+test('043 only delegates approved Cube digests on a fresh manual launch',function()
+  local cube,archives,bytes=nil,0,0
+  for _,name in ipairs(names) do
+    if name:match('^cube%-[%w_%-]+%.bin$') then
+      cube=name;archives=archives+1;bytes=bytes+#payloads[package_root..name]
+    end
+  end
+  if not cube then return end
+  local read,ticks,after_dispatch=0,0,0
+  local function measure(n,path)
+    if path:match('/cube%-[%w_%-]+%.bin$') then read=read+n end
+  end
+  local s=scenario{measure=measure}
+  s.hit(324):click()
+  s.drain(function()
+    ticks=ticks+1
+    if s.loads()>0 then after_dispatch=after_dispatch+1 end
+  end)
+  assert(s.loads()==1 and s.api.status().last_result and read==4*archives)
+  assert(after_dispatch<=3,'registration receipt was already available')
+  print('043 fresh Cube preflight: '..read..' of '..bytes..' bytes, '..ticks..' callbacks')
+  for _,options in ipairs({{corrupt=cube},{corrupt=cube,same_size=true},
+      {read_fail=package_root..cube},{unreadable=package_root..cube}}) do
+    s=scenario(options);s.click(324);assert(s.loads()==0 and not s.api.status().last_result)
+  end
+  for _,options in ipairs({{no_seek=true},{loaded=true}}) do
+    read=0;options.measure=measure;s=scenario(options)
+    local p=package_root..cube
+    s.files[p]=s.files[p]:sub(1,-2)..string.char(255-s.files[p]:byte(-1))
+    s.click(324)
+    assert(read>4*archives and s.loads()==0 and not s.api.status().last_result)
+  end
 end)
 test('043 slices IO across files and waits for actual background residency',function()
   local bytes,ticks,waits=0,0,0

@@ -59,7 +59,7 @@ class MotionProbe(CubeUiProbe):
         return 0
 
     def create_timer(self, callback, period, context):
-        if period != 16:
+        if period != 16 or not self.ui_phase:
             return super().create_timer(callback, period, context)
         assert self.ui_phase and callback & 1 and context == 0
         handle = self.alloc(4)

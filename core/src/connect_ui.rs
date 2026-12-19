@@ -3,7 +3,7 @@
 use crate::{
     app::FirmwarePageDescriptor,
     components,
-    connect::p67::{self, Permission, Status},
+    connect::p67::{self, Discovery, Permission, Status},
     core_pages, platform, ui,
 };
 use chaos_ui::InfoCardSpec;
@@ -19,6 +19,7 @@ enum Approval {
     Waiting,
     Submitted,
     Resolved(Permission),
+    Granted(u8),
     Closed,
 }
 
@@ -29,7 +30,7 @@ enum View {
         status: &'static [u8],
         waiting: bool,
     },
-    Approval(Approval),
+    Approval(Approval, u8),
 }
 
 struct Page {
@@ -43,6 +44,7 @@ struct Page {
     failed: bool,
     epoch: Option<u32>,
     submitted: bool,
+    selected: u8,
     view: Option<View>,
 }
 
@@ -59,6 +61,7 @@ impl Page {
             failed: false,
             epoch: None,
             submitted: false,
+            selected: 0,
             view: None,
         }
     }
@@ -102,7 +105,8 @@ pub extern "C" fn on_create(page: *mut c_void, root: *mut c_void, _: *mut c_void
             page.root = root;
             page.supported = p67::supported();
             if approval {
-                page.epoch = p67::pending();
+                page.epoch = p67::pending().or_else(p67::authorized_epoch);
+                page.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
             }
             if !root.is_null() {
                 let title = if approval {
@@ -164,6 +168,19 @@ pub extern "C" fn on_destroy(page: *mut c_void) -> i32 {
 unsafe extern "C" fn connect_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(CONNECT);
     if state.visible && state.timer == timer {
+        #[cfg(chaos_target_generated)]
+        if crate::navigation::transitioning() || crate::navigation::pending() {
+            return;
+        }
+        // One prompt per transport epoch. Swiping back dismisses the prompt
+        // without approving it. The user can reopen it from this page.
+        if let Some(epoch) = p67::pending() {
+            if state.epoch != Some(epoch) {
+                state.epoch = Some(epoch);
+                core_pages::open(APPROVAL_ID);
+                return;
+            }
+        }
         refresh(state, false);
     }
 }
@@ -171,6 +188,15 @@ unsafe extern "C" fn connect_tick(timer: *mut c_void) {
 unsafe extern "C" fn approval_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(APPROVAL);
     if state.visible && state.timer == timer {
+        // A replacement phone must never inherit the actions already on screen.
+        // A blank permissions page may pick up its first request only.
+        if state.epoch.is_none() {
+            state.epoch = p67::pending();
+            state.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
+        } else if p67::pending() != state.epoch && !state.submitted {
+            state.epoch = p67::pending().or_else(p67::authorized_epoch);
+            state.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
+        }
         refresh(state, true);
     }
 }
@@ -186,14 +212,17 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
             None => Approval::Missing,
             Some(epoch) => match p67::resolved(epoch) {
                 Some(choice) => Approval::Resolved(choice),
+                None if p67::granted_mask(epoch).is_some() => {
+                    Approval::Granted(p67::granted_mask(epoch).unwrap_or(0))
+                }
                 None if p67::pending() != Some(epoch) => Approval::Closed,
                 None if page.submitted => Approval::Submitted,
                 None => Approval::Waiting,
-            },
-        })
+            }}, page.selected)
     } else {
         let enabled = p67::enabled();
         let waiting = p67::pending().is_some();
+        let discovery = p67::discovery();
         let status = if !page.supported {
             "固件不支持\0"
         } else if page.failed {
@@ -207,7 +236,14 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Status::Starting if !enabled => "正在关闭\0",
                 Status::Starting => "正在开启\0",
                 Status::Listening if !enabled => "正在关闭\0",
-                Status::Listening => "等待手机连接\0",
+                Status::Listening => match discovery {
+                    Discovery::Off => "等待手机连接\0",
+                    Discovery::Requested => "正在开启发现\0",
+                    Discovery::Visible => "可被手机发现\0",
+                    Discovery::Failed => "请检查蓝牙\0",
+                },
+                Status::Authorizing if !enabled => "正在关闭\0",
+                Status::Authorizing => "连接未授权\0",
                 Status::Connected if !enabled => "正在关闭\0",
                 Status::Connected => "已连接\0",
                 Status::Stopping => "正在关闭\0",
@@ -244,7 +280,14 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
         } => {
             let toggle = (page.supported && p67::status() != Status::RecoveryRequired)
                 .then_some(toggle_connection as unsafe extern "C" fn(*mut c_void));
-            chaos_ui::compact_toggle_card(&b, page.body, top + 13, "启用\0".as_bytes(), enabled, toggle);
+            chaos_ui::compact_toggle_card(
+                &b,
+                page.body,
+                top + 13,
+                "启用\0".as_bytes(),
+                enabled,
+                toggle,
+            );
             chaos_ui::section_heading(&b, page.body, top + 100, "状态显示\0".as_bytes());
             chaos_ui::info_card(
                 &b,
@@ -255,6 +298,24 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                     value: status,
                 },
             );
+            #[cfg(chaos_application_service)]
+            if enabled && !waiting && p67::status() == Status::Listening {
+                let label = match p67::discovery() {
+                    Discovery::Requested | Discovery::Visible => "停止发现\0",
+                    _ => "允许发现 60 秒\0",
+                };
+                chaos_ui::section_heading(&b, page.body, top + 273, "蓝牙配对\0".as_bytes());
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 322,
+                    70,
+                    label.as_bytes(),
+                    Some(toggle_discovery),
+                );
+                page.view = Some(view);
+                return;
+            }
             chaos_ui::section_heading(&b, page.body, top + 273, "权限控制\0".as_bytes());
             let title = if waiting {
                 "确认连接\0"
@@ -270,7 +331,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Some(open_approval),
             );
         }
-        View::Approval(approval) => {
+        View::Approval(approval, selected) => {
             let value = match approval {
                 Approval::Missing => "暂无连接请求\0",
                 Approval::Waiting => "仅本次连接\0",
@@ -278,6 +339,9 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Approval::Resolved(Permission::Deny) => "已拒绝连接\0",
                 Approval::Resolved(Permission::Read) => "已允许查看\0",
                 Approval::Resolved(Permission::Transfer) => "已允许投递\0",
+                #[cfg(chaos_application_service)]
+                Approval::Resolved(Permission::Media) => "可下载截录屏\0",
+                Approval::Granted(_) => "已按选择授权\0",
                 Approval::Closed => "连接请求已结束\0",
             };
             chaos_ui::info_card(
@@ -290,24 +354,53 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 },
             );
             if approval == Approval::Waiting {
-                for (y, title, action) in [
-                    (
-                        121,
-                        "允许投递模块\0",
-                        allow_transfer as unsafe extern "C" fn(*mut c_void),
-                    ),
-                    (199, "仅查看模块状态\0", allow_read),
-                    (277, "拒绝连接\0", deny),
-                ] {
-                    chaos_ui::action_card_with_height(
+                chaos_ui::section_heading(&b, page.body, top + 92, "快速授权\0".as_bytes());
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 137,
+                    70,
+                    "完整访问\0".as_bytes(),
+                    Some(allow_full),
+                );
+                chaos_ui::section_heading(&b, page.body, top + 225, "按需选择\0".as_bytes());
+                let choices: &[(u8, &str, unsafe extern "C" fn(*mut c_void))] = &[
+                    (crate::connect::grants::CUBES, "模块管理\0", toggle_cubes),
+                    (crate::connect::grants::BROWSE, "文件浏览\0", toggle_browse),
+                    (crate::connect::grants::UPLOAD, "文件上传\0", toggle_upload),
+                    (crate::connect::grants::CHANGE, "文件修改\0", toggle_change),
+                    (crate::connect::grants::THEMES, "系统美化包\0", toggle_themes),
+                    (crate::connect::grants::TERMINAL, "远程终端\0", toggle_terminal),
+                    #[cfg(chaos_application_service)]
+                    (crate::connect::grants::CAPTURES, "截屏与录屏\0", toggle_captures),
+                ];
+                for (index, (bit, title, action)) in choices.iter().enumerate() {
+                    let y = top + 270 + index as i32 * 78;
+                    chaos_ui::compact_toggle_card(
                         &b,
                         page.body,
-                        top + y,
-                        70,
+                        y,
                         title.as_bytes(),
-                        Some(action),
+                        selected & *bit != 0,
+                        Some(*action),
                     );
                 }
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 270 + choices.len() as i32 * 78 + 12,
+                    70,
+                    "确认所选权限\0".as_bytes(),
+                    Some(submit_selected),
+                );
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 270 + choices.len() as i32 * 78 + 90,
+                    70,
+                    "拒绝连接\0".as_bytes(),
+                    Some(deny),
+                );
             }
         }
     }
@@ -321,8 +414,18 @@ unsafe extern "C" fn toggle_connection(event: *mut c_void) {
     }
 }
 
+#[cfg(chaos_application_service)]
+unsafe extern "C" fn toggle_discovery(event: *mut c_void) {
+    if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
+        p67::toggle_discovery();
+    }
+}
+
 unsafe extern "C" fn open_approval(event: *mut c_void) {
     if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
+        (*ptr::addr_of_mut!(CONNECT)).epoch = p67::pending();
+        (*ptr::addr_of_mut!(APPROVAL)).selected =
+            crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
         core_pages::open(APPROVAL_ID);
     }
 }
@@ -336,12 +439,57 @@ unsafe fn apply_choice(event: *mut c_void, choice: Permission) {
     }
 }
 
-unsafe extern "C" fn allow_transfer(event: *mut c_void) {
-    apply_choice(event, Permission::Transfer);
+unsafe fn apply_grants(event: *mut c_void, selected: u8) {
+    let page = &mut *ptr::addr_of_mut!(APPROVAL);
+    if page.visible && !page.submitted && core_pages::clicked(event) {
+        if let Some(epoch) = page.epoch {
+            page.submitted = p67::decide_grants(epoch, selected);
+            if page.submitted {
+                page.selected = selected;
+            }
+        }
+    }
 }
-unsafe extern "C" fn allow_read(event: *mut c_void) {
-    apply_choice(event, Permission::Read);
+
+unsafe extern "C" fn allow_full(event: *mut c_void) {
+    apply_grants(event, crate::connect::grants::ENABLED);
 }
+
+unsafe fn toggle_grant(event: *mut c_void, bit: u8) {
+    let page = &mut *ptr::addr_of_mut!(APPROVAL);
+    if page.visible && !page.submitted && core_pages::clicked(event) {
+        page.selected ^= bit;
+    }
+}
+
+unsafe extern "C" fn toggle_cubes(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::CUBES);
+}
+unsafe extern "C" fn toggle_browse(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::BROWSE);
+}
+unsafe extern "C" fn toggle_upload(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::UPLOAD);
+}
+unsafe extern "C" fn toggle_change(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::CHANGE);
+}
+unsafe extern "C" fn toggle_themes(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::THEMES);
+}
+unsafe extern "C" fn toggle_terminal(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::TERMINAL);
+}
+#[cfg(chaos_application_service)]
+unsafe extern "C" fn toggle_captures(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::CAPTURES);
+}
+
+unsafe extern "C" fn submit_selected(event: *mut c_void) {
+    let selected = (*ptr::addr_of!(APPROVAL)).selected;
+    apply_grants(event, selected);
+}
+
 unsafe extern "C" fn deny(event: *mut c_void) {
     apply_choice(event, Permission::Deny);
 }

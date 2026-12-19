@@ -10,7 +10,7 @@ from run_p67_spp_probe import Radio, TARGET, build_probe, inputs, load_target_co
 from run_p67_stock_module_checks import RETURN, SCRATCH, UC_HOOK_CODE
 
 ENABLE, DISABLE, STATUS, PENDING = 7, 8, 9, 10
-OFF, STARTING, LISTENING, CONNECTED, STOPPING, RECOVERY = range(6)
+OFF, STARTING, LISTENING, CONNECTED, STOPPING, RECOVERY, AUTHORIZING = range(7)
 IDLE, STREAM, RETRY = 100_000, 5_000, 500_000
 
 
@@ -160,33 +160,33 @@ def verify(ap):
     assert m.closes == 1 and m.events[-1] == disconnect
     m.link_failure = False
     offer()
-    m.step(CONNECTED, STREAM)
+    m.step(AUTHORIZING, STREAM)
     m.now_ms += 9_999
-    m.step(CONNECTED, STREAM)
+    m.step(AUTHORIZING, STREAM)
     m.now_ms += 1
     m.step(LISTENING, IDLE)
     assert m.closes == 2 and m.events[-1] == disconnect
 
     offer()
-    m.step(CONNECTED, STREAM)
+    m.step(AUTHORIZING, STREAM)
     m.clock_failure = True
     m.step(LISTENING, RETRY)
     assert m.closes == 3 and m.events[-1] == disconnect
     m.clock_failure = False
     offer()
-    m.step(CONNECTED, STREAM)
+    m.step(AUTHORIZING, STREAM)
     m.eof = True
     m.step(LISTENING, IDLE)
     assert m.closes == 4
     m.eof = False
     offer()
-    m.step(CONNECTED, STREAM)
+    m.step(AUTHORIZING, STREAM)
     m.notify_proxy(1)
     m.step(LISTENING, IDLE)
     assert m.closes == 5 and m.events[-1] == encrypted
 
     offer()
-    m.step(CONNECTED, STREAM)
+    m.step(AUTHORIZING, STREAM)
     assert m.ui(DISABLE) and m.ui(ENABLE)
     m.responses[stop] = 6
     m.step(STOPPING, RETRY)

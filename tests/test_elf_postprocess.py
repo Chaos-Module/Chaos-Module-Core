@@ -69,5 +69,39 @@ class MemoryHelperRelocationTests(unittest.TestCase):
         self.verify([(0, 2, 10), (4, 1, 30)], rejected=True)
 
 
+class CoreBranchTests(unittest.TestCase):
+    def test_fixed_call_is_resolved_and_absolute_word_stays_relocatable(self):
+        from toolchain.core_branches import resolve
+        from elftools.elf.elffile import ELFFile
+        from io import BytesIO
+        source = module_fixture([(0, 2, 10), (4, 1, 2)])
+        linked = b"\x00\xf0\x00\xf8" + bytes(4)
+        result, count = resolve(source, linked)
+        self.assertEqual((count, len(result)), (1, len(source) - 8))
+        obj = ELFFile(BytesIO(result))
+        self.assertEqual(obj.get_section_by_name(".text").data(), linked[:4] + b"\xff\xf7\xfe\xff")
+        table = obj.get_section_by_name(".rel.text")
+        self.assertEqual(table.num_relocations(), 1)
+        rel = table.get_relocation(0)
+        self.assertEqual((rel["r_offset"], rel["r_info_sym"], rel["r_info_type"]), (4, 1, 2))
+
+    def test_calls_cannot_change_kind_or_target(self):
+        from toolchain.core_branches import resolve
+        source = module_fixture([(0, 2, 10), (4, 1, 2)])
+        for linked in (b"\x00\xf0\x01\xf8", b"\x00\xf0\x00\xb8", bytes(4)):
+            with self.assertRaises(ValueError):
+                resolve(source, linked + bytes(4))
+        with self.assertRaisesRegex(ValueError, "Overlapping"):
+            resolve(module_fixture([(0,2,10), (2,1,2)]), b"\0\xf0\0\xf8" + bytes(4))
+
+    def test_backwards_tail_branch_and_nonzero_addend(self):
+        from toolchain.core_branches import branch_destination, resolve, JUMP
+        self.assertEqual(branch_destination(b"\xff\xf7\xfc\xbf", 4, JUMP), 0)
+        # A noncanonical addend stays with the firmware loader.
+        source = module_fixture([(0, 2, 10), (4, 1, 2)])
+        source = source.replace(b"\xff\xf7\xfe\xff", b"\xff\xf7\xfc\xff", 1)
+        self.assertEqual(resolve(source, bytes(8)), (source, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

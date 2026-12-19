@@ -29,12 +29,22 @@ def verify(target):
         assert package["id"] == module["id"] and package["package_sha256"] == module["sha256"]
         assets[f'_lua/_Lua/cube-{module["id"]}.bin'] = path.read_bytes()
     assert set((base / "cube").rglob("*.cube")) == files
-    assert {p.name for p in (base / "core").glob("*.bin")} == {"chaos-core.bin", "chaos-full.bin"}
-    for variant in ("core", "full"):
+    expected_installers = {"chaos-little.bin", "chaos-full.bin"}
+    assert {p.name for p in (base / "core").glob("*.bin")} == expected_installers
+    assert set(manifest["installers"]) == expected_installers
+    for variant in ("little", "full"):
         path = base / "core" / f"chaos-{variant}.bin"
         data = path.read_bytes()
         assert hashlib.sha256(data).hexdigest() == manifest["installers"][path.name]
-        records = [r for r in parse_container(data) if Path(r["name"]).name.startswith("cube-")]
+        assert data[0x68:0xa8].split(b"\0", 1)[0] == f"Chaos {variant.title()} {target}".encode()
+        report_path = ROOT / "build" / target / "release" / ("core" if variant == "little" else "full")
+        report = json.loads((report_path / "build-report.json").read_text(encoding="utf-8"))
+        assert report["edition"] == variant.title() and report["installer"]["sha256"] == manifest["installers"][path.name]
+        assert {p["id"]: p["package_sha256"] for p in report["cube_intake"]["packages"]} == {
+            m["id"]: m["sha256"] for m in manifest["modules"]}
+        contents = parse_container(data)
+        assert not any(r["name"].endswith((".cube", ".ko")) for r in contents)
+        records = [r for r in contents if Path(r["name"]).name.startswith("cube-")]
         assert len(records) == (len(files) if variant == "full" else 0)
         assert {r["name"]: r["payload"] for r in records} == (assets if variant == "full" else {})
     print(f"{target}: both installers and {len(files)} standalone Cubes verified")

@@ -92,7 +92,7 @@ class CubeProbe(CoreProbe):
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
         assert self.files[REGISTRATION] == b"waiting_ui\n"
-        self.tick(50)
+        self.tick(16)
         assert self.files[REGISTRATION] == b"registered\n"
         assert self.worker is not None
         assert self.advance() == 1_000_000
@@ -315,7 +315,9 @@ class CubeUiProbe(CubeProbe):
         return 0
 
     def create_timer(self, callback, period, context):
-        if period not in (1, 8, 15, 16, 250, 1000):
+        # The 043 init task now requests registration at 16ms. Only
+        # registration may create this timer from outside the UI phase.
+        if (period == 16 and not self.ui_phase) or period not in (1, 8, 15, 16, 250, 1000):
             return super().create_timer(callback, period, context)
         assert self.ui_phase and context == 0
         handle = self.alloc(4)
@@ -387,7 +389,7 @@ def verify_connect_pages(ap, package, build):
     probe = ConnectUiProbe(ap, package)
     handle = probe.load((build / "chaos_core.ko").read_bytes(), b"chaos_connect_ui")
     assert handle in probe.allocations
-    probe.tick(50)
+    probe.tick(16)
     _, data, _, _, data_size = probe.words(handle + 0x74, 5)
     with (build / "chaos_core.elf").open("rb") as stream:
         elf = ELFFile(stream)
@@ -397,7 +399,7 @@ def verify_connect_pages(ap, package, build):
         alignment = bss["sh_addralign"]
         assert data_size == (initialized + alignment - 1) // alignment * alignment + bss["sh_size"]
         symbols = {}
-        for name in ("PENDING", "DECISION", "RESOLVED"):
+        for name in ("PENDING", "DECISION", "RESOLVED", "GRANT_DECISION", "GRANTS_RESOLVED"):
             suffix = f"chaos_core7connect3p67{len(name)}{name}"
             symbol, = [symbol for symbol in elf.get_section_by_name(".symtab").iter_symbols()
                        if symbol.name.split(".", 1)[0].endswith(suffix)]
@@ -439,37 +441,52 @@ def verify_connect_pages(ap, package, build):
     assert probe.navigation[-1] == page_prefix | 6
     probe.unmount(5, connect)
     approval = probe.mount(6)
-    choices = ("允许投递模块", "仅查看模块状态", "拒绝连接")
-    assert probe.visible("仅本次连接", *choices)
-    for choice in choices:
+    actions = ("完整访问", "确认所选权限", "拒绝连接")
+    toggles = ("模块管理", "文件浏览", "文件上传", "文件修改", "系统美化包", "远程终端", "截屏与录屏")
+    assert probe.visible("仅本次连接", *actions, *toggles)
+    for choice in actions:
         assert probe.nodes[probe.label(choice)["parent"]]["size"] == (324, 70)
     set_state("PENDING", 32)
-    probe.select("允许投递模块")
-    assert probe.words(symbols["DECISION"]) == (0,)
-    probe.tick(250)
-    assert probe.visible("连接请求已结束") and not any(probe.visible(choice) for choice in choices)
+    probe.select("完整访问")
+    assert probe.words(symbols["GRANT_DECISION"]) == (0,)
     probe.unmount(6, approval)
 
-    for epoch, permission, title, feedback in (
-        (32, 3, "允许投递模块", "已允许投递"),
-        (33, 2, "仅查看模块状态", "已允许查看"),
-        (34, 1, "拒绝连接", "已拒绝连接"),
+    for epoch, title, mask, feedback in (
+        (32, "完整访问", 127, "已按选择授权"),
+        (33, "确认所选权限", 3, "已按选择授权"),
+        (34, "拒绝连接", None, "已拒绝连接"),
+        (35, "确认所选权限", 1, "已按选择授权"),
     ):
         set_state("PENDING", epoch)
         approval = probe.mount(6)
+        if mask == 1:
+            probe.select("截屏与录屏")
+            probe.tick(250)
         probe.select(title)
-        decision = (epoch << 2) | permission
-        assert probe.words(symbols["DECISION"]) == (decision,)
+        legacy = mask is None
+        pending = "DECISION" if legacy else "GRANT_DECISION"
+        resolved = "RESOLVED" if legacy else "GRANTS_RESOLVED"
+        decision = ((epoch << 3) | 1) if legacy else ((epoch << 8) | mask)
+        assert probe.words(symbols[pending]) == (decision,)
         probe.tick(250)
         assert probe.visible("正在确认")
-        set_state("DECISION", 0)
+        set_state(pending, 0)
         set_state("PENDING", 0)
-        set_state("RESOLVED", decision)
+        set_state(resolved, decision)
         probe.tick(250)
         assert probe.visible(feedback)
         probe.unmount(6, approval)
+        set_state(resolved, 0)
 
     connect = probe.mount(5)
+    set_state("PENDING", 36)
+    before = len(probe.navigation)
+    probe.tick(250)
+    assert probe.navigation[before:] == [page_prefix | 6]
+    probe.tick(250)
+    assert len(probe.navigation) == before + 1
+    set_state("PENDING", 0)
+    probe.tick(250)
     probe.select("启用")
     probe.tick(250)
     assert probe.visible("未连接")
@@ -783,6 +800,29 @@ def verify_resource_monitor(ap, package, core, contents):
 
 def verify_delayed_automatic_start(ap, package, core, contents, report):
     if not package["bundled_asset"]:
+        first = CubeProbe(ap, package)
+        first.boot(core)
+        p = first.paths
+        assert not first.registrations and p["published"] not in first.files
+        first.transfer(contents)
+        first.request_lifecycle(b"active\n")
+        assert first.files[p["enabled_path"]] == b"1"
+        reboot = CubeProbe(ap, package)
+        reboot.files.update(first.files)
+        reboot.directories.update(first.directories)
+        reboot.boot(core)
+        assert reboot.files[p["load_result"]] == b"waiting_ui\n"
+        reboot.tick(150)
+        reboot.advance()
+        assert reboot.files[p["load_result"]] == b"active\n"
+        reboot.request_lifecycle(b"disabled\n", request="disable_request")
+        assert p["module_path"] not in reboot.files and p["published"] not in reboot.files
+        clean = CubeProbe(ap, package)
+        clean.files.update(reboot.files)
+        clean.directories.update(reboot.directories)
+        clean.boot(core)
+        assert not clean.registrations and p["published"] not in clean.files
+        print("Little: phone install survived reboot and removal stayed removed.")
         return
     probe = CubeProbe(ap, package)
     p = probe.paths

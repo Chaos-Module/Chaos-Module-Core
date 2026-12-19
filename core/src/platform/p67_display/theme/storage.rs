@@ -135,6 +135,44 @@ impl Catalog {
         }
         Ok(())
     }
+
+    pub(super) fn raw(&self) -> [u8; 128] {
+        self.bytes
+    }
+
+    /// Reserve a previously empty row for a new package. The caller publishes
+    /// the moved payload before committing this exact 128-byte catalog.
+    pub(super) unsafe fn reserve(&mut self, name: &[u8]) -> Result<u8, i32> {
+        if !(1..=12).contains(&name.len()) || name.iter().any(|&b| !(32..127).contains(&b)) {
+            return Err(-22);
+        }
+        if self.names.iter().any(|row| row.starts_with(name) && row[name.len()] == 0) {
+            return Err(-17);
+        }
+        let row = self
+            .bytes
+            .chunks_exact(16)
+            .position(|line| line.iter().all(|&b| matches!(b, 0 | 10 | 13 | 32)))
+            .ok_or(-28)?;
+        let slot = (1..=8)
+            .find(|&candidate| self.rows[candidate - 1] == 8)
+            .ok_or(-28)?;
+        let line = &mut self.bytes[row * 16..row * 16 + 16];
+        line.fill(32);
+        line[0] = b'0';
+        line[1] = b'0' + slot as u8;
+        line[2] = b' ';
+        line[3..3 + name.len()].copy_from_slice(name);
+        line[15] = b'\n';
+        self.rows[slot - 1] = row;
+        self.names[slot - 1] = [0; 13];
+        self.names[slot - 1][..name.len()].copy_from_slice(name);
+        Ok(slot as u8)
+    }
+
+    pub(super) unsafe fn publish(self, kind: usize) -> Result<(), i32> {
+        commit(LIST[kind], TMP[kind], &self.bytes)
+    }
 }
 unsafe fn exists(path: &[u8], kind: usize) -> bool {
     if kind == 1 {

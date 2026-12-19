@@ -487,6 +487,9 @@ local function staged_matches(path, expected, source)
       a, b = adler_block(chunk, a, b)
       left, processed = left - #chunk, processed + #chunk
       if direct_package then
+        if active_progress and path == PACKAGE_CORE and not source and processed % 16384 == 0 then
+          active_progress.steps(26 + 69 * (expected.size - left) / expected.size, 100)
+        end
         checkpoint(source and 2 * #chunk or #chunk)
       elseif left > 0 and processed >= 65536 then cooperate(); processed = 0 end
     end
@@ -534,6 +537,27 @@ sync_boot_core = function()
 end
 -- @CHAOS_COMPAT_END@
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
+-- On a fresh 043 launch the Cube worker must verify the catalog SHA-256,
+-- target, ABI and image before activation. Check archive availability here
+-- without replaying every byte in the foreground Lua VM. If seeking is
+-- unavailable, fall back to the complete installer checksum.
+local function check_archive(path, expected)
+  local opened, file = pcall(io.open, path, "rb")
+  if not opened or not file then return false end
+  local ok, matches = pcall(function()
+    local header, err = file:read(4)
+    if err or header ~= "PK\003\004" then return false end
+    if type(file.seek) ~= "function" then return nil end
+    local supported, length = pcall(file.seek, file, "end", 0)
+    if not supported or type(length) ~= "number" then return nil end
+    return length == expected.size
+  end)
+  local closed, result = pcall(file.close, file)
+  if not ok or not closed or not result then return false end
+  if matches == nil then return staged_matches(path, expected) end
+  return matches
+end
+
 local function deployment_steps()
   if direct_package and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
     return nil, "固件版本不匹配"
@@ -543,7 +567,7 @@ local function deployment_steps()
 -- @CHAOS_COMPAT_BEGIN@
     { name = "1 部署独立资源", body = function()
 -- @CHAOS_DIRECT_043@
-    { name = "1 检查安装器", percent = 75, body = function()
+    { name = "1 检查安装器", percent = 25, body = function()
 -- @CHAOS_COMPAT_END@
         local ready, why = ready_for_changes()
         if not ready then return false, why end
@@ -568,20 +592,21 @@ local function deployment_steps()
           return false, "安装器目录不匹配"
         end
         exec("mkdir " .. CHAOS_DIR)
-        local total, done = 0, 0
-        for _, name in ipairs(CORE_ASSETS) do total = total + PAYLOADS[name].size end
-        for _, name in ipairs(CORE_ASSETS) do
-          if not staged_matches(ASSETS_DIR .. "/" .. name, PAYLOADS[name]) then
+        local fresh = not state.loaded and module_loaded() == false
+            and read_registration() ~= build_rc()
+        for index, name in ipairs(CORE_ASSETS) do
+          local expected = PAYLOADS[name]
+          local verify = fresh and expected.native_cube and check_archive or staged_matches
+          if not verify(ASSETS_DIR .. "/" .. name, expected) then
             return false, "资源校验失败 " .. name
           end
-          done = done + PAYLOADS[name].size
-          if active_progress then active_progress.steps(done * 0.75, total) end
+          if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
           checkpoint(4096)
         end
 -- @CHAOS_COMPAT_END@
         return true
       end },
-    { name = "2 保存选项", percent = direct_package and 76, body = function()
+    { name = "2 保存选项", percent = direct_package and 26, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
@@ -674,8 +699,9 @@ local function deployment_steps()
           -- issue a second insmod if the first job's outcome is uncertain.
           state.load_pending = true
           local deadline = type(os.time) == "function" and os.time() + 6
-          for _ = 1, 100 do
-            for _ = 1, 12 do cooperate() end
+          for attempt = 1, 110 do
+            local pause = attempt <= 4 and 1 or (attempt <= 12 and 3 or 12)
+            for _ = 1, pause do cooperate() end
             -- Core writes this receipt from its UI registration timer. A
             -- successful spawn alone does not mean the launcher has an app.
             local status = read_registration(receipt)

@@ -148,7 +148,7 @@ class CoreProbe(StockLoader):
         return 0
 
     def create_timer(self, callback, period, context):
-        assert callback & 1 and context == 0 and period in (50, 150, 400)
+        assert callback & 1 and context == 0 and period in (16, 150, 400)
         handle = self.alloc(4)
         self.timers[handle] = (callback, period)
         return handle
@@ -193,7 +193,7 @@ class CoreProbe(StockLoader):
 
     def boot(self, image):
         assert self.load(image, b"chaos_core_probe") in self.allocations
-        self.tick(50)
+        self.tick(16)
         assert self.worker is not None
         self.tick(150)
         assert self.advance() == 1_000_000

@@ -62,6 +62,109 @@ pub(crate) unsafe fn app_page() -> Option<(usize, u32)> {
     (owner != 0 && live == owner && APP_PAGE < image.pages?.count).then_some((index, APP_PAGE))
 }
 
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn validate_delivery_file(
+    kind: u8,
+    name: &[u8],
+    path: &[u8],
+) -> Result<(), i32> {
+    match kind {
+        1 => sfnt::check(path),
+        2 if name == b"animations.bin" => icons::validate_delivery_animation(path),
+        2 => icons::validate_delivery_image(path),
+        _ => Err(-22),
+    }
+}
+
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn delivery_catalog(kind: u8) -> Result<[u8; 128], i32> {
+    if !(1..=2).contains(&kind) {
+        return Err(-22);
+    }
+    storage::Catalog::load(usize::from(kind - 1)).map(|catalog| catalog.raw())
+}
+
+/// Publish a validated Android resource package into the same fixed-slot
+/// catalog used by the System Appearance module. The caller owns a private
+/// staging directory and supplies the catalog bytes observed at BEGIN so a
+/// concurrent local edit cannot be overwritten.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn publish_delivery(
+    kind: u8,
+    package_name: &[u8],
+    source: &[u8],
+    file_count: u16,
+    has_asset: bool,
+    base_catalog: [u8; 128],
+) -> Result<(), i32> {
+    if !(1..=2).contains(&kind) || file_count == 0 || !has_asset {
+        return Err(-22);
+    }
+    let kind = usize::from(kind - 1);
+    let mut catalog = storage::Catalog::load(kind)?;
+    if catalog.raw() != base_catalog {
+        return Err(-116);
+    }
+    let slot = catalog.reserve(package_name)?;
+    let mut target = [0u8; 96];
+    let target = storage::path(kind, slot, b"", &mut target);
+    if kind == 1 && platform::directory::directory_exists(target) == Some(true) {
+        return Err(-17);
+    }
+    if !platform::native_modules::rename_path(source, target) {
+        return Err(-5);
+    }
+    if let Err(error) = catalog.publish(kind) {
+        if kind == 0 {
+            platform::native_modules::unlink_if_present(target);
+        } else {
+            remove_delivery_tree(target);
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(chaos_application_service)]
+unsafe fn remove_delivery_tree(path: &[u8]) {
+    let path_end = path.iter().position(|&byte| byte == 0).unwrap_or(path.len());
+    let path = &path[..path_end];
+    let mut rows = [chaos_sdk::DirectoryEntry::EMPTY; 16];
+    let mut offset = 0;
+    loop {
+        let count = platform::directory::read_cube_directory(
+            path.strip_prefix(b"/data/").unwrap_or(path),
+            offset,
+            &mut rows,
+        );
+        if count <= 0 {
+            break;
+        }
+        for row in &rows[..count as usize] {
+            let Some(name) = row.name_bytes() else { continue; };
+            let mut child = [0u8; 128];
+            let mut n = 0;
+            while n < path.len() && path[n] != 0 {
+                child[n] = path[n];
+                n += 1;
+            }
+            if n + 1 + name.len() + 1 > child.len() { continue; }
+            child[n] = b'/';
+            child[n + 1..n + 1 + name.len()].copy_from_slice(name);
+            child[n + 1 + name.len()] = 0;
+            if row.kind == chaos_sdk::ENTRY_DIRECTORY {
+                remove_delivery_tree(&child[..=n + name.len() + 1]);
+                platform::directory::remove_empty_directory(&child[..=n + name.len() + 1]);
+            } else {
+                platform::native_modules::unlink_if_present(&child[..=n + name.len() + 1]);
+            }
+        }
+        if count < rows.len() as i32 { break; }
+        offset += count as u32;
+    }
+    platform::directory::remove_empty_directory(path);
+}
+
 unsafe fn attach(owner: u32, page: u32) -> Result<i32, i32> {
     if !cube_runtime::starting(owner)
         || page == 0
