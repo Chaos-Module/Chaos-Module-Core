@@ -110,23 +110,12 @@ unsafe extern "C" fn color(obj: Obj, c: u32) {
     style(obj, 88, c);
     style(obj, 89, 255)
 }
-// UI thread only. One resident reference per size for the lifetime of the KO.
+#[path = "p65_font.rs"]
+mod p65_font;
 unsafe extern "C" fn font(obj: Obj, size: i32) {
-    static mut FONTS: [Obj; 4] = [ptr::null_mut(); 4];
-    let index = match size {
-        24 => 0,
-        28 => 1,
-        32 => 2,
-        36 => 3,
-        _ => return,
-    };
-    if FONTS[index].is_null() {
-        FONTS[index] = transmute::<usize, unsafe extern "C" fn(*const u8, i32, u32) -> Obj>(
-            LVX_FONT_CREATE,
-        )(b"MiSans-Regular\0".as_ptr(), size, 0);
-    }
-    if !FONTS[index].is_null() {
-        style(obj, 90, FONTS[index] as u32)
+    let face = p65_font::get(LVX_FONT_CREATE, size);
+    if !face.is_null() {
+        style(obj, 90, face as u32)
     }
 }
 type Callback = unsafe extern "C" fn(Obj);

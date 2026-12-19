@@ -1,7 +1,7 @@
 //! Actual target driver for shared native components; no business content.
 use core::ffi::c_void;
 use crate::platform;
-#[cfg(not(chaos_lvgl8))]
+#[cfg(not(any(chaos_lvgl8, chaos_p65)))]
 use crate::generated_symbols::SYMBOLS;
 
 const SCROLLING_HEADER: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/scrolling_header.bin\0").as_bytes();
@@ -31,8 +31,36 @@ pub(crate) unsafe fn titled_header(
     on_back: unsafe extern "C" fn(*mut c_void),
 ) -> chaos_ui::PageHeader {
     header_backdrop(root);
-    crate::ui::add_image(root, BACK_ICON, 6, 6);
-    chaos_ui::titled_header(&backend(), &crate::ui::overlay_backend(), root, title, on_back)
+    #[cfg(feature = "display-432x514")]
+    {
+        chaos_ui::watch_header(&backend(), &image_backend(), root, title,
+            (BACK_ICON.as_ptr().cast(), on_back), None)
+    }
+    #[cfg(not(feature = "display-432x514"))]
+    {
+        crate::ui::add_image(root, BACK_ICON, 6, 6);
+        chaos_ui::titled_header(&backend(), &crate::ui::overlay_backend(), root, title, on_back)
+    }
+}
+
+#[cfg(feature = "cube-intake")]
+pub(crate) unsafe fn home_header(root: *mut c_void) -> chaos_ui::PageHeader {
+    use crate::{core_pages::open_settings, ui};
+    header_backdrop(root);
+    #[cfg(feature = "display-432x514")]
+    {
+        const MORE: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_more.bin\0").as_bytes();
+        chaos_ui::watch_header(&backend(), &image_backend(), root, b"Chaos\0",
+            (BACK_ICON.as_ptr().cast(), ui::back_clicked), Some((MORE.as_ptr().cast(), open_settings)))
+    }
+    #[cfg(not(feature = "display-432x514"))]
+    {
+        ui::add_image(root, ui::ASSET_HEADER, 0, 0);
+        let overlay = ui::overlay_backend();
+        let header = chaos_ui::page_header(&overlay, root, ui::back_clicked);
+        (overlay.hit_create)(root, ui::SCREEN_W - 78, 6, 72, 72, open_settings);
+        header
+    }
 }
 
 unsafe extern "C" fn create(parent:*mut c_void)->*mut c_void {
@@ -60,9 +88,9 @@ unsafe extern "C" fn color(object:*mut c_void,c:u32) {
     platform::text_opacity(object,255);
 }
 unsafe extern "C" fn font(object:*mut c_void,size:i32) {
-    #[cfg(chaos_lvgl8)]
+    #[cfg(any(chaos_lvgl8, chaos_p65))]
     platform::lvx_style_apply(object, size as usize, 255, 0);
-    #[cfg(not(chaos_lvgl8))]
+    #[cfg(not(any(chaos_lvgl8, chaos_p65)))]
     {
         let style = match size {
             20 => SYMBOLS.style_misans_medium_20,

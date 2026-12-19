@@ -265,6 +265,21 @@ pub unsafe fn lvx_object_delete(obj: *mut c_void) {
     f(obj)
 }
 
+#[cfg(chaos_p65)]
+mod p65_font;
+#[cfg(chaos_p65)]
+pub unsafe fn lvx_style_apply(obj: *mut c_void, size: usize, opacity: u8, selector: u32) {
+    let font = p65_font::get(SYMBOLS.lvx_font_create, size as i32);
+    if !font.is_null() {
+        let apply: unsafe extern "C" fn(*mut c_void, *const c_void, u32) =
+            core::mem::transmute(SYMBOLS.lv_obj_set_style_text_font);
+        apply(obj, font, selector);
+    }
+    text_color(obj, chaos_ui::THEME.text);
+    text_opacity(obj, opacity);
+}
+
+#[cfg(not(chaos_p65))]
 /// Apply one of the firmware's own style objects (MiSans font sizes) to an object.
 #[inline(always)]
 pub unsafe fn lvx_style_apply(obj: *mut c_void, style: usize, opacity: u8, selector: u32) {
@@ -293,18 +308,21 @@ pub type LvBarCreateFn = unsafe extern "C" fn(parent: *mut c_void) -> *mut c_voi
 pub type LvBarSetRangeFn = unsafe extern "C" fn(bar: *mut c_void, min: i32, max: i32);
 pub type LvBarSetValueFn = unsafe extern "C" fn(bar: *mut c_void, value: i32, anim: u32);
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn lv_bar_create(parent: *mut c_void) -> *mut c_void {
     let f: LvBarCreateFn = core::mem::transmute(SYMBOLS.lv_bar_create);
     f(parent)
 }
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn lv_bar_set_range(bar: *mut c_void, min: i32, max: i32) {
     let f: LvBarSetRangeFn = core::mem::transmute(SYMBOLS.lv_bar_set_range);
     f(bar, min, max)
 }
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn lv_bar_set_value(bar: *mut c_void, value: i32, anim: u32) {
     let f: LvBarSetValueFn = core::mem::transmute(SYMBOLS.lv_bar_set_value);

@@ -8,7 +8,7 @@
 
 use core::ffi::c_void;
 
-#[cfg(not(chaos_lvgl8))]
+#[cfg(not(any(chaos_lvgl8, chaos_p65)))]
 use crate::generated_symbols::*;
 use crate::platform;
 
@@ -68,6 +68,7 @@ pub unsafe fn add_label(
 }
 
 /// Progress bar used by the memory and storage cards.
+#[cfg(not(chaos_p65))]
 pub unsafe fn add_bar(
     parent: *mut c_void,
     x: i32,
@@ -88,13 +89,13 @@ pub unsafe fn add_bar(
 }
 
 pub fn style_body() -> usize {
-    #[cfg(chaos_lvgl8)] { 24 }
-    #[cfg(not(chaos_lvgl8))] { SYMBOLS.style_misans_medium_24 }
+    #[cfg(any(chaos_lvgl8, chaos_p65))] { 24 }
+    #[cfg(not(any(chaos_lvgl8, chaos_p65)))] { SYMBOLS.style_misans_medium_24 }
 }
 
 pub fn style_title() -> usize {
-    #[cfg(chaos_lvgl8)] { 28 }
-    #[cfg(not(chaos_lvgl8))] { SYMBOLS.style_misans_medium_28 }
+    #[cfg(any(chaos_lvgl8, chaos_p65))] { 28 }
+    #[cfg(not(any(chaos_lvgl8, chaos_p65)))] { SYMBOLS.style_misans_medium_28 }
 }
 
 // ---- clock --------------------------------------------------------------
@@ -163,6 +164,13 @@ unsafe extern "C" fn overlay_hit(parent: *mut c_void, x: i32, y: i32, w: i32, h:
     hit
 }
 
+#[cfg(chaos_p65)]
+unsafe extern "C" fn overlay_progress(parent: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> *mut c_void {
+    if w != chaos_ui::THEME.card_w - 40 || h != 13 { return core::ptr::null_mut(); }
+    chaos_ui::watch_readout_progress(&crate::components::backend(), parent, x, y)
+}
+
+#[cfg(not(chaos_p65))]
 unsafe extern "C" fn overlay_progress(parent: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> *mut c_void {
     let bar = platform::lv_bar_create(parent);
     if !bar.is_null() {
@@ -196,7 +204,11 @@ unsafe extern "C" fn overlay_progress_set(bar: *mut c_void, percent: u32) {
 #[cfg(chaos_target_generated)]
 unsafe fn draw_progress(bar: *mut c_void, value: i32) {
     use chaos_ui::motion::ONE;
-    platform::lv_bar_set_value(bar, ((value + ONE / 2) / ONE).clamp(0, 100), 0);
+    let percent = ((value + ONE / 2) / ONE).clamp(0, 100);
+    #[cfg(chaos_p65)]
+    chaos_ui::watch_readout_set(&crate::components::backend(), bar, percent as u32);
+    #[cfg(not(chaos_p65))]
+    platform::lv_bar_set_value(bar, percent, 0);
 }
 
 pub const fn overlay_backend() -> chaos_ui::OverlayBackend {

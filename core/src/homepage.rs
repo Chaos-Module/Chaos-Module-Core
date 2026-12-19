@@ -64,11 +64,7 @@ pub unsafe fn mount(root:*mut c_void) {
     if root.is_null() {return;}
     ROOT=root;CONTENT=ptr::null_mut();DIRTY=true;
     BODY_ROOT=chaos_ui::page_surface(&components::backend(),root);
-    components::header_backdrop(root);
-    ui::add_image(root,ui::ASSET_HEADER,0,0);
-    let overlay=ui::overlay_backend();
-    CLOCK=chaos_ui::page_header(&overlay,root,ui::back_clicked).clock;
-    (overlay.hit_create)(root,ui::SCREEN_W-78,6,72,72,crate::core_pages::open_settings);
+    CLOCK = components::home_header(root).clock;
     resume();
 }
 pub unsafe fn resume() {
