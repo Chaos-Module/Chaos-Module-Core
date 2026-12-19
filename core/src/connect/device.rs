@@ -12,6 +12,10 @@ use crate::{
     platform::native_modules::{missing_file, rename_path, unlink_if_present},
 };
 
+#[cfg(chaos_application_service)]
+#[path = "media.rs"]
+mod media;
+
 const STAGE: &[u8] = b"/data/chaos/cube-connect.upload\0";
 const READ: i32 = platform::O_RDONLY | FS_O_NOFOLLOW;
 const WRITE: i32 = platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC | FS_O_NOFOLLOW;
@@ -68,8 +72,37 @@ impl DeviceMailboxes {
 }
 
 impl Mailboxes for DeviceMailboxes {
+    #[cfg(chaos_application_service)]
+    type Reader = Option<media::Reader>;
+    #[cfg(not(chaos_application_service))]
     type Reader = ();
     type Stage = Option<i32>;
+
+    #[cfg(chaos_application_service)]
+    const MEDIA: bool = true;
+
+    #[cfg(chaos_application_service)]
+    fn list_media(
+        &mut self,
+        path: &[u8],
+        offset: u32,
+        limit: u8,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        media::list(path, offset, limit, out)
+    }
+
+    #[cfg(chaos_application_service)]
+    fn stat_media(&mut self, path: &[u8]) -> Result<(bool, u32), Error> {
+        media::stat(path)
+    }
+
+    #[cfg(chaos_application_service)]
+    fn open_media(&mut self, path: &[u8]) -> Result<(Self::Reader, u32), Error> {
+        let reader = media::open(path)?;
+        let length = reader.len();
+        Ok((Some(reader), length))
+    }
 
     fn size(&mut self, path: Mailbox) -> Result<u32, Error> {
         if matches!(path, Mailbox::Incoming(_)) {
@@ -95,12 +128,21 @@ impl Mailboxes for DeviceMailboxes {
         close(fd).and(result)
     }
 
-    fn open(&mut self, path: Mailbox) -> Result<((), u32), Error> {
+    fn open(&mut self, path: Mailbox) -> Result<(Self::Reader, u32), Error> {
         self.length = self.read_snapshot(path)?;
-        Ok(((), self.length as u32))
+        Ok((Self::Reader::default(), self.length as u32))
     }
 
-    fn read(&mut self, _: &mut (), offset: u32, out: &mut [u8]) -> Result<usize, Error> {
+    fn read(
+        &mut self,
+        _reader: &mut Self::Reader,
+        offset: u32,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        #[cfg(chaos_application_service)]
+        if let Some(reader) = _reader {
+            return reader.read(offset, out);
+        }
         let start = offset as usize;
         let bytes = self.snapshot.get(start..self.length).ok_or(Error::Bad)?;
         let count = bytes.len().min(out.len());
@@ -108,7 +150,7 @@ impl Mailboxes for DeviceMailboxes {
         Ok(count)
     }
 
-    fn close(&mut self, _: ()) {
+    fn close(&mut self, _: Self::Reader) {
         self.length = 0;
     }
 

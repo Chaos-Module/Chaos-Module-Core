@@ -331,7 +331,7 @@ fn open_data_directory(
     open_data_directory_status(path, false)
 }
 
-fn open_data_directory_status(path: &[u8], distinguish_missing: bool)
+pub(crate) fn open_data_directory_status(path: &[u8], distinguish_missing: bool)
     -> Result<(i32, [u8; DATA_RELATIVE_PATH_BYTES + 7], usize), i32> {
     let mut absolute = [0; DATA_RELATIVE_PATH_BYTES + 7];
     absolute[..DATA_ROOT.len()].copy_from_slice(DATA_ROOT);
@@ -362,7 +362,7 @@ fn open_data_directory_status(path: &[u8], distinguish_missing: bool)
     }
 }
 
-fn read_entries(fd: i32, mut offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
+pub(crate) fn read_entries(fd: i32, mut offset: u32, rows: &mut [DirectoryEntry]) -> Result<usize, i32> {
     let mut written = 0;
     loop {
         if written == rows.len() {
