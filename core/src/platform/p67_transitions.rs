@@ -339,7 +339,10 @@ impl Backend for Native {
         display::power() == 2
     }
     fn home(&mut self) -> bool {
-        unsafe { top_id() == 16 }
+        // On .031 the application grid has its own activity. The dial
+        // becomes foreground again when exiting via the side button.
+        let id = unsafe { top_id() };
+        id == 16 || cfg!(chaos_p65) && id == 1
     }
     fn front(&mut self, id: u32) -> bool {
         unsafe { front(id) }
