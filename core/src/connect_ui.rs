@@ -184,12 +184,10 @@ unsafe extern "C" fn connect_tick(timer: *mut c_void) {
 unsafe extern "C" fn approval_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(APPROVAL);
     if state.visible && state.timer == timer {
-        if let Some(epoch) = p67::pending() {
-            if state.epoch != Some(epoch) {
-                state.epoch = Some(epoch);
-                state.submitted = false;
-                state.view = None;
-            }
+        // A replacement phone must never inherit the actions already on screen.
+        // A blank permissions page may pick up its first request only.
+        if state.epoch.is_none() {
+            state.epoch = p67::pending();
         }
         refresh(state, true);
     }
