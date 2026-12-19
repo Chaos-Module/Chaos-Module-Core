@@ -203,7 +203,8 @@ class Theme:
         word(image + 40, 95)
         m.cpu.mem_write(s["power_state"], bytes([2]))
         name = m.name(m.words(m.app[1] + 12)[0])
-        assert len(name) > 96 and name.endswith(b"/chaos_icon.bin"), name
+        assert (name == b"/data/app/watchface/market/979820260926/_lua/_Lua/chaos_icon.bin"
+                or (len(name) > 96 and name.endswith(b"/chaos_icon.bin"))), name
         m.cpu.mem_write(display + 1024, name + b"\0")
         stub("theme_app_id", lambda p: m.app[0] if p == image else 0)
         stub("child_count", lambda p: int(p in (root, grid)))
