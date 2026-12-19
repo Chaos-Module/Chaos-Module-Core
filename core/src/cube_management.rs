@@ -281,7 +281,7 @@ impl Page {
     #[cfg(chaos_target_generated)]
     unsafe fn start_slide(&mut self, outgoing: Option<PageLayer>, retired: Retired,
         previous: Option<Screen>, interrupted: Option<(Screen, bool, chaos_ui::motion::Spring)>,
-        skip: bool)
+        skip: bool, preparing: Option<u32>)
     {
         let (Some(outgoing), Some(incoming), Some(previous)) = (outgoing, self.layer, previous)
             else { return; };
@@ -291,7 +291,7 @@ impl Page {
             target == self.screen && was_forward != forward
         }).map(|(_, _, spring)| spring);
         if let Some(motion) = PageTransition::with_layers(
-            outgoing.pair(incoming, forward), forward, spring, slide_tick)
+            outgoing.pair(incoming, forward), forward, spring, preparing, slide_tick)
         {
             platform::lv_obj_clear_flag(outgoing.canvas, chaos_ui::FLAG_HIDDEN);
             self.slide = Some(Slide { motion, _retired: retired, previous, forward });
@@ -529,6 +529,8 @@ unsafe fn refresh(page: &mut Page) {
     page.stop_reflow();
     let b = components::backend();
     #[cfg(chaos_target_generated)]
+    let preparing = PageTransition::preparing();
+    #[cfg(chaos_target_generated)]
     let outgoing = page.layer.take();
     #[cfg(chaos_target_generated)]
     let mut retired = Retired(outgoing);
@@ -570,7 +572,7 @@ unsafe fn refresh(page: &mut Page) {
             #[cfg(chaos_target_generated)]
             page.schedule_reflow();
             #[cfg(chaos_target_generated)]
-            page.start_slide(outgoing, retired, old_screen, interrupted, skip_transition);
+            page.start_slide(outgoing, retired, old_screen, interrupted, skip_transition, preparing);
             return;
         }
     }
@@ -645,7 +647,7 @@ unsafe fn refresh(page: &mut Page) {
             _ => false,
         };
         if !matched {
-            page.start_slide(outgoing, retired, old_screen, interrupted, skip_transition);
+            page.start_slide(outgoing, retired, old_screen, interrupted, skip_transition, preparing);
         }
     }
 }

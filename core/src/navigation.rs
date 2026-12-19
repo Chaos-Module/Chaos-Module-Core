@@ -256,6 +256,7 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     }
     match request {
         Some(Request::Open(descriptor, module)) => {
+            let preparing = PageTransition::preparing();
             let Some(layer) = PageLayer::create(ROOT) else {
                 if DEPTH == 0 { capture_gesture(STACK[0].layer.canvas, false); }
                 return;
@@ -277,13 +278,13 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
             bind_back_gesture(surface);
             capture_gesture(surface, true);
             next.resume();
-            if !start_transition(true) {
+            if !start_transition(true, preparing) {
                 if DEPTH == 1 { capture_gesture(previous.layer.canvas, false); }
                 set_visible(previous.layer.canvas, false);
             }
         }
         Some(Request::Back) if DEPTH > 0 => {
-            if !start_transition(false) {
+            if !start_transition(false, None) {
                 pop();
                 dispatch_follow_up();
             }
@@ -292,13 +293,13 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     }
 }
 
-unsafe fn start_transition(forward: bool) -> bool {
+unsafe fn start_transition(forward: bool, preparing: Option<u32>) -> bool {
     let lower = STACK[DEPTH - 1];
     let upper = STACK[DEPTH];
     set_visible(lower.layer.canvas, true);
     set_visible(upper.layer.canvas, true);
     let Some(mut transition) = PageTransition::with_layers(
-        lower.layer.behind(upper.layer), forward, None, animate_transition,
+        lower.layer.behind(upper.layer), forward, None, preparing, animate_transition,
     )
         else { return false; };
     if !forward && matches!(FOLLOW_UP, Some(Request::Back)) { transition.expedite(); }

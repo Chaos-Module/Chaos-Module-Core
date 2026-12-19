@@ -69,8 +69,12 @@ pub(crate) struct PageTransition {
 }
 
 impl PageTransition {
+    pub(crate) unsafe fn preparing() -> Option<u32> {
+        if cfg!(chaos_application_service) { platform::motion_milliseconds() } else { None }
+    }
+
     pub(crate) unsafe fn with_layers(layers: Layers, forward: bool,
-        interrupted: Option<Spring>, tick: platform::LvTimerCb) -> Option<Self>
+        interrupted: Option<Spring>, preparing: Option<u32>, tick: platform::LvTimerCb) -> Option<Self>
     {
         if crate::motion::reduced_motion() { return None; }
         let shade = chaos_ui::page_scrim(&components::backend(), layers.background);
@@ -87,6 +91,15 @@ impl PageTransition {
         let mut transition = Self { timer, spring, layers, shade,
             last_ms: platform::motion_milliseconds(), painted: None };
         transition.retarget(forward, Preset::Navigation);
+        // Mounting a page can already occupy the display interval. Sample the
+        // same spring on this first paint, crediting at most one frame. Never
+        // jump ahead on a drag, a reversal, or a discontinuous device clock.
+        if interrupted.is_none() {
+            if let Some((start, now)) = preparing.zip(transition.last_ms) {
+                let elapsed = now.wrapping_sub(start);
+                if elapsed < 1_000 { transition.spring.advance(elapsed.min(period)); }
+            }
+        }
         transition.paint();
         Some(transition)
     }

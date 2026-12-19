@@ -14,13 +14,16 @@ pub(super) struct Key {
 
 pub(super) struct Retired {
     layer: Option<Body>,
+    preparing: Option<u32>,
     image: Option<platform::file_image::Image>,
 }
 
 impl Retired {
     pub(super) unsafe fn take() -> Self {
         SURFACE = ptr::null_mut();
-        Self { layer: (*ptr::addr_of_mut!(PAGE_LAYER)).take(),
+        let layer = (*ptr::addr_of_mut!(PAGE_LAYER)).take();
+        let preparing = if layer.is_some() { PageTransition::preparing() } else { None };
+        Self { layer, preparing,
             image: (*ptr::addr_of_mut!(IMAGE)).take() }
     }
 
@@ -71,7 +74,7 @@ unsafe fn start(old: Retired, previous: Key, target: Key, layers: Layers, forwar
 {
     let spring = interrupted.filter(|slide| slide.previous == target
         && slide.forward != forward && slide.body_only == body_only).map(|slide| slide.spring);
-    if let Some(motion) = PageTransition::with_layers(layers, forward, spring, tick) {
+    if let Some(motion) = PageTransition::with_layers(layers, forward, spring, old.preparing, tick) {
         if body_only { platform::lv_obj_set_style_bg_opa(SURFACE, 0, 0); }
         SLIDE = Some(Slide { previous, forward, body_only, retired: old, motion });
     }

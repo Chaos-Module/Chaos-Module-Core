@@ -81,7 +81,7 @@ unsafe fn move_pointer((x, y): (i32, i32)) {
     if drag.start.is_none() {
         if dy >= SLOP && dy > dx.abs() { drag.vertical = true; return; }
         if dx < SLOP || dx < 2 * dy { return; }
-        if (&*ptr::addr_of!(TRANSITION)).is_none() && !start_transition(false) {
+        if (&*ptr::addr_of!(TRANSITION)).is_none() && !start_transition(false, None) {
             super::show_layers(true);
             drag.vertical = true;
             return;
