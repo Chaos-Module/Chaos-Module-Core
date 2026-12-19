@@ -123,6 +123,7 @@ def verify(ap, rom=None):
         (0x0C72FD4A, "pointer_create"), (0x0C72FD54, "pointer_type"),
         (0x0C72FD5C, "pointer_reader"),
         (0x0C8B96D8, "home_panels_reset"), (0x0C8B96DE, "home_prepare"),
+        (0x0C78273C, "transition_buffer_create"), (0x0C78275A, "transition_buffer_destroy"),
         (0x0C8125A4, "battery_level"), (0x0C9657B4, "home_cache_clean"),
         (0x0CA7489E, "property_get_bool"),
         (0x0C5FF4CE, "nuttx_opendir"), (0x0C5FF534, "nuttx_closedir"),
@@ -156,6 +157,8 @@ def verify(ap, rom=None):
     assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
     assert symbols["nuttx_usleep"] == 0x0C5098F1
     for key, target in {
+        "transition_init": 0x1C136A8D, "transition_snapshot": 0x1C149C15,
+        "transition_top_layer": 0x375265, "transition_frame_finish": 0x389E41,
         "home_cache_clean": 0x36FAB5,
         "system_layer": 0x3752A5, "pointer_create": 0x38556D, "pointer_type": 0x3856AD,
         "pointer_reader": 0x3856C5, "pointer_next": 0x385655, "pointer_reset": 0x385761,
@@ -223,6 +226,10 @@ def verify(ap, rom=None):
     calls = []
     def leaf(cpu, pc, size, user):
         calls.append(pc)
+        if pc == 0x1C167F70:
+            a, fill, n = (cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+            assert n <= 4096
+            cpu.mem_write(a, bytes([fill & 255]) * n)
         if leaves[pc] is not None:
             cpu.reg_write(UC_ARM_REG_R0, leaves[pc])
         cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
@@ -379,6 +386,40 @@ def verify(ap, rom=None):
     assert len(requests) == 1
     target, start = struct.unpack_from("<II", requests[0], 16)
     assert copied.startswith(b"com.xiaomi.miwear.home\0", target-DATA) and start == 0x1C137591
+    # Quick-app page creation and animation ABI. Exercise the .031 AP
+    # wrappers up to their two native animation sinks, including stack args.
+    slot = symbols["transition_table_slot"]
+    assert get(slot) == symbols["transition_table"]
+    assert get(get(slot)+24) == symbols["transition_show"]
+    assert get(symbols["theme_registry"]+24) == symbols["transition_registry_api"]
+    assert get(symbols["transition_registry_api"]+76) == symbols["transition_page"]
+    assert call("transition_page", 0x1A3) == page_list[0]
+    descriptor, ctx = ram+0x4000, ram+0x4200
+    call(0x0C82DD6D, 0x122, descriptor, ram+0x4400)
+    assert get(descriptor+20) == 0x01220000
+    for offset, callback_name in [(76, "create"), (80, "foreground"), (92, "hide"), (100, "destroy")]:
+        assert get(descriptor+offset) == symbols["transition_" + callback_name]
+    put(ctx+48, 0xC0FFEE)
+    call("transition_init", ctx)
+    assert [get(ctx+i*4) for i in range(13)] == [0x7FFF]*6 + [0] + [0x7FFF]*4 + [0, 0xC0FFEE]
+    sink_args = []
+    def animate(cpu, pc, size, user):
+        regs = [cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)]
+        stack = cpu.reg_read(UC_ARM_REG_SP)
+        sink_args.append([pc] + regs + [get(stack+i*4) for i in range(6)])
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    for name, pc, alpha, scale in (("enter", 0x1C1370BC, [0, 255], [204, 256]),
+                                    ("leave", 0x1C1371E8, [255, 0], [256, 204])):
+        hook = cpu.hook_add(UC_HOOK_CODE, animate, begin=pc, end=pc)
+        call("transition_init", ctx)
+        call("transition_"+name, 0x1230, 0x5551, ctx)
+        assert sink_args[-1] == [pc, 0x1230, *alpha, *scale, 200, 0, 0x5551, 0, 0], sink_args[-1]
+        put(ctx + 28, 216, 257, 173, 17, 9)
+        call("transition_"+name, 0x1230, 0x5551, ctx)
+        assert sink_args[-1] == [pc, 0x1230, *alpha, *scale, 173, 17, 0x5551, ctx+28, 9], sink_args[-1]
+        cpu.hook_del(hook)
+    assert get(CODE+0x167694) == symbols["transition_pm_stay"]
+    assert get(CODE+0x1666A4) == symbols["transition_pm_relax"]
     # Stock NSH and PTY. The scheduler and semaphore leaves are modeled.
     assert symbols["terminal_task_spawn"] == symbols["nuttx_task_spawn"]
     assert symbols["terminal_attr_init"] == symbols["nuttx_spawnattr_init"]
