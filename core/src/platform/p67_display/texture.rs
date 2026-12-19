@@ -117,6 +117,39 @@ impl Texture {
         home::clean(self);
         Some(self.handle())
     }
+    /// Build an immutable I8 descriptor in a detached slot. Keep the palette
+    /// and index plane together so state changes need no full-size ARGB copy.
+    #[cfg(chaos_p65)]
+    pub unsafe fn indexed(
+        &mut self,
+        batch: &mut Batch,
+        w: u8,
+        h: u8,
+        decode: impl FnOnce(&mut [u8]) -> bool,
+    ) -> Option<u32> {
+        if w == 0 || h == 0 || !self.retire(batch) {
+            return None;
+        }
+        let bytes = 1024 + usize::from(w) * usize::from(h);
+        let storage = self.storage.prepare(bytes.div_ceil(4))?;
+        let payload = slice::from_raw_parts_mut(storage.as_mut_ptr().cast(), bytes);
+        if !decode(payload) {
+            self.storage.clear();
+            return None;
+        }
+        home::clean_buf(payload.as_ptr(), bytes);
+        self.descriptor = [
+            0x0a19,
+            u32::from(h) << 16 | u32::from(w),
+            u32::from(w),
+            bytes as u32,
+            payload.as_ptr() as u32,
+            0,
+            0,
+        ];
+        home::clean(self);
+        Some(self.handle())
+    }
     /// Return false when a busy GPU requires deferred retirement. No frees
     /// are issued from a delete callback or while a view is still attached.
     pub unsafe fn retire(&mut self, batch: &mut Batch) -> bool {
