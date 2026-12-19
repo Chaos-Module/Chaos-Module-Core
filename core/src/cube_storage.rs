@@ -54,6 +54,11 @@ pub(super) fn prepare(p: &ApprovedPackage, slot: &mut WorkerSlot) {
         ]);
         move_if_absent(&previous_result, &retired);
     }
+    if p.detached() && p.archive.size == 0 {
+        // This target has only ever used authenticated A/B deployments.
+        slot.storage_ready = true;
+        return;
+    }
     let archive = old(p, b".cube");
     let folder = &p.data_directory[..p.data_directory.len() - 1];
     let file = &p.module_path[folder.len() + 1..p.module_path.len() - 1];

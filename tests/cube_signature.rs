@@ -186,3 +186,29 @@ fn publish_trial_confirm_rollback_and_remove() {
         }
     }
 }
+
+#[test]
+fn signed_only_first_install_has_no_legacy_fallback() {
+    use update_state::{Bank, State};
+    let base = Identity {
+        code: 0,
+        hash: [19; 32],
+    };
+    let new = State::new(true, base);
+    assert_eq!(new.live, Bank::Empty);
+    assert!(new.offer(base).is_none());
+    let forged = State {
+        live: Bank::Legacy,
+        ..new
+    };
+    assert!(State::decode(&forged.encode(), base).is_none());
+    let first = Identity {
+        code: 1,
+        hash: [24; 32],
+    };
+    let pending = new.offer(first).unwrap().0.begin().unwrap();
+    assert!(State::decode(&pending.encode(), base).unwrap().rollback() == new);
+    let installed = pending.confirm().unwrap();
+    assert_eq!(installed.live, Bank::A);
+    assert!(installed.removed().offer(base).is_none());
+}

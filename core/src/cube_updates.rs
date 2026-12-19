@@ -229,6 +229,9 @@ impl Update {
     fn check(&mut self, p: &ApprovedPackage) -> Result<&'static [u8], IntakeError> {
         let (bank, id) = self.selected();
         if bank == Bank::Legacy {
+            if UPDATE_POLICY.baseline == 0 {
+                return Err(IntakeError::Rejected);
+            }
             verify_file(p.published, &p.archive, None)?;
             verify_file(p.module_path, &p.module, None)?;
             self.cached = None;

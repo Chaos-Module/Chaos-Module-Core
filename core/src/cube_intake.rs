@@ -1213,6 +1213,9 @@ fn verify_bytes(
     input: i32,
     copy: Option<CopySpan>,
 ) -> Result<(), IntakeError> {
+    if artifact.size == 0 {
+        return Err(IntakeError::Rejected);
+    }
     let mut digest = Sha256::new();
     // The signed intake worker has a 24 KiB stack. Keep the smaller
     // buffer on the 8 KiB worker used by other targets.

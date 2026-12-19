@@ -43,7 +43,11 @@ pub const BYTES: usize = 112;
 impl State {
     pub fn new(legacy: bool, floor: Identity) -> Self {
         Self {
-            live: if legacy { Bank::Legacy } else { Bank::Empty },
+            live: if legacy && floor.code != 0 {
+                Bank::Legacy
+            } else {
+                Bank::Empty
+            },
             floor,
             waiting: Bank::Empty,
             next: NONE,
@@ -52,7 +56,7 @@ impl State {
     }
 
     pub fn offer(&self, candidate: Identity) -> Option<(Self, Bank)> {
-        if self.trying {
+        if self.trying || candidate.code == 0 {
             return None;
         }
         let previous = if self.waiting == Bank::Empty {
@@ -149,7 +153,7 @@ impl State {
         };
         if state.floor.code < baseline.code
             || (state.floor.code == baseline.code && state.floor != baseline)
-            || (state.live == Bank::Legacy && state.floor != baseline)
+            || (state.live == Bank::Legacy && (baseline.code == 0 || state.floor != baseline))
             || (matches!(state.live, Bank::A | Bank::B) && state.floor == baseline)
         {
             return None;
