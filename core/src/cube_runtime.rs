@@ -663,7 +663,10 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         }
     }
     #[cfg(chaos_application_service)]
-    local::tick();
+    {
+        crate::screen_timeout::transfer::tick();
+        local::tick();
+    }
     #[cfg(any(chaos_application_service, chaos_p65))]
     platform::p67_apps::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]

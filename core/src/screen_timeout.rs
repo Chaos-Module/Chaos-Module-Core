@@ -27,3 +27,6 @@ pub(crate) fn set_ms(milliseconds:u32)->i32 {
     #[cfg(not(chaos_target_generated))]
     {-19}
 }
+
+#[cfg(chaos_application_service)]
+pub(crate) mod transfer;

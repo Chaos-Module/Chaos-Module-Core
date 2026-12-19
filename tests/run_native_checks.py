@@ -144,6 +144,7 @@ def main():
             ("health_storage","tests/health_storage.rs",[]),
             ("scene_memory","tests/scene_memory.rs",[]),
             ("calendar","tests/calendar.rs",[]),
+            ("transfer_display","tests/transfer_display.rs",[]),
             ("terminal","tests/terminal.rs",[]),
             ("bluetooth_name","tests/bluetooth_name.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),

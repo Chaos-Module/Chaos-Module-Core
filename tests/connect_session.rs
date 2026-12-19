@@ -656,3 +656,26 @@ fn ordinary_file_changes_work_with_no_cube_grant_and_cannot_publish_requests() {
     assert_eq!(request(&mut session, 13, 7, &publish).0, 3);
     assert_eq!(store.0.borrow().calls, ["mkdir", "remove", "rename"]);
 }
+
+#[test]
+fn cube_display_lease_follows_accepted_progress_and_drops_on_abort_or_close() {
+    let mut session = Session::new(Store::default(), &module, 81);
+    request(&mut session, 1, 1, b"CCA1");
+    assert!(session.decide(81, Some(true), 2));
+    assert_eq!(session.cube_progress(), None);
+    assert_eq!(open_write(&mut session, 20, TEMP, 9), 0);
+    assert_eq!(session.cube_progress(), Some(20));
+    request(&mut session, 21, 0x31, b"ping");
+    assert_eq!(session.cube_progress(), Some(20));
+    assert_eq!(request(&mut session, 22, 0x21, b"\0\0\0\x00123456789").0, 0);
+    assert_eq!(session.cube_progress(), Some(22));
+    assert_eq!(request(&mut session, 23, 0x22, &0xcbf4_3926u32.to_le_bytes()).0, 0);
+    assert_eq!(session.cube_progress(), None);
+    request(&mut session, 24, 0x23, b"");
+    assert_eq!(open_write(&mut session, 25, TEMP, 9), 0);
+    request(&mut session, 26, 0x23, b"");
+    assert_eq!(session.cube_progress(), None);
+    assert_eq!(open_write(&mut session, 27, TEMP, 9), 0);
+    session.disconnect();
+    assert_eq!(session.cube_progress(), None);
+}

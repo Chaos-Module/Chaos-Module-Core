@@ -209,6 +209,7 @@ struct UploadName {
 struct Upload<S> {
     stage: S,
     name: UploadName,
+    progress_ms: u32,
     expected: u32,
     written: u32,
     crc: u32,
@@ -283,6 +284,17 @@ impl<'a, F: Mailboxes> Session<'a, F> {
             response: [0; MAX_RECORD],
             payload: [0; MAX_PAYLOAD],
         }
+    }
+
+    // Only a validated, unfinished Cube body may extend the display lease.
+    // Polls, status mailboxes and other file writes cannot renew it.
+    pub(crate) fn cube_progress(&self) -> Option<u32> {
+        let upload = self.state.upload.as_ref()?;
+        (self.state.auth == Authorization::Allowed
+            && self.state.mask & WRITE != 0
+            && !upload.committed
+            && matches!(upload.name.destination, Mailbox::Incoming(_)))
+            .then_some(upload.progress_ms)
     }
 
     pub(crate) fn pending_approval(&mut self, now_ms: u64) -> Option<u32> {
@@ -728,10 +740,10 @@ impl<F: Mailboxes> State<'_, F> {
                 self.close_reader();
                 Ok(0)
             }
-            0x20 if self.mask & WRITE != 0 => self.start_upload(data),
+            0x20 if self.mask & WRITE != 0 => self.start_upload(data, now_ms),
             0x20 if self.mask & FILE_WRITE != 0 && F::FILES => self.start_file_upload(data),
             0x21 if self.file_upload.is_some() => self.write_file(data),
-            0x21 if self.mask & WRITE != 0 => self.write(data),
+            0x21 if self.mask & WRITE != 0 => self.write(data, now_ms),
             0x22 if self.file_upload.is_some() => self.commit_file(data),
             0x22 if self.mask & WRITE != 0 => self.commit(data),
             0x23 if self.mask & WRITE != 0 => {
@@ -834,7 +846,7 @@ impl<F: Mailboxes> State<'_, F> {
         }
     }
 
-    fn start_upload(&mut self, data: &[u8]) -> Result<usize, Error> {
+    fn start_upload(&mut self, data: &[u8], now_ms: u64) -> Result<usize, Error> {
         if self.upload.is_some() || self.file_upload.is_some() {
             return Err(Error::Busy);
         }
@@ -859,6 +871,7 @@ impl<F: Mailboxes> State<'_, F> {
         }
         let stage = self.files.stage()?;
         self.upload = Some(Upload {
+            progress_ms: now_ms as u32,
             stage,
             name,
             expected,
@@ -941,7 +954,7 @@ impl<F: Mailboxes> State<'_, F> {
     }
 
 
-    fn write(&mut self, data: &[u8]) -> Result<usize, Error> {
+    fn write(&mut self, data: &[u8], now_ms: u64) -> Result<usize, Error> {
         let (offset, bytes) = data.split_at_checked(4).ok_or(Error::Bad)?;
         let offset = u32::from_le_bytes(offset.try_into().map_err(|_| Error::Bad)?);
         let upload = self.upload.as_mut().ok_or(Error::Sequence)?;
@@ -966,6 +979,7 @@ impl<F: Mailboxes> State<'_, F> {
         }
         upload.written += bytes.len() as u32;
         upload.crc = crc_update(upload.crc, bytes);
+        upload.progress_ms = now_ms as u32;
         Ok(0)
     }
 

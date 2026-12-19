@@ -337,6 +337,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             if !carrier.poll(socket, now) {
                 end_session(&server, carrier, &mut active);
             }
+            #[cfg(chaos_application_service)]
+            crate::screen_timeout::transfer::publish(carrier.cube_progress());
         }
         PENDING.store(
             carrier.pending_approval(now).unwrap_or(0),
@@ -377,6 +379,8 @@ fn clear_session(carrier: &mut Carrier<'_, DeviceMailboxes>, active: &mut Option
     if RESOLVED.load(Ordering::Acquire) & 7 != Permission::Deny as u32 {
         RESOLVED.store(0, Ordering::Release);
     }
+    #[cfg(chaos_application_service)]
+    crate::screen_timeout::transfer::publish(None);
     carrier.disconnect();
     *active = None;
 }

@@ -65,6 +65,11 @@ impl<'a, F: Mailboxes> Carrier<'a, F> {
         self.session.decide_media(epoch, now_ms)
     }
 
+    #[cfg(chaos_application_service)]
+    pub(crate) fn cube_progress(&self) -> Option<u32> {
+        self.session.cube_progress()
+    }
+
     pub(crate) fn authorized(&self) -> bool {
         self.attached && self.session.state.auth == Authorization::Allowed
     }
