@@ -10,6 +10,27 @@ const H: usize = crate::ui::SCREEN_H as usize;
 // Borrow the stock watch-face draw buffer for a single UI turn. Never retain
 // a firmware pointer or sample whatever happens to be in the framebuffer.
 pub(crate) unsafe fn thumbnail(out: &mut [u32; W.div_ceil(4) * H.div_ceil(4)]) -> bool {
+    with_dial(|bytes, stride| pixels::sample::<W, H>(bytes, stride, out))
+}
+
+// P65 presents each activity against an opaque black native surface. For
+// clear panels copy the unfiltered dial, never the active activity itself.
+#[cfg(chaos_p65)]
+pub(crate) unsafe fn clear_dial(
+    sample: &mut [u32; W.div_ceil(4) * H.div_ceil(4)],
+    render: impl FnOnce(&[u32], &[u8], usize) -> bool,
+) -> bool {
+    with_dial(|bytes, stride| {
+        pixels::sample::<W, H>(bytes, stride, sample) && render(sample, bytes, stride)
+    })
+}
+
+#[cfg(chaos_p65)]
+pub(crate) fn copy_dial(bytes: &[u8], stride: usize, out: &mut [u32]) -> bool {
+    pixels::copy::<W, H>(bytes, stride, out)
+}
+
+unsafe fn with_dial(consume: impl FnOnce(&[u8], usize) -> bool) -> bool {
     #[cfg(not(chaos_p67_v4))]
     let image = {
         let acquire: unsafe extern "C" fn() -> *const u32 = mem::transmute(SYMBOLS.dial_snapshot);
@@ -54,7 +75,7 @@ pub(crate) unsafe fn thumbnail(out: &mut [u32; W.div_ceil(4) * H.div_ceil(4)]) -
             return false;
         }
         let bytes = core::slice::from_raw_parts(data as *const u8, stride * H);
-        pixels::sample::<W, H>(bytes, stride, out)
+        consume(bytes, stride)
     })();
     give_back(image) == 1 && good
 }

@@ -32,9 +32,39 @@ pub(crate) fn sample<const W: usize, const H: usize>(
     true
 }
 
+#[cfg(any(chaos_p65, test))]
+pub(crate) fn copy<const W: usize, const H: usize>(
+    bytes: &[u8],
+    stride: usize,
+    out: &mut [u32],
+) -> bool {
+    const { assert!(W > 0 && H > 0) };
+    if stride < W * 3 || bytes.len() / stride < H || out.len() != W * H {
+        return false;
+    }
+    for (source, target) in bytes.chunks_exact(stride).zip(out.chunks_exact_mut(W)) {
+        for (bgr, dst) in source.chunks_exact(3).zip(target) {
+            *dst = u32::from_le_bytes([bgr[0], bgr[1], bgr[2], 255]);
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfiltered_rows_ignore_padding_and_preserve_neighbouring_pixels() {
+        let src = [0, 1, 2, 3, 4, 5, 99, 99, 6, 7, 8, 9, 10, 11, 99, 99];
+        let mut dst = [0; 4];
+        assert!(!copy::<2, 2>(&src, 5, &mut dst));
+        assert!(!copy::<2, 2>(&src[..15], 8, &mut dst));
+        assert!(!copy::<2, 2>(&src, 8, &mut dst[..3]));
+        assert_eq!(dst, [0; 4]);
+        assert!(copy::<2, 2>(&src, 8, &mut dst));
+        assert_eq!(dst, [0xff020100, 0xff050403, 0xff080706, 0xff0b0a09]);
+    }
 
     fn check<const W: usize, const H: usize>() {
         let stride = W * 3 + 16;

@@ -127,3 +127,5 @@ pub(crate) unsafe fn scale_corner(image: *mut c_void, zoom: i32) {
 
 mod thumbnail;
 pub(crate) use thumbnail::thumbnail;
+#[cfg(chaos_p65)]
+pub(crate) use thumbnail::{clear_dial, copy_dial};
