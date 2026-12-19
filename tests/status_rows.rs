@@ -22,6 +22,7 @@ static mut STACK: [u32; 1] = [0];
 static mut SELECTED: Option<usize> = Some(0);
 static mut ACTIONS: [Option<u16>; ROWS] = [None; ROWS];
 static mut MOVING: bool = true;
+static mut CREATED: usize = 0;
 static mut POSITION: i32 = 0;
 static mut ACTIVE: u32 = 42;
 static mut NO_TIMER: bool = false;
@@ -68,7 +69,7 @@ mod platform {
 }
 mod components {
     use super::*;
-    unsafe extern "C" fn create(p: *mut c_void) -> *mut c_void { p }
+    unsafe extern "C" fn create(p: *mut c_void) -> *mut c_void { CREATED += 1; p }
     unsafe extern "C" fn text(_: *mut c_void, s: *const u8) {
         LABELS.lock().unwrap().push(std::ffi::CStr::from_ptr(s.cast()).to_string_lossy().into_owned());
     }
@@ -89,11 +90,54 @@ mod components {
         }
     }
 }
+// Run on the same UI owner as the gesture cases below. Count native object
+// and label creation, not elapsed time on the host.
+unsafe fn entry_cost(parent: *mut c_void, navigating: bool) -> (usize, usize, i32) {
+    CREATED = 0;
+    MOVING = true;
+    status_rows::begin(ROOT, navigating);
+    let mut frame = Render {
+        owner: 42,
+        list: Some(1),
+        y: chaos_ui::THEME.header_h + 6 + 13 + 3 * (106 + 8) + 50,
+        count: 4,
+    };
+    for _ in 0..7 {
+        let labels: [&[u8]; 4] = [b"Clock\0", b"app.clock\0", b"shown\0", b"ready\0"];
+        let h = status_rows::defer(&frame, 1, labels).unwrap_or_else(|| {
+            let card = chaos_ui::StatusCard {
+                info: chaos_ui::InfoCardSpec { y: frame.y, title: labels[0], value: labels[1] },
+                captions: [labels[2], labels[3]], active: [true, false], selected: false,
+                open: Some(expected), actions: [Some(expected), Some(expected)],
+            };
+            chaos_ui::status_card(&components::backend(), parent, card).unwrap().1
+        });
+        frame.y += h + 8;
+        frame.count += 3;
+    }
+    status_rows::resume();
+    let first = CREATED;
+    MOVING = false;
+    for _ in 0..7 {
+        if let Some(cb) = STEP { cb(1 as _); }
+    }
+    assert!(matches!(STEP, None));
+    (first, CREATED, frame.y)
+}
+
 #[test]
-fn back_prioritizes_bookmark_and_preserves_actions_and_owner() {
+fn entry_and_back_prioritize_the_viewport_and_preserve_actions_and_owner() {
     unsafe {
         let parent = 10 as *mut c_void;
         PRESENTED = Some(Presented { route: ROOT, content: parent });
+        let eager = entry_cost(parent, false);
+        let staged = entry_cost(parent, true);
+        assert_eq!(eager.0, 49);
+        assert_eq!(staged.0, 14);
+        assert_eq!((staged.1, staged.2), (eager.1, eager.2));
+        LABELS.lock().unwrap().clear();
+        BINDS.lock().unwrap().clear();
+        MOVING = true;
         let child = Presented { route: Route { page: 1, depth: 1, ..ROOT }, content: 11 as _ };
         let mut frame = Render { owner: 42, list: Some(1), y: 1300, count: 5 };
         let mut label = *b"Clock\0";
@@ -109,7 +153,7 @@ fn back_prioritizes_bookmark_and_preserves_actions_and_owner() {
             status_rows::begin(ROOT, entering);
             let mut eager = Vec::new();
             for index in 0..7 {
-                frame.y = 430 + 195 * index;
+                frame.y = chaos_ui::THEME.header_h + 6 + 13 + 3 * (106 + 8) + 50 + 195 * index;
                 frame.count = 5 + 3 * index as usize;
                 if queue(&frame, &label).is_none() { eager.push(index); }
             }
