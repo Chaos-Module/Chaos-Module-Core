@@ -34,7 +34,9 @@ def verify(ap, rom=None):
             assert item["status"] in ("static_recovered", "device_proven")
             if item.get("kind") == "constant":
                 assert item["isa"] == "data"
-                assert item["address"] == {"native_about_page_id": 0x19}[item["name"]]
+                constants = {"native_about_page_id": 0x19, "terminal_exit_offset": 40,
+                             "terminal_stack_offset": 12}
+                assert item["address"] == constants[item["name"]]
             elif item["isa"] == "data":
                 assert 0x20000000 <= item["address"] < 0x21000000 or DATA <= item["address"] < 0x3E000000
             else:
@@ -103,6 +105,8 @@ def verify(ap, rom=None):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0C5FE2B2, "terminal_console_new"), (0x0C5FE2C0, "terminal_session"),
+        (0x0C5FD908, "terminal_waitpid"),
         (0x0CA4FC60, "display_set_rotation"), (0x0C4F9C46, "user_memalign"),
         (0x0C732912, "image_cache_drop"),
         (0x0C83EAE4, "native_about_align_to"), (0x0C83EC08, "native_about_align_to"),
@@ -278,6 +282,29 @@ def verify(ap, rom=None):
     call(dispatch)
     assert not get(timer_list+4) and not get(timer_list+8)
     assert freed == [first, second] and len(events) == 4
+    # Stock NSH and PTY. The scheduler and semaphore leaves are modeled.
+    assert symbols["terminal_task_spawn"] == symbols["nuttx_task_spawn"]
+    assert symbols["terminal_attr_init"] == symbols["nuttx_spawnattr_init"]
+    console, attr = ram + 0x8000, ram + 0x8700
+    for pc, value in ((0x0C50B360, console), (0x0C4F8A44, 0), (0x0C4F8A84, 0),
+                      (0x0C4C7124, 0), (0x0C4C5F88, 0), (0x0C4C6070, 2), (0x0C4FDA98, 0)):
+        leaves[pc] = value
+        cpu.hook_add(UC_HOOK_CODE, leaf, begin=pc, end=pc)
+    assert call("terminal_console_new", 1) == console
+    assert get(console + symbols["terminal_exit_offset"]) == 0x0C5FE09D
+    assert get(console + 0x4A8) == 1 and get(console + 0x4AC) == 2
+    assert cpu.mem_read(console + 0x4A4, 1) == b"\x01"
+    put(attr + 20, 0xDEADBEEF)
+    assert call("terminal_attr_init", attr) == 0 and get(attr + 20) == 0xDEADBEEF
+    assert get(attr + symbols["terminal_stack_offset"]) == 4096
+    fd, inode, endpoint, state, arg = (ram + i for i in (0x8800, 0x8900, 0x8A00, 0x8B00, 0x8D00))
+    put(fd + 16, inode)
+    put(inode + 24, endpoint)
+    put(endpoint, state)
+    put(state + 0xE0, 0x07000100)
+    pty = get(0x3C16A7E8 + 20)
+    assert call(pty, fd, 0x12B, arg) == 0 and get(arg) == 7
+    assert call(pty, fd, 0x12C, 0) == 0 and get(state + 0xE0) == 0x07000000
     # Real allocator wrappers and cache key construction. Model the heap
     # and the two cache containers, including the different source offsets.
     put(0x3C3D7EDC, 0x1234)
