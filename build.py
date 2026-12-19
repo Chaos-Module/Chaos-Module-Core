@@ -733,6 +733,19 @@ def prepare_p2_probe(target_id: str, firmware: dict, rust_target: str, dist: Pat
     return output, report
 
 
+def cube_resident_names(target_id: str, identifiers) -> dict[str, str]:
+    # P65 .031 procfs formats each CSV row into 64 bytes (C4C4C86).
+    # A longer name loses its newline and hides the following resident.
+    # Only the NSH handle is shortened. CBR1, package IDs and paths stay intact.
+    if target_id != "p65-3.100.031":
+        return {key: f"chaos.cube.{key}" for key in identifiers}
+    names = {key: "c" + hashlib.sha256(key.encode("ascii")).hexdigest()[:7]
+             for key in identifiers}
+    if len(set(names.values())) != len(names):
+        raise ValueError("P65 Cube resident name collision")
+    return names
+
+
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                         bundled: bool = False, catalog_only: bool = False,
                         official_hashes: dict[str, str] | None = None
@@ -778,6 +791,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         if len(sources) >= 64:
             raise ValueError("No room for the detached Cube approval")
         sources[pin["id"]] = (pin, None)
+    resident_names = cube_resident_names(firmware["target_id"], sources)
     for identifier, (metadata, contents) in sources.items():
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
@@ -810,7 +824,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             (dist / artifact).write_bytes(contents)
         archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
         module_digest = list(bytes.fromhex(deployment["sha256"]))
-        load_name = f'load_name: b"chaos.cube.{identifier}\\0", ' if suffix == ".ko" else ""
+        load_name = f'load_name: b"{resident_names[identifier]}\\0", ' if suffix == ".ko" else ""
         display_name = "".join(f"\\x{byte:02x}" for byte in metadata["name"].encode("utf-8"))
         display_version = "".join(f"\\x{byte:02x}" for byte in metadata["version"].encode("utf-8"))
         # A bundled package ships inside the installer as an immutable asset, so

@@ -11,6 +11,22 @@ TARGET = "p65-3.100.031"
 
 
 class P65Target(unittest.TestCase):
+    def test_stock_procfs_receives_short_stable_distinct_names(self):
+        from unittest.mock import patch
+        ids = ["keyboard", "application_management", "resource_monitor"]
+        names = build.cube_resident_names(TARGET, ids)
+        self.assertEqual(names, build.cube_resident_names(TARGET, reversed(ids)))
+        for name in names.values():
+            self.assertRegex(name, "^c[0-9a-f]{7}$")
+            row = f"{name},0x3d457fc5,0,0,0,0x3d43e0e8,999999,0x3d467c10,999999\n"
+            self.assertLess(len(row), 64)
+        self.assertEqual(build.cube_resident_names("p67-3.101.043", ids)["keyboard"],
+                         "chaos.cube.keyboard")
+        with patch.object(build.hashlib, "sha256") as digest:
+            digest.return_value.hexdigest.return_value = "0" * 64
+            with self.assertRaisesRegex(ValueError, "collision"):
+                build.cube_resident_names(TARGET, ids)
+
     def test_standard_target_keeps_exact_identity_and_explicit_entry(self):
         self.assertIn(TARGET, build.discover_targets())
         self.assertNotIn(TARGET, build.discover_targets(pending=True))
