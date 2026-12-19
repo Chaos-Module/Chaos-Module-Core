@@ -96,6 +96,10 @@ def verify(ap):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0CA66D8A, "brightness_apply"), (0x0CA6792E, "brightness_auto_set"),
+        (0x0C84713A, "screen_dimmer_timeout_set"), (0x0CA69ABE, "screen_touch_palm_refresh"),
+        (0x0C604D90, "calendar_gmtime"), (0x0C604DDE, "calendar_localtime"),
+        (0x0C54B20E, "nuttx_ioctl"),
         (0x0C853098, "lv_event_get_code"), (0x0C8531E2, "lv_obj_align_to"),
         (0x0C853182, "lvx_page_content_create"), (0x0CA4FF66, "lv_obj_get_child_count"),
         (0x0CA4FF76, "lv_obj_get_child"),
@@ -108,6 +112,16 @@ def verify(ap):
     ):
         ins = next(md.disasm(ap[call-XIP:call-XIP+4], call))
         assert ins.mnemonic == "bl" and ins.operands[0].imm | 1 == symbols[key], key
+    def literal(pc):
+        op = next(md.disasm(ap[pc-XIP:pc-XIP+4], pc))
+        assert op.mnemonic.startswith("ldr") and "[pc" in op.op_str
+        return word(((pc + 4) & ~3) - XIP + op.operands[1].mem.disp)
+
+    assert literal(0x0CA665EC) == literal(0x0CA66DFC) == symbols["brightness_state"]
+    assert literal(0x0CA695FC) + 0xD4 == symbols["screen_dimmer_timeout_ms"]
+    assert literal(0x0CA67A10) + 0xD2 == symbols["screen_touch_palm"]
+    assert struct.unpack_from("<I", copied, 0x16AB7C + 20)[0] == 0x0C4DB139
+    assert 0x0C4DB180 + 2 * struct.unpack_from("<H", ap, 0x0C4DB182-XIP)[0] == 0x0C4DB1E2
     assert word(0x4022D4) == symbols["nuttx_running_task"]
     assert word(0x402640) == symbols["nuttx_running_task"]
     assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
