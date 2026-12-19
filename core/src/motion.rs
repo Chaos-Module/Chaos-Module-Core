@@ -49,6 +49,9 @@ impl Node {
     }
 }
 
+// Keep slot numbers stable for parent links. Skip unused capacity on the hot
+// paths (creation, pointer callbacks, frame rendering and page teardown).
+static mut END: usize = 0;
 static mut NODES: [Node; OBJECTS] = [Node::EMPTY; OBJECTS];
 static mut ANIMATIONS: Tracks<TRACKS> = Tracks::new();
 static mut TIMER: *mut c_void = ptr::null_mut();
@@ -94,7 +97,7 @@ pub(crate) unsafe fn accepts_tap(event: *mut c_void) -> bool {
 
 unsafe fn find(object: *mut c_void) -> Option<usize> {
     if object.is_null() { return None; }
-    (0..OBJECTS).find(|&index| NODES[index].object == object)
+    (0..END).find(|&index| NODES[index].object == object)
 }
 
 #[cfg(feature = "cube-intake")]
@@ -110,13 +113,14 @@ pub(crate) unsafe fn register(object: *mut c_void, parent: *mut c_void) {
     if object.is_null() || parent.is_null() { return; }
     let mut free = None;
     let mut parent_slot = OBJECTS as u16;
-    for index in 0..OBJECTS {
+    for index in 0..END {
         let current = NODES[index].object;
         if current == object { return; }
         if current == parent { parent_slot = index as u16; }
         if current.is_null() && free.is_none() { free = Some(index); }
     }
-    if let Some(index) = free {
+    if let Some(index) = free.or_else(|| (END < OBJECTS).then_some(END)) {
+        END = END.max(index + 1);
         SERIAL = SERIAL.wrapping_add(1);
         NODES[index] = Node { object, parent, parent_slot, serial: SERIAL, ..Node::EMPTY };
     }
@@ -377,17 +381,17 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
 unsafe fn tree_members(root: *mut c_void) -> [bool; OBJECTS] {
     let mut members = [false; OBJECTS];
     if root.is_null() { return members; }
-    for index in 0..OBJECTS {
+    for index in 0..END {
         members[index] = NODES[index].object == root || NODES[index].parent == root;
     }
-    for _ in 0..OBJECTS {
+    for _ in 0..END {
         let mut changed = false;
-        for index in 0..OBJECTS {
+        for index in 0..END {
             if members[index] || NODES[index].object.is_null() { continue; }
             // Slots can be reused in any order. Check identity and iterate to
             // a fixed point, without a fresh table scan for every child.
             let parent = NODES[index].parent_slot as usize;
-            if parent < OBJECTS && members[parent] && NODES[parent].object == NODES[index].parent {
+            if parent < END && members[parent] && NODES[parent].object == NODES[index].parent {
                 members[index] = true;
                 changed = true;
             }
@@ -399,31 +403,32 @@ unsafe fn tree_members(root: *mut c_void) -> [bool; OBJECTS] {
 
 /// Snapshot descendants first so removing a parent never hides its children.
 pub(crate) unsafe fn forget_tree(root: *mut c_void) {
-    for (index, member) in tree_members(root).into_iter().enumerate() {
+    let pending = (*ptr::addr_of!(ANIMATIONS)).pending();
+    for (index, member) in tree_members(root).into_iter().take(END).enumerate() {
         if member {
-            (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(NODES[index].object as usize);
+            if pending {
+                (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(NODES[index].object as usize);
+            }
             #[cfg(feature = "cube-intake")]
             crate::scroll_indicator::forget_object(NODES[index].object);
             NODES[index] = Node::EMPTY;
         }
     }
+    while END != 0 && NODES[END - 1].object.is_null() { END -= 1; }
     stop_if_idle();
 }
 
 pub(crate) unsafe fn settle_tree(root: *mut c_void) {
-    for (index, member) in tree_members(root).into_iter().enumerate() {
-        if member {
-            settle_node(NODES[index]);
+    let pending = (*ptr::addr_of!(ANIMATIONS)).pending();
+    for (index, member) in tree_members(root).into_iter().take(END).enumerate() {
+        if !member { continue; }
+        let node = NODES[index];
+        if pending {
+            (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
         }
-    }
-    stop_if_idle();
-}
-
-unsafe fn settle_node(node: Node) {
-    if !node.object.is_null() {
-        (*ptr::addr_of_mut!(ANIMATIONS)).cancel_object(node.object as usize);
         if node.value != node.rest { apply(node.key(), node.rest); }
     }
+    stop_if_idle();
 }
 
 /// Finish visible feedback before suspension. The owner calls this on pause.
@@ -431,7 +436,7 @@ pub(crate) unsafe fn settle() {
     // All owners are stopping. Clear the track table once instead of
     // scanning it once for each mounted object, including idle controls.
     ANIMATIONS = Tracks::new();
-    for index in 0..OBJECTS {
+    for index in 0..END {
         let node = NODES[index];
         if node.value != node.rest { apply(node.key(), node.rest); }
     }

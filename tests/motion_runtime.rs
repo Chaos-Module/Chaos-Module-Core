@@ -141,4 +141,30 @@ fn feedback_reverses_cancels_and_cleans_up_through_the_production_owner() {
     assert!(STATE.lock().unwrap().callback.is_some());
     unsafe { motion::forget_tree(3 as _); }
     assert!(STATE.lock().unwrap().callback.is_none());
+
+    // Fill the registry repeatedly. Reuse the first hole while the tail is
+    // live, then return every slot, including the high-water mark.
+    unsafe {
+        for cycle in 0..3usize {
+            let base = 1000 + cycle * 300;
+            for i in 0..256usize {
+                motion::register((base + i) as _, (10 + i.min(1)) as _);
+            }
+            let before = STATE.lock().unwrap().filters.len();
+            let bind = |id: usize| {
+                motion::background(id as _, 0x2478f5);
+                motion::bind_press(id as _);
+            };
+            bind(base + 255);
+            motion::register((base + 256) as _, 12 as _);
+            bind(base + 256);
+            assert_eq!(STATE.lock().unwrap().filters.len(), before + 4);
+            motion::forget_tree(10 as _);
+            motion::register((base + 256) as _, 12 as _);
+            bind(base + 256);
+            assert_eq!(STATE.lock().unwrap().filters.len(), before + 8);
+            motion::forget_tree(11 as _);
+            motion::forget_tree(12 as _);
+        }
+    }
 }
