@@ -148,7 +148,8 @@ const _: () = {
     #[cfg(chaos_p65)]
     assert!(mem::offset_of!(HostV1, reserved_services) == 184
             && mem::offset_of!(HostV1, log_mask) == 252
-            && mem::size_of::<HostV1>() == 256);
+            && mem::offset_of!(HostV1, scoped_files) == 256
+            && mem::size_of::<HostV1>() == 260);
     #[cfg(not(any(chaos_surface_services, chaos_p65)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };

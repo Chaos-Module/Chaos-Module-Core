@@ -438,7 +438,7 @@ pub(crate) unsafe fn changing_page(owner: u32) -> bool {
     (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)
 }
 
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_scoped_files))]
 pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
     VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_,id)|id==owner)
 }

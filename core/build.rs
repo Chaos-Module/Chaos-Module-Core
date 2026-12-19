@@ -63,6 +63,7 @@ fn main() {
             println!("cargo:rustc-cfg=chaos_p65");
             println!("cargo:rustc-cfg=chaos_elf_entry");
             println!("cargo:rustc-cfg=chaos_log_mask");
+            println!("cargo:rustc-cfg=chaos_scoped_files");
         }
         if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p67-3.101.043";"#) {
             println!("cargo:rustc-cfg=chaos_application_service");
