@@ -1,0 +1,38 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "type_manager"
+address = 0x3C4530F0
+isa = "data"
+calling_convention = "none"
+prototype = "font manager slot"
+status = "static_recovered"
+evidence = "C2188BE, C2188F8 and C2189D6 load the LVGL context, then +480 and +28. C7B9F00 initializes lists of 48, 40 and 8 bytes. Live .031 MiSans wrappers verified."
+
+[[symbol]]
+name = "type_register"
+address = 0x0C2188B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char*, const char*)"
+status = "static_recovered"
+evidence = "C2188B8 forwards manager, family and path to C7B9FC4. Verified with run_p65_firmware_checks.py."
+
+[[symbol]]
+name = "type_open"
+address = 0x0C2188ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void*(const char*, u32, u32)"
+status = "static_recovered"
+evidence = "LVX factory C2188EC. C7BA178 creates wrapper, C7BA560 supplies fallback at +28. Verified family/size/style packing."
+
+[[symbol]]
+name = "type_close"
+address = 0x0C2189C5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "C2189C4 excludes the permanent fallback. C7BA628 releases the family, then C7BA3A4 releases the wrapper."

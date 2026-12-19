@@ -267,6 +267,47 @@ def verify(ap, rom=None):
     # Only the allocator, deallocator and consumer callback are modeled.
     cpu.mem_map(XIP, (len(ap) + 4095) & ~4095)
     cpu.mem_write(XIP, ap)
+    # Exercise the actual .031 LVX family registration, wrapper factory and
+    # close paths. Model only the lower font library, allocator and task lock.
+    assert symbols["type_open"] == symbols["lvx_font_create"]
+    for pc in (0x0C2188BE, 0x0C2188F8, 0x0C2189D6):
+        assert literal(pc) + 480 == symbols["type_manager"]
+    fm, pm, family, path, wrapper, fallback = [ram+0x3000+i*128 for i in range(6)]
+    put(symbols["type_manager"], fm)
+    put(fm+28, pm)
+    put(pm, 48, 0, 0, 40, 0, 0, 8)
+    cpu.mem_write(family, b"TestFamily\0")
+    cpu.mem_write(path, b"/data/fixture.ttf\0")
+    history = []
+    def font_leaf(cpu, pc, size, user):
+        a, b, c = (cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        if pc == 0x0C257D34:
+            assert b == 0 and c == 8
+            put(a, 0, 0)
+        elif pc != 0x0C257774:
+            assert a == pm
+            history.append(pc)
+            if pc == 0x0C7B9FC4:
+                assert (b, c) == (family, path)
+            elif pc in (0x0C7BA178, 0x0C7BA560):
+                assert get(b) == family and get(b+4) == 0x00020020
+                cpu.reg_write(UC_ARM_REG_R0, wrapper if pc == 0x0C7BA178 else fallback)
+            elif pc == 0x0C7BA628:
+                assert b == fallback
+            else:
+                assert b == wrapper and get(wrapper+28) == 0
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    font_calls = (0x0C7B9FC4, 0x0C7BA178, 0x0C7BA560, 0x0C7BA628, 0x0C7BA3A4)
+    hooks = [cpu.hook_add(UC_HOOK_CODE, font_leaf, begin=pc, end=pc)
+             for pc in (*font_calls, 0x0C257D34, 0x0C257774)]
+    call("type_register", family, path)
+    assert call("type_open", family, 32, 2) == wrapper and get(wrapper+28) == fallback
+    call("type_close", wrapper)
+    call("type_close", literal(0x0C2189CC))
+    assert history == list(font_calls)
+    for hook in hooks:
+        cpu.hook_del(hook)
+    put(symbols["type_manager"], 0)
     assert word(0x1B54A4 + 12) == 0x0C5ACC15
     for pc in range(0x0C5ACC44, 0x0C5ACC8B, 10):
         ins = next(md.disasm(ap[pc-XIP:pc-XIP+4], pc))
