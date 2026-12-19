@@ -628,6 +628,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     }
     #[cfg(chaos_application_service)]
     {
+        crate::screen_timeout::transfer::tick();
         local::tick();
         platform::p67_apps::tick();
     }
