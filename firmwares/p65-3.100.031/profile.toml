@@ -31,7 +31,8 @@ constructor_discovery = "elf_entry"
 symbol_imports = "none"
 alignment = 4
 load_command = "insmod <path> <name>"
-accepted_relocations = ["R_ARM_ABS32", "R_ARM_THM_CALL", "R_ARM_THM_JUMP24"]
+accepted_relocations = ["R_ARM_ABS32", "R_ARM_THM_CALL", "R_ARM_THM_JUMP24",
+                        "R_ARM_THM_MOVW_ABS_NC", "R_ARM_THM_MOVT_ABS"]
 persistent_autoload = false
 
 [loader.manual]

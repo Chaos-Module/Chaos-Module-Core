@@ -60,11 +60,18 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
                    rust_model: Path | None = None) -> bytes:
     if firmware.get("native_ready", True) is not True or not firmware.get("cube_target"):
         raise ValueError("Cube native ABI is not enabled for this firmware")
-    inputs = compile_sources(source, output, rust_model)
+    return link_native(compile_sources(source, output, rust_model), output, firmware, symbols)
+
+
+def link_native(inputs: list[Path], output: Path, firmware: dict, symbols: list[dict]) -> bytes:
+    """Link the target adapter independently for stock loader conformance checks."""
     native = output / "module.ko"
     objects = []
     backend = firmware["loader"]["type"]
-    if (firmware["device_id"], backend) == ("p67", "nuttx-modlib-elf32-rel"):
+    if backend == "nuttx-modlib-elf32-rel" and firmware["device_id"] in ("p67", "p65"):
+        explicit = firmware["loader"].get("constructor_discovery") == "elf_entry"
+        if explicit != (firmware["target_id"] == "p65-3.100.031"):
+            raise ValueError("Wrong native Cube entry convention")
         target = firmware["target_id"]
         values = {symbol["name"]: symbol["address"] for symbol in symbols}
         config = tomllib.loads((ROOT / "firmwares" / target / "abi/io.toml").read_text(encoding="utf-8"))
@@ -79,9 +86,12 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
             "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections",
             f"-DCHAOS_OPEN={values['nuttx_open']}", f"-DCHAOS_WRITE={values['nuttx_write']}",
             f"-DCHAOS_CLOSE={values['nuttx_close']}", f"-DCHAOS_O_WRONLY={config['o_wronly']}",
-            "-c", str(ROOT / "loader/p67/cube_entry.c"), "-o", str(entry),
+            *(["-DCHAOS_ELF_ENTRY"] if explicit else []),
+            "-c", str(ROOT / "loader/nuttx/cube_entry.c"), "-o", str(entry),
         ], check=True)
         objects = [str(entry), "-u", "chaos_cube_entry"]
+        if explicit:
+            objects += ["-e", "chaos_cube_entry"]
     elif (firmware["device_id"], backend) != ("n67", "n67-staged-owned-buffer"):
         raise ValueError("Unsupported Cube registration backend")
     subprocess.run([
