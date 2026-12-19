@@ -31,7 +31,7 @@ fn initialize() {unsafe {
     assert_eq!(calendar::set_date(2,29),0);unsafe {assert_eq!(WRITTEN,186400);}
     assert_eq!(calendar::set_date(3,1),0);unsafe {assert_eq!(WRITTEN,272800);}
     assert_eq!(calendar::set_date(2,30),-22);assert_eq!(calendar::set_time(24,0),-22);
-    assert_eq!(calendar::set_time(0,0),0);unsafe {assert_eq!(WRITTEN,65800);assert_eq!(COUNT,3);}
+    assert_eq!(calendar::set_time(0,0),0);unsafe {assert_eq!(WRITTEN,65785);assert_eq!(COUNT,3);}
     unsafe {INPUT[5]=123;}assert_eq!(calendar::set_date(2,29),-22);
     unsafe {OPEN_FAIL=true;}assert_eq!(calendar::set_time(1,0),-5);
 }
@@ -50,4 +50,17 @@ fn initialize() {unsafe {
     }
     unsafe { INPUT[5]=98; }
     assert!(calendar::now().is_none());
+}
+
+#[test] fn setting_hhmm_resets_seconds_even_for_the_current_minute() {
+    let _guard=LOCK.lock().unwrap();initialize();
+    for second in [0,1,15,59] {
+        unsafe {INPUT[0]=second;}
+        assert_eq!(calendar::set_time(9,30),0);
+        unsafe {assert_eq!(WRITTEN,100000-i64::from(second));}
+        assert_eq!(calendar::set_time(23,59),0);
+        unsafe {assert_eq!(WRITTEN,100000+14*3600+29*60-i64::from(second));}
+    }
+    assert_eq!(calendar::set_time(23,60),-22);
+    unsafe {assert_eq!(COUNT,8);}
 }

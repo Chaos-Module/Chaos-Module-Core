@@ -46,10 +46,10 @@ pub fn set_date(month:u32,day:u32)->i32 {
     let delta=ordinal(current.year,month,day)-ordinal(current.year,current.month,current.day);
     write_epoch(epoch+delta*86400)
 }
-/// Preserve current local date and seconds while changing hour/minute.
+/// HHMM selects the start of a minute on the current local date.
 pub fn set_time(hour:u32,minute:u32)->i32 {
     let Some((epoch,current))=snapshot() else{return -5;};
     if hour>=24 || minute>=60 {return -22;}
     let delta=(i64::from(hour)-i64::from(current.hour))*3600+(i64::from(minute)-i64::from(current.minute))*60;
-    write_epoch(epoch+delta)
+    write_epoch(epoch+delta-i64::from(current.second))
 }
