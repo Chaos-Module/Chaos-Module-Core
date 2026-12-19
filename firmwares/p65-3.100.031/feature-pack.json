@@ -1,0 +1,13 @@
+{
+  "id": "feature_pack",
+  "name": "功能扩展包",
+  "target_id": "p65-3.100.031",
+  "ap_sha256": "ad3701867dd2c6a74cfefd2f8506269471822a521479c92825c9d26558a13620",
+  "home_pages": [
+    3,
+    7,
+    8
+  ],
+  "version_code": 0,
+  "update_public_key": "263dd64980632a2a76ab9accf2e6f91ee1ab77deff4ae81510f23c7ec3167fdf"
+}

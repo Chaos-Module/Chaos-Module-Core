@@ -14,7 +14,7 @@ def verify_separate_delivery(target, intake, catalog):
     """Validate a full public build using only the public approval."""
     assert not RESERVED.intersection(p['id'] for p in catalog['packages'])
     detached = catalog['detached']
-    if target != 'p67-3.101.043':
+    if target not in ('p67-3.101.043', 'p65-3.100.031'):
         assert not detached, (target, 'unexpected external approval')
         return
     item, = detached

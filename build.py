@@ -820,7 +820,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         module_data = f"/data/cube/{identifier}"
         deployment = metadata.get("deployment")
         suffix = ".n67b" if deployment else ".ko"
-        if deployment is None:
+        signed_only = contents is None and metadata["version_code"] == 0
+        if deployment is None and not signed_only:
             deployment = {"offset": metadata["module_offset"], "size_bytes": metadata["module_bytes"],
                           "sha256": metadata["module_sha256"]}
         paths = {
@@ -829,7 +830,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             "stage": module_data + "/package.stage",
             "published": module_data + "/package.cube",
             "module_stage": module_data + "/module" + suffix + ".stage",
-            "module_path": module_data + "/" + deployment["sha256"] + suffix,
+            "module_path": module_data + "/" + ("legacy" if signed_only else deployment["sha256"]) + suffix,
             "status": module_data + "/state",
             "status_stage": module_data + "/state.stage",
             "load_request": base + ".load",
@@ -845,11 +846,20 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         artifact = f"{identifier}.cube"
         if contents is not None:
             (dist / artifact).write_bytes(contents)
-        archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
-        module_digest = list(bytes.fromhex(deployment["sha256"]))
+        if signed_only:
+            # No legacy bytes exist. Bind the initial journal to the catalog key.
+            identity = list(bytes.fromhex(metadata["catalog_sha256"]))
+            archive_spec = module_spec = f"Artifact {{ size: 0, digest: {identity} }}"
+            offset = 0
+        else:
+            archive_digest = list(bytes.fromhex(metadata["package_sha256"]))
+            module_digest = list(bytes.fromhex(deployment["sha256"]))
+            archive_spec = f'Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}'
+            module_spec = f'Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}'
+            offset = deployment["offset"]
         load_name = f'load_name: b"{resident_names[identifier]}\\0", ' if suffix == ".ko" else ""
         display_name = "".join(f"\\x{byte:02x}" for byte in metadata["name"].encode("utf-8"))
-        display_version = "".join(f"\\x{byte:02x}" for byte in metadata["version"].encode("utf-8"))
+        display_version = "".join(f"\\x{byte:02x}" for byte in metadata.get("version", "").encode("utf-8"))
         # A bundled package ships inside the installer as an immutable asset, so
         # a fresh install can deploy and start it without a phone delivery.
         # The watchface container's resource layer only materializes .bin and
@@ -883,14 +893,12 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                 home_slots[identifier] = len(entries)
         entries.append(
             f"    ApprovedPackage {{ {rust_paths}, bundled: {bundle_field}, legacy: {legacy}, role: {role}, "
-            f'archive: Artifact {{ size: {metadata["size_bytes"]}, digest: {archive_digest} }}, '
-            f'module: Artifact {{ size: {deployment["size_bytes"]}, digest: {module_digest} }}, '
-            f'module_offset: {deployment["offset"]}, '
+            f'archive: {archive_spec}, module: {module_spec}, module_offset: {offset}, '
             f'resources: {cube_resource_plan(module_data, metadata["resources"])}, '
             f'{load_name}id: b"{identifier}\\0", name: b"{display_name}\\0", version: b"{display_version}\\0" }},\n'
         )
         if contents is None:
-            # The immutable hashes above identify the one pre-signature deployment.
+            # Only targets with a historical deployment pin pre-signature bytes.
             # These fixed paths and the release key authorize future deliveries.
             updates = {key: module_data + "/" + name for key, name in (
                 ("journal", "update.bin"), ("journal_stage", "update.stage"),

@@ -19,10 +19,10 @@ def profile(target):
 class DetachedApproval(unittest.TestCase):
     def test_only_exact_target_has_an_external_slot(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(build, "BUILD_DIR", Path(tmp)):
-            for target in ("p67-3.101.043", "p67-4.103.053", "n67-3.1.190"):
+            for target in ("p65-3.100.031", "p67-3.101.043", "p67-4.103.053", "n67-3.1.190"):
                 specs, report, assets = build.prepare_cube_intake(profile(target), Path(tmp), [], bundled=True)
                 self.assertFalse(assets or report["packages"] or list(Path(tmp).glob("*.cube")))
-                count = int(target == "p67-3.101.043")
+                count = int(target in ("p65-3.100.031", "p67-3.101.043"))
                 self.assertEqual(len(report["detached"]), count)
                 self.assertEqual(specs.read_text().count("role: 4,"), count)
                 self.assertEqual(specs.read_text().count("const UPDATE_POLICY:"), count)
@@ -31,7 +31,12 @@ class DetachedApproval(unittest.TestCase):
                     slot, = report["detached"]
                     self.assertNotIn("artifact", slot)
                     self.assertIn("feature_pack " + slot["catalog_sha256"], specs.read_text())
-                    self.assertNotIn("feature_pack " + slot["package_sha256"], specs.read_text())
+                    if target == "p65-3.100.031":
+                        self.assertNotIn("package_sha256", slot)
+                        self.assertIn("baseline: 0", specs.read_text())
+                        self.assertIn("archive: Artifact { size: 0,", specs.read_text())
+                    else:
+                        self.assertNotIn("feature_pack " + slot["package_sha256"], specs.read_text())
                     self.assertEqual(len(set(slot["updates"].values())), 6)
                     self.assertTrue(all(x.startswith(slot["data_directory"] + "/")
                                         for x in slot["updates"].values()))
@@ -60,3 +65,20 @@ class DetachedApproval(unittest.TestCase):
             (Path(tmp) / name).write_text(json.dumps(pin))
             with self.assertRaises(ValueError):
                 approval(Path(tmp), profile("p67-4.103.053"))
+
+    def test_signed_only_policy_is_target_specific_and_cannot_grant_legacy(self):
+        fw = profile('p65-3.100.031')
+        name = 'feature-pack.json'
+        pin = json.loads((build.FIRMWARES_DIR / fw['target_id'] / name).read_text())
+        other = profile('p67-3.101.043')
+        self.assertNotEqual(pin['update_public_key'], approval(build.FIRMWARES_DIR / other['target_id'], other)['update_public_key'])
+        with tempfile.TemporaryDirectory() as tmp:
+            for field, value in [('version_code', 1), ('version_code', False), ('package_sha256', '3'*64),
+                                 ('ap_sha256', other['ap_sha256']), ('target_id', other['target_id'])]:
+                (Path(tmp) / name).write_text(json.dumps({**pin, field: value}))
+                with self.assertRaises(ValueError):
+                    approval(Path(tmp), fw)
+            (Path(tmp) / name).write_text(json.dumps(pin))
+            for bad in (other, dict(fw, cube_target=other['cube_target'])):
+                with self.assertRaises(ValueError):
+                    approval(Path(tmp), bad)
