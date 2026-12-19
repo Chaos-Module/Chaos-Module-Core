@@ -8,6 +8,9 @@ mod settling;
 #[cfg(chaos_application_service)]
 #[path = "page_transition/cadence.rs"]
 mod cadence;
+#[cfg(chaos_application_service)]
+#[path = "page_transition/intervals.rs"]
+pub(crate) mod intervals;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Layers {
@@ -151,6 +154,8 @@ impl PageTransition {
     }
 
     pub(crate) fn release_drag(&mut self, back: bool, velocity: i32) {
+        #[cfg(chaos_application_service)]
+        self.cadence.released();
         self.spring.follow(self.spring.value(), velocity);
         self.last_ms = unsafe { platform::motion_milliseconds() };
         self.retarget(!back, Preset::Release);
@@ -184,6 +189,8 @@ impl PageTransition {
             _ => 16,
         };
         self.last_ms = now;
+        #[cfg(chaos_application_service)]
+        self.cadence.record_draw();
         if settling::advance(&mut self.spring, self.preset, elapsed) { return true; }
         self.paint();
         false

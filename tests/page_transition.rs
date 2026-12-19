@@ -7,6 +7,15 @@ use std::cell::RefCell;
 
 #[path = "../core/src/page_transition.rs"]
 mod page_transition;
+#[cfg(chaos_application_service)]
+mod io {
+    pub unsafe fn chaos_fs_read(_: *const u8, _: *mut u8, _: u32) -> i32 { unreachable!() }
+    pub unsafe fn fs_write_file(_: *const u8, _: &[u8]) -> bool { unreachable!() }
+}
+#[cfg(chaos_application_service)]
+#[allow(unused_imports)]
+#[path = "../core/src/metrics.rs"]
+mod metrics;
 use page_transition::{Layers, PageTransition};
 
 #[derive(Default)]
@@ -244,4 +253,43 @@ fn failed_setup_releases_the_slot_and_missing_draws_keep_the_old_deadline() {
         assert!(slide.spring().value() > 0);
         slide.finish();
     }
+}
+
+#[cfg(chaos_application_service)]
+#[test]
+fn draw_history_counts_distinct_poses_and_excludes_holds_and_clock_changes() {
+    use page_transition::intervals;
+    let _owner = OWNER.lock().unwrap();
+    intervals::reset();
+    let mut text = [0u8; 80];
+    assert!(intervals::readout(&mut text).is_none());
+    unsafe {
+        let mut slide = start(true);
+        let draw = screen(|s| s.draw.unwrap());
+        for ms in [0, 16, 33, 66] {
+            screen(|s| s.now = ms);
+            draw(4 as _);
+            screen(|s| s.now += 2);
+            draw(4 as _);
+            screen(|s| s.now += 6);
+            assert!(!slide.advance());
+        }
+        slide.follow_drag(ONE / 2);
+        draw(4 as _);
+        screen(|s| s.now += 500);
+        slide.release_drag(false, 0);
+        for ms in [590, 606] {
+            screen(|s| s.now = ms);
+            draw(4 as _);
+            screen(|s| s.now += 8);
+            assert!(!slide.advance());
+        }
+        slide.finish();
+    }
+    assert_eq!(intervals::readout(&mut text).unwrap(),
+        "平均 20.5 ms\n最长 33 ms\n>20 ms  1/4\0".as_bytes());
+    for _ in 0..120 { intervals::record(17); }
+    for dt in [0, 1_000, u32::MAX] { intervals::record(dt); }
+    assert_eq!(intervals::readout(&mut text).unwrap(),
+        "平均 17.0 ms\n最长 17 ms\n>20 ms  0/120\0".as_bytes());
 }

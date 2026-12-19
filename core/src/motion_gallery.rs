@@ -61,7 +61,21 @@ impl Gallery {
                 crate::motion::reduced_motion(), Some(toggle_reduced),
             ).switch;
         }
-        chaos_ui::list_spacer(&b, body, top + 664, 12);
+        let bottom = top + 664;
+        #[cfg(chaos_application_service)]
+        let bottom = {
+            // Read past draws before this page starts its own entry slide.
+            let mut text = [0; 80];
+            if let Some(value) = crate::page_transition::intervals::readout(&mut text) {
+                chaos_ui::info_card_lines(&b, body, chaos_ui::InfoCardSpec {
+                    y: bottom, title: "切页绘制间隔\0".as_bytes(), value,
+                }, 3);
+                bottom + chaos_ui::info_card_height(3) + 8
+            } else {
+                bottom
+            }
+        };
+        chaos_ui::list_spacer(&b, body, bottom, 12);
     }
 }
 
