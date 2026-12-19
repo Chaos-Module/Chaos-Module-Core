@@ -1,7 +1,10 @@
-//! Target-specific P67 fitness views. No file or firmware pointers are accepted here.
+//! Target-specific fitness views. No file or firmware pointers are accepted here.
 pub(super) const HEADER: usize = 24;
-pub(super) const RECORD: usize = 1192;
-pub(super) const STAGE: usize = 1488;
+// P65 SleepAnalyze reads a short v1 summary and a timeline without the
+// later auxiliary tail. The stage array and its clock offsets are shared.
+const SLEEP_VERSION: u8 = if cfg!(chaos_p65) { 1 } else { 2 };
+pub(super) const RECORD: usize = if cfg!(chaos_p65) { 28 } else { 1192 };
+pub(super) const STAGE: usize = if cfg!(chaos_p65) { 1464 } else { 1488 };
 #[cfg(not(chaos_p67_v4))]
 pub(super) const MAX_VIEW: usize = HEADER + RECORD * 150;
 // SleepAnalyze rejects sizes outside 25..=0xf5b8 before allocation.
@@ -24,9 +27,9 @@ mod format {
 mod format {
     pub const DAILY_LAST: u8 = 71;
     pub const ALL_TAGS: &[u8] = &[2, 3, 4, 5, 6, 7, 8, 9, 10];
-    pub const VIGOR_SIZE: usize = 364;
+    pub const VIGOR_SIZE: usize = if cfg!(chaos_p65) { 380 } else { 364 };
     pub const VIGOR_VERSION: u8 = 1;
-    // The LF belongs to the filename only on .043.
+    // The LF is part of both v1 filenames.
     pub const VIGOR_SUFFIX: &[u8] = b"_vigor_v1\n\0";
     pub const COUNTS: usize = 8;
     pub const HOUR_FLAGS: usize = 0x12c;
@@ -147,7 +150,7 @@ pub(super) fn primary(day: Day, view: &[u8]) -> Result<Option<(usize, Session)>,
     }
     if !(HEADER..=MAX_VIEW).contains(&view.len())
         || (view.len() - HEADER) % RECORD != 0
-        || view[..4] != [0x55, 0x49, 2, 0x15]
+        || view[..4] != [0x55, 0x49, SLEEP_VERSION, 0x15]
         || half(view, 14) != RECORD as u16
     {
         return Err(INVALID);
@@ -329,7 +332,7 @@ pub(super) fn write_session(
     output[..size].fill(0);
     output[..view.len()].copy_from_slice(view);
     if view.is_empty() {
-        output[..4].copy_from_slice(&[0x55, 0x49, 2, 0x15]);
+        output[..4].copy_from_slice(&[0x55, 0x49, SLEEP_VERSION, 0x15]);
         output[4..8].fill(255);
         output[14..16].copy_from_slice(&(RECORD as u16).to_le_bytes());
     }
@@ -344,7 +347,13 @@ pub(super) fn write_session(
     b[19] = day.zone as u8;
     b[20] |= 128;
     // Auxiliary readings are separate, explicit edits. Leave them alone here.
-    if old.is_none() {
+    if cfg!(chaos_p65) {
+        // Packed v1 bed minutes, latency, efficiency. A newly generated
+        // timeline has no awake time. Preserve the two reserved bytes.
+        b[21..23].copy_from_slice(&((seconds / 60) as u16).to_le_bytes());
+        b[23..25].fill(0);
+        b[25] = 100;
+    } else if old.is_none() {
         put(b, 24, 100);
     }
     detail[..total].fill(0);

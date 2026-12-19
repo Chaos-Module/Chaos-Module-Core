@@ -37,6 +37,8 @@ static inline const cube_health_host *cube_health(const cube_host_v1 *h) {
  * SLEEP_READ returns -34 when an existing session ends after the device
  * clock. SLEEP_WRITE also refuses future end times. -116 indicates a changed
  * snapshot, date or time zone. Neither error commits an edit.
+ * A read-only UINT32_MAX measurement means that the native format has no
+ * such field. Omit that editor and its bit. Unsupported writes return -95.
  * A measurement of zero clears that summary. Unchanged fields are preserved. */
 typedef struct {
     uint32_t version, date, revision, changed;

@@ -18,8 +18,8 @@ impl Totals {
             return Err(INVALID);
         }
         let minute_kcal = if slot == 0 { 0 } else { delta };
-        // Vigor v3 applies the in-progress hour only for a standing minute.
-        let current_hour = if slot == 0 || (cfg!(chaos_p67_v4) && stand == 0) {
+        // P65 v1 and P67 v3 apply the in-progress hour only for a standing minute.
+        let current_hour = if slot == 0 || (cfg!(any(chaos_p65, chaos_p67_v4)) && stand == 0) {
             0
         } else {
             stand ^ hour

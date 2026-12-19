@@ -140,6 +140,7 @@ def main():
             ("scene_pixels","tests/scene_pixels.rs",[]),
             ("card_order","tests/card_order.rs",[]),
             ("health_views","tests/health_views.rs",[]),
+            ("p65_health","tests/p65_health.rs",[]),
             ("health_views_v3","tests/health_views_v3.rs",[]),
             ("health_storage","tests/health_storage.rs",[]),
             ("scene_memory","tests/scene_memory.rs",[]),
@@ -176,6 +177,8 @@ def main():
         for name, source, dependencies in tests:
             print(f"[native] {name}", flush=True)
             command = ["rustc", "--edition=2021", "--test", source, "-L", f"dependency={out}", "-o", out / name]
+            if name == "p65_health":
+                command += ["--cfg", "chaos_p65"]
             if name == "health_views_v3":
                 command += ["--cfg", "chaos_p67_v4"]
             for dependency in dependencies:
