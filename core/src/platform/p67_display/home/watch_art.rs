@@ -106,18 +106,20 @@ unsafe fn tile_art(p: u32) -> Option<u32> {
         return None;
     }
     let art = child(p, 0);
-    let (_, _, w, h) = rect(p);
+    let (x, y, w, h) = rect(p);
     if !valid(art)
         || word(art, 0) != S.control_art_class as u32
-        || (w, h) != (128, 128)
-        || rect(art) != rect(p)
+        || w != 128
+        || !matches!(h, 128 | 180)
+        || rect(art) != (x, y, 128, 128)
     {
         return None;
     }
-    // The edit/remove badges and labels are visible during rearrangement.
+    // Edit mode adds the label below the disk. Ignore intermediate layouts
+    // while the OS is moving the control between the two grids.
     for i in 1..=2 {
         let badge = child(p, i);
-        if !valid(badge) || flags(badge) & 1 == 0 {
+        if !valid(badge) || (flags(badge) & 1 == 0) != (h == 180) {
             return None;
         }
     }
@@ -321,11 +323,20 @@ pub(crate) unsafe fn update(
                 }
             }
         }
-        let grid = child(root, 2);
-        if let Some(alpha) = opacity.filter(|_| object(grid) && flags(grid) & 1 == 0) {
-            for n in 0..count(grid).min(16) {
-                if let Some(art) = tile_art(child(grid, n)) {
-                    scan.visit(art, Kind::Tile(alpha));
+        if let Some(alpha) = opacity {
+            // The second grid contains the controls available to add back.
+            for index in [2, 4] {
+                if count(root) <= index {
+                    continue;
+                }
+                let grid = child(root, index);
+                if !object(grid) || flags(grid) & 1 != 0 {
+                    continue;
+                }
+                for n in 0..count(grid).min(16) {
+                    if let Some(art) = tile_art(child(grid, n)) {
+                        scan.visit(art, Kind::Tile(alpha));
+                    }
                 }
             }
         }

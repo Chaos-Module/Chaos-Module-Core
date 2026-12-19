@@ -5,7 +5,7 @@ use super::{
     display, home, pixels::Sprite, platform, ptr, selector, Batch, Obj, Texture, ATLAS,
     DELETE,
 };
-const ITEMS: usize = 17; // sixteen control-centre views plus one layout button
+const ITEMS: usize = 18; // sixteen tiles, the edit button and the layout button
 #[derive(Clone, Copy, Default)]
 struct Glass {
     target: u32,
@@ -117,7 +117,7 @@ unsafe extern "C" fn scroll(timer: Obj) {
         if old.target == 0 || old.epoch != super::GENERATION {
             continue;
         }
-        let (x, y, w, h) = home::rect(old.target);
+        let (x, y, w, h) = home::control_rect(old.target);
         if w != (shape.scale * shape.w) as i32
             || h != (shape.scale * shape.h) as i32
             || same_origin(old.pos, (x, y), shape)
@@ -196,7 +196,7 @@ pub(super) unsafe fn update(
     }
     for &p in &nodes[..count] {
         let region = usize::from(p != launcher);
-        let (x, y, w, h) = home::rect(p);
+        let (x, y, w, h) = home::control_rect(p);
         let Some(i) = (0..ITEMS)
             .find(|&j| ROWS[j].target == p)
             .or_else(|| (0..ITEMS).find(|&j| ROWS[j].target == 0))

@@ -341,6 +341,17 @@ pub(crate) unsafe fn invalidate(obj: u32) {
     f(obj);
 }
 
+// A watch edit tile also contains a caption. Limit the glass to the disk
+// without moving any of the stock touch targets, badges or labels.
+pub(crate) unsafe fn control_rect(target: u32) -> (i32, i32, i32, i32) {
+    let bounds = rect(target);
+    #[cfg(chaos_p65)]
+    if bounds.3 == 180 && watch_art::is_tile(target) {
+        return (bounds.0, bounds.1, 128, 128);
+    }
+    bounds
+}
+
 pub(crate) unsafe fn draw_glass(
     event: *mut core::ffi::c_void, target: u32, texture: u32,
     width: usize, height: usize, scale: usize,
@@ -350,7 +361,7 @@ pub(crate) unsafe fn draw_glass(
         return;
     }
     let layer = e.add(4).read();
-    let (x, y, w, h) = rect(target);
+    let (x, y, w, h) = control_rect(target);
     if !data_range(layer as usize, 120) || w != (width * scale) as i32
         || h != (height * scale) as i32 || x.unsigned_abs() > 4096 || y.unsigned_abs() > 4096 {
         return;
