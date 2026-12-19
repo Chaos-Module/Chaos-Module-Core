@@ -575,10 +575,11 @@ pub(crate) unsafe fn repaint() {
         RENDER = Some(Render {
             owner,
             #[cfg(chaos_application_service)]
-            changing_page: previous.as_ref().is_some_and(|p| {
-                p.route.owner == Some(owner) && p.route.depth != route.depth
-                    && !p.route.input && !route.input && !was_confirmation
-            }),
+            changing_page: !route.input && !was_confirmation && match previous.as_ref() {
+                Some(p) => p.route.owner == Some(owner) && p.route.depth != route.depth
+                    && !p.route.input,
+                None => FROM_MANAGER && route.depth == 0 && route.page == 0,
+            },
             content,
             title: header.title,
             directory: resident.directory,

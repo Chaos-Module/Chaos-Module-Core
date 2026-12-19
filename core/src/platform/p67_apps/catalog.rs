@@ -432,8 +432,22 @@ impl Book {
         emit(&input[end..])
     }
 }
+/// Short-lived visual data only. Validate the full revision before any action.
+pub(super) fn preview_fresh(at: u32, now: Option<u32>) -> bool {
+    now.is_some_and(|now| now.wrapping_sub(at) < 30_000)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn catalog_preview_expires_even_when_owner_ticks_were_paused() {
+        assert!(super::preview_fresh(100, Some(30_099)));
+        assert!(!super::preview_fresh(100, Some(30_100)));
+        assert!(!super::preview_fresh(100, Some(99)));
+        assert!(!super::preview_fresh(100, None));
+        assert!(super::preview_fresh(u32::MAX - 10, Some(10)));
+    }
+
     use super::*;
     fn encode(book: &Book, src: [&[u8]; 2], deep: bool, target: usize) -> Vec<u8> {
         let mut out = Vec::new();

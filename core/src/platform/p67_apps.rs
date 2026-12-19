@@ -81,13 +81,33 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+// The normal registration pass has already parsed the catalog. Keep just the
+// display rows briefly so opening a shortcut need not repeat that disk pass.
+// A paused timer, clock change or failed clock read cannot extend the lease.
+struct Preview {
+    rows: Snapshot,
+    at: u32,
+}
+impl Preview {
+    unsafe fn capture(list: Snapshot) -> Option<Self> {
+        if list.issues != 0 { return None; }
+        Some(Self {
+            rows: list.display_only().ok()?,
+            at: crate::platform::motion_milliseconds()?,
+        })
+    }
+    unsafe fn fresh(&self) -> bool {
+        catalog::preview_fresh(self.at, crate::platform::motion_milliseconds())
+    }
+}
+
 struct State {
     owner: u32,
     delay: u8,
     last: Option<u32>,
     scan: Option<size::Scan>,
-    preview: Option<Snapshot>,
-    recheck: bool,
+    preview: Option<Preview>,
+    recheck: Option<u32>,
     detail: bool,
     watching: bool,
     retries: u8,
@@ -101,7 +121,7 @@ impl State {
         last: None,
         scan: None,
         preview: None,
-        recheck: false,
+        recheck: None,
         detail: false,
         watching: true,
         retries: 0,
@@ -117,7 +137,11 @@ pub(crate) unsafe fn finish_render() {
     let Some((owner, list)) = (*ptr::addr_of_mut!(RENDER_LIST)).take() else { return; };
     let state = &mut *ptr::addr_of_mut!(STATE);
     if owner == state.owner && list.issues == 0 && !state.removal.busy() {
-        state.preview = list.display_only().ok();
+        state.preview = match state.recheck {
+            // A cancelled or reversed slide does not renew an unverified preview.
+            Some(at) => Some(Preview { rows: list, at }),
+            None => Preview::capture(list),
+        };
     }
 }
 // A separately approved reader owns only its incremental size scan. It can
@@ -346,12 +370,13 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     RENDER_LIST = None;
     // This is a visual handoff only. Consuming the preview here prevents
     // any later operation from using it as a source of authority.
-    let preview = state.preview.take().filter(|_| {
-        rendering && op == LIST && !state.removal.busy() && cube_pages::changing_page(owner)
+    let preview = state.preview.take().filter(|p| {
+        rendering && op == LIST && !state.removal.busy()
+            && cube_pages::changing_page(owner) && p.fresh()
     });
-    state.recheck = preview.is_some();
+    state.recheck = preview.as_ref().map(|p| p.at);
     let mut s = match preview {
-        Some(rows) => rows,
+        Some(preview) => preview.rows,
         None if matches!(op, LIST | SYSTEM | SIZE) => Snapshot::listing()?,
         None => Snapshot::load()?,
     };
@@ -418,7 +443,8 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 /// without hidden records does no registry or filesystem work.
 pub(crate) unsafe fn tick() {
     access::tick();
-    let moving = cube_pages::pending_redraw() || cube_pages::transitioning();
+    let moving = cube_pages::pending_redraw() || cube_pages::transitioning()
+        || crate::navigation::pending();
     let reader = &mut *ptr::addr_of_mut!(READER);
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {
@@ -433,16 +459,24 @@ pub(crate) unsafe fn tick() {
     }
     let visible = cube_pages::visible_owner(state.owner);
     if !visible {
-        state.preview = None;
-        state.recheck = false;
-    } else if !moving && state.recheck {
-        state.recheck = false;
+        if state.removal.busy() || (!moving && state.delay == 0
+            && state.preview.as_ref().is_some_and(|p| !p.fresh())) {
+            state.preview = None;
+        }
+        state.recheck = None;
+    } else if !moving && state.recheck.take().is_some() {
         // Do not walk an outdated package directory. A change or read
         // error gets a normal verified render, including read-only warnings.
         let current = state.preview.as_ref().is_some_and(|previous| {
-            Snapshot::listing().is_ok_and(|now| now.issues == 0 && now.revision == previous.revision)
+            Snapshot::listing().is_ok_and(|now| now.issues == 0 && now.revision == previous.rows.revision)
         });
-        if !current {
+        if current {
+            if let (Some(verified), Some(now)) =
+                (state.preview.as_mut(), crate::platform::motion_milliseconds())
+            {
+                verified.at = now;
+            }
+        } else {
             state.scan = None;
             state.preview = None;
             cube_pages::refresh_owner(state.owner);
@@ -480,6 +514,9 @@ pub(crate) unsafe fn tick() {
     if state.last == Some(signature) {
         return;
     }
+    // The registry changed. Never retain the old rows if reading or
+    // reconciling their replacement fails.
+    if !visible { state.preview = None; }
     let s = match Snapshot::load() {
         Ok(s) => s,
         Err(BAD | -75 | -117) => {
@@ -516,5 +553,7 @@ pub(crate) unsafe fn tick() {
     }
     if visible && changed {
         cube_pages::refresh_owner(state.owner);
+    } else if !visible && !pending && !migrate {
+        state.preview = Preview::capture(s);
     }
 }

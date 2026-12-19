@@ -68,6 +68,11 @@ static mut TIMER: *mut c_void = ptr::null_mut();
 static mut TRANSITION: Option<PageTransition> = None;
 
 /// UI owner only. A held swipe keeps both pages live even between timer ticks.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn pending() -> bool {
+    matches!(PENDING, Some(_))
+}
+
 #[cfg(not(chaos_lvgl8))]
 pub(crate) unsafe fn transitioning() -> bool {
     (&*ptr::addr_of!(TRANSITION)).is_some()
