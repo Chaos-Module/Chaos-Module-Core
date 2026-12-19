@@ -114,6 +114,10 @@ struct HostV1 {
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
     local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
+    // A later service never shifts earlier optional ABI slots. Unavailable
+    // services are null, as required by the SDK capability probes.
+    #[cfg(chaos_p65)]
+    reserved_services: [usize; 17],
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(chaos_scoped_files)]
@@ -141,7 +145,11 @@ const _: () = {
     assert!(mem::size_of::<HostV1>() == 244);
     #[cfg(chaos_application_service)]
     assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
-    #[cfg(not(chaos_surface_services))]
+    #[cfg(chaos_p65)]
+    assert!(mem::offset_of!(HostV1, reserved_services) == 184
+            && mem::offset_of!(HostV1, log_mask) == 252
+            && mem::size_of::<HostV1>() == 256);
+    #[cfg(not(any(chaos_surface_services, chaos_p65)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
 
@@ -220,6 +228,8 @@ impl HostV1 {
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]
             local:local::command,
+            #[cfg(chaos_p65)]
+            reserved_services: [0; 17],
             #[cfg(chaos_log_mask)]
             log_mask,
             #[cfg(chaos_scoped_files)]

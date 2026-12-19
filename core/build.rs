@@ -62,6 +62,7 @@ fn main() {
         if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p65-3.100.031";"#) {
             println!("cargo:rustc-cfg=chaos_p65");
             println!("cargo:rustc-cfg=chaos_elf_entry");
+            println!("cargo:rustc-cfg=chaos_log_mask");
         }
         if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p67-3.101.043";"#) {
             println!("cargo:rustc-cfg=chaos_application_service");
