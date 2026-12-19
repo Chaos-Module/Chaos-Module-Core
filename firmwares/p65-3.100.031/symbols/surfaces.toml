@@ -1,0 +1,200 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "child_count"
+address = 0x0C8BD3B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(lv_obj_t *)"
+status = "static_recovered"
+evidence = "ROM 3800C4 reads special attributes +44 as u16 count or zero. Also used by the stock Settings adapter."
+
+[[symbol]]
+name = "child_at"
+address = 0x0C8BE429
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "lv_obj_t *(lv_obj_t *,int32_t)"
+status = "static_recovered"
+evidence = "ROM 38002C resolves a bounded child index in the live LVGL object list. AP C7ED6BA iterates native launcher children."
+
+[[symbol]]
+name = "child_move"
+address = 0x0C8BD241
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_obj_t *, int32_t)"
+status = "static_recovered"
+evidence = "ROM 37F790 searches the parent child vector, moves the child by index, emits CHILD_CHANGED and invalidates the parent."
+
+[[symbol]]
+name = "obj_get_style_value"
+address = 0x0C8BBDA9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(lv_obj_t *,uint32_t part,uint32_t property)"
+status = "static_recovered"
+evidence = "C7ED6D4..C7ED704 reads absolute X,Y,width,height via ROM 37D538. C7AF7CC reads radius property 12."
+
+[[symbol]]
+name = "home_style_set"
+address = 0x0C8BEB21
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_obj_t *,uint32_t prop,uint32_t value,uint32_t selector)"
+status = "static_recovered"
+evidence = "ROM 37E408 is lv_obj_set_local_style_prop, as used for the P65 native UI."
+
+[[symbol]]
+name = "obj_event_count"
+address = 0x0C8BE099
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(lv_obj_t *)"
+status = "static_recovered"
+evidence = "ROM 3880C0 returns the count at special attributes +12 via the LVGL event vector."
+
+[[symbol]]
+name = "obj_event_descriptor"
+address = 0x0C8BDE61
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(lv_obj_t *,uint32_t)"
+status = "static_recovered"
+evidence = "ROM 3880D4 delegates to C77E510 and looks up the indexed callback in the LVGL event vector."
+
+[[symbol]]
+name = "obj_remove_event_callback"
+address = 0x0C8BE9F1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(lv_obj_t *,void (*)(void *))"
+status = "static_recovered"
+evidence = "ROM 3880FC walks event descriptors and removes one matching callback by index."
+
+[[symbol]]
+name = "surface_image_init"
+address = 0x0C719F05
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_draw_image_dsc_t *)"
+status = "static_recovered"
+evidence = "C719F04 clears 92 bytes, sets +20 to 92, +48 and +52 to unit scale 256, opacity +76."
+
+[[symbol]]
+name = "surface_draw_image"
+address = 0x0C719FC5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_layer_t *,const lv_draw_image_dsc_t *,const lv_area_t *)"
+status = "static_recovered"
+evidence = "C7AF7FC dispatches the native image draw. C719FC4 checks +28 source, +76 opacity and both scales before copying all 92 bytes into a type 4 task."
+
+[[symbol]]
+name = "home_dial_id"
+address = 0x3C46C064
+isa = "data"
+calling_convention = "none"
+prototype = "const dial_descriptor_t * volatile"
+status = "static_recovered"
+evidence = "C8F9ED4 follows the adjacent descriptor slot. Watchface identity is 12 bytes at +8 in that live descriptor."
+
+[[symbol]]
+name = "home_scene"
+address = 0x3C3BF530
+isa = "data"
+calling_convention = "none"
+prototype = "const activity_page_t"
+status = "static_recovered"
+evidence = "Stock home page key 0x100000, live root at +48. Confirmed in the .031 activity registry."
+
+[[symbol]]
+name = "home_control_page"
+address = 0x3C3BD828
+isa = "data"
+calling_convention = "none"
+prototype = "const activity_page_t"
+status = "static_recovered"
+evidence = "Control centre is an independent page key 0x4F0000, on_create C78A395. Its view is a scrollable activity."
+
+[[symbol]]
+name = "home_widget_panel"
+address = 0x3C456C00
+isa = "data"
+calling_convention = "none"
+prototype = "const home_panel_t"
+status = "static_recovered"
+evidence = "C7DE05C builds the lower panel. +0 scroll owner, +12 content. Confirmed on the running .031 home tree."
+
+[[symbol]]
+name = "home_notice_panel"
+address = 0x3C456C68
+isa = "data"
+calling_convention = "none"
+prototype = "const home_panel_t"
+status = "static_recovered"
+evidence = "C7DE05C builds the upper panel. +0 outer scroll owner, +12 content, vertical origin -514 when parked."
+
+[[symbol]]
+name = "home_view_class"
+address = 0x3C35477C
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "Mirage .031 page +48 for home, launcher and control centre uses the native activity view class."
+
+[[symbol]]
+name = "home_page_class"
+address = 0x3C1DE5C0
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "ROM 386EB0 object constructor and 387338 base event. Native home scroll and content classes."
+
+[[symbol]]
+name = "home_box_class"
+address = 0x3C34DEE4
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "Parent of the launcher grid, constructor 1C14F1A5. Full height home panel root."
+
+[[symbol]]
+name = "home_widget_list_class"
+address = 0x3C34DEE4
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "The widget scroller uses the same box class, directly below the lower panel. Size 432x470 at y=44 in Mirage."
+
+[[symbol]]
+name = "home_img_class"
+address = 0x3C22F1BC
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "Image class, with event C7AF321, path at +52. Seen in empty notification and battery layers."
+
+[[symbol]]
+name = "home_button_class"
+address = 0x3C34CD20
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "Native 240x80 launcher style switch and control centre edit button share this class and one label."
+
+[[symbol]]
+name = "control_art_class"
+address = 0x3C34D394
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C78A395 builds 128x128 control tiles. First child has 1C140139 constructor and a complete indexed icon disk."

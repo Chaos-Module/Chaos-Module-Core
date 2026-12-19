@@ -1,0 +1,182 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "launcher_page"
+address = 0x3C3BFA98
+isa = "data"
+calling_convention = "none"
+prototype = "const activity_page_t"
+status = "static_recovered"
+evidence = "Launcher main page key 0x10000, C7F0551 creates the activity and reparents the persistent grid."
+
+[[symbol]]
+name = "launcher_root_slot"
+address = 0x3C456FE8
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t * volatile"
+status = "static_recovered"
+evidence = "C7F0592 publishes the launcher activity view. It is NULL while the grid is parked."
+
+[[symbol]]
+name = "launcher_parking_slot"
+address = 0x3C456FEC
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t * volatile"
+status = "static_recovered"
+evidence = "C7F0578 and C7F05B8 use the persistent off-screen parent. Only its current child array may attest the parked grid."
+
+[[symbol]]
+name = "launcher_grid_slot"
+address = 0x3C456FE0
+isa = "data"
+calling_convention = "none"
+prototype = "lv_obj_t * volatile"
+status = "static_recovered"
+evidence = "C7F0632 and C7EFA10 reference the native grid, verified by live parent membership."
+
+[[symbol]]
+name = "launcher_grid_class"
+address = 0x3C23E91C
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "C7EE59C calls the superclass handler using this descriptor. Packed instance size is 0xAF4."
+
+[[symbol]]
+name = "launcher_grid_ctor"
+address = 0x0C7ECDDD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const lv_obj_class_t *,lv_obj_t *)"
+status = "static_recovered"
+evidence = "Class +4 initializes layout, +0xADC mode, +0xAEC scroll and the three 4x7 affine planes at +0x80."
+
+[[symbol]]
+name = "launcher_grid_dtor"
+address = 0x0C7ECD41
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const lv_obj_class_t *,lv_obj_t *)"
+status = "static_recovered"
+evidence = "Class +8 deletes the edit image at +0xAD0."
+
+[[symbol]]
+name = "launcher_grid_event"
+address = 0x0C7EE59D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const lv_obj_class_t *,lv_event_t *)"
+status = "static_recovered"
+evidence = "Class +12 checks the original target and input vector before dispatching native gestures."
+
+[[symbol]]
+name = "launcher_grid_refresh"
+address = 0x0C7ED9E1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_obj_t *,int32_t delta,uint32_t animate)"
+status = "static_recovered"
+evidence = "C7EE36C calls C7ED9E0(grid,0,0) to re-evaluate all native icon styles, then layout and invalidate."
+
+[[symbol]]
+name = "launcher_commit_rects"
+address = 0x0C7ED685
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_obj_t *,void *)"
+status = "static_recovered"
+evidence = "C7ED4BC registers this layout. It reads local style position and size, writes rectangles and updates the icon children."
+
+[[symbol]]
+name = "launcher_icon_click"
+address = 0x0C7EFA05
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_event_t *)"
+status = "static_recovered"
+evidence = "Native SHORT_CLICKED descriptor carries app ID at +4. C7EFA04 reads it via C77E638 and looks up the registry."
+
+[[symbol]]
+name = "grid_invalidate"
+address = 0x0C8BCBA1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_obj_t *)"
+status = "static_recovered"
+evidence = "C7EDCE8 ends layout refresh with ROM 3796A4."
+
+[[symbol]]
+name = "obj_event_base"
+address = 0x0C8BC281
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(const lv_obj_class_t *,lv_event_t *)"
+status = "static_recovered"
+evidence = "C7EE5A8 dispatches to the first superclass event at ROM 388060."
+
+[[symbol]]
+name = "event_current_target"
+address = 0x0C77E5F5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "lv_obj_t *(lv_event_t *)"
+status = "static_recovered"
+evidence = "C7EE5CE reads current target at event +0 via C77E5F4."
+
+[[symbol]]
+name = "event_input_device"
+address = 0x0C8BCAF1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "lv_indev_t *(lv_event_t *)"
+status = "static_recovered"
+evidence = "ROM 3881B8 validates pointer event types and reads the native +16 event parameter."
+
+[[symbol]]
+name = "input_device_vector"
+address = 0x0C8BEB31
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_indev_t *,lv_point_t *)"
+status = "static_recovered"
+evidence = "C7EE61E calls ROM 385B60 for the signed +72/+76 motion vector."
+
+[[symbol]]
+name = "input_device_point"
+address = 0x0C8BD9A1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_indev_t *,lv_point_t *)"
+status = "static_recovered"
+evidence = "ROM 385AB4 as used by the native P65 input adapter."
+
+[[symbol]]
+name = "animation_delete"
+address = 0x0C77CFCD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void *,void *)"
+status = "static_recovered"
+evidence = "C7EECF6 cancels the grid scroll writer. C77CFCC filters the native animation list by variable and optional executor."
+
+[[symbol]]
+name = "image_set_zoom"
+address = 0x0C7AF941
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_image_t *,uint32_t)"
+status = "static_recovered"
+evidence = "C7EDE26 uses C7AF940 for uniform scaling, comparing +0x4C and +0x50."
+
+[[symbol]]
+name = "grid_set_position"
+address = 0x0C8BC131
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(lv_obj_t *,int32_t,int32_t)"
+status = "static_recovered"
+evidence = "C7EDE68 sets icon position immediately before its size and layout. ROM 37866C writes X and Y style properties."

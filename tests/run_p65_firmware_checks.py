@@ -502,6 +502,45 @@ def verify(ap, rom=None):
             op = next(md.disasm(rom[pc-0x300000:pc-0x300000+4], pc))
             assert op.mnemonic == "bl" and op.operands[0].imm == 0x387F74
             assert bytes([event, 0x21]) in rom[pc-0x300000-12:pc-0x300000]
+        # Execute the actual event accessors and descriptor initializer.
+        # Use a two-entry synthetic callback list and retain the neighbours.
+        grid_class = symbols["launcher_grid_class"]
+        assert get(grid_class) == symbols["home_box_class"]
+        for k, field in enumerate(("ctor", "dtor", "event"), 1):
+            assert get(grid_class+4*k) == symbols["launcher_grid_"+field]
+        assert get(grid_class+32) >> 4 & 0xFFFF == 0xAF4
+        for name, key, create in (("launcher_page", 1, 0x0C7F0551),
+                                  ("home_control_page", 79, 0x0C78A395),
+                                  ("home_scene", 16, None)):
+            page = symbols[name]
+            assert get(page+20) == key << 16
+            if create:
+                assert get(page+76) == create
+        for name, a in (("child_count", 0x3800C4), ("child_at", 0x38002C),
+                        ("obj_get_style_value", 0x37D538), ("child_move", 0x37F790),
+                        ("obj_event_base", 0x388060), ("grid_set_position", 0x37866C),
+                        ("surface_invalidate", 0x3796A4), ("obj_remove_event_callback", 0x3880FC)):
+            assert get(symbols[name]+3) == a | 1
+        obj, spec, entries, ev, v, device = [ram+0xC000+i*0x100 for i in range(6)]
+        put(obj+8, spec)
+        put(spec+8, entries, 2, 2, 4)
+        put(entries, ev, ev+16)
+        put(ev, 0x10001, 0, 21, 0, symbols["launcher_icon_click"], 19, 4)
+        assert call("obj_event_count", obj) == 2
+        assert [call("obj_event_descriptor", obj, i) for i in range(3)] == [ev, ev+16, 0]
+        assert not call("obj_remove_event_callback", obj, 0xF001)
+        put(ev, obj, spec, 2, 0, device)
+        put(device, 1)
+        put(device+72, 55, 0xFFFFFFD4)
+        assert call("event_current_target", ev) == obj and call("event_input_device", ev) == device
+        call("input_device_vector", device, v)
+        assert (get(v), get(v+4)) == (55, 0xFFFFFFD4)
+        cpu.mem_write(v, b"\xAC"*100)
+        call("surface_image_init", v+4)
+        assert get(v) == get(v+96) == 0xACACACAC
+        assert [get(v+4+i) for i in (20, 28, 48, 52)] == [92, 0, 256, 256]
+        assert get(v+4+76) & 255 == 255
+        call("surface_draw_image", 0, v+4, 0)  # NULL source cannot enqueue a task
         # Exercise the stock borrow/render/return logic, including the
         # three busy bits. Model only the dial renderer and LVGL leaves.
         dial, pool, view = 0x3C46C060, 0x3C4793E4, ram+0xB700
