@@ -15,3 +15,39 @@ calling_convention = "arm-aapcs"
 prototype = "void(uint32 milliseconds)"
 status = "static_recovered"
 evidence = "Exact target AP: native setter rejects nonpositive signed input, compares/stores screen +D4, writes persist.screen.dimmer_timeout and refreshes session policy. See abi/screen_timeout.md and run_screen_timeout_firmware_checks.py."
+
+[[symbol]]
+name = "screen_session_create"
+address = 0x0CA72A55
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *name)"
+status = "static_recovered"
+evidence = "P67 043 AP 51930767: MiWearScreen named session routines, lifecycle and keep-on verified by tests/run_screen_timeout_firmware_checks.py. See abi/screen_timeout.md."
+
+[[symbol]]
+name = "screen_session_set_keepon"
+address = 0x0CA72D65
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *session, uint32 mode)"
+status = "static_recovered"
+evidence = "P67 043 AP 51930767: MiWearScreen named session routines, lifecycle and keep-on verified by tests/run_screen_timeout_firmware_checks.py. See abi/screen_timeout.md."
+
+[[symbol]]
+name = "screen_session_start"
+address = 0x0CA72B6D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *session, bool wake)"
+status = "static_recovered"
+evidence = "P67 043 AP 51930767: MiWearScreen named session routines, lifecycle and keep-on verified by tests/run_screen_timeout_firmware_checks.py. See abi/screen_timeout.md."
+
+[[symbol]]
+name = "screen_session_destroy"
+address = 0x0CA72ACD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *session)"
+status = "static_recovered"
+evidence = "P67 043 AP 51930767: MiWearScreen named session routines, lifecycle and keep-on verified by tests/run_screen_timeout_firmware_checks.py. See abi/screen_timeout.md."
