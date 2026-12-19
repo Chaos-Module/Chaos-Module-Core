@@ -551,7 +551,7 @@ def main():
     # Pause while moving. Resume keeps the list and doesn't replay the motion
     # or allow an old timer to act on its retained objects.
     pause(7)
-    assert not any(timer[1] in (1, 15, 16) for timer in m.timers.values())
+    assert not any(timer[1] in (1, 8, 15, 16) for timer in m.timers.values())
     assert m.nodes[resource_card]['style'][8] == previous_y
     resume(7)
     assert visible_surface(management) == original_list

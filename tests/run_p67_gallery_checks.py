@@ -89,7 +89,9 @@ class Gallery(CoreProbe):
         elif name=='lv_obj_set_style_text_opa':self.nodes[a]['style'][86]=b
         elif name=='lv_obj_set_style_radius':self.nodes[a]['style'][11]=b
         elif name=='lvx_style_apply':self.nodes[a]['style'][87]=b
-        elif name=='lv_obj_add_event_cb':self.nodes[a]['events'].append((b,c,d))
+        elif name=='lv_obj_add_event_cb':
+            self.nodes[a]['events'].append((b,c,d))
+            if c==25:return a  # non-null draw subscription
         elif name=='lv_obj_get_scroll_x':return self.nodes[a].get('scroll_x',0)
         elif name=='lv_obj_get_scroll_y':return self.nodes[a].get('scroll_y',0)
         elif name=='lv_obj_scroll_to_x':

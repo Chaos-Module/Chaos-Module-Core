@@ -18,6 +18,9 @@ struct Display {
     aligns: usize,
     timer: u32,
     deleted: usize,
+    draw: Option<platform::LvTimerCb>,
+    reject_draw: bool,
+    reject_timer: bool,
 }
 
 thread_local!(static SCREEN: RefCell<Display> = RefCell::default());
@@ -43,7 +46,15 @@ mod platform {
     use super::*;
     pub type LvTimerCb = unsafe extern "C" fn(*mut c_void);
     pub unsafe fn motion_milliseconds() -> Option<u32> { Some(screen(|s| s.now)) }
+    pub fn motion_event_object(event: *mut c_void) -> *mut c_void { event }
+    pub unsafe fn subscribe(_: *mut c_void, cb: *const c_void, event: u32, _: *mut c_void) -> bool {
+        assert_eq!(event, 25);
+        if screen(|s| s.reject_draw) { return false; }
+        screen(|s| s.draw = Some(core::mem::transmute::<*const c_void, LvTimerCb>(cb)));
+        true
+    }
     pub fn lv_timer_create(_: LvTimerCb, ms: u32, _: *mut c_void) -> *mut c_void {
+        if screen(|s| s.reject_timer) { return core::ptr::null_mut(); }
         screen(|s| s.timer = ms);
         5 as _
     }
@@ -108,6 +119,7 @@ fn check_pose(slide: &PageTransition) {
 
 #[test]
 fn exact_parallax_and_dimming_with_minimal_writes() {
+    let _owner = OWNER.lock().unwrap();
     unsafe {
         for forward in [false, true] {
             let mut slide = start(forward);
@@ -133,5 +145,103 @@ fn exact_parallax_and_dimming_with_minimal_writes() {
                 assert_eq!(s.aligns == 0, cfg!(chaos_application_service));
             });
         }
+    }
+}
+
+// The device runs these callbacks on a single UI owner.
+static OWNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(chaos_application_service)]
+#[test]
+fn rendered_poses_accept_early_turns_and_coalesce_repeated_wakeups() {
+    let _owner = OWNER.lock().unwrap();
+    unsafe {
+        for forward in [true, false] {
+            let mut slide = start(forward);
+            let draw = screen(|s| { assert_eq!(s.timer, 8); s.draw.unwrap() });
+            // 18 UI turns spanning 300 ms, including three that a 15 ms timer misses.
+            let mut previous = 0;
+            let mut old_turns = 0;
+            for dt in [14, 19, 16, 18, 15, 18].into_iter().cycle().take(18) {
+                let before = screen(|s| s.x[2]);
+                draw(4 as _);
+                draw(4 as _); // second tile, same pose
+                let now = screen(|s| { s.now += dt; s.now });
+                if now - previous >= 15 {
+                    previous = now;
+                    old_turns += 1;
+                }
+                assert!(!slide.advance());
+                check_pose(&slide);
+                assert_ne!(screen(|s| s.x[2]), before);
+            }
+            assert_eq!(screen(|s| s.now), 300);
+            assert_eq!(old_turns, 15);
+            let before = slide.spring();
+            let writes = screen(|s| { s.now += 8; s.writes });
+            draw(6 as _); // unrelated object
+            assert!(!slide.advance());
+            assert_eq!(screen(|s| s.writes), writes);
+            assert_eq!(slide.spring().value(), before.value());
+            screen(|s| s.now += 8);
+            assert!(!slide.advance()); // clipped shade: deadline still advances time
+            assert_ne!(slide.spring().value(), before.value());
+            slide.finish();
+            draw(4 as _);
+        }
+    }
+}
+
+#[cfg(chaos_application_service)]
+#[test]
+fn drag_reversal_is_immediate_and_a_clock_jump_cannot_stall_the_slide() {
+    let _owner = OWNER.lock().unwrap();
+    unsafe {
+        let mut slide = start(true);
+        slide.follow_drag(ONE / 4);
+        check_pose(&slide);
+        slide.follow_drag(ONE / 2);
+        check_pose(&slide);
+        slide.release_drag(true, -ONE);
+        let draw = screen(|s| s.draw.unwrap());
+        draw(4 as _);
+        screen(|s| s.now = 12);
+        assert!(!slide.advance());
+        assert!(slide.spring().value() < ONE / 2);
+        let at = slide.spring().value();
+        slide.redirect_quickly(true);
+        assert_eq!(slide.spring().value(), at);
+        draw(4 as _);
+        screen(|s| s.now += 12);
+        assert!(!slide.advance());
+        assert!(slide.spring().value() > at);
+        check_pose(&slide);
+        screen(|s| s.now += 4_000);
+        assert!(slide.advance());
+        slide.finish();
+    }
+}
+
+#[cfg(chaos_application_service)]
+#[test]
+fn failed_setup_releases_the_slot_and_missing_draws_keep_the_old_deadline() {
+    let _owner = OWNER.lock().unwrap();
+    unsafe {
+        let layers = Layers { background: 1 as _, foreground: 2 as _, clip: 3 as _ };
+        screen(|s| *s = Display { reject_timer: true, ..Display::default() });
+        for _ in 0..5 {
+            assert!(PageTransition::with_layers(layers, true, None, None, tick).is_none());
+            assert_eq!(screen(|s| s.deleted), 4);
+        }
+        let slide = start(true);
+        assert_eq!(screen(|s| s.timer), 8);
+        slide.finish();
+        screen(|s| *s = Display { reject_draw: true, ..Display::default() });
+        let mut slide = PageTransition::with_layers(layers, true, None, None, tick).unwrap();
+        assert_eq!(screen(|s| s.timer), 15);
+        screen(|s| s.now = 15);
+        assert!(!slide.advance());
+        assert!(slide.spring().value() > 0);
+        slide.finish();
     }
 }

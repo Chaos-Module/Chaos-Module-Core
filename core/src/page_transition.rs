@@ -5,6 +5,9 @@ use core::ffi::c_void;
 
 #[path = "page_transition/settling.rs"]
 mod settling;
+#[cfg(chaos_application_service)]
+#[path = "page_transition/cadence.rs"]
+mod cadence;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Layers {
@@ -69,6 +72,8 @@ pub(crate) struct PageTransition {
     layers: Layers,
     shade: *mut c_void,
     last_ms: Option<u32>,
+    #[cfg(chaos_application_service)]
+    cadence: cadence::Cadence,
     painted: Option<PagePush>,
 }
 
@@ -92,17 +97,23 @@ impl PageTransition {
         if crate::motion::reduced_motion() { return None; }
         let shade = chaos_ui::page_scrim(&components::backend(), layers.background);
         if shade.is_null() { return None; }
-        // Allow a 15 ms display tick to present a frame instead of waiting
-        // until 30 ms. Physics always uses measured elapsed time.
-        let period = if cfg!(chaos_application_service) { 15 } else { 16 };
+        let last_ms = platform::motion_milliseconds();
+        #[cfg(chaos_application_service)]
+        let cadence = cadence::Cadence::attach(shade, last_ms);
+        #[cfg(chaos_application_service)]
+        let period = cadence.period();
+        #[cfg(not(chaos_application_service))]
+        let period = 16;
         let timer = platform::lv_timer_create(tick, period, core::ptr::null_mut());
         if timer.is_null() {
-            if !shade.is_null() { platform::lvx_object_delete(shade); }
+            platform::lvx_object_delete(shade);
             return None;
         }
         let spring = interrupted.unwrap_or_else(|| Spring::new(if forward { 0 } else { ONE }));
         let mut transition = Self { timer, spring, preset: Preset::Navigation, layers, shade,
-            last_ms: platform::motion_milliseconds(), painted: None };
+            #[cfg(chaos_application_service)]
+            cadence,
+            last_ms, painted: None };
         transition.retarget(forward, Preset::Navigation);
         // Mounting a page can already occupy the display interval. Sample the
         // same spring on this first paint, crediting at most one frame. Never
@@ -110,7 +121,7 @@ impl PageTransition {
         if interrupted.is_none() {
             if let Some((start, now)) = preparing.zip(transition.last_ms) {
                 let elapsed = now.wrapping_sub(start);
-                if elapsed < 1_000 { transition.spring.advance(elapsed.min(period)); }
+                if elapsed < 1_000 { transition.spring.advance(elapsed.min(15)); }
             }
         }
         transition.paint();
@@ -160,7 +171,16 @@ impl PageTransition {
         if crate::motion::reduced_motion() { return true; }
         let now = platform::motion_milliseconds();
         let elapsed = match (now, self.last_ms) {
-            (Some(now), Some(last)) => now.wrapping_sub(last),
+            (Some(now), Some(last)) => {
+                let dt = now.wrapping_sub(last);
+                // A coalesced wakeup must not restart the elapsed clock.
+                #[cfg(chaos_application_service)]
+                if !self.cadence.ready(dt) { return false; }
+                dt
+            }
+            #[cfg(chaos_application_service)]
+            _ => self.cadence.period(),
+            #[cfg(not(chaos_application_service))]
             _ => 16,
         };
         self.last_ms = now;
@@ -194,6 +214,8 @@ impl PageTransition {
         if old.is_none_or(|p| p.shade != frame.shade) {
             platform::lv_obj_set_style_bg_opa(self.shade, frame.shade, 0);
         }
+        #[cfg(chaos_application_service)]
+        self.cadence.submitted();
         self.painted = Some(frame);
     }
 

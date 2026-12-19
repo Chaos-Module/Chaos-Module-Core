@@ -326,7 +326,7 @@ def verify(ap,build):
     m.call(m.words(page+(76 if n67 else 80))[0],page)
     m.frame(4_000)
     assert visible_row('数字测试') == caller_row and panel not in m.nodes
-    assert not any(timer[1] in (1, 15, 16) for timer in m.timers.values())
+    assert not any(timer[1] in (1, 8, 15, 16) for timer in m.timers.values())
 
     # Leaving while the panel is still entering must start at its displayed
     # position. The returning page keeps its new widgets through the handoff.
@@ -395,7 +395,7 @@ def verify(ap,build):
             assert '对话' in labels(root) and composer()['style'][8] == 406
             tap(header_button(6))
         assert visible_row(control)
-        assert not any(timer[1] in (1, 15, 16) for timer in m.timers.values())
+        assert not any(timer[1] in (1, 8, 15, 16) for timer in m.timers.values())
 
     root = toggle_motion_from_keyboard()
     m.select('混合输入测试');m.tick(150)
