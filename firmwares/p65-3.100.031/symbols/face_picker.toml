@@ -1,0 +1,83 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "face_manager_slot"
+address = 0x3C49766C
+isa = "data"
+calling_convention = "none"
+prototype = "const void **"
+status = "static_recovered"
+evidence = "0x0ca91b08 to 0x0ca761f0, list sentinel +0x70. Mirage verified ID, name, type and flags at +8/+48/+88/+90/+91 (hex)."
+
+[[symbol]]
+name = "face_picker_context"
+address = 0x3C46C190
+isa = "data"
+calling_convention = "none"
+prototype = "const void **"
+status = "static_recovered"
+evidence = "0x0c8feda4 allocates 0x48, 0x0c8fea64 saves picker root at +12. Confirmed on long press."
+
+[[symbol]]
+name = "face_picker_view"
+address = 0x3C46C184
+isa = "data"
+calling_convention = "none"
+prototype = "void **"
+status = "static_recovered"
+evidence = "0x0c8feb06 publishes view. Mirage confirmed +64/+68/+70 active, pages and count (hex)."
+
+[[symbol]]
+name = "face_picker_aod"
+address = 0x3C46C0F8
+isa = "data"
+calling_convention = "none"
+prototype = "const uint8_t *"
+status = "static_recovered"
+evidence = "0x0c8fea88 and 0x0c8fbe98 distinguish AOD items of type 2."
+
+[[symbol]]
+name = "face_picker_create"
+address = 0x0C8FEA11
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*)"
+status = "static_recovered"
+evidence = "Page descriptor 0x3c3c91d4 +0x4c, page 0x00020001."
+
+[[symbol]]
+name = "face_preview_create"
+address = 0x0C8FD081
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void*,const void*)"
+status = "static_recovered"
+evidence = "Preview handler installed at 0x0c8fbdc4. Page size 0x20, node +0x14, tile +0x18."
+
+[[symbol]]
+name = "face_view_class"
+address = 0x3C34DD8C
+isa = "data"
+calling_convention = "none"
+prototype = "const void *"
+status = "static_recovered"
+evidence = "Constructor at 0x1c14a6a8, pages allocated at 0x1c14a6c4. Verified current picker view in Mirage."
+
+[[symbol]]
+name = "face_tile_class"
+address = 0x3C34DDB0
+isa = "data"
+calling_convention = "none"
+prototype = "const void *"
+status = "static_recovered"
+evidence = "Live picker mounts three tiles. Each has preview, edit and delete children."
+
+[[symbol]]
+name = "tile_goto_page_id"
+address = 0x1C14CB15
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *view, int32_t index, uint32_t animate)"
+status = "static_recovered"
+evidence = "View state +0x8d, count +0x70, current +0x64, array +0x68. r0 view, r1 index, r2 animate."

@@ -72,3 +72,39 @@ calling_convention = "arm-aapcs"
 prototype = "void(const char *, const uint8_t *)"
 status = "static_recovered"
 evidence = "C830274..80 passes package and 20-byte fingerprint. C82CB00 tests the running state at +59, sets pending +58 or delegates to C82CA00. No status return. Verify removal separately."
+
+[[symbol]]
+name = "quickapp_mutex_timedlock"
+address = 0x0C4C5209
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(pthread_mutex_t *, const struct timespec *)"
+status = "static_recovered"
+evidence = "0x0ca20f18 locks manager +0x3c through 0x0c52e0b0 and 0x0c4fd1bc. 0x0c963dc2 uses absolute 64-bit seconds and 32-bit nanoseconds. 0x0c4c6ef8 attempts first, then checks deadline."
+
+[[symbol]]
+name = "quickapp_mutex_unlock"
+address = 0x0C4C52A9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(pthread_mutex_t *)"
+status = "static_recovered"
+evidence = "0x0c52e0c8 releases the same QuickApp manager mutex."
+
+[[symbol]]
+name = "nuttx_sched_lock"
+address = 0x0C4C6119
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void)"
+status = "static_recovered"
+evidence = "sched_lock.c literal at 0x0c4c6138. Increments TCB +0x20, paired at 0x0c4c5880/0x0c4c588e."
+
+[[symbol]]
+name = "nuttx_sched_unlock"
+address = 0x0C4C6151
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void)"
+status = "static_recovered"
+evidence = "Paired release of TCB +0x20 with rescheduling path at 0x0c4c6188."

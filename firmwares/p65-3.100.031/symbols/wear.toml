@@ -1,0 +1,56 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "wear_current"
+address = 0x0CA42FE5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t(void)"
+status = "static_recovered"
+evidence = "wrist_wear_status_init 0x0ca42ea0 owns state at 0x3c4945a8. Getter reads +4, 0 unknown / 1 off / 2 on."
+
+[[symbol]]
+name = "wear_topic"
+address = 0x3C1C5930
+isa = "data"
+calling_convention = "none"
+prototype = "const struct orb_metadata *"
+status = "static_recovered"
+evidence = "algo_off_body metadata, size 16 in Mirage. 0x0ca42f78 consumes a complete sample with state at +8."
+
+[[symbol]]
+name = "wear_open"
+address = 0x0C605A3D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const void *topic, int flags)"
+status = "static_recovered"
+evidence = "wrist status subscriber opens algo_off_body with flags 0, returns independent descriptor."
+
+[[symbol]]
+name = "wear_check"
+address = 0x0C605B4D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, uint8_t *updated)"
+status = "static_recovered"
+evidence = "Descriptor ioctl 0xa91 writes the pending flag to r1."
+
+[[symbol]]
+name = "wear_read"
+address = 0x0C605AF5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd, void *record, uint32_t size)"
+status = "static_recovered"
+evidence = "0x0ca42f78 reads one 16-byte status record through descriptor, buffer and size."
+
+[[symbol]]
+name = "wear_close"
+address = 0x0C6058D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "Companion descriptor close in the same ORB interface."
