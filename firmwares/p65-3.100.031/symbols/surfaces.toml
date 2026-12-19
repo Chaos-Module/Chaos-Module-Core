@@ -207,3 +207,12 @@ calling_convention = "none"
 prototype = "dial_slot_t[3]"
 status = "static_recovered"
 evidence = "C92D148 and C92D1D0 access three eight-byte entries. A partial swipe owns dial and panel snapshots concurrently."
+
+[[symbol]]
+name = "control_status_class"
+address = 0x3C34CDD4
+isa = "data"
+calling_convention = "none"
+prototype = "const lv_obj_class_t"
+status = "static_recovered"
+evidence = "AP startup RAM copy, lv_image base 0x3c22f1bc and constructor 0x1c139301. Mirage control header connection and headset images."
