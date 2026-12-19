@@ -140,7 +140,7 @@ unsafe extern "C" fn register(owner: u32, cards: *const HomeCard, count: u32) ->
         SESSION.cards[i] = Some(Metric { spec, widget });
         y += ui::home_readout_height(bar) + 12;
     }
-    (UI.object_align)(SESSION.tools, ui::ALIGN_TOP_LEFT, 0, y - 2);
+    (UI.object_align)(SESSION.tools, ui::ALIGN_TOP_LEFT, 0, TOP + y - 2);
     0
 }
 unsafe extern "C" fn read(key: u32, out: *mut u8, len: u32) -> i32 {
@@ -298,7 +298,12 @@ unsafe fn sync_enabled() {
                 height += ui::home_readout_height(c.spec.progress == 1) + 12;
             }
         }
-        (UI.object_align)(SESSION.tools, ui::ALIGN_TOP_LEFT, 0, (height - 2).max(0));
+        (UI.object_align)(
+            SESSION.tools,
+            ui::ALIGN_TOP_LEFT,
+            0,
+            TOP + (height - 2).max(0),
+        );
     }
     ui::label_set_text(
         &UI,
@@ -329,6 +334,9 @@ unsafe fn build(page: Page) -> bool {
     if list.is_null() {
         return false;
     }
+    // Keep the fixed controls above a page-wide scrolling viewport.
+    (UI.object_set_size)(list, THEME.screen_w, THEME.screen_h);
+    (UI.object_align)(list, ui::ALIGN_TOP_LEFT, 0, 0);
     platform::configure_scroll(list);
     let (title, height): (&[u8], i32) = match page {
         Page::Home => (b"Chaos\0", 985),
@@ -343,6 +351,16 @@ unsafe fn build(page: Page) -> bool {
     } else {
         None
     };
+    let fade = (UI.object_create)(surface);
+    if !fade.is_null() {
+        (UI.object_flatten)(fade);
+        (UI.object_clear_flag)(
+            fade,
+            ui::FLAG_SCROLLABLE | ui::FLAG_CLICKABLE | ui::FLAG_EVENT_BUBBLE,
+        );
+        (UI.object_align)(fade, ui::ALIGN_TOP_LEFT, 0, 0);
+        ui::scrolling_header_fade(&UI, &IMAGES, fade, asset!("scrolling_header"));
+    }
     let header = ui::watch_header(
         &UI,
         &IMAGES,
@@ -356,27 +374,10 @@ unsafe fn build(page: Page) -> bool {
         clock: header.clock,
     };
     let nav = |y: i32, title: &[u8], value: &[u8], cb: Click| {
-        ui::navigation_card(
-            &UI,
-            list,
-            InfoCardSpec {
-                y: y - TOP,
-                title,
-                value,
-            },
-            cb,
-        )
+        ui::navigation_card(&UI, list, InfoCardSpec { y, title, value }, cb)
     };
     let info = |y: i32, title: &[u8], value: &[u8]| {
-        ui::info_card(
-            &UI,
-            list,
-            InfoCardSpec {
-                y: y - TOP,
-                title,
-                value,
-            },
-        )
+        ui::info_card(&UI, list, InfoCardSpec { y, title, value })
     };
     match page {
         Page::Home => {
@@ -387,6 +388,7 @@ unsafe fn build(page: Page) -> bool {
             }
             (UI.object_set_size)(SESSION.tools, 432, 479);
             (UI.object_set_size)(SESSION.group, 432, 396);
+            (UI.object_align)(SESSION.group, ui::ALIGN_TOP_LEFT, 0, TOP);
             ui::section_heading(&UI, SESSION.tools, 0, text!("工具"));
             ui::action_card(&UI, SESSION.tools, 63, text!("系统美化"), Some(beauty));
             ui::action_card(&UI, SESSION.tools, 177, text!("应用管理"), Some(apps));
@@ -420,7 +422,7 @@ unsafe fn build(page: Page) -> bool {
                 &UI,
                 &IMAGES,
                 list,
-                123 - TOP,
+                123,
                 asset!("about_logo"),
                 b"Chaos Core\0",
                 concat!(env!("CHAOS_VERSION"), "\0").as_bytes(),
@@ -435,7 +437,7 @@ unsafe fn build(page: Page) -> bool {
             ui::contributors_card(
                 &UI,
                 list,
-                729 - TOP,
+                729,
                 text!("参与开发的人员"),
                 contributors::CONTRIBUTORS,
             );
@@ -450,12 +452,12 @@ unsafe fn build(page: Page) -> bool {
         }
         Page::Detail => {
             SESSION.toggle =
-                ui::toggle_card(&UI, list, 113 - TOP, text!("开启"), ENABLED, Some(toggle)).switch;
+                ui::toggle_card(&UI, list, 113, text!("开启"), ENABLED, Some(toggle)).switch;
             SESSION.detail = info(227, NAME, VERSION).value;
             ui::action_card_with_background(
                 &UI,
                 list,
-                347 - TOP,
+                347,
                 106,
                 text!("查看主页读数"),
                 THEME.accent,
@@ -464,7 +466,7 @@ unsafe fn build(page: Page) -> bool {
             ui::action_card_with_background(
                 &UI,
                 list,
-                461 - TOP,
+                461,
                 106,
                 text!("删除模块"),
                 THEME.danger,
@@ -479,7 +481,7 @@ unsafe fn build(page: Page) -> bool {
         }
     }
     if page != Page::Home {
-        ui::list_spacer(&UI, list, height - TOP - 1, 1);
+        ui::list_spacer(&UI, list, height - 1, 1);
     }
     true
 }

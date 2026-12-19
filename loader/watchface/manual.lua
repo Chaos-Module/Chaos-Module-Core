@@ -36,7 +36,7 @@ local function deploy()
   exec("mkdir " .. CHAOS_DIR)
   exec("mkdir " .. CHAOS_DIR .. "/assets")
   exec("mkdir " .. ASSETS_DIR)
-  for _, name in ipairs({"about_logo.bin", "chaos_icon.bin", "nav_back.bin", "keyboard_more.bin"}) do
+  for _, name in ipairs({"about_logo.bin", "chaos_icon.bin", "nav_back.bin", "keyboard_more.bin", "scrolling_header.bin"}) do
     ok, err = stage_resource(SCRIPT_PATH .. name, ASSETS_DIR .. "/" .. name, PAYLOADS[name])
     if not ok then return false, err end
   end

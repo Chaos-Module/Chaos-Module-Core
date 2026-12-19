@@ -41,6 +41,7 @@ def check(directory, ap, lua):
         "chaos_icon.bin",
         "nav_back.bin",
         "keyboard_more.bin",
+        "scrolling_header.bin",
         "chaos_core.bin",
     ]
     assert (
