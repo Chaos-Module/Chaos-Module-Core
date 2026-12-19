@@ -99,6 +99,12 @@ pub fn runtime_property(key: &[u8], value: &mut [u8;256]) -> bool {
         && core::str::from_utf8(&value[..n as usize]).is_ok()
 }
 
+#[cfg(chaos_p65)]
+pub(crate) fn live_record(p: u32, size: u32) -> bool {
+    p & 3 == 0 && p >= SETTINGS_RAM_START
+        && p.checked_add(size).is_some_and(|end| end <= SETTINGS_RAM_END)
+}
+
 /// UI-owned lists and application records on P67 v4 can reside
 /// in internal SRAM or either P67 PSRAM data alias. Exclude code aliases.
 #[cfg(chaos_p67_v4)]
@@ -157,12 +163,25 @@ pub unsafe fn app_launcher_add(app_id: u16) {
     f(app_id);
 }
 
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn activity_page_finish(page_desc: *mut c_void) {
     let f: ActivityPageFinishFn = core::mem::transmute(SYMBOLS.activity_page_finish);
     f(page_desc);
 }
 
+/// The .031 settings dispatcher takes one 44-byte stack request. All
+/// current Core routes start a page by key without a payload.
+#[cfg(chaos_p65)]
+pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) {
+    if start_data | param | callbacks != 0 { return; }
+    let mut request = [0u32; 11];
+    request[1] = page_key;
+    let start: unsafe extern "C" fn(*const u32) = core::mem::transmute(SYMBOLS.activity_page_start);
+    start(request.as_ptr());
+}
+
+#[cfg(not(chaos_p65))]
 #[inline(always)]
 pub unsafe fn activity_page_goto(page_key: u32, start_data: u32, param: u32, callbacks: u32) {
     let f: ActivityPageGotoFn = core::mem::transmute(SYMBOLS.activity_page_goto);

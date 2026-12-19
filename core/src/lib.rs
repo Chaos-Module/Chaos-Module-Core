@@ -88,6 +88,7 @@ pub mod platform;
 #[cfg(chaos_lvgl8)]
 #[path="platform_lvgl8.rs"]
 pub mod platform;
+#[cfg_attr(chaos_p65, path = "platform/p65_settings.rs")]
 pub mod settings_entry;
 pub mod touch_palm;
 pub mod ui;
@@ -176,6 +177,7 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
     if timer.is_null() || timer != SETTINGS_TIMER.load(Ordering::Acquire) {
         return;
     }
+    #[cfg(not(chaos_p65))]
     settings_entry::trace_step(1, b"01 config-read\n");
     // The loader writes this file from the "注入到设置" switch. No file means
     // the user has not asked for the row, so leave the settings page alone.
@@ -184,12 +186,14 @@ extern "C" fn install_settings_entry(timer: *mut c_void) {
         return;
     }
     let rc = unsafe { settings_entry::install() };
-    #[cfg(chaos_p67_v4)]
+    #[cfg(any(chaos_p67_v4, chaos_p65))]
     if rc == -304 { return; }
+    #[cfg(not(chaos_p65))]
     settings_entry::trace_step(64, b"07 install-returned\n");
     // Report the outcome where the loader's log page can read it. Without this
     // a refused injection looks exactly like one the user never asked for.
     report_settings_state(rc);
+    #[cfg(not(chaos_p65))]
     settings_entry::trace_step(128, b"08 state-written\n");
     // -301: the vtable is not what we expect on this firmware — never retry.
     // -303: the page is mid-rebuild — retry next tick.
