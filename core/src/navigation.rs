@@ -4,6 +4,8 @@ use crate::page_transition::{PageLayer, PageTransition};
 use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
+#[cfg(chaos_application_service)]
+pub(crate) mod retire;
 mod touch_back;
 pub(crate) use touch_back::pointer_event;
 
@@ -42,9 +44,13 @@ impl Page {
     }
 
     unsafe fn destroy(self) {
+        self.release(false);
+    }
+
+    unsafe fn release(self, retiring: bool) {
         if let Some(descriptor) = self.descriptor.as_ref() {
             if let Some(destroy) = descriptor.on_ui_destroy { destroy(self.descriptor.cast()); }
-            self.layer.delete();
+            if !retiring { self.layer.delete(); }
         }
     }
 }
@@ -285,7 +291,7 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
         }
         Some(Request::Back) if DEPTH > 0 => {
             if !start_transition(false, None) {
-                pop();
+                pop(false);
                 dispatch_follow_up();
             }
         }
@@ -386,10 +392,17 @@ unsafe fn show_layers(upper_visible: bool) {
     set_visible(STACK[DEPTH - 1].layer.canvas, !upper_visible);
 }
 
-unsafe fn pop() {
+unsafe fn pop(hidden: bool) {
     let outgoing = STACK[DEPTH];
     outgoing.pause();
-    outgoing.destroy();
+    #[cfg(chaos_application_service)]
+    let retiring = hidden && (*outgoing.descriptor).page_id == crate::core_pages::TOOLS_ID
+        && crate::cube_pages::retire_hidden_list(outgoing.layer);
+    #[cfg(not(chaos_application_service))]
+    let retiring = { let _ = hidden; false };
+    // Release Cube timers and input ownership immediately. Only the hidden
+    // native controls can outlive this callback.
+    outgoing.release(retiring);
     STACK[DEPTH] = Page::EMPTY;
     DEPTH -= 1;
     set_visible(STACK[DEPTH].layer.canvas, true);
@@ -407,7 +420,7 @@ unsafe fn finish_transition() {
         transition.finish_removing_outgoing();
     }
     if DEPTH == 1 { capture_gesture(STACK[0].layer.canvas, false); }
-    if !forward { pop(); }
+    if !forward { pop(true); }
 }
 
 pub(crate) unsafe fn resume() -> bool {
@@ -421,12 +434,16 @@ pub(crate) unsafe fn pause() -> bool {
     cancel();
     FOLLOW_UP = None;
     finish_transition();
+    #[cfg(chaos_application_service)]
+    retire::drain();
     if DEPTH == 0 { return false; }
     STACK[DEPTH].pause();
     true
 }
 
 pub(crate) unsafe fn destroy() {
+    #[cfg(chaos_application_service)]
+    retire::drain();
     touch_back::cancel();
     cancel();
     FOLLOW_UP = None;

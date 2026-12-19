@@ -38,8 +38,25 @@ const CLICK: [unsafe extern "C" fn(*mut c_void); ROWS] = {
 unsafe fn bookmark_y(_: Route, _: u32) -> Option<i32> { Some(POSITION) }
 fn active_pages(_: usize) -> Option<((), u32)> { Some(((), unsafe { ACTIVE })) }
 unsafe fn transitioning() -> bool { MOVING }
-mod navigation { pub fn pending() -> bool { false } }
+use page_transition::PageLayer;
+pub(crate) fn pending() -> bool { false }
+static DELETED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+mod cube_pages { pub(super) use super::{ROWS, transitioning}; }
+mod page_transition {
+    pub struct PageLayer(pub usize);
+    impl PageLayer {
+        pub unsafe fn delete(self) { super::DELETED.lock().unwrap().push(self.0); }
+    }
+}
+#[path = "../core/src/navigation/retire.rs"]
+pub(crate) mod retire;
+mod navigation {
+    pub(crate) use super::{pending, retire};
+}
 mod platform {
+    pub unsafe fn lvx_object_delete(obj: *mut core::ffi::c_void) {
+        super::DELETED.lock().unwrap().push(obj as usize);
+    }
     use super::*;
     pub unsafe fn list_scroll_y(_: *mut c_void) -> i32 { POSITION }
     pub unsafe fn lv_timer_create(cb: unsafe extern "C" fn(*mut c_void), _: u32, _: *mut c_void) -> *mut c_void {
@@ -124,6 +141,36 @@ fn back_prioritizes_bookmark_and_preserves_actions_and_owner() {
         assert!(queue(&frame, &label).is_some());
         status_rows::resume();
         assert_eq!(BINDS.lock().unwrap().len(), 4);
+        assert!(matches!(STEP, None));
+
+        // Offscreen lists must never accumulate or survive a launcher pause.
+        status_rows::forget_mounted();
+        for id in 31..=33 { status_rows::mounted(parent, id as _); }
+        assert!(!status_rows::retire(parent, PageLayer(30))); // no timer
+        NO_TIMER = false;
+        assert!(!status_rows::retire(11 as _, PageLayer(30)));
+        assert!(status_rows::retire(parent, PageLayer(30)));
+        assert!(!status_rows::retire(parent, PageLayer(40)));
+        status_rows::forget_mounted();
+        let release = STEP.unwrap();
+        MOVING = true;
+        release(1 as _);
+        MOVING = false;
+        release(2 as _);
+        assert!(DELETED.lock().unwrap().is_empty());
+        for count in 1..=4 {
+            release(1 as _);
+            assert_eq!(DELETED.lock().unwrap().len(), count);
+        }
+        assert_eq!(*DELETED.lock().unwrap(), [33,32,31,30]);
+        assert!(matches!(STEP, None));
+        status_rows::mounted(parent, 41 as _);
+        status_rows::mounted(parent, 42 as _);
+        assert!(status_rows::retire(parent, PageLayer(40)));
+        release(1 as _);
+        retire::drain();
+        release(1 as _);
+        assert_eq!(*DELETED.lock().unwrap(), [33,32,31,30,42,40]);
         assert!(matches!(STEP, None));
     }
 }

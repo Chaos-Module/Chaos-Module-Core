@@ -85,9 +85,11 @@ pub(super) unsafe extern "C" fn status_card(owner: u32, data: *const Status) -> 
         open,
         actions: [a, b],
     };
-    let Some((_, h)) = chaos_ui::status_card(&components::backend(), frame.content, spec) else {
+    let Some((_surface, h)) = chaos_ui::status_card(&components::backend(), frame.content, spec) else {
         return -12;
     };
+    #[cfg(chaos_application_service)]
+    status_rows::mounted(frame.content, _surface);
     finish(frame, &ids, h + 8)
 }
 pub(super) unsafe extern "C" fn styled_pair(

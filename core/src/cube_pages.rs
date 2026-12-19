@@ -28,7 +28,7 @@ const PAGE_DEPTH: usize = 8;
 const LIST_BOOKMARKS: usize = 16;
 #[cfg(chaos_target_generated)]
 pub(crate) mod scrolling;
-const ROWS: usize = 32;
+pub(crate) const ROWS: usize = 32;
 const TEXT_LIMIT: usize = 2048;
 const DIRECTORY_ROWS: u32 = 9;
 const PREVIEW_BYTES: u32 = 2049;
@@ -288,7 +288,7 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 
 pub(crate) unsafe fn create(root: *mut c_void) {
     #[cfg(chaos_application_service)]
-    status_rows::clear();
+    { status_rows::clear(); status_rows::forget_mounted(); }
     #[cfg(chaos_scoped_files)]
     deferred::invalidate();
     cards::cancel_masked();
@@ -362,9 +362,26 @@ pub(crate) unsafe fn pause() {
     DELETE_PERMIT=None;
 }
 
+/// Transfer only inert native controls to the launcher's bounded cleanup
+/// queue. Images and transient input always use synchronous destruction.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn retire_hidden_list(layer: crate::page_transition::PageLayer) -> bool {
+    if VISIBLE || ROOT != layer.canvas || matches!(IMAGE, Some(_)) || matches!(PAGE_LAYER, None)
+        || matches!(CONFIRMATION, Some(_)) || matches!(INPUT_RETURN, Some(_))
+    { return false; }
+    let Some(view) = (&*ptr::addr_of!(PRESENTED)).as_ref() else { return false; };
+    if view.route.input || view.window.is_some() || !status_rows::retire(view.content, layer) {
+        return false;
+    }
+    // The outer clip now owns all descendants, including this inner layer.
+    PAGE_LAYER = None;
+    SURFACE = ptr::null_mut();
+    true
+}
+
 pub(crate) unsafe fn destroy() {
     #[cfg(chaos_application_service)]
-    status_rows::clear();
+    { status_rows::clear(); status_rows::forget_mounted(); }
     #[cfg(chaos_application_service)]
     provider_route::destroy();
     cards::cancel_masked();

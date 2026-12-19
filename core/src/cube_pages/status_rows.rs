@@ -41,9 +41,41 @@ impl Row {
             open,
             actions: [a, b],
         };
-        chaos_ui::status_card(&components::backend(), content, card)
-            .is_some_and(|(_, h)| h == self.height)
+        chaos_ui::status_card(&components::backend(), content, card).is_some_and(|(surface, h)| {
+            mounted(content, surface);
+            h == self.height
+        })
     }
+}
+
+// Only outer siblings are tracked. None of their child labels or buttons
+// are deleted independently. A new render drops all previous handles.
+static mut LIST: *mut c_void = ptr::null_mut();
+static mut MOUNTED: [*mut c_void; CAPACITY] = [ptr::null_mut(); CAPACITY];
+
+pub(super) unsafe fn forget_mounted() {
+    LIST = ptr::null_mut();
+    MOUNTED = [ptr::null_mut(); CAPACITY];
+}
+
+pub(super) unsafe fn mounted(content: *mut c_void, card: *mut c_void) {
+    if LIST != content {
+        forget_mounted();
+        LIST = content;
+    }
+    if let Some(slot) = (&mut *ptr::addr_of_mut!(MOUNTED))
+        .iter_mut()
+        .find(|p| p.is_null())
+    {
+        *slot = card;
+    }
+}
+
+pub(super) unsafe fn retire(
+    content: *mut c_void,
+    layer: crate::page_transition::PageLayer,
+) -> bool {
+    !content.is_null() && LIST == content && crate::navigation::retire::enqueue(layer, MOUNTED)
 }
 
 static mut ITEMS: [Option<Row>; CAPACITY] = [const { None }; CAPACITY];
@@ -69,6 +101,7 @@ pub(super) unsafe fn pause() {
 
 pub(super) unsafe fn begin(route: Route, previous: Option<&Presented>) {
     clear();
+    forget_mounted();
     if route.owner.is_some()
         && !route.input
         && previous.is_some_and(|p| {
