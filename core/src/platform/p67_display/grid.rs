@@ -7,7 +7,9 @@
 #[cfg_attr(chaos_p65, path = "grid/watch_geometry.rs")]
 mod geometry;
 use geometry::WORDS;
+#[cfg_attr(chaos_p65, path = "grid/live.rs")]
 pub(crate) mod live;
+#[cfg_attr(chaos_p65, path = "grid/native.rs")]
 mod native;
 use crate::{cube_runtime, platform};
 use core::ptr;
@@ -288,6 +290,7 @@ unsafe fn release() {
     } else {
         forget_owner()
     }
+    #[cfg(not(chaos_p65))]
     fw::stop_watch();
     restore_curves();
     CURVES = None;
@@ -401,6 +404,7 @@ unsafe fn draw() {
 /// Layout callbacks must settle: no visibility/zoom/style changes, hooks,
 /// allocation, animation deletion, invalidation, I/O or detach here. Clearing
 /// HIDDEN on an already visible icon dirties its parent again in this firmware.
+#[cfg(not(chaos_p65))]
 unsafe extern "C" fn layout_event(object: u32, _data: u32) {
     if object != OWNER || !active() || DRAWING || IN_LAYOUT || FAULT_PENDING {
         return;
@@ -510,18 +514,22 @@ unsafe fn tick() {
     }
     let fast = fw::frame_timer_start();
     if grid == 0 {
+        #[cfg(not(chaos_p65))]
         fw::stop_watch();
         fw::frame_timer_active(false);
         return;
     }
     if !fw::supported(grid) {
         restore();
+        #[cfg(not(chaos_p65))]
         fw::watch_entry(grid);
         fw::frame_timer_active(false);
         return;
     }
+    #[cfg(not(chaos_p65))]
     fw::watch_entry(grid);
     if !prepare(grid) {
+        #[cfg(not(chaos_p65))]
         fw::watch_entry(grid);
         return;
     }
@@ -567,6 +575,7 @@ unsafe extern "C" fn animation_tick(_timer: u32) {
     fw::frame_timer_active(moving() || RENDER_PENDING);
 }
 
+#[cfg(not(chaos_p65))]
 unsafe extern "C" fn entry_event(event: u32) {
     if !active()
         || DRAWING
@@ -589,7 +598,7 @@ unsafe extern "C" fn entry_event(event: u32) {
 
 /// Called before the native/C-background position callback can capture a
 /// stock screenshot. The post observer alone runs too late for that image.
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 unsafe fn before_scroll(event: u32) -> u32 {
     let code = platform::lv_event_get_code(event as _);
     if DRAWING || IN_LAYOUT || !matches!(code, 9 | 11 | 12) {

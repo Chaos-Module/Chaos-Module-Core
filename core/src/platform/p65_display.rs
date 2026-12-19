@@ -138,28 +138,60 @@ pub(crate) unsafe fn scale_corner(image: *mut c_void, zoom: i32) {
     }
 }
 
-pub(crate) mod home {
-    use super::*;
-    pub(crate) unsafe fn drop_image(image: u32) {
-        let drop: unsafe extern "C" fn(u32) = transmute(SYMBOLS.image_cache_drop);
-        drop(image);
+#[path = "p67_display/grid.rs"]
+pub(crate) mod grid;
+#[path = "p67_display/home.rs"]
+pub(crate) mod home;
+#[path = "p67_display/texture.rs"]
+pub(crate) mod texture;
+
+fn resource_range(src: u32, len: usize) -> bool {
+    platform::p67_memory::readable(src, len as u32)
+}
+
+unsafe fn verified_grid(root: u32) -> u32 {
+    if !data_range(root as usize, 64) {
+        return 0;
     }
-    pub(crate) unsafe fn clean<T>(p: *const T) {
-        let clean: unsafe extern "C" fn(u32, *const u8, u32) -> i32 =
-            transmute(SYMBOLS.home_cache_clean);
-        clean(1, p.cast(), core::mem::size_of::<T>() as u32);
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    let grid = (SYMBOLS.launcher_grid_slot as *const u32).read_volatile();
+    if home::contains(root, grid) && grid::matches_grid(grid) {
+        grid
+    } else {
+        0
     }
-    pub(crate) unsafe fn set(p: u32, key: u32, value: u32) {
-        let style: unsafe extern "C" fn(u32, u32, u32, u32) =
-            transmute(SYMBOLS.lv_obj_set_local_style_prop);
-        style(p, key, value, 0);
+}
+
+pub(crate) unsafe fn launcher_root() -> *mut c_void {
+    let root = home::launcher_view();
+    if verified_grid(root) != 0 {
+        root as _
+    } else {
+        ptr::null_mut()
     }
-    pub(crate) unsafe fn listen(
-        p: u32,
-        callback: unsafe extern "C" fn(*mut c_void),
-        event: u32,
-    ) -> bool {
-        platform::subscribe(p as _, callback as *const () as _, event, ptr::null_mut())
+}
+
+unsafe fn retained_grid() -> u32 {
+    let active = verified_grid(home::launcher_view());
+    if active != 0 {
+        return active;
     }
+    // The native page reparents the grid on exit. Revalidate its parking
+    // container before restoring or consulting the retained grid.
+    let parked = (SYMBOLS.launcher_parking_slot as *const u32).read_volatile();
+    if home::object(parked) {
+        verified_grid(parked)
+    } else {
+        0
+    }
+}
+
+pub(crate) unsafe fn fit_backdrop(image: *mut c_void) {
+    fit_image(image, 256);
+}
+pub(crate) unsafe fn fit_image(image: *mut c_void, zoom: i32) {
+    let order: unsafe extern "C" fn(*mut c_void, i32) = transmute(SYMBOLS.child_move);
+    platform::lvx_object_add_flag(image, platform::LV_OBJ_FLAG_FLOATING);
+    platform::lvx_object_align(image, platform::LV_ALIGN_TOP_LEFT, 0, 0);
+    scale_corner(image, zoom);
+    order(image, 0);
 }

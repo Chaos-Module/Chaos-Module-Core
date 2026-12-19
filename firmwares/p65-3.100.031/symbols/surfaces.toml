@@ -198,3 +198,12 @@ calling_convention = "none"
 prototype = "const lv_obj_class_t"
 status = "static_recovered"
 evidence = "C78A395 builds 128x128 control tiles. First child has 1C140139 constructor and a complete indexed icon disk."
+
+[[symbol]]
+name = "dial_snapshot_pool"
+address = 0x3C4793E4
+isa = "data"
+calling_convention = "none"
+prototype = "dial_slot_t[3]"
+status = "static_recovered"
+evidence = "C92D148 and C92D1D0 access three eight-byte entries. A partial swipe owns dial and panel snapshots concurrently."
