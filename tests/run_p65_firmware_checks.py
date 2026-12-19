@@ -6,7 +6,7 @@ import sys
 import tomllib
 
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, UC_HOOK_CODE
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
                                UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_LR)
 
@@ -122,6 +122,9 @@ def verify(ap, rom=None):
         (0x0CA4FF76, "lv_obj_get_child"),
         (0x0C72FD4A, "pointer_create"), (0x0C72FD54, "pointer_type"),
         (0x0C72FD5C, "pointer_reader"),
+        (0x0C8B96D8, "home_panels_reset"), (0x0C8B96DE, "home_prepare"),
+        (0x0C8125A4, "battery_level"), (0x0C9657B4, "home_cache_clean"),
+        (0x0CA7489E, "property_get_bool"),
         (0x0C5FF4CE, "nuttx_opendir"), (0x0C5FF534, "nuttx_closedir"),
         (0x0C6000C0, "nuttx_mkdir"), (0x0C600308, "nuttx_rename"),
         (0x0C60042C, "nuttx_unlink"), (0x0C6004D2, "nuttx_rmdir"),
@@ -153,6 +156,7 @@ def verify(ap, rom=None):
     assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
     assert symbols["nuttx_usleep"] == 0x0C5098F1
     for key, target in {
+        "home_cache_clean": 0x36FAB5,
         "system_layer": 0x3752A5, "pointer_create": 0x38556D, "pointer_type": 0x3856AD,
         "pointer_reader": 0x3856C5, "pointer_next": 0x385655, "pointer_reset": 0x385761,
         "surface_invalidate": 0x3796A5,
@@ -354,6 +358,27 @@ def verify(ap, rom=None):
     assert word(0x1D58BC + 4) == 24 and copied.startswith(b"sensor_gyro\0", word(0x1D58BC)-DATA)
     assert literal(0x0C4D4A86) == 0x3C16A518
     assert get(0x3C16A518 + 8) == 0x0C4D42FD
+    for level in (0, 20, 80, 100, 101, 0xFFFFFFFF):
+        put(0x3C496400, level)
+        assert call("battery_level") == level
+    assert literal(0x0CA747E0) == symbols["vibration_runtime_disabled"]
+    for disabled in (0, 1):
+        put(symbols["vibration_runtime_disabled"], 0xA5A5A500 | disabled)
+        assert call("vibration_disabled") == disabled
+    assert literal(0x0C8B96E2) + 16 == symbols["home_request_slot"]
+    assert get(symbols["home_request_slot"]) == symbols["home_request"]
+    requests = []
+    def return_home(cpu, pc, size, user):
+        request = cpu.reg_read(UC_ARM_REG_R0)
+        requests.append(bytes(cpu.mem_read(request, 44)))
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    dispatch_home = get(symbols["home_request_slot"] + 4) & ~1
+    hook = cpu.hook_add(UC_HOOK_CODE, return_home, begin=dispatch_home, end=dispatch_home)
+    call("home_request", 0)
+    cpu.hook_del(hook)
+    assert len(requests) == 1
+    target, start = struct.unpack_from("<II", requests[0], 16)
+    assert copied.startswith(b"com.xiaomi.miwear.home\0", target-DATA) and start == 0x1C137591
     # Stock NSH and PTY. The scheduler and semaphore leaves are modeled.
     assert symbols["terminal_task_spawn"] == symbols["nuttx_task_spawn"]
     assert symbols["terminal_attr_init"] == symbols["nuttx_spawnattr_init"]
@@ -413,6 +438,18 @@ def verify(ap, rom=None):
             assert operations[-1][0] == display
             assert call("display_get_rotation", display) == angle
             assert get(display + 0x2EC) == 0xE9 | (angle << 1)
+        # RAM-backed peripheral registers, never physical cache IO.
+        cache, writes = 0x23FFA000, []
+        cpu.mem_map(cache, 0x1000)
+        hook = cpu.hook_add(UC_HOOK_MEM_WRITE,
+            lambda _, __, p, size, v, ___: writes.append((p-cache, size, v)),
+            begin=cache, end=cache+0xFFF)
+        assert call("home_cache_clean", 1, 0x3C80003C, 68) == 0
+        assert writes == [(0x80, 4, 0x3C800000), (0x80, 4, 0x3C800040)]
+        writes.clear()
+        assert call("home_cache_clean", 1, 0x3C800000, 0x7FC1) == 0
+        assert writes == [(0x34, 4, 1)]
+        cpu.hook_del(hook)
         layer = ram + 0x9800
         put(display + 0x2C4, layer)
         assert call("system_layer", display) == call("system_layer", 0) == layer
