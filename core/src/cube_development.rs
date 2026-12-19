@@ -24,7 +24,7 @@ pub(crate) use pointer::maintain as maintain_pointer;
 pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
 #[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) mod dot;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) mod background;
 #[cfg(any(chaos_surface_services, chaos_p65))]
 pub use dot::{overlay,shortcut};

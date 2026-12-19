@@ -16,6 +16,7 @@ struct Binding {
     root: u32,
     texture: u32,
     owner: u32,
+    live: bool,
 }
 static mut BINDINGS: [Option<Binding>; 5] = [None; 5];
 
@@ -111,13 +112,13 @@ pub(super) unsafe fn uses(grid: u32) -> bool {
 
 /// Called by the scene owner, after publication. A listener on the root
 /// survives a grid rebuild. Recheck the native scroll descriptor separately.
-pub(crate) unsafe fn bind(i: usize, root: u32, owner: u32, texture: u32) -> bool {
+pub(crate) unsafe fn bind(i: usize, root: u32, owner: u32, texture: u32, live: bool) -> bool {
     let grid = if i == 0 { fw::launcher() } else { 0 };
     if texture == 0 || root == 0 || (i == 0 && (grid == 0 || fw::parent(grid) != root)) {
         return false;
     }
     if let Some(b) = BINDINGS[i] {
-        if b.root != root || b.owner != owner {
+        if b.root != root || b.owner != owner || b.live != live {
             return false;
         }
     } else if !home::listen(root, draw, DRAW_MAIN_END) {
@@ -128,8 +129,9 @@ pub(crate) unsafe fn bind(i: usize, root: u32, owner: u32, texture: u32) -> bool
         root,
         owner,
         texture,
+        live,
     });
-    watch_panel(i, root);
+    if live { watch_panel(i, root); }
     // Only v3 hands scrolling off to a private screenshot. The v4 panel
     // stays mounted, so the draw listener must leave navigation untouched.
     #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
@@ -264,7 +266,10 @@ unsafe extern "C" fn draw(event: *mut c_void) {
     // The firmware copies both the descriptor and the current clip into
     // its draw task before returning. The source remains in the GPU ring.
     clip.write(window);
-    submit(layer, image.as_ptr(), SCREEN.as_ptr());
+    // A frozen image follows its panel. A live view is a moving window
+    // onto the dial and therefore keeps the screen origin.
+    let dest = if b.live { SCREEN } else { bounds(root) };
+    submit(layer, image.as_ptr(), dest.as_ptr());
     clip.write(saved);
 }
 

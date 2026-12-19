@@ -4,7 +4,7 @@ use crate::{
     components, cube_runtime,
     platform::{
         self,
-        p67_display::{self as display, home},
+        watch_display::{self as display, home},
     },
 };
 use core::{ffi::c_void, ptr};
@@ -53,7 +53,7 @@ static mut LAST_ROOTS: [u32; 5] = [0; 5];
 static mut ASLEEP: bool = false;
 static mut RETIRED: bool = false;
 static mut ACTIVE: usize = 0;
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 static mut FRAME_ID: u32 = 0;
 static mut GENERATION: u32 = 0;
 static mut SETTINGS: Option<Config> = None;
@@ -97,7 +97,7 @@ unsafe fn dispose(i: usize) {
     if last.parent == 0 {
         return;
     }
-    #[cfg(not(chaos_p67_v4))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     if i == 1 {
         home::battery::clear();
         RETIRED = true;
@@ -135,8 +135,8 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
             dirty = true;
         }
     } else if texture != 0 {
-        if let Some(cfg) = SETTINGS.filter(|c| c.period != 0) {
-            if display::grid::live::bind(i, p, cfg.owner, texture) {
+        if let Some(cfg) = SETTINGS.filter(|c| c.period != 0 || cfg!(chaos_p65)) {
+            if display::grid::live::bind(i, p, cfg.owner, texture, cfg.period != 0) {
                 let old = core::mem::take(&mut LAYERS[i].view);
                 if old != 0 && home::contains(p, old) {
                     platform::lvx_object_delete(old as Obj);
@@ -146,6 +146,12 @@ unsafe fn apply_layer(i: usize, p: u32, transparent: bool, texture: u32) -> bool
                 return dirty || changed;
             }
             display::grid::live::detach(i, p, false);
+            // Watch activity code indexes its children directly. A missing
+            // draw listener must never shift those native child indices.
+            if cfg!(chaos_p65) {
+                LAYERS[i].texture = 0;
+                return dirty;
+            }
         }
         let v = LAYERS[i].view;
         if v == 0 {
@@ -175,7 +181,7 @@ unsafe fn reset() {
     LAST_ROOTS = [0; 5];
     ASLEEP = false;
     RETIRED = true;
-    #[cfg(not(chaos_p67_v4))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     home::battery::clear();
     controls::clear();
     surfaces::reset();
@@ -197,7 +203,7 @@ unsafe fn reclaim() {
     }
     let mut batch = Batch::default();
     let mut done = controls::retire(&mut batch);
-    #[cfg(not(chaos_p67_v4))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     { done &= home::battery::retire(&mut batch); }
     if !SETTINGS.is_some_and(|c| c.back.is_some()) {
         for image in &mut *ptr::addr_of_mut!(FRAMES) {
@@ -353,7 +359,7 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
                     && !bg.expired(clock())
                 {
                     ACTIVE = next;
-                    #[cfg(not(chaos_p67_v4))]
+                    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
                     { FRAME_ID = FRAME_ID.wrapping_add(1); }
                     bg.publish(id, hash);
                 }
@@ -443,7 +449,7 @@ pub(crate) unsafe fn tick() {
                     && home::listen(root, gone, DELETE)
                 {
                     let texture = FRAMES[ACTIVE].handle();
-                    if display::grid::live::bind(i, root, cfg.owner, texture) {
+                    if display::grid::live::bind(i, root, cfg.owner, texture, true) {
                         LAYERS[i] = Layer {
                             parent: root,
                             texture,
@@ -465,7 +471,7 @@ pub(crate) unsafe fn tick() {
         }
         let previous = ACTIVE;
         update(cfg, now, roots, &mut batch, true);
-        #[cfg(not(chaos_p67_v4))]
+        #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
         if LAYERS[1].parent == roots[1] && LAYERS[1].view == 0 {
             if let Some(frame) = backdrop() {
                 REFRESH_PREVIEWS |= home::battery::update(roots[1], frame, FRAME_ID, now, true, &mut batch);
@@ -515,7 +521,7 @@ pub(crate) unsafe fn tick() {
             0
         }
     });
-    #[cfg(not(chaos_p67_v4))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     if parents[1] != 0 && !transparent {
         if let Some(frame) = backdrop() {
             if home::battery::update(parents[1], frame, FRAME_ID, now, false, &mut batch) {

@@ -86,9 +86,7 @@ struct HostV1 {
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     slots: extern "C" fn(u32,u32,u32,u32)->i32,
-    #[cfg(chaos_p65)]
-    reserved_background: usize,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     background: extern "C" fn(u32,Option<crate::cube_development::background::Filter>,u32)->i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
@@ -98,15 +96,13 @@ struct HostV1 {
     grid: unsafe extern "C" fn(u32,*const f32,Option<platform::watch_display::grid::Model>)->i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
-    #[cfg(chaos_p65)]
-    reserved_scene: usize,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     scene: crate::cube_development::background::Configure,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     fan: extern "C" fn(u32,Option<crate::cube_development::dot::Fan>)->i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     media_defaults: extern "C" fn(u32,u32)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     scene_split: crate::cube_development::background::SplitConfigure,
     #[cfg(chaos_surface_services)]
     theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::p67_display::theme::List)->i32,
@@ -115,7 +111,7 @@ struct HostV1 {
     #[cfg(chaos_surface_services)]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
     #[cfg(chaos_p65)]
-    reserved_services: [usize; 4],
+    reserved_services: [usize; 3],
     #[cfg(any(chaos_application_service, chaos_p65))]
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
@@ -157,10 +153,13 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, launcher) == 184
             && mem::offset_of!(HostV1, register_encoder) == 188
             && mem::offset_of!(HostV1, slots) == 192
+            && mem::offset_of!(HostV1, background) == 196
             && mem::offset_of!(HostV1, dock) == 204
             && mem::offset_of!(HostV1, grid) == 208
+            && mem::offset_of!(HostV1, scene) == 216
             && mem::offset_of!(HostV1, fan) == 220
             && mem::offset_of!(HostV1, media_defaults) == 224
+            && mem::offset_of!(HostV1, scene_split) == 228
             && mem::offset_of!(HostV1, applications) == 244
             && mem::offset_of!(HostV1, reserved_local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
@@ -218,9 +217,7 @@ impl HostV1 {
             register_encoder: crate::cube_development::capture::register,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             slots: crate::cube_development::dot::slots,
-            #[cfg(chaos_p65)]
-            reserved_background: 0,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             background: crate::cube_development::background::register,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             read_legacy,
@@ -230,15 +227,13 @@ impl HostV1 {
             grid: platform::watch_display::grid::register,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             legacy_slot,
-            #[cfg(chaos_p65)]
-            reserved_scene: 0,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             scene: crate::cube_development::background::configure,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             fan: crate::cube_development::dot::fan,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             media_defaults: crate::cube_development::capture::defaults,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             scene_split: crate::cube_development::background::configure_split,
             #[cfg(chaos_surface_services)]
             theme:platform::p67_display::theme::command,
@@ -247,7 +242,7 @@ impl HostV1 {
             #[cfg(chaos_surface_services)]
             health_record:platform::p67_health::record,
             #[cfg(chaos_p65)]
-            reserved_services: [0; 4],
+            reserved_services: [0; 3],
             #[cfg(any(chaos_application_service, chaos_p65))]
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]
@@ -659,7 +654,6 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     {
         if !crate::page_transition::animating() {
             platform::watch_display::grid::poll();
-            #[cfg(chaos_surface_services)]
             crate::cube_development::background::tick();
             #[cfg(chaos_surface_services)]
             platform::p67_display::theme::tick();
