@@ -367,6 +367,25 @@ def verify(ap, rom=None):
     leaves[0x0C504A94] = 0  # out-of-bounds diagnostic
     cpu.hook_add(UC_HOOK_CODE, leaf, begin=0x0C504A94, end=0x0C504A94)
     assert [call("activity_lookup_page", manager, i) for i in range(3)] == page_list + [0]
+    # Execute the native three-way selector with a failed preference write,
+    # a repeat selection, and each successful change including publication.
+    layout_byte, persist, publish = 0x3C456FA8, 0x0CA3D228, 0x1C1347D8
+    put(layout_byte, 0xA5A5A500)
+    leaves[persist] = 0
+    hook = cpu.hook_add(UC_HOOK_CODE, leaf, begin=persist, end=persist)
+    calls.clear()
+    assert call("launcher_layout_set", 2, 1) == 0
+    assert not call("launcher_layout_get") and persist in calls and publish not in calls
+    leaves[persist] = 1
+    for mode in (2, 1, 0):
+        calls.clear()
+        assert call("launcher_layout_set", mode, 1) == 1
+        assert persist in calls and publish in calls
+        assert call("launcher_layout_get") == mode and get(layout_byte) == 0xA5A5A500 | mode
+        calls.clear()
+        assert call("launcher_layout_set", mode, 1) == 1
+        assert persist not in calls and publish not in calls
+    cpu.hook_del(hook)
     assert literal(0x0C7A71F2) == symbols["cursor_arc_class"]
     assert get(symbols["cursor_arc_class"]+4) == 0x0C7A7081
     assert word(0x1D58BC + 4) == 24 and copied.startswith(b"sensor_gyro\0", word(0x1D58BC)-DATA)

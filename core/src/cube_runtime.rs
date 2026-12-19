@@ -80,10 +80,8 @@ struct HostV1 {
     media: extern "C" fn(u32,u32,u32,u32) -> i32,
     media_state: extern "C" fn(u32) -> i32,
     transitions: extern "C" fn(u32,Option<crate::cube_development::TransitionHandler>) -> i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     launcher: extern "C" fn(u32, i32) -> i32,
-    #[cfg(chaos_p65)]
-    reserved_launcher: [usize; 1],
     #[cfg(any(chaos_surface_services, chaos_p65))]
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
@@ -211,10 +209,8 @@ impl HostV1 {
             media: crate::cube_development::media,
             media_state: crate::cube_development::media_state,
             transitions: crate::cube_development::transitions,
-            #[cfg(chaos_surface_services)]
-            launcher: crate::platform::p67_display::launcher,
-            #[cfg(chaos_p65)]
-            reserved_launcher: [0; 1],
+            #[cfg(any(chaos_surface_services, chaos_p65))]
+            launcher: crate::platform::watch_display::launcher,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             register_encoder: crate::cube_development::capture::register,
             #[cfg(any(chaos_surface_services, chaos_p65))]

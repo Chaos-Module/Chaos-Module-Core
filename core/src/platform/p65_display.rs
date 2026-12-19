@@ -9,6 +9,9 @@ pub(crate) mod cursor;
 #[path = "p67_display/thumbnail.rs"]
 mod thumbnail;
 pub(crate) use thumbnail::thumbnail;
+#[path = "p67_display/layout.rs"]
+mod layout;
+pub(crate) use layout::launcher;
 
 fn data_range(p: usize, size: usize) -> bool {
     platform::live_record(p as u32, size as u32)

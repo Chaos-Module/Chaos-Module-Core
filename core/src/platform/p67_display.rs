@@ -8,31 +8,7 @@ pub(crate) mod cursor;
 pub(crate) use super::p67_transitions::{cursor_page, frame_idle};
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
-pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {
-    if !(-1..=2).contains(&preference) {
-        return -22;
-    }
-    unsafe {
-        if !crate::cube_runtime::is_ui_owner()
-            || !crate::cube_pages::callback_owner(owner)
-            || (preference >= 0 && !crate::cube_pages::event_owner(owner))
-        {
-            return -13;
-        }
-        let current = layout::preference();
-        if current > 2 {
-            return -95;
-        }
-        if preference < 0 || preference == current as i32 {
-            return current as i32;
-        }
-        if layout::select(preference as u32) {
-            preference
-        } else {
-            -5
-        }
-    }
-}
+pub(crate) use layout::launcher;
 
 /// Move an already top-left aligned, fixed-size page. On 043 the X setter
 /// in lvx_object_align writes local property 8, selector 0. Page surfaces
