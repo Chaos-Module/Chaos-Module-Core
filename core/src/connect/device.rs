@@ -142,6 +142,8 @@ impl Mailboxes for DeviceMailboxes {
             close(fd)?;
         }
         if rename_path(STAGE, path) {
+            #[cfg(chaos_application_service)]
+            crate::cube_intake::connect_published(destination);
             Ok(())
         } else {
             Err(Error::Io)
