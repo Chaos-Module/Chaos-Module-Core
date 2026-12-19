@@ -18,7 +18,7 @@ struct Layout {
     shown: u32,
     y: Option<i32>,
 }
-static mut LIVE: Option<(u32, Layout)> = None;
+static mut LIVE: Option<(u32, Layout, u32)> = None;
 static mut ENABLED: Option<bool> = None;
 
 unsafe fn slot(i: usize) -> u32 {
@@ -28,7 +28,7 @@ unsafe fn editing() -> bool {
     (S.control_editing as *const u8).read_volatile() == 1
 }
 unsafe extern "C" fn deleted(event: *mut c_void) {
-    if let Some((row, _)) = LIVE {
+    if let Some((row, _, _)) = LIVE {
         let e = event.cast::<u32>();
         if !e.is_null() && *e == row && *e.add(1) == row {
             LIVE = None;
@@ -36,7 +36,7 @@ unsafe extern "C" fn deleted(event: *mut c_void) {
     }
 }
 unsafe extern "C" fn click(event: *mut c_void) {
-    let Some((_, state)) = LIVE else { return };
+    let Some((_, state, _)) = LIVE else { return };
     if !settings_entry::visible()
         || !app::registered()
         || slot(0) != state.root
@@ -173,7 +173,12 @@ unsafe fn mount(state: Layout) {
         platform::lvx_object_delete(row);
         return;
     }
-    LIVE = Some((row as u32, state));
+    LIVE = Some((row as u32, state, home::child(tile as u32, 0)));
+}
+
+// Compare only against an object already discovered in the live control tree.
+pub(crate) unsafe fn is_tile(obj: u32) -> bool {
+    { LIVE }.is_some_and(|(_, _, tile)| tile != 0 && obj == tile)
 }
 
 pub(crate) unsafe fn tick() {
@@ -184,13 +189,13 @@ pub(crate) unsafe fn tick() {
     if !data_range(root as usize, 64)
         || root != slot(0)
         || ptr::read_volatile(root as *const u32) != S.home_box_class as u32
-        || home::rect(root).0 != 0
+        || (home::rect(root).0 != 0 && (settings_entry::visible() || matches!(LIVE, None)))
         || !super::frame_idle()
     {
         return;
     }
     let next = layout(root);
-    if let Some((row, current)) = LIVE {
+    if let Some((row, current, _)) = LIVE {
         if current.root != root || !home::contains(root, row) {
             return;
         }

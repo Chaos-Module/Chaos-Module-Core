@@ -152,7 +152,10 @@ unsafe fn collect(
         if p == 0 || home::flags(p) & 1 != 0 {
             continue;
         }
-        if home::button(p) {
+        let button = home::button(p);
+        #[cfg(chaos_application_service)]
+        let button = button || display::control::is_tile(p);
+        if button {
             nodes[*count] = p;
             *count += 1;
         } else {
