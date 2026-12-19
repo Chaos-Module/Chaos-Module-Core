@@ -116,6 +116,9 @@ static mut DIALOG_COLLAPSED: bool = false;
 static mut CANDIDATES_OPEN: bool = false;
 static mut DIALOG_OPTIONS: bool = false;
 static mut KEYBOARD_EDIT_PENDING:bool=false;
+// Only the current input surface can submit. The motion registry is bounded
+// and can omit new controls while the retiring page still owns its slots.
+static mut INPUT_SUBMIT: *mut c_void = ptr::null_mut();
 static mut REPAINT_TIMER: *mut c_void = ptr::null_mut();
 static mut KEYBOARD_SCROLL:chaos_ui::KeyboardScroll=chaos_ui::KeyboardScroll::new();
 static mut IMAGE:Option<platform::file_image::Image>=None;
@@ -312,6 +315,7 @@ pub(crate) unsafe fn create(root: *mut c_void) {
     { CHOICES = [None; ROWS]; }
     READING = [None; PAGE_DEPTH + 2];
     BOOKMARKS = [None; LIST_BOOKMARKS];
+    INPUT_SUBMIT = ptr::null_mut();
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     SELECTED = ptr::replace(ptr::addr_of_mut!(OPENING), None);
@@ -375,6 +379,7 @@ pub(crate) unsafe fn retire_hidden_list(layer: crate::page_transition::PageLayer
     }
     // The outer clip now owns all descendants, including this inner layer.
     PAGE_LAYER = None;
+    INPUT_SUBMIT = ptr::null_mut();
     SURFACE = ptr::null_mut();
     true
 }
@@ -410,6 +415,7 @@ pub(crate) unsafe fn destroy() {
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 2];
     BOOKMARKS = [None; LIST_BOOKMARKS];
+    INPUT_SUBMIT = ptr::null_mut();
     SURFACE = ptr::null_mut();
     CLOCK = ptr::null_mut();
     VISIBLE = false;
@@ -550,6 +556,7 @@ pub(crate) unsafe fn repaint() {
             READING[route.reading_slot()] = None;
         }
     }
+    INPUT_SUBMIT = ptr::null_mut();
     KEYBOARD_EDIT_PENDING=false;
     cards::clear_masked();
     (*ptr::addr_of_mut!(KEYBOARD_SCROLL)).capture(&components::keyboard_backend());
@@ -609,6 +616,9 @@ pub(crate) unsafe fn repaint() {
     let header = if route.input { input_header(SURFACE) } else {
         components::titled_header(SURFACE, title, back)
     };
+    if route.input && crate::cube_input::editor() != chaos_ui::KeyboardEditor::Dialog {
+        INPUT_SUBMIT = header.action;
+    }
     CLOCK = header.clock;
     clock();
     let top = ui::HEADER_H;
@@ -1401,6 +1411,7 @@ pub(crate) unsafe fn callback_owner(owner:u32)->bool {
 }
 unsafe fn input_routes() {
     if crate::cube_input::take_return() {
+        INPUT_SUBMIT = ptr::null_mut();
         if let Some(saved)=ptr::replace(ptr::addr_of_mut!(INPUT_RETURN),None) {
             CANDIDATES_OPEN = false;
             DIALOG_COLLAPSED = false;
@@ -1496,8 +1507,8 @@ unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
         chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("more"), dialog_options);
         header
     } else {
-        let header = components::titled_header(surface, editor.title(), back);
-        chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("confirm"), submit_keyboard);
+        let mut header = components::titled_header(surface, editor.title(), back);
+        header.action = chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("confirm"), submit_keyboard);
         header
     }
 }
@@ -1547,12 +1558,17 @@ unsafe extern "C" fn switch_dialog_language(event: *mut c_void) {
 }
 
 unsafe extern "C" fn submit_keyboard(event: *mut c_void) {
-    if input_button_clicked(event) {
-        if let Some((module, owner)) = SELECTED.and_then(active_pages) {
-            // Use the original provider accept event, including numeric sessions
-            // and already-installed providers built before the new presentation.
-            dispatch_action(module, owner, chaos_ui::KEYBOARD_HIDE, None, false);
-        }
+    if !clicked(event) || matches!(INPUT_RETURN, None) || INPUT_SUBMIT.is_null()
+        || DIRTY && !KEYBOARD_EDIT_PENDING { return; }
+    #[cfg(chaos_target_generated)]
+    if keyboard_motion::closing() || platform::motion_event_object(event) != INPUT_SUBMIT { return; }
+    if let Some((module, owner)) = SELECTED.and_then(active_pages) {
+        // Numeric-only panels in already installed providers accept HIDE only.
+        let action = match crate::cube_input::editor() {
+            chaos_ui::KeyboardEditor::Numeric { .. } => chaos_ui::KEYBOARD_HIDE,
+            _ => chaos_ui::KEYBOARD_ENTER,
+        };
+        dispatch_action(module, owner, action, None, true);
     }
 }
 
@@ -1667,7 +1683,7 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
         return -22;
     }
     if dialog {
-        chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
+        INPUT_SUBMIT = chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
             parent, 0, keyboard_icon!("send"), submit_keyboard);
         if DIALOG_COLLAPSED {
             (ui::overlay_backend().hit_create)(parent, 6, 0, chaos_ui::DIALOG_INPUT_WIDTH, 60, toggle_keyboard);
