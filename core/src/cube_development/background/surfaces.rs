@@ -108,6 +108,16 @@ impl Scan {
                     && direct
                     && home::count(node) == 1
                     && home::button(home::child(node, 0));
+                #[cfg(chaos_p65)]
+                if footer && self.transparent {
+                    // Clear panels do not request a glass texture. Tint the
+                    // stock Edit/Done button once, leaving its text intact.
+                    let button = home::child(node, 0);
+                    if let Some(cfg) = super::SETTINGS.filter(|c| c.flags & 16 == 0) {
+                        let old = home::style(button, BG);
+                        self.apply(button, old, (old.min(255) * cfg.alpha + 50) / 100, false);
+                    }
+                }
                 if self.transparent || self.region >= 2 || footer {
                     let old = home::style(node, BG);
                     let target = if direct && self.region >= 2 { 150 } else { 0 };
@@ -118,7 +128,7 @@ impl Scan {
             if self.region == 2
                 && direct
                 && home::widget_list(node)
-                && super::SETTINGS.is_some_and(|c| c.period != 0 && c.back.is_some())
+                && super::SETTINGS.is_some_and(|c| c.period != 0 && c.uses_frame())
             {
                 self.apply(node, home::style(node, BG), 0, false);
             }
