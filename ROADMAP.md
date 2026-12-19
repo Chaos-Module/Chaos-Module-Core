@@ -1151,3 +1151,10 @@ P67 3.101.043 的 LogLevel Cube 提供八级独立开关、仅开启 EMERG 和�
 - 以匹配的 043 AP 执行 `python tests/run_p67_core_link_checks.py <AP> build/p67-3.101.043/release/full`、`tests/run_p67_connect_worker.py` 和 `tests/run_official_cube_checks.py` 通过。验证覆盖原厂加载器、连接任务、超时、断开恢复、手环授权和官方模块。无真实蓝牙链路。
 - Android 通过 222 项 Flutter 测试和 4 项打包工具测试，含 Dart 与 Rust 的进程回环。`flutter build apk --release --target-platform android-arm64 --no-pub` 产物已核对包名、原发布签名及 APK 内 21 个 Cube 与完整包的字节和摘要。APK SHA-256 为 `fc5c26b506e1e6ca31b6892bab3e05695cf480dbc4eed26e3a36741218aece89`。
 - 实机待验首次手动注入和更新、模块就绪、发现到期恢复、已配对直连、新配对、拒绝后重连、回显测速、批量模块投递和截录屏导出。
+
+### P67 3.101.043 · ChaosConnect 业务通道补齐（2026-12-19）
+
+- `ad396c1` 将远程终端、受限文件树和系统美化包直传接入同一条经授权的 CCN1 会话。文件树只允许 `/data` 下通过适配层校验的路径，终端由 Core 管理 lease 和回收，字体/图标包在私有暂存目录完成格式、CRC、资源内容和索引并发校验后才原子发布到固定槽位。手机不能提交任意安装路径，也不能绕过目标、ABI 或权限检查。
+- 手环权限页保留“完整访问”快捷入口，新增模块管理、文件浏览、上传、修改、系统美化包、远程终端和截屏录屏逐项选择。权限撤销会立即关闭文件句柄、终端和未完成投递。安卓设备页显示每项有效权限，并保留只读媒体树兼容路径。
+- 系统美化字体改为同一 UI tick 内创建并替换全部已发现的 MiSans 字体面，移除两面一批和 450ms 延迟检查。快应用稍后创建的文字会在下一次 UI tick 使用同一替换族，不再按字号逐个出现。
+- 主机交叉编译、8 项连接会话测试、Flutter 设备/投递/文件回归通过。`build.py --target p67-3.101.043 --release` 与 `tests/verify_release.py p67-3.101.043` 通过。未完成实体蓝牙链路和手环持久化验收。`tests/run_native_checks.py --native-only` 的既有 GyroPointer 主机链接在本机 clang 报 `_fltused`，已记录，Core/Cube 之前的检查已通过。
