@@ -40,6 +40,10 @@ impl Default for Reader {
 pub(crate) struct DeviceMailboxes {
     snapshot: [u8; SNAPSHOT_LIMIT + 1],
     length: usize,
+    #[cfg(chaos_application_service)]
+    terminal: Option<(u32, crate::platform::terminal::Session)>,
+    #[cfg(chaos_application_service)]
+    next_terminal_lease: u32,
 }
 
 impl DeviceMailboxes {
@@ -48,6 +52,10 @@ impl DeviceMailboxes {
         Self {
             snapshot: [0; SNAPSHOT_LIMIT + 1],
             length: 0,
+            #[cfg(chaos_application_service)]
+            terminal: None,
+            #[cfg(chaos_application_service)]
+            next_terminal_lease: 1,
         }
     }
 
@@ -59,6 +67,8 @@ impl DeviceMailboxes {
             Self {
                 snapshot: [0; SNAPSHOT_LIMIT + 1],
                 length: 0,
+                terminal: None,
+                next_terminal_lease: 1,
             },
             &connect_module,
         )
@@ -96,7 +106,71 @@ impl Mailboxes for DeviceMailboxes {
     const MEDIA: bool = true;
     #[cfg(chaos_application_service)]
     const SELECTABLE: u8 = super::grants::ENABLED;
+    #[cfg(chaos_application_service)]
+    const TERMINAL: bool = true;
     const FILES: bool = true;
+
+    #[cfg(chaos_application_service)]
+    fn revoke_services(&mut self) {
+        if let Some((_, session)) = self.terminal.take() {
+            let _ = session.interrupt();
+            let _ = session.reap();
+        }
+    }
+
+    #[cfg(chaos_application_service)]
+    fn nsh_open(&mut self) -> Result<(u32, u8, i32), Error> {
+        if let Some((lease, _)) = self.terminal.as_ref() {
+            return Ok((*lease, 2, 0));
+        }
+        let session = crate::platform::terminal::Session::open().map_err(status)?;
+        let mut lease = self.next_terminal_lease;
+        if lease == 0 { lease = 1; }
+        self.next_terminal_lease = lease.wrapping_add(1).max(1);
+        self.terminal = Some((lease, session));
+        Ok((lease, 2, 0))
+    }
+
+    #[cfg(chaos_application_service)]
+    fn nsh_write(&mut self, lease: u32, bytes: &[u8]) -> Result<(), Error> {
+        let Some((current, session)) = self.terminal.as_ref() else {
+            return Err(Error::Sequence);
+        };
+        if *current != lease { return Err(Error::Sequence); }
+        let written = session.write(bytes);
+        if written == bytes.len() as i32 { Ok(()) } else { Err(status(written)) }
+    }
+
+    #[cfg(chaos_application_service)]
+    fn nsh_read(&mut self, lease: u32, out: &mut [u8]) -> Result<(u8, i32, usize), Error> {
+        let Some((current, session)) = self.terminal.as_ref() else {
+            return Err(Error::Sequence);
+        };
+        if *current != lease { return Err(Error::Sequence); }
+        let read = session.read(out);
+        if read > 0 { return Ok((2, 0, read as usize)); }
+        if read == 0 {
+            if let Some((_, session)) = self.terminal.take() {
+                let _ = session.reap();
+            }
+            return Ok((3, 0, 0));
+        }
+        if read == -11 { Ok((2, 0, 0)) } else { Ok((4, read, 0)) }
+    }
+
+    #[cfg(chaos_application_service)]
+    fn nsh_close(&mut self, lease: u32) -> Result<(), Error> {
+        let Some((current, session)) = self.terminal.take() else {
+            return Err(Error::Sequence);
+        };
+        if current != lease {
+            self.terminal = Some((current, session));
+            return Err(Error::Sequence);
+        }
+        let _ = session.interrupt();
+        let _ = session.reap();
+        Ok(())
+    }
 
     #[cfg(chaos_application_service)]
     fn list_media(

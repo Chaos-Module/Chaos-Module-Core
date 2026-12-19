@@ -103,8 +103,21 @@ pub(crate) trait Mailboxes {
     // authorizes browsing. Carriers without an isolated backend stay closed.
     const MEDIA: bool = false;
     const FILES: bool = false;
+    const TERMINAL: bool = false;
     const SELECTABLE: u8 = 0;
     fn revoke_services(&mut self) {}
+    fn nsh_open(&mut self) -> Result<(u32, u8, i32), Error> {
+        Err(Error::Access)
+    }
+    fn nsh_write(&mut self, _: u32, _: &[u8]) -> Result<(), Error> {
+        Err(Error::Access)
+    }
+    fn nsh_read(&mut self, _: u32, _: &mut [u8]) -> Result<(u8, i32, usize), Error> {
+        Err(Error::Access)
+    }
+    fn nsh_close(&mut self, _: u32) -> Result<(), Error> {
+        Err(Error::Access)
+    }
     fn list_media(&mut self, _: &[u8], _: u32, _: u8, _: &mut [u8]) -> Result<usize, Error> {
         Err(Error::Access)
     }
@@ -683,6 +696,48 @@ impl<F: Mailboxes> State<'_, F> {
             0x31 => {
                 out[..data.len()].copy_from_slice(data);
                 Ok(data.len())
+            }
+            0x50 if self.mask & NSH != 0 && F::TERMINAL => {
+                require_empty(data)?;
+                let (lease, state, error) = self.files.nsh_open()?;
+                out[..4].copy_from_slice(&lease.to_le_bytes());
+                out[4] = state;
+                out[5..9].copy_from_slice(&error.to_le_bytes());
+                Ok(9)
+            }
+            0x51 if self.mask & NSH != 0 && F::TERMINAL => {
+                let (lease, bytes) = data.split_at_checked(4).ok_or(Error::Bad)?;
+                let lease = u32::from_le_bytes(lease.try_into().unwrap());
+                if bytes.is_empty() || bytes.len() > CHUNK {
+                    return Err(Error::Bad);
+                }
+                self.files.nsh_write(lease, bytes)?;
+                Ok(0)
+            }
+            0x52 if self.mask & NSH != 0 && F::TERMINAL => {
+                let [a, b, c, d, low, high] = data else {
+                    return Err(Error::Bad);
+                };
+                let lease = u32::from_le_bytes([*a, *b, *c, *d]);
+                let capacity = u16::from_le_bytes([*low, *high]) as usize;
+                if !(1..=CHUNK).contains(&capacity) || 9 + capacity > out.len() {
+                    return Err(Error::Bad);
+                }
+                let (state, error, size) = self.files.nsh_read(lease, &mut out[9..9 + capacity])?;
+                if size > capacity {
+                    return Err(Error::Io);
+                }
+                out[..4].copy_from_slice(&lease.to_le_bytes());
+                out[4] = state;
+                out[5..9].copy_from_slice(&error.to_le_bytes());
+                Ok(9 + size)
+            }
+            0x53 if self.mask & NSH != 0 && F::TERMINAL => {
+                let [a, b, c, d] = data else {
+                    return Err(Error::Bad);
+                };
+                self.files.nsh_close(u32::from_le_bytes([*a, *b, *c, *d]))?;
+                Ok(0)
             }
             0x41 => {
                 require_empty(data)?;
