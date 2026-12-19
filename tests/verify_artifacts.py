@@ -413,7 +413,7 @@ def verify_images(target_dir: Path) -> None:
                     pixels = transparent_home_header(pixels, width, height)
                 raw = encode_i8(pixels, width, height)[0]
             actual = decode_for_verify((assets / name).read_bytes())
-            height = {"home_header.bin": 80, "scrolling_header.bin": 102}.get(name, 514)
+            height = {"home_header.bin": 80, "scrolling_header.bin": 114}.get(name, 514)
             check(actual[1:] == (432, height), f"wrong P65 geometry for {name}")
             check(actual == decode_for_verify(reflow(name, raw)), f"wrong P65 pixels for {name}")
         return

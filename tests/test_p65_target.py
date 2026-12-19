@@ -112,6 +112,14 @@ fn main() {
                 if name == "loader_settings.bin":
                     original, w, h = without_autostart_row(original, w, h)
                 pixels, width, height = decode_for_verify((out / name).read_bytes())
+                if name == "scrolling_header.bin":
+                    self.assertEqual((width, height), (432, 114))
+                    alpha = pixels[3::4]
+                    curve = original[3::4*w]
+                    self.assertEqual(alpha, b"".join(bytes([a]) * width for a in b"\xff"*12 + curve))
+                    self.assertGreater(alpha[65*width], 192)
+                    self.assertLess(alpha[-1], 3)
+                    continue
                 self.assertEqual((width, height), (432, 514 if name.startswith("loader_") else h))
                 for y in range(h):
                     before = original[y*w*4:(y+1)*w*4]

@@ -41,6 +41,10 @@ def reflow(name, raw):
             x = 24 if name in ("loader_main.bin", "loader_incompatible.bin") and 419 <= y < 457 else 48
             line = row[:x*4] + extend(x, 48) + row[x*4:(336-x)*4] + extend(335-x, 48) + row[(336-x)*4:]
         rows.append(line)
+    if name == "scrolling_header.bin":
+        # The watch title sits at y=47 instead of y=35. Keep the original
+        # alpha at every row relative to the lettering, including the tail.
+        rows[:0] = [rows[0]] * 12
     if h >= 433:
         # Keep header tap targets at the top, add room below the final row.
         rows.extend([bytes(432*4)] * (514-h))
