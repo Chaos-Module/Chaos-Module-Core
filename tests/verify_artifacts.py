@@ -184,11 +184,13 @@ def verify_container(target_dir: Path) -> None:
     # the runtime looks there. A bare name is a container the device will load
     # but never run.
     for required in ("_lua/_Lua/loader.lua", "_lua/_Lua/chaos_core.bin",
-                     "_lua/_Lua/loader_main.bin", "_lua/_Lua/home_header.bin",
+                     "_lua/_Lua/loader_main.bin",
                      "_lua/_Lua/nav_back.bin", "_lua/_Lua/about_logo.bin",
                      "_lua/_Lua/scrolling_header.bin",
                      "_lua/_Lua/chaos_icon.bin", "_lua/_Lua/loader_reset.bin"):
         check(required in names, f"container missing '{required}'")
+    check(("_lua/_Lua/home_header.bin" in names) == (target != "p65-3.100.031"),
+          "the composite band header does not match the target")
     check(all(n.startswith("_lua/_Lua/") for n in names),
           "every resource must live under _lua/_Lua/")
     loader = next((r for r in records if r["name"] == "_lua/_Lua/loader.lua"), None)
@@ -233,7 +235,8 @@ def verify_container(target_dir: Path) -> None:
     if len(prev) >= 20:
         pmagic, _z, pw, ph, total = struct.unpack_from("<HHHHI", prev, 0)
         check(pmagic == 0x0410, f"preview magic 0x{pmagic:04X} != 0x0410")
-        check((pw, ph) == (336, 480), f"preview size {pw}x{ph} != 336x480")
+        display = tomllib.loads((ROOT / "devices" / profile["device_id"] / "device.toml").read_text())["display"]
+        check((pw, ph) == (display["width"], display["height"]), f"wrong preview size {pw}x{ph}")
         check(prev[12:16] == bytes.fromhex("e021a55a"), "preview missing RLE marker")
         check(12 + total == len(prev),
               f"preview length field {total} does not match slot {len(prev) - 12}")
@@ -259,7 +262,7 @@ def verify_container(target_dir: Path) -> None:
             check(core["payload"] == (target_dir / "chaos_core.ko").read_bytes(),
                   "packaged KO differs from validated KO")
             from build import core_resources
-            CORE_RESOURCES = core_resources(probe) + [p["bundled_asset"] for p in packages if p.get("bundled_asset")]
+            CORE_RESOURCES = core_resources(probe, device_id=profile["device_id"]) + [p["bundled_asset"] for p in packages if p.get("bundled_asset")]
             if report.get("cube_intake", {}).get("detached"):
                 CORE_RESOURCES.append("purchase_qr.bin")
             resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
@@ -274,7 +277,7 @@ def verify_container(target_dir: Path) -> None:
                 body=resources[name]
                 digest.update(name.encode()+b"\0"+len(body).to_bytes(8,"little")+body)
             directory="/data/chaos/assets/"+digest.hexdigest()
-            if target == "p67-3.101.043":
+            if target in ("p67-3.101.043", "p65-3.100.031"):
                 directory = "/data/app/watchface/market/" + installer["watchface_id"] + "/_lua/_Lua"
                 check(b"deploy_via_cp" not in script["payload"], "unexpected copy deployment")
             check(('local ASSETS_DIR = "'+directory+'"').encode() in script["payload"],
@@ -311,7 +314,13 @@ def verify_elf(target_dir: Path) -> None:
     for s in secs:
         end = d.find(b"\0", sh[4] + s[0])
         names.append(d[sh[4] + s[0]:end].decode("ascii", "replace"))
-    for required in (".text", ".data", ".init_array"):
+    profile = tomllib.loads((ROOT / "firmwares" / artifact_target(target_dir) / "profile.toml").read_text())
+    explicit = profile["loader"].get("constructor_discovery") == "elf_entry"
+    if explicit:
+        from toolchain.elf_postprocess import validate_artifact
+        validate_artifact(path, entry_symbol="chaos_core_init")
+        check(".init_array" not in names, "P65 must not rely on a constructor array")
+    for required in ((".text", ".data") if explicit else (".text", ".data", ".init_array")):
         check(required in names, f"core missing section {required}")
     # Exception index sections are not part of this loader contract.
     check(not any(n.startswith(".ARM.exidx") for n in names),
@@ -388,6 +397,26 @@ def verify_images(target_dir: Path) -> None:
         delta=max(abs(a-b) for a,b in zip(rgba,source.tobytes()))
         check(delta <= (8 if name=="about_logo" else 0), f"{name}: unexpected palette/pixel difference {delta}")
         print(f"  {name}.bin          export checked; max channel difference={delta}")
+    if target == "p65-3.100.031":
+        from build import loader_resources
+        from toolchain.assets import without_autostart_row
+        from toolchain.imagegen import encode_i8
+        from toolchain.wide_display import reflow
+        check(not (assets / "loader_autostart.bin").exists(), "P65 retained an unused autostart image")
+        for name in loader_resources("p65") + ["home_header.bin", "scrolling_header.bin"]:
+            raw = (sources / name).read_bytes()
+            if name in ("loader_settings.bin", "home_header.bin"):
+                pixels, width, height = decode_for_verify(raw)
+                if name == "loader_settings.bin":
+                    pixels, width, height = without_autostart_row(pixels, width, height)
+                else:
+                    pixels = transparent_home_header(pixels, width, height)
+                raw = encode_i8(pixels, width, height)[0]
+            actual = decode_for_verify((assets / name).read_bytes())
+            height = {"home_header.bin": 80, "scrolling_header.bin": 102}.get(name, 514)
+            check(actual[1:] == (432, height), f"wrong P65 geometry for {name}")
+            check(actual == decode_for_verify(reflow(name, raw)), f"wrong P65 pixels for {name}")
+        return
     legacy_home = (assets / "home_content.bin").exists()
     if not legacy_home:
         fade = decode_for_verify((assets / "scrolling_header.bin").read_bytes())
