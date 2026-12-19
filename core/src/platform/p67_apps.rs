@@ -109,6 +109,7 @@ struct State {
     preview: Option<Preview>,
     recheck: Option<u32>,
     detail: bool,
+    size_redraw: bool,
     watching: bool,
     retries: u8,
     suspended: bool,
@@ -123,6 +124,7 @@ impl State {
         preview: None,
         recheck: None,
         detail: false,
+        size_redraw: false,
         watching: true,
         retries: 0,
         suspended: false,
@@ -370,9 +372,14 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
     RENDER_LIST = None;
     // This is a visual handoff only. Consuming the preview here prevents
     // any later operation from using it as a source of authority.
+    // A size completion redraws just the current detail. The previous
+    // revision is already checked before starting the scan. Do not parse
+    // every package again to change the one size label.
+    let size_redraw = mem::take(&mut state.size_redraw)
+        && state.detail && !cube_pages::changing_page(owner);
     let preview = state.preview.take().filter(|p| {
         rendering && op == LIST && !state.removal.busy()
-            && cube_pages::changing_page(owner) && p.fresh()
+            && (size_redraw || cube_pages::changing_page(owner)) && p.fresh()
     });
     state.recheck = preview.as_ref().map(|p| p.at);
     let mut s = match preview {
@@ -458,17 +465,20 @@ pub(crate) unsafe fn tick() {
         return;
     }
     let visible = cube_pages::visible_owner(state.owner);
+    let checking = visible && !moving && state.recheck.is_some();
     if !visible {
+        state.size_redraw = false;
         if state.removal.busy() || (!moving && state.delay == 0
             && state.preview.as_ref().is_some_and(|p| !p.fresh())) {
             state.preview = None;
         }
         state.recheck = None;
-    } else if !moving && state.recheck.take().is_some() {
+    } else if checking {
+        state.recheck = None;
         // Do not walk an outdated package directory. A change or read
         // error gets a normal verified render, including read-only warnings.
         let current = state.preview.as_ref().is_some_and(|previous| {
-            Snapshot::listing().is_ok_and(|now| now.issues == 0 && now.revision == previous.rows.revision)
+            journal::matches_display(&previous.rows.revision) == Ok(true)
         });
         if current {
             if let (Some(verified), Some(now)) =
@@ -484,7 +494,8 @@ pub(crate) unsafe fn tick() {
     }
     if !visible || !state.detail {
         state.scan = None;
-    } else if !moving && state.scan.as_mut().is_some_and(|s| s.advance()) {
+    } else if !moving && !checking && state.scan.as_mut().is_some_and(|s| s.advance()) {
+        state.size_redraw = true;
         cube_pages::refresh_owner(state.owner);
     }
     if state.removal.tick() {
@@ -499,7 +510,7 @@ pub(crate) unsafe fn tick() {
     }
     // Keep removals and capability revocations responsive, but leave
     // registry scans and disk reconciliation until after the reveal.
-    if moving { return; }
+    if moving || checking || state.size_redraw { return; }
     if state.delay > 0 {
         state.delay -= 1;
         return;

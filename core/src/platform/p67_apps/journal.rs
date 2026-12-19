@@ -3,6 +3,7 @@
 //! first replacement, publish a journal of old and new SHA-256 digests. Its
 //! removal is the commit point. An interrupted writer is rolled back only if
 //! every changed file still belongs to that transaction.
+use sha2::{Digest, Sha256};
 use super::{
     catalog::{MAX_JSON, MAX_VIEW},
     digest,
@@ -58,6 +59,32 @@ const NEEDS_RECOVERY: i32 = -117;
 fn read(i: usize) -> Result<Bytes> {
     disk::load(PATHS[i].live, PATHS[i].limit, i != 0)
 }
+fn include(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u32).to_le_bytes());
+    hash.update(bytes);
+}
+
+pub(super) fn revision(files: &Files) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for bytes in files {
+        include(&mut hash, bytes);
+    }
+    hash.finalize().into()
+}
+
+/// Only compare an already parsed, issue-free display snapshot. Read one
+/// bounded file at a time. A change or any error takes the full listing path.
+/// Mutating callers must still obtain their own authoritative snapshot.
+pub(super) fn matches_display(expected: &[u8; 32]) -> Result<bool> {
+    recover()?;
+    let mut hash = Sha256::new();
+    for i in 0..COUNT {
+        include(&mut hash, &read(i)?);
+    }
+    let current: [u8; 32] = hash.finalize().into();
+    Ok(&current == expected)
+}
+
 pub(super) fn empty_catalog() -> bool {
     [0, 1, 5]
         .iter()

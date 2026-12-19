@@ -7,7 +7,6 @@ use super::{
     prefs, Result, BAD, STALE,
 };
 use core::mem::{align_of, size_of};
-use sha2::{Digest, Sha256};
 
 // Keep variable shifts on native words. Core links a freestanding ARM
 // object without the compiler runtime's 64-bit shift helpers.
@@ -216,11 +215,7 @@ impl Snapshot {
         Self::parse(files, true, invalid)
     }
     fn parse(raw: [Bytes; COUNT], inspect: bool, mut issues: u32) -> Result<Self> {
-        let mut hash = Sha256::new();
-        for file in &raw {
-            hash.update((file.len() as u32).to_le_bytes());
-            hash.update(&file[..]);
-        }
+        let revision = journal::revision(&raw);
         let deep = match prefs::deep(&raw[4]) {
             Err(BAD) if inspect => {
                 issues |= INVALID_PREFERENCES;
@@ -262,7 +257,7 @@ impl Snapshot {
             raw,
             storage,
             deep,
-            revision: hash.finalize().into(),
+            revision,
         })
     }
     pub fn receipt(&self, row: &Row) -> &[u8] {
