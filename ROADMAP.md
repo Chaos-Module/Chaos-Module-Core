@@ -1127,3 +1127,27 @@ P67 3.101.043 的 LogLevel Cube 提供八级独立开关、仅开启 EMERG 和�
 - `d9d41aa` 在「更多 → 动效预览」底部用共享信息卡显示最近最多 120 个绘制间隔的平均值、最长值和超过 20 ms 的次数。只统计同一次转场中已观察到的遮罩绘制，分块绘制只取首次，松手重新计时，排除零间隔及至少一秒的时钟跳变。未观察到有效间隔时不显示。计数不含建页耗时，不能代表显示面板的实际刷新率。
 - `python tests/run_native_checks.py --native-only`、`python build.py --target p67-3.101.043 --release` 和 `python tests/verify_release.py p67-3.101.043` 通过。完整包内的 21 个 Cube、Core、ELF 和容器校验通过，两款安装器各通过 56 项 Lua 场景。完整包 SHA-256 为 `6d0b4b87cd641d9715c860b0e5d9226d147d3298b07a3f4d9f994051d5ac5f6c`。
 - 未使用虚拟机测试动效。实机待测首页与更多连续切换、应用管理列表与详情、右滑取消和快速反向。60 Hz 的单帧预算约为 16.67 ms，尚未实测是否稳定达到。
+
+### P67 3.101.043 · 注入与 ChaosConnect 联调（2026-12-19）
+
+**交付范围**　Core `35af547` 完整包配套 [Android 同步器](https://github.com/Chaos-Module/Chaos-Android-Sync/commit/cc6518dd9e036a1ab1d2b6726341f73bebc084ee) `cc6518d`，版本 2.0.0+21，ARM64 Release。操作步骤见 [README](README.md)。本轮覆盖 CH-CONNECT-002/003/004/006/007 的部分行为，仍待实机验收。
+
+**043 注入**
+
+- `0320d10` 在 Core 未驻留且未注册当前自启动项时，Lua 先核对构建清单中批准的 Cube 的包头和长度。无法定位文件尾时回退完整扫描。驻留更新、已注册自启动、Core 和界面资源保留完整校验。同长度的包体损坏可能到原生阶段才被发现。模块生效前仍检查包与映像 SHA-256、目标、ABI 和授权。注入回执只确认 Core 已注册。
+- `175bed9` 用 LLD 预先处理同一代码段内 7,818 处固定分支，保留依赖加载地址的重定位，逐项核对分支目标。移除多余符号后复核加载段。`e91d3f6` 将 043 UI 注册定时器从 50 ms 调整为 16 ms。`dd4fc45`、`05d7c4d`、`7b188c5` 缩短模块激活和手机投递的轮询等待，提取资源时对已验证的无关数据直接定位跳过。
+- 比较上次完整包 `d9d41aa` 和本次完整包，主机 Lua 手动冷启动场景下，读取量从 3,443,242 降至 702,308 字节，回调从 166 降至 40 次。其中 21 个 Cube 的 Lua 预读从 2,526,746 降至 84 字节。条件为文件可定位、固定时钟、立即收到注册结果。
+- 对同一版新 Core 比较预链接前后的对象，804,804 字节降至 580,708 字节。`35af547` 用 043 原厂加载器在两个加载基址核对代码、数据和注册回调，单独校验由临时堆分配确定的定时器指针。按每 10,000 条 ARM 指令计数，加载阶段约从 1,015 万条降至 154 万条。这两组数据的基准不同，实际手环耗时待测。
+
+**连接、权限与来源**
+
+- `677a08e`、`e5fcd00` 在用户主动操作时调用 043 系统蓝牙扫描模式接口，开放可取消的 60 秒发现窗口。手机发起搜索和系统配对。SPP 须核对配对和加密状态。`3d7b4e3`、`fdddd23` 将手环的授权提示绑定到本次会话，60 秒内未批准或链路失活 15 秒即失效。新连接须重新授权。
+- `093e629`、`b30d38d` 支持 CCN1 有序传输、回显测速和单独授权的截录屏只读视图。块大小为 2,048 字节，窗口为 4。只公开限定目录中符合命名规则的截录屏文件。模块投递走受限邮箱。未开放通用文件写入、远程终端、开发者权限和旧版美化包直传，未迁移手环主动扫描手机。
+- 对照 [旧 Chaos](https://github.com/WenHuaYiYang/Chaos-Module/tree/b2dcd6b9315552d5becce52a2181cc322f8f9a51) 的 `docs/CHAOSCONNECT-ANDROID.md`、`supervisor/bridge/android_radio.inc`、`chaos_files.c`、`chaos_connect.c` 和 `supervisor/src/connect_permission.rs`，核对 UUID、载波、协议与授权行为。旧仓采用 AGPL-3.0，仓库所有者已授权其自有实现迁入。此处基于新会话层与固件适配层实现，未复制旧版内存配对门禁写入或自动确认逻辑。第三方许可保持不变。固件只作为本地主机测试输入。
+
+**验证记录**
+
+- `python tests/run_native_checks.py --native-only`、`python build.py --target p67-3.101.043 --release`、`python tests/verify_release.py p67-3.101.043` 通过。两款安装器各通过 57 个 Lua 场景。完整包 SHA-256 为 `e11635f966c8d9983a33d90af60da90f799b4cb9af9e3d46d38e7c38c08ed83b`。
+- 以匹配的 043 AP 执行 `python tests/run_p67_core_link_checks.py <AP> build/p67-3.101.043/release/full`、`tests/run_p67_connect_worker.py` 和 `tests/run_official_cube_checks.py` 通过。验证覆盖原厂加载器、连接任务、超时、断开恢复、手环授权和官方模块。无真实蓝牙链路。
+- Android 通过 222 项 Flutter 测试和 4 项打包工具测试，含 Dart 与 Rust 的进程回环。`flutter build apk --release --target-platform android-arm64 --no-pub` 产物已核对包名、原发布签名及 APK 内 21 个 Cube 与完整包的字节和摘要。APK SHA-256 为 `fc5c26b506e1e6ca31b6892bab3e05695cf480dbc4eed26e3a36741218aece89`。
+- 实机待验首次手动注入和更新、模块就绪、发现到期恢复、已配对直连、新配对、拒绝后重连、回显测速、批量模块投递和截录屏导出。
