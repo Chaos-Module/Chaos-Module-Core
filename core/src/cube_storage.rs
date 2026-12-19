@@ -79,7 +79,10 @@ pub(super) fn prepare(p: &ApprovedPackage, slot: &mut WorkerSlot) {
     let bundled = p
         .bundled
         .is_some_and(|asset| request_state(asset) == Some(true));
-    slot.auto = slot.enabled == Some(true) && (bundled || (p.detached() && slot.deployed));
+    // Little has no installer archive. A successful phone install records
+    // enabled=1. Re-open its deployment through start_enable and the normal
+    // digest/ABI checks. A missing switch never enables an unbundled Cube.
+    slot.auto = slot.enabled == Some(true) && (bundled || slot.deployed);
     // A closed module remains listed after a version upgrade. Never restore
     // a deleted module (which has no archive) or run a closed one.
     if bundled

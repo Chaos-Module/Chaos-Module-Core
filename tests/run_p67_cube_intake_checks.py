@@ -794,6 +794,29 @@ def verify_resource_monitor(ap, package, core, contents):
 
 def verify_delayed_automatic_start(ap, package, core, contents, report):
     if not package["bundled_asset"]:
+        first = CubeProbe(ap, package)
+        first.boot(core)
+        p = first.paths
+        assert not first.registrations and p["published"] not in first.files
+        first.transfer(contents)
+        first.request_lifecycle(b"active\n")
+        assert first.files[p["enabled_path"]] == b"1"
+        reboot = CubeProbe(ap, package)
+        reboot.files.update(first.files)
+        reboot.directories.update(first.directories)
+        reboot.boot(core)
+        assert reboot.files[p["load_result"]] == b"waiting_ui\n"
+        reboot.tick(150)
+        reboot.advance()
+        assert reboot.files[p["load_result"]] == b"active\n"
+        reboot.request_lifecycle(b"disabled\n", request="disable_request")
+        assert p["module_path"] not in reboot.files and p["published"] not in reboot.files
+        clean = CubeProbe(ap, package)
+        clean.files.update(reboot.files)
+        clean.directories.update(reboot.directories)
+        clean.boot(core)
+        assert not clean.registrations and p["published"] not in clean.files
+        print("Little: phone install survived reboot and removal stayed removed.")
         return
     probe = CubeProbe(ap, package)
     p = probe.paths
