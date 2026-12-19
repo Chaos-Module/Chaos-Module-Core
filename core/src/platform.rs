@@ -13,6 +13,8 @@ use crate::generated_symbols::*;
 pub(crate) mod log_mask;
 #[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_display;
+#[cfg(all(feature="cube-intake", any(chaos_surface_services, chaos_p65)))]
+pub(crate) mod framebuffer;
 #[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_health;
 #[cfg(all(feature="cube-intake", any(chaos_surface_services, chaos_scoped_files)))]

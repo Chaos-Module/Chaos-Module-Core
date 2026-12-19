@@ -136,6 +136,11 @@ def verify(ap, rom=None):
 
     for index, label in enumerate(("name", "model", "system", "version"), 1):
         assert literal(0x0C83EA9C) + 16 * index == symbols["native_about_" + label + "_slot"]
+    assert literal(0x0CA686BC) + 0x8CA == symbols["power_state"]
+    states = literal(0x0CA686BE) - DATA
+    for i, label in enumerate((b"OFF", b"AOD", b"ON", b"UNSPECIFIED")):
+        entry = struct.unpack_from("<I", copied, states + 4*i)[0]
+        assert copied.startswith(label + b"\0", entry - DATA)
     assert literal(0x0CA665EC) == literal(0x0CA66DFC) == symbols["brightness_state"]
     assert literal(0x0CA695FC) + 0xD4 == symbols["screen_dimmer_timeout_ms"]
     assert literal(0x0CA67A10) + 0xD2 == symbols["screen_touch_palm"]

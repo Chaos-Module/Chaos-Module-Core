@@ -32,13 +32,13 @@ pub use dot::{overlay,shortcut};
 pub extern "C" fn overlay(_:u32,_:u32,_:u32,_:Option<unsafe extern "C" fn(u32)>)->i32{-95}
 #[cfg(not(chaos_surface_services))]
 pub extern "C" fn shortcut(_:u32,_:u32)->i32{-95}
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) mod capture;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub use capture::{media, media_state};
-#[cfg(not(chaos_surface_services))]
+#[cfg(not(any(chaos_surface_services, chaos_p65)))]
 pub extern "C" fn media(_:u32,_:u32,_:u32,_:u32)->i32{-95}
-#[cfg(not(chaos_surface_services))]
+#[cfg(not(any(chaos_surface_services, chaos_p65)))]
 pub extern "C" fn media_state(_:u32)->i32{-95}
 
 pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 {

@@ -82,7 +82,9 @@ struct HostV1 {
     transitions: extern "C" fn(u32,Option<crate::cube_development::TransitionHandler>) -> i32,
     #[cfg(chaos_surface_services)]
     launcher: extern "C" fn(u32, i32) -> i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(chaos_p65)]
+    reserved_launcher: [usize; 1],
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
     #[cfg(chaos_surface_services)]
     slots: extern "C" fn(u32,u32,u32,u32)->i32,
@@ -100,7 +102,9 @@ struct HostV1 {
     scene: crate::cube_development::background::Configure,
     #[cfg(chaos_surface_services)]
     fan: extern "C" fn(u32,Option<crate::cube_development::dot::Fan>)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(chaos_p65)]
+    reserved_overlay: [usize; 8],
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     media_defaults: extern "C" fn(u32,u32)->i32,
     #[cfg(chaos_surface_services)]
     scene_split: crate::cube_development::background::SplitConfigure,
@@ -117,7 +121,7 @@ struct HostV1 {
     // A later service never shifts earlier optional ABI slots. Unavailable
     // services are null, as required by the SDK capability probes.
     #[cfg(chaos_p65)]
-    reserved_services: [usize; 17],
+    reserved_services: [usize; 6],
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(chaos_scoped_files)]
@@ -146,7 +150,8 @@ const _: () = {
     #[cfg(chaos_application_service)]
     assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
     #[cfg(chaos_p65)]
-    assert!(mem::offset_of!(HostV1, reserved_services) == 184
+    assert!(mem::offset_of!(HostV1, register_encoder) == 188
+            && mem::offset_of!(HostV1, media_defaults) == 224
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::size_of::<HostV1>() == 260);
@@ -197,7 +202,9 @@ impl HostV1 {
             transitions: crate::cube_development::transitions,
             #[cfg(chaos_surface_services)]
             launcher: crate::platform::p67_display::launcher,
-            #[cfg(chaos_surface_services)]
+            #[cfg(chaos_p65)]
+            reserved_launcher: [0; 1],
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             register_encoder: crate::cube_development::capture::register,
             #[cfg(chaos_surface_services)]
             slots: crate::cube_development::dot::slots,
@@ -215,7 +222,9 @@ impl HostV1 {
             scene: crate::cube_development::background::configure,
             #[cfg(chaos_surface_services)]
             fan: crate::cube_development::dot::fan,
-            #[cfg(chaos_surface_services)]
+            #[cfg(chaos_p65)]
+            reserved_overlay: [0; 8],
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             media_defaults: crate::cube_development::capture::defaults,
             #[cfg(chaos_surface_services)]
             scene_split: crate::cube_development::background::configure_split,
@@ -230,7 +239,7 @@ impl HostV1 {
             #[cfg(chaos_application_service)]
             local:local::command,
             #[cfg(chaos_p65)]
-            reserved_services: [0; 17],
+            reserved_services: [0; 6],
             #[cfg(chaos_log_mask)]
             log_mask,
             #[cfg(chaos_scoped_files)]
@@ -625,12 +634,13 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    crate::cube_development::capture::refresh();
     #[cfg(chaos_surface_services)]
     {
         // Never defer owner cleanup, clocks or explicit redraws. Only the
         // visual services can wait while a shared slide advances on a timer.
         crate::cube_development::maintain_pointer();
-        crate::cube_development::capture::refresh();
         if !crate::page_transition::animating() {
             platform::p67_display::grid::poll();
             crate::cube_development::background::tick();

@@ -42,9 +42,7 @@ pub(crate) unsafe fn page_x(surface: *mut c_void, x: i32) {
     home::set(surface as u32, 8, x as u32);
 }
 
-pub(crate) fn power() -> u8 {
-    unsafe { ptr::read_volatile(SYMBOLS.power_state as *const u8) }
-}
+pub(crate) use super::framebuffer::{ioctl, power, seek};
 pub(crate) unsafe fn layer() -> *mut c_void {
     let display: unsafe extern "C" fn() -> *mut c_void =
         mem::transmute(SYMBOLS.display_get_default);
@@ -69,62 +67,6 @@ pub(crate) unsafe fn battery_reading() -> Option<u32> {
     let n = get();
     (n <= 100).then_some(n)
 }
-pub(crate) unsafe fn seek(fd: i32, offset: u32) -> bool {
-    let f: unsafe extern "C" fn(i32, i64, u32) -> i64 = mem::transmute(SYMBOLS.capture_lseek);
-    f(fd, offset as i64, 0) == offset as i64
-}
-pub(crate) unsafe fn ioctl(fd: i32, request: u32, arg: usize) -> i32 {
-    let f: unsafe extern "C" fn(i32, u32, usize) -> i32 = mem::transmute(SYMBOLS.nuttx_ioctl);
-    f(fd, request, arg)
-}
-pub(crate) const FRAME_SIZE: usize = 336 * 480 * 3;
-pub(crate) unsafe fn snapshot(frame: &mut [u8; FRAME_SIZE]) -> bool {
-    let fd = platform::fs_open(b"/dev/fb0\0".as_ptr(), platform::O_RDONLY, 0);
-    if fd < 0 {
-        return false;
-    }
-    let ok = (|| {
-        let mut video = [0u32; 16];
-        let mut plane = [0u32; 16];
-        if ioctl(fd, 0x2801, video.as_mut_ptr() as usize) < 0
-            || ioctl(fd, 0x2802, plane.as_mut_ptr() as usize) < 0
-        {
-            return false;
-        }
-        let stride = plane[2] & 0xffff;
-        if video[0] & 255 != 12
-            || video[0] >> 16 != 336
-            || video[1] & 65535 != 480
-            || stride != 1008
-            || plane[2] >> 24 != 24
-            || plane[5] != 0
-        {
-            return false;
-        }
-        let Some(offset) = plane[6].checked_mul(stride) else {
-            return false;
-        };
-        if offset
-            .checked_add(FRAME_SIZE as u32)
-            .is_none_or(|n| n > plane[1])
-            || !seek(fd, offset)
-        {
-            return false;
-        }
-        let mut used = 0;
-        while used < frame.len() {
-            let remain = frame.len() - used;
-            let n = platform::fs_read(fd, frame.as_mut_ptr().add(used).cast(), remain as u32);
-            if n <= 0 || n as usize > remain {
-                return false;
-            }
-            used += n as usize;
-        }
-        true
-    })();
-    platform::fs_close(fd) == 0 && ok
-}
-
 mod vibration;
 pub(crate) use vibration::toggle_mute;
 

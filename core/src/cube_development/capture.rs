@@ -2,7 +2,7 @@
 //! its last callback returns. Never read the framebuffer on the LVGL timer.
 use crate::{
     cube_runtime,
-    platform::{self, native_modules as tasks, p67_display as display},
+    platform::{self, native_modules as tasks, framebuffer as display},
 };
 use core::{
     ptr,
@@ -322,7 +322,11 @@ unsafe fn stream(encode: Encoder, kind: u32, movie: bool) -> bool {
     let mut last = start;
     let mut frames = 0;
     // GIF can emit a 12-bit LZW code per pixel plus sub-block headers.
-    let bound = if kind == 3 { 250000 } else { 510000 };
+    let bound = if kind == 3 {
+        display::FRAME_SIZE as u32 / 2 + 8192
+    } else {
+        display::FRAME_SIZE as u32 + 24 * chaos_ui::THEME.screen_h as u32 + 256
+    };
     loop {
         let t = now();
         if movie

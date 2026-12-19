@@ -1,0 +1,11 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "power_state"
+address = 0x3C49710A
+isa = "data"
+calling_convention = "none"
+prototype = "screen power u8"
+status = "static_recovered"
+evidence = "MiWearScreen CA686BC..D2 indexes OFF/AOD/ON/UNSPECIFIED (3C35421C) with current +8CA and previous +8C9. Mirage reads 2 awake and 0 asleep."
