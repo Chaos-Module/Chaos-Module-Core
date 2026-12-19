@@ -5,7 +5,7 @@ pub(crate) mod theme;
 pub(crate) mod home;
 pub(crate) mod texture;
 pub(crate) mod cursor;
-pub(crate) use super::p67_transitions::cursor_page;
+pub(crate) use super::p67_transitions::{cursor_page, frame_idle};
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem, ptr};
 pub(crate) extern "C" fn launcher(owner: u32, preference: i32) -> i32 {

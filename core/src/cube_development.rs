@@ -22,15 +22,15 @@ pub use pointer::motion;
 pub(crate) use pointer::maintain as maintain_pointer;
 #[cfg(not(any(chaos_surface_services, chaos_p65)))]
 pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) mod dot;
 #[cfg(chaos_surface_services)]
 pub(crate) mod background;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub use dot::{overlay,shortcut};
-#[cfg(not(chaos_surface_services))]
+#[cfg(not(any(chaos_surface_services, chaos_p65)))]
 pub extern "C" fn overlay(_:u32,_:u32,_:u32,_:Option<unsafe extern "C" fn(u32)>)->i32{-95}
-#[cfg(not(chaos_surface_services))]
+#[cfg(not(any(chaos_surface_services, chaos_p65)))]
 pub extern "C" fn shortcut(_:u32,_:u32)->i32{-95}
 #[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) mod capture;

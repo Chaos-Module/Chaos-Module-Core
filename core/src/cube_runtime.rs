@@ -86,24 +86,28 @@ struct HostV1 {
     reserved_launcher: [usize; 1],
     #[cfg(any(chaos_surface_services, chaos_p65))]
     register_encoder: extern "C" fn(u32, Option<crate::cube_development::capture::Encoder>) -> i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     slots: extern "C" fn(u32,u32,u32,u32)->i32,
+    #[cfg(chaos_p65)]
+    reserved_background: usize,
     #[cfg(chaos_surface_services)]
     background: extern "C" fn(u32,Option<crate::cube_development::background::Filter>,u32)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     dock: extern "C" fn(u32,u32,Option<crate::cube_development::dot::Dock>)->i32,
+    #[cfg(chaos_p65)]
+    reserved_grid: usize,
     #[cfg(chaos_surface_services)]
     grid: unsafe extern "C" fn(u32,*const f32,Option<platform::p67_display::grid::Model>)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
+    #[cfg(chaos_p65)]
+    reserved_scene: usize,
     #[cfg(chaos_surface_services)]
     scene: crate::cube_development::background::Configure,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     fan: extern "C" fn(u32,Option<crate::cube_development::dot::Fan>)->i32,
-    #[cfg(chaos_p65)]
-    reserved_overlay: [usize; 8],
     #[cfg(any(chaos_surface_services, chaos_p65))]
     media_defaults: extern "C" fn(u32,u32)->i32,
     #[cfg(chaos_surface_services)]
@@ -151,6 +155,9 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
     #[cfg(chaos_p65)]
     assert!(mem::offset_of!(HostV1, register_encoder) == 188
+            && mem::offset_of!(HostV1, slots) == 192
+            && mem::offset_of!(HostV1, dock) == 204
+            && mem::offset_of!(HostV1, fan) == 220
             && mem::offset_of!(HostV1, media_defaults) == 224
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
@@ -206,24 +213,28 @@ impl HostV1 {
             reserved_launcher: [0; 1],
             #[cfg(any(chaos_surface_services, chaos_p65))]
             register_encoder: crate::cube_development::capture::register,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             slots: crate::cube_development::dot::slots,
+            #[cfg(chaos_p65)]
+            reserved_background: 0,
             #[cfg(chaos_surface_services)]
             background: crate::cube_development::background::register,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             read_legacy,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             dock: crate::cube_development::dot::dock,
+            #[cfg(chaos_p65)]
+            reserved_grid: 0,
             #[cfg(chaos_surface_services)]
             grid: platform::p67_display::grid::register,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             legacy_slot,
+            #[cfg(chaos_p65)]
+            reserved_scene: 0,
             #[cfg(chaos_surface_services)]
             scene: crate::cube_development::background::configure,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             fan: crate::cube_development::dot::fan,
-            #[cfg(chaos_p65)]
-            reserved_overlay: [0; 8],
             #[cfg(any(chaos_surface_services, chaos_p65))]
             media_defaults: crate::cube_development::capture::defaults,
             #[cfg(chaos_surface_services)]
@@ -377,7 +388,7 @@ unsafe extern "C" fn read_config(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some(path)=config_path(owner,b"/config.bin") else{return -13;};
     read_setting(&path,out,capacity)
 }
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
     let Some((index,id))=STARTING else{return -13;};
     if !is_ui_owner() || id!=owner {return -13;}
@@ -388,7 +399,7 @@ unsafe extern "C" fn read_legacy(owner:u32,out:*mut u8,capacity:u32)->i32 {
     }else{return -13;}
     read_setting(path,out,capacity)
 }
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 unsafe extern "C" fn legacy_slot(owner:u32,slot:u32,out:*mut u8,capacity:u32)->i32 {
     if slot==0 {return read_legacy(owner,out,capacity);}
     let Some((index,id))=STARTING else{return -13;};
@@ -413,7 +424,7 @@ unsafe fn read_setting(path:&[u8],out:*mut u8,capacity:u32)->i32 {
 unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
     if !is_ui_owner(){return -13;}
     let allowed=cube_pages::event_owner(owner);
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     let allowed=allowed || crate::cube_development::dot::saving(owner);
     if !allowed{return -13;}
     if bytes.is_null() || length==0 || length>512 {return -22;}

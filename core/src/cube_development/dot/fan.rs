@@ -118,7 +118,7 @@ impl Dot {
     }
     pub(super) unsafe fn skin(&mut self, ms: u32) {
         let Some(model) = self.fan.model else { return };
-        if !platform::p67_transitions::frame_idle() {
+        if !display::frame_idle() {
             return;
         }
         if self.fan.battery_pending || ms.wrapping_sub(self.last_battery) >= 5000 {
