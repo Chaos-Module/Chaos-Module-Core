@@ -48,6 +48,9 @@ local function run(scenario)
     if files[path] == nil then return nil, "missing", 2 end
     local data, pos = files[path], 1
     return {read=function(_, n)
+      if path:match("^/package/") then
+        assert(type(n) == "number" and n == #read(path:match("[^/]+$")) + 1)
+      end
       if n == "*a" then return data end
       if pos > #data then return nil end
       local piece = data:sub(pos, pos + n - 1)
