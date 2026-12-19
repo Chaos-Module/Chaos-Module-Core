@@ -99,3 +99,21 @@ calling_convention = "arm-aapcs"
 prototype = "int(void *client, void *app, const uint8_t address[6], uint16_t port)"
 status = "static_recovered"
 evidence = "C3B1626..1646 copies the device address and unique connection port, then calls SPP request 0xF7. This is the operation following the public SPP connect request (0xF6)."
+
+[[symbol]]
+name = "bt_scan_mode_set"
+address = 0x0C3AF64D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint8_t(void *client, uint8_t mode, uint8_t bondable)"
+status = "static_recovered"
+evidence = "Exact AP C3AF64C..67C serializes two bytes at request +0x3C/+0x3D for adapter command 37, returning nonzero on IPC error. C6F39CC..39D8 limits mode to 2 and passes 1 as the third argument, as do C709AB2..9AB8 and C70AD0E..AD14."
+
+[[symbol]]
+name = "bt_scan_mode_get"
+address = 0x0C3AF681
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint8_t(void *client)"
+status = "static_recovered"
+evidence = "Exact AP C3AF680..6AC issues adapter command 38 and returns the mode byte at reply +0x0C. Null client or IPC failure returns 0, indistinguishable from disabled scanning."
