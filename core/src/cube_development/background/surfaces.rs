@@ -98,6 +98,12 @@ impl Scan {
                     }
                 }
             } else if home::object(node) {
+                #[cfg(chaos_p65)]
+                if self.region == 1 && direct && !self.transparent {
+                    if let Some(dot) = home::watch_art::separator(self.root, node) {
+                        self.apply(dot, home::style(dot, BG), 0, false);
+                    }
+                }
                 let footer = self.region == 1
                     && direct
                     && home::count(node) == 1

@@ -32,7 +32,7 @@ static mut LINKS: [Binding; LIMIT] = [EMPTY; LIMIT];
 static mut IMAGES: [Texture; LIMIT] = [const { Texture::EMPTY }; LIMIT];
 static mut PENDING: bool = false;
 static mut MASK: [u8; 1024 + 96 * HEIGHT] = [0; 1024 + 96 * HEIGHT];
-static mut BATTERY: Option<(usize, u32, i32, i32)> = None;
+static mut BATTERY: Option<(usize, u32, i32, i32, i32)> = None;
 
 unsafe fn stock_path(src: u32) -> Option<[u8; PATH]> {
     if !resource_range(src, PATH) {
@@ -129,6 +129,21 @@ pub(crate) unsafe fn is_tile(p: u32) -> bool {
     })
 }
 
+// Unlike the status images, the black separator is an ordinary styled
+// object. Only touch the spacer between the radio group and the battery.
+pub(crate) unsafe fn separator(root: u32, bar: u32) -> Option<u32> {
+    if count(root) < 3 || child(root, 0) != bar || !object(bar) || count(bar) != 6 {
+        return None;
+    }
+    let dot = child(bar, 3);
+    let battery = child(bar, 4);
+    if !object(dot) || count(dot) != 0 || !object(battery) || count(battery) != 2 {
+        return None;
+    }
+    let (_, _, w, h) = rect(dot);
+    ((w, h) == (8, 8)).then_some(dot)
+}
+
 // The battery is a cutout on top of a live native percentage. Making every
 // black pixel transparent would expose its rectangular white backing.
 unsafe fn paint_mask(
@@ -157,7 +172,7 @@ unsafe fn paint_mask(
             };
         }
     })?;
-    BATTERY = Some((i, epoch, x, y));
+    BATTERY = Some((i, epoch, x, y, w));
     Some(handle)
 }
 
@@ -181,7 +196,14 @@ impl Scan<'_> {
             if src == IMAGES[i].handle() {
                 LINKS[i].seen = true;
                 if let Some(frame) = self.frame.filter(|_| matches!(kind, Kind::Mask)) {
-                    if BATTERY != Some((i, self.epoch, x, y))
+                    // A change between charging and normal layouts can precede
+                    // the new file source. Never stretch a cached 64px mask.
+                    if !BATTERY.is_some_and(|(slot, _, _, _, width)| slot == i && width == w) {
+                        release(i);
+                        self.dirty = true;
+                        return;
+                    }
+                    if BATTERY != Some((i, self.epoch, x, y, w))
                         && paint_mask(i, p, frame, self.epoch, self.batch).is_some()
                     {
                         invalidate(p);
@@ -283,7 +305,7 @@ pub(crate) unsafe fn update(
     };
     if root != 0 && count(root) >= 3 {
         let bar = child(root, 0);
-        if header && object(bar) && count(bar) <= 12 {
+        if header && object(bar) && flags(bar) & 1 == 0 && count(bar) <= 12 {
             for n in 0..count(bar) {
                 let p = child(bar, n);
                 if !valid(p) || flags(p) & 1 != 0 {
