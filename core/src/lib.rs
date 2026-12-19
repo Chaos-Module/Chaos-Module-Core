@@ -241,7 +241,10 @@ pub extern "C" fn chaos_core_init() {
     chaos_module_resource_monitor::chaos_module_init();
     report_registration(b"waiting_ui\n");
     unsafe {
-        let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());
+        // The 043 installer already awaits the UI receipt. Ask for the next
+        // display turn without registering from the loader task itself.
+        let period = if cfg!(chaos_application_service) { 16 } else { 50 };
+        let timer = platform::lv_timer_create(register_on_ui_thread, period, ptr::null_mut());
         if timer.is_null() {
             report_registration(b"timer_unavailable\n");
             REGISTRATION_STARTED.store(false, Ordering::Release);

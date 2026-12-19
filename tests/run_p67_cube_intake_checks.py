@@ -92,7 +92,7 @@ class CubeProbe(CoreProbe):
     def boot(self, image):
         assert self.load(image, b"chaos_core_cube") in self.allocations
         assert self.files[REGISTRATION] == b"waiting_ui\n"
-        self.tick(50)
+        self.tick(16)
         assert self.files[REGISTRATION] == b"registered\n"
         assert self.worker is not None
         assert self.advance() == 1_000_000
@@ -315,7 +315,9 @@ class CubeUiProbe(CubeProbe):
         return 0
 
     def create_timer(self, callback, period, context):
-        if period not in (1, 8, 15, 16, 250, 1000):
+        # The 043 init task now requests registration at 16ms. Only
+        # registration may create this timer from outside the UI phase.
+        if (period == 16 and not self.ui_phase) or period not in (1, 8, 15, 16, 250, 1000):
             return super().create_timer(callback, period, context)
         assert self.ui_phase and context == 0
         handle = self.alloc(4)
@@ -387,7 +389,7 @@ def verify_connect_pages(ap, package, build):
     probe = ConnectUiProbe(ap, package)
     handle = probe.load((build / "chaos_core.ko").read_bytes(), b"chaos_connect_ui")
     assert handle in probe.allocations
-    probe.tick(50)
+    probe.tick(16)
     _, data, _, _, data_size = probe.words(handle + 0x74, 5)
     with (build / "chaos_core.elf").open("rb") as stream:
         elf = ELFFile(stream)
@@ -439,7 +441,7 @@ def verify_connect_pages(ap, package, build):
     assert probe.navigation[-1] == page_prefix | 6
     probe.unmount(5, connect)
     approval = probe.mount(6)
-    choices = ("允许投递模块", "仅查看模块状态", "拒绝连接")
+    choices = ("允许投递模块", "仅查看模块状态", "下载截图与录屏", "拒绝连接")
     assert probe.visible("仅本次连接", *choices)
     for choice in choices:
         assert probe.nodes[probe.label(choice)["parent"]]["size"] == (324, 70)
@@ -454,11 +456,12 @@ def verify_connect_pages(ap, package, build):
         (32, 3, "允许投递模块", "已允许投递"),
         (33, 2, "仅查看模块状态", "已允许查看"),
         (34, 1, "拒绝连接", "已拒绝连接"),
+        (35, 4, "下载截图与录屏", "可下载截录屏"),
     ):
         set_state("PENDING", epoch)
         approval = probe.mount(6)
         probe.select(title)
-        decision = (epoch << 2) | permission
+        decision = (epoch << 3) | permission
         assert probe.words(symbols["DECISION"]) == (decision,)
         probe.tick(250)
         assert probe.visible("正在确认")
@@ -470,6 +473,14 @@ def verify_connect_pages(ap, package, build):
         probe.unmount(6, approval)
 
     connect = probe.mount(5)
+    set_state("PENDING", 36)
+    before = len(probe.navigation)
+    probe.tick(250)
+    assert probe.navigation[before:] == [page_prefix | 6]
+    probe.tick(250)
+    assert len(probe.navigation) == before + 1
+    set_state("PENDING", 0)
+    probe.tick(250)
     probe.select("启用")
     probe.tick(250)
     assert probe.visible("未连接")
