@@ -18,7 +18,7 @@ use core::{
 const IDLE_POLL_US: u32 = 100_000;
 const STREAM_POLL_US: u32 = 5_000;
 const RETRY_US: u32 = 500_000;
-const MAX_EPOCH: u32 = u32::MAX >> 2;
+const MAX_EPOCH: u32 = u32::MAX >> 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -29,6 +29,7 @@ pub(crate) enum Status {
     Connected,
     Stopping,
     RecoveryRequired,
+    Authorizing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,59 @@ pub(crate) enum Permission {
     Deny = 1,
     Read = 2,
     Transfer = 3,
+    #[cfg(chaos_application_service)]
+    Media = 4,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Discovery {
+    Off,
+    Requested,
+    Visible,
+    Failed,
+}
+
+static DISCOVERY: AtomicU8 = AtomicU8::new(Discovery::Off as u8);
+
+pub(crate) fn discovery() -> Discovery {
+    match DISCOVERY.load(Ordering::Acquire) {
+        1 => Discovery::Requested,
+        2 => Discovery::Visible,
+        3 => Discovery::Failed,
+        _ => Discovery::Off,
+    }
+}
+
+#[cfg(chaos_application_service)]
+pub(crate) fn toggle_discovery() {
+    if !enabled() || status() != Status::Listening {
+        return;
+    }
+    let old = discovery();
+    let new = match old {
+        Discovery::Requested | Discovery::Visible => Discovery::Off,
+        _ => Discovery::Requested,
+    };
+    let _ = DISCOVERY.compare_exchange(old as u8, new as u8, Ordering::AcqRel, Ordering::Acquire);
+}
+
+#[cfg(chaos_application_service)]
+fn update_discovery(server: &mut Server, listening: bool, now: Option<u64>) {
+    let old = discovery();
+    let request =
+        listening && now.is_some() && matches!(old, Discovery::Requested | Discovery::Visible);
+    let new = match unsafe { server.discovery(request, now) } {
+        Ok(true) => Discovery::Visible,
+        Ok(false) if old == Discovery::Failed && listening => Discovery::Failed,
+        Ok(false) => Discovery::Off,
+        Err(()) => Discovery::Failed,
+    };
+    // Never overwrite a cancellation while Bluetooth IPC is in flight.
+    if old != new {
+        let _ =
+            DISCOVERY.compare_exchange(old as u8, new as u8, Ordering::AcqRel, Ordering::Acquire);
+    }
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -58,6 +112,7 @@ pub(crate) fn status() -> Status {
         x if x == Status::Starting as u8 => Status::Starting,
         x if x == Status::Listening as u8 => Status::Listening,
         x if x == Status::Connected as u8 => Status::Connected,
+        x if x == Status::Authorizing as u8 => Status::Authorizing,
         x if x == Status::Stopping as u8 => Status::Stopping,
         x if x == Status::RecoveryRequired as u8 => Status::RecoveryRequired,
         _ => Status::Off,
@@ -73,6 +128,7 @@ pub(crate) fn set_enabled(enabled: bool) -> bool {
     }
     if !enabled {
         STOP_REQUESTED.store(true, Ordering::Release);
+        DISCOVERY.store(Discovery::Off as u8, Ordering::Release);
     }
     ENABLED.store(enabled, Ordering::Release);
     if enabled && !STARTED.swap(true, Ordering::AcqRel) {
@@ -99,22 +155,29 @@ pub(crate) fn decide(epoch: u32, permission: Permission) -> bool {
         && DECISION
             .compare_exchange(
                 0,
-                (epoch << 2) | permission as u32,
+                (epoch << 3) | permission as u32,
                 Ordering::AcqRel,
                 Ordering::Acquire,
             )
             .is_ok()
 }
 
+pub(crate) fn authorized_epoch() -> Option<u32> {
+    let epoch = RESOLVED.load(Ordering::Acquire) >> 3;
+    (status() == Status::Connected && epoch != 0 && enabled()).then_some(epoch)
+}
+
 pub(crate) fn resolved(epoch: u32) -> Option<Permission> {
     let value = RESOLVED.load(Ordering::Acquire);
-    if epoch == 0 || value >> 2 != epoch || !enabled() {
+    if epoch == 0 || value >> 3 != epoch || !enabled() {
         return None;
     }
-    match value & 3 {
+    match value & 7 {
         1 => Some(Permission::Deny),
         2 => Some(Permission::Read),
         3 => Some(Permission::Transfer),
+        #[cfg(chaos_application_service)]
+        4 => Some(Permission::Media),
         _ => None,
     }
 }
@@ -139,6 +202,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             match unsafe { server.stop() } {
                 Ok(()) => {
                     stopping = false;
+                    DISCOVERY.store(Discovery::Off as u8, Ordering::Release);
                     EVENTS.discard_pending();
                     STATUS.store(Status::Off as u8, Ordering::Release);
                 }
@@ -163,6 +227,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             }
         }
         let Some(now) = monotonic_ms() else {
+            #[cfg(chaos_application_service)]
+            update_discovery(&mut server, false, None);
             end_session(&server, carrier, &mut active);
             STATUS.store(Status::Listening as u8, Ordering::Release);
             delay(RETRY_US);
@@ -193,6 +259,11 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                         unsafe { server.disconnect_peer(event.peer) };
                     }
                 }
+                ProxyState::Open(_)
+                    if active.as_ref().is_some_and(|(peer, _)| *peer != event.peer) =>
+                {
+                    unsafe { server.disconnect_peer(event.peer) };
+                }
                 ProxyState::Closed
                     if active.as_ref().is_some_and(|(peer, _)| *peer == event.peer) =>
                 {
@@ -204,13 +275,19 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         if !ENABLED.load(Ordering::Acquire) || STOP_REQUESTED.load(Ordering::Acquire) {
             continue;
         }
+        #[cfg(chaos_application_service)]
+        update_discovery(&mut server, active.is_none(), Some(now));
         let decision = DECISION.swap(0, Ordering::AcqRel);
-        let permission = match decision & 3 {
-            3 => Some(true),
-            2 => Some(false),
-            _ => None,
+        let requested_epoch = decision >> 3;
+        let applied = match decision & 7 {
+            1 => carrier.decide(requested_epoch, None, now),
+            2 => carrier.decide(requested_epoch, Some(false), now),
+            3 => carrier.decide(requested_epoch, Some(true), now),
+            #[cfg(chaos_application_service)]
+            4 => carrier.decide_media(requested_epoch, now),
+            _ => false,
         };
-        if decision != 0 && carrier.decide(decision >> 2, permission, now) {
+        if applied {
             RESOLVED.store(decision, Ordering::Release);
         }
         if let Some((_, socket)) = active.as_mut() {
@@ -223,9 +300,21 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             Ordering::Release,
         );
         let (status, interval) = if active.is_some() {
-            (Status::Connected, STREAM_POLL_US)
+            let status = if carrier.authorized() {
+                Status::Connected
+            } else {
+                Status::Authorizing
+            };
+            (status, STREAM_POLL_US)
         } else {
-            (Status::Listening, if crate::cube_runtime::idle_backoff_requested() { 200_000 } else { IDLE_POLL_US })
+            (
+                Status::Listening,
+                if crate::cube_runtime::idle_backoff_requested() {
+                    200_000
+                } else {
+                    IDLE_POLL_US
+                },
+            )
         };
         STATUS.store(status as u8, Ordering::Release);
         delay(interval);
@@ -239,7 +328,10 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
 fn clear_session(carrier: &mut Carrier<'_, DeviceMailboxes>, active: &mut Option<(Peer, Socket)>) {
     PENDING.store(0, Ordering::Release);
     DECISION.store(0, Ordering::Release);
-    // Keep the decision receipt long enough to render it after a rejection closes the stream.
+    // Only a rejection can remain visible after the transport is gone.
+    if RESOLVED.load(Ordering::Acquire) & 7 != Permission::Deny as u32 {
+        RESOLVED.store(0, Ordering::Release);
+    }
     carrier.disconnect();
     *active = None;
 }

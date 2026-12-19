@@ -3,7 +3,7 @@
 use crate::{
     app::FirmwarePageDescriptor,
     components,
-    connect::p67::{self, Permission, Status},
+    connect::p67::{self, Discovery, Permission, Status},
     core_pages, platform, ui,
 };
 use chaos_ui::InfoCardSpec;
@@ -102,7 +102,7 @@ pub extern "C" fn on_create(page: *mut c_void, root: *mut c_void, _: *mut c_void
             page.root = root;
             page.supported = p67::supported();
             if approval {
-                page.epoch = p67::pending();
+                page.epoch = p67::pending().or_else(p67::authorized_epoch);
             }
             if !root.is_null() {
                 let title = if approval {
@@ -164,6 +164,19 @@ pub extern "C" fn on_destroy(page: *mut c_void) -> i32 {
 unsafe extern "C" fn connect_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(CONNECT);
     if state.visible && state.timer == timer {
+        #[cfg(chaos_target_generated)]
+        if crate::navigation::transitioning() || crate::navigation::pending() {
+            return;
+        }
+        // One prompt per transport epoch. Swiping back dismisses the prompt
+        // without approving it. The user can reopen it from this page.
+        if let Some(epoch) = p67::pending() {
+            if state.epoch != Some(epoch) {
+                state.epoch = Some(epoch);
+                core_pages::open(APPROVAL_ID);
+                return;
+            }
+        }
         refresh(state, false);
     }
 }
@@ -171,6 +184,13 @@ unsafe extern "C" fn connect_tick(timer: *mut c_void) {
 unsafe extern "C" fn approval_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(APPROVAL);
     if state.visible && state.timer == timer {
+        if let Some(epoch) = p67::pending() {
+            if state.epoch != Some(epoch) {
+                state.epoch = Some(epoch);
+                state.submitted = false;
+                state.view = None;
+            }
+        }
         refresh(state, true);
     }
 }
@@ -194,6 +214,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
     } else {
         let enabled = p67::enabled();
         let waiting = p67::pending().is_some();
+        let discovery = p67::discovery();
         let status = if !page.supported {
             "固件不支持\0"
         } else if page.failed {
@@ -207,7 +228,14 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Status::Starting if !enabled => "正在关闭\0",
                 Status::Starting => "正在开启\0",
                 Status::Listening if !enabled => "正在关闭\0",
-                Status::Listening => "等待手机连接\0",
+                Status::Listening => match discovery {
+                    Discovery::Off => "等待手机连接\0",
+                    Discovery::Requested => "正在开启发现\0",
+                    Discovery::Visible => "可被手机发现\0",
+                    Discovery::Failed => "请检查蓝牙\0",
+                },
+                Status::Authorizing if !enabled => "正在关闭\0",
+                Status::Authorizing => "连接未授权\0",
                 Status::Connected if !enabled => "正在关闭\0",
                 Status::Connected => "已连接\0",
                 Status::Stopping => "正在关闭\0",
@@ -244,7 +272,14 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
         } => {
             let toggle = (page.supported && p67::status() != Status::RecoveryRequired)
                 .then_some(toggle_connection as unsafe extern "C" fn(*mut c_void));
-            chaos_ui::compact_toggle_card(&b, page.body, top + 13, "启用\0".as_bytes(), enabled, toggle);
+            chaos_ui::compact_toggle_card(
+                &b,
+                page.body,
+                top + 13,
+                "启用\0".as_bytes(),
+                enabled,
+                toggle,
+            );
             chaos_ui::section_heading(&b, page.body, top + 100, "状态显示\0".as_bytes());
             chaos_ui::info_card(
                 &b,
@@ -255,6 +290,24 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                     value: status,
                 },
             );
+            #[cfg(chaos_application_service)]
+            if enabled && !waiting && p67::status() == Status::Listening {
+                let label = match p67::discovery() {
+                    Discovery::Requested | Discovery::Visible => "停止发现\0",
+                    _ => "允许发现 60 秒\0",
+                };
+                chaos_ui::section_heading(&b, page.body, top + 273, "蓝牙配对\0".as_bytes());
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 322,
+                    70,
+                    label.as_bytes(),
+                    Some(toggle_discovery),
+                );
+                page.view = Some(view);
+                return;
+            }
             chaos_ui::section_heading(&b, page.body, top + 273, "权限控制\0".as_bytes());
             let title = if waiting {
                 "确认连接\0"
@@ -278,6 +331,8 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Approval::Resolved(Permission::Deny) => "已拒绝连接\0",
                 Approval::Resolved(Permission::Read) => "已允许查看\0",
                 Approval::Resolved(Permission::Transfer) => "已允许投递\0",
+                #[cfg(chaos_application_service)]
+                Approval::Resolved(Permission::Media) => "可下载截录屏\0",
                 Approval::Closed => "连接请求已结束\0",
             };
             chaos_ui::info_card(
@@ -297,7 +352,17 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                         allow_transfer as unsafe extern "C" fn(*mut c_void),
                     ),
                     (199, "仅查看模块状态\0", allow_read),
-                    (277, "拒绝连接\0", deny),
+                    #[cfg(chaos_application_service)]
+                    (277, "下载截图与录屏\0", allow_media),
+                    (
+                        if cfg!(chaos_application_service) {
+                            355
+                        } else {
+                            277
+                        },
+                        "拒绝连接\0",
+                        deny,
+                    ),
                 ] {
                     chaos_ui::action_card_with_height(
                         &b,
@@ -321,8 +386,16 @@ unsafe extern "C" fn toggle_connection(event: *mut c_void) {
     }
 }
 
+#[cfg(chaos_application_service)]
+unsafe extern "C" fn toggle_discovery(event: *mut c_void) {
+    if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
+        p67::toggle_discovery();
+    }
+}
+
 unsafe extern "C" fn open_approval(event: *mut c_void) {
     if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
+        (*ptr::addr_of_mut!(CONNECT)).epoch = p67::pending();
         core_pages::open(APPROVAL_ID);
     }
 }
@@ -338,6 +411,10 @@ unsafe fn apply_choice(event: *mut c_void, choice: Permission) {
 
 unsafe extern "C" fn allow_transfer(event: *mut c_void) {
     apply_choice(event, Permission::Transfer);
+}
+#[cfg(chaos_application_service)]
+unsafe extern "C" fn allow_media(event: *mut c_void) {
+    apply_choice(event, Permission::Media);
 }
 unsafe extern "C" fn allow_read(event: *mut c_void) {
     apply_choice(event, Permission::Read);
