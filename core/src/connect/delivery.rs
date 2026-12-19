@@ -145,7 +145,8 @@ impl Transaction {
     }
 
     pub(crate) unsafe fn write(&mut self, data: &[u8]) -> Result<(), Error> {
-        if data.len() < 9 {
+        // The session has already stripped the four-byte ticket.
+        if data.len() < 5 {
             return Err(Error::Bad);
         }
         let offset = u32::from_le_bytes(data[0..4].try_into().unwrap());
@@ -202,14 +203,25 @@ impl Transaction {
             clear_stage();
             return Err(Error::Sequence);
         }
+        // Publish exactly the same NUL-terminated path used for validation.
+        let font_path;
+        let source = if self.kind == 1 {
+            font_path = stage_path(FONT_FILE)?;
+            font_path.as_slice()
+        } else {
+            STAGE_ROOT
+        };
         crate::platform::p67_display::theme::publish_delivery(
             self.kind,
             &self.package_name[..self.package_name_len],
-            STAGE_ROOT,
+            source,
             self.files,
             self.has_asset,
             self.base_catalog,
         ).map_err(map_error)?;
+        if self.kind == 1 {
+            platform::directory::remove_empty_directory(STAGE_ROOT);
+        }
         self.state = 6;
         Ok(self.ticket())
     }

@@ -155,6 +155,7 @@ def main():
             ("io_access", "tests/io_access.rs", []),
             ("connect_wire", "tests/connect_wire.rs", []),
             ("connect_session", "tests/connect_session.rs", []),
+            ("connect_delivery", "tests/connect_delivery.rs", []),
             ("connect_media", "tests/connect_media.rs", ["chaos_sdk"]),
             ("metrics", "tests/metrics.rs", []),
             ("settings_entry", "tests/settings_entry.rs", []),

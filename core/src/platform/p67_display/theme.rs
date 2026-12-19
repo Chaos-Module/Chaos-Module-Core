@@ -92,7 +92,7 @@ pub(crate) unsafe fn delivery_catalog(kind: u8) -> Result<[u8; 128], i32> {
 pub(crate) unsafe fn publish_delivery(
     kind: u8,
     package_name: &[u8],
-    stage_root: &[u8],
+    source: &[u8],
     file_count: u16,
     has_asset: bool,
     base_catalog: [u8; 128],
@@ -108,28 +108,11 @@ pub(crate) unsafe fn publish_delivery(
     let slot = catalog.reserve(package_name)?;
     let mut target = [0u8; 96];
     let target = storage::path(kind, slot, b"", &mut target);
-    let mut source = [0u8; 128];
-    let mut source_len = 0;
-    while source_len < stage_root.len() && stage_root[source_len] != 0 {
-        source[source_len] = stage_root[source_len];
-        source_len += 1;
+    if kind == 1 && platform::directory::directory_exists(target) == Some(true) {
+        return Err(-17);
     }
-    if source_len == 0 || source_len + 1 + 9 >= source.len() {
-        return Err(-22);
-    }
-    if kind == 0 {
-        source[source_len] = b'/';
-        source[source_len + 1..source_len + 9].copy_from_slice(b"font.ttf\0");
-        if !platform::native_modules::rename_path(&source[..source_len + 9], target) {
-            return Err(-5);
-        }
-    } else {
-        if platform::directory::directory_exists(target) == Some(true) {
-            return Err(-17);
-        }
-        if !platform::native_modules::rename_path(stage_root, target) {
-            return Err(-5);
-        }
+    if !platform::native_modules::rename_path(source, target) {
+        return Err(-5);
     }
     if let Err(error) = catalog.publish(kind) {
         if kind == 0 {
@@ -138,9 +121,6 @@ pub(crate) unsafe fn publish_delivery(
             remove_delivery_tree(target);
         }
         return Err(error);
-    }
-    if kind == 0 {
-        platform::directory::remove_empty_directory(stage_root);
     }
     Ok(())
 }
