@@ -7,7 +7,7 @@ import tomllib
 
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, UC_HOOK_CODE
-from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
                                UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_LR)
 
 TARGET = "p65-3.100.031"
@@ -107,6 +107,7 @@ def verify(ap, rom=None):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0C60A6E0, "nuttx_fsync"), (0x0C4F9F4E, "capture_lseek"),
         (0x0C5FE2B2, "terminal_console_new"), (0x0C5FE2C0, "terminal_session"),
         (0x0C5FD908, "terminal_waitpid"),
         (0x0CA4FC60, "display_set_rotation"), (0x0C4F9C46, "user_memalign"),
@@ -249,6 +250,39 @@ def verify(ap, rom=None):
         assert call("syslog_exchange", value) == previous
         assert get(mask) == (original & ~255) | value
         previous = value
+    # Execute the VFS wrappers, modeling only descriptor ownership and
+    # the mount's operations. A 64-bit off_t occupies r2:r3, not r1:r2.
+    file, node, ops = ram + 0x9100, ram + 0x9200, ram + 0x9300
+    seek, sync = ram + 0x9400, ram + 0x9500
+    put(file + 16, node)
+    put(node + 12, 3 << 16, ops)
+    put(ops + 16, seek | 1)
+    put(ops + 36, sync | 1)
+    activity = []
+    def vfs(cpu, pc, size, user):
+        a, b, c, d = (cpu.reg_read(r) for r in
+                      (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
+        activity.append(pc)
+        if pc == 0x1C154700:
+            assert a == 18
+            put(b, file)
+        else:
+            assert a == file
+        if pc == seek:
+            assert (c, d, get(cpu.reg_read(UC_ARM_REG_SP))) == (13, 0, 2)
+            put(file + 8, 175, 1)
+            cpu.reg_write(UC_ARM_REG_R1, 1)
+        cpu.reg_write(UC_ARM_REG_R0, 0)
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    hooks = [cpu.hook_add(UC_HOOK_CODE, vfs, begin=pc, end=pc)
+             for pc in (0x1C154700, 0x1C15479C, seek, sync)]
+    put(ram + 0xE000, 2)
+    cpu.reg_write(UC_ARM_REG_R3, 0)
+    assert call("capture_lseek", 18, 0xFFFFFFFF, 13) == 175 and cpu.reg_read(UC_ARM_REG_R1) == 1
+    assert call("nuttx_fsync", 18) == 0
+    assert activity == [0x1C154700, seek, 0x1C15479C, 0x1C154700, sync, 0x1C15479C]
+    for handle in hooks:
+        cpu.hook_del(handle)
     first, second, callback = ram + 0x1000, ram + 0x1100, ram + 0x1200
     alloc, free = 0x0C782860, 0x0C78289C
     available = iter([first, second, 0])

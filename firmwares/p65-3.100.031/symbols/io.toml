@@ -117,3 +117,21 @@ calling_convention = "arm-aapcs"
 prototype = "int(const char *, char *, const char *)"
 status = "static_recovered"
 evidence = "getprop CB94D7E..8A passes key, 256-byte output, fallback. CB9454C checks key limit 127 and copies fallback on miss."
+
+[[symbol]]
+name = "capture_lseek"
+address = 0x0C8BC3B9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int64_t(int fd, int64_t offset, uint32_t whence)"
+status = "static_recovered"
+evidence = "Stock modlib C4F9F4E compares both returned words. 1C157B90 receives offset in r2/r3, whence on stack and calls the file seek operation at +16."
+
+[[symbol]]
+name = "nuttx_fsync"
+address = 0x0C8BD899
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "C60A6E0 checks for -1 before closing. 1C159E88 resolves the file, dispatches mountpoint sync (+36) or FIOC_FLUSH (0x50D), and releases it."
