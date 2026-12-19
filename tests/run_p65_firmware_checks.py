@@ -107,6 +107,9 @@ def verify(ap, rom=None):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0C82FEFC, "app_launcher_remove"), (0x0C82E478, "quickapp_info"),
+        (0x0C830056, "quickapp_register"), (0x0C82CAFC, "quickapp_context"),
+        (0x0C830344, "quickapp_launch"), (0x0C830280, "quickapp_uninstall"),
         (0x0C60A6E0, "nuttx_fsync"), (0x0C4F9F4E, "capture_lseek"),
         (0x0C5FE2B2, "terminal_console_new"), (0x0C5FE2C0, "terminal_session"),
         (0x0C5FD908, "terminal_waitpid"),
@@ -140,6 +143,10 @@ def verify(ap, rom=None):
         assert op.mnemonic.startswith("ldr") and "[pc" in op.op_str
         return word(((pc + 4) & ~3) - XIP + op.operands[1].mem.disp)
 
+    assert literal(0x0C82CEE6) == symbols["quickapp_proxy_slot"]
+    assert literal(0x0C82FD6A) == symbols["quickapp_next_id"]
+    assert struct.unpack_from("<I", copied, 0x3BFA98 + 20)[0] == 1 << 16
+    assert struct.unpack_from("<I", copied, 0x3BF530 + 20)[0] == 16 << 16
     for index, label in enumerate(("name", "model", "system", "version"), 1):
         assert literal(0x0C83EA9C) + 16 * index == symbols["native_about_" + label + "_slot"]
     assert literal(0x0CA686BC) + 0x8CA == symbols["power_state"]
@@ -469,6 +476,33 @@ def verify(ap, rom=None):
         assert hashlib.sha256(rom).hexdigest() == "0c6de4bb49c30eddb696405a6299f106c995060f5c29ed248b496d5ab210c37e"
         cpu.mem_map(0x300000, len(rom))
         cpu.mem_write(0x300000, rom)
+        # Run the stock installed-app walker and name/context queries with
+        # synthetic data. The only registry leaf modeled is the name map.
+        proxy, installed, info, pkg, entries, ctx = [ram + 0x5000 + i*512 for i in range(6)]
+        put(symbols["quickapp_proxy_slot"], proxy)
+        put(proxy+0x70, entries, entries+4, entries+8)
+        put(entries, installed)
+        cpu.mem_write(installed, b"com.example.chaos\0")
+        cpu.mem_write(installed+0xC0, b"3.2.1\0")
+        cpu.mem_write(installed+0x10C, bytes(range(20)))
+        cpu.mem_write(pkg, b"com.example.chaos\0")
+        put(info+44, 0xC0FFEE)
+        assert call("quickapp_info", pkg+1, info) == 0xFFFFFFFF
+        assert call("quickapp_info", pkg, info) == 0
+        assert [get(info+i) for i in (0, 8, 12, 16, 32, 44)] == [
+            installed, installed+128, installed+192, installed+268, installed, 0xC0FFEE]
+        assert call("quickapp_launch", pkg, pkg+1) == 0xFFFFFFFF
+        def name_lookup(cpu, pc, size, user):
+            if cpu.reg_read(UC_ARM_REG_R1) == pkg:
+                put(cpu.reg_read(UC_ARM_REG_R2), record)
+            cpu.reg_write(UC_ARM_REG_R0, 0)
+            cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+        hook = cpu.hook_add(UC_HOOK_CODE, name_lookup, begin=0x0CA3CD74, end=0x0CA3CD74)
+        put(page_list[0]+4, ctx)
+        put(ctx+4, pkg)
+        assert call("quickapp_context", pkg) == ctx
+        assert call("quickapp_context", pkg+1) == 0
+        cpu.hook_del(hook)
         display = ram + 0x9000
         put(0x3C452F10 + 0x14, display)
         put(display + 0x2EC, 0xE9)

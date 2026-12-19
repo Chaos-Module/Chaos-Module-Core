@@ -1,0 +1,74 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "app_launcher_remove"
+address = 0x0C7EC57D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t)"
+status = "static_recovered"
+evidence = "C82FEFA reads node+16 and C82FEFC removes the ID from both launcher lists. C7EBD50 checks bit 0 at +60 before insertion."
+
+[[symbol]]
+name = "quickapp_proxy_slot"
+address = 0x3C45AACC
+isa = "data"
+calling_convention = "none"
+prototype = "struct quickapp_proxy **"
+status = "static_recovered"
+evidence = "C82CEE6 loads this slot. CA1D3D0 adds 28 to the live proxy and CA20ABC scans the native installed pointer array at +84/+88 within that manager."
+
+[[symbol]]
+name = "quickapp_info"
+address = 0x0C82CEE5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, uint32_t *)"
+status = "static_recovered"
+evidence = "C82E478 calls the package resolver. It fills a borrowed 44-byte view, package and record at +0/+32, label at +4, version at +12 and fingerprint at +16. Missing package returns -1."
+
+[[symbol]]
+name = "quickapp_next_id"
+address = 0x3C3C0B8A
+isa = "data"
+calling_convention = "none"
+prototype = "uint16_t"
+status = "static_recovered"
+evidence = "C83004E..56 passes a halfword to the registrar. C82FD6A..72 advances this halfword after registration."
+
+[[symbol]]
+name = "quickapp_register"
+address = 0x0C82FBF5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint16_t, const uint32_t *)"
+status = "static_recovered"
+evidence = "C830056 passes the next ID and native information view. C82FD0E initializes the page, then attaches its context, inserts the launcher item and advances the ID."
+
+[[symbol]]
+name = "quickapp_context"
+address = 0x0C82DDED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *)"
+status = "static_recovered"
+evidence = "C82CAFC looks up the package. C82DDEC calls registry +12, then +88 with node ID and a one-page limit, returning the page context from +4."
+
+[[symbol]]
+name = "quickapp_launch"
+address = 0x0C82E469
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *, const uint8_t *)"
+status = "static_recovered"
+evidence = "C830344 launches a package. C82E484 compares 20 fingerprint bytes, returning -1 on mismatch. C82E4DE..FC submits a 44-byte request with package at +16 via dispatch slot +8."
+
+[[symbol]]
+name = "quickapp_uninstall"
+address = 0x0C82CAF5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char *, const uint8_t *)"
+status = "static_recovered"
+evidence = "C830274..80 passes package and 20-byte fingerprint. C82CB00 tests the running state at +59, sets pending +58 or delegates to C82CA00. No status return. Verify removal separately."
