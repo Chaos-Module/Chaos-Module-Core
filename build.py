@@ -413,6 +413,11 @@ def watchface_component(name: str) -> str:
     return '(function()\n' + path.read_text(encoding='utf-8') + '\nend)()'
 
 
+def watchface_file_digest() -> str:
+    """Local read and SHA-256 helpers shared by firmware-gated carriers."""
+    return (ROOT / "loader/watchface/file_digest.lua").read_text("utf-8")
+
+
 def render_presentation(source: str, core_version: str, device_id: str, firmware_version: str) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
@@ -428,6 +433,7 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         if source.count("-- @CHAOS_DEPLOYMENT@") != 1:
             raise ValueError("duplicate deployment template")
         source = source.replace("-- @CHAOS_DEPLOYMENT@",
+                                watchface_file_digest() + "\n" +
                                 (ROOT / "loader/watchface/deployment.lua").read_text("utf-8"))
     for key in ("presentation", "pages"):
         token = f"-- @CHAOS_{key.upper()}@"
