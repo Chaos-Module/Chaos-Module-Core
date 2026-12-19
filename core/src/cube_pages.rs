@@ -71,7 +71,7 @@ static mut ENTRY_PAGE:Option<(usize,u32)>=None;
 unsafe fn entry_page()->u32{
     ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
 }
-#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(chaos_surface_services)]
 pub(crate) unsafe fn open_app_icon(index:usize,page:u32) {
     if active_pages(index).is_some_and(|(pages,_)|pages.count>page) {
         ENTRY_PAGE=Some((index,page));
@@ -82,7 +82,7 @@ static mut SELECTED: Option<usize> = None;
 static mut FROM_MANAGER: bool = false;
 static mut OPENING: Option<usize> = None;
 static mut STACK: [u32; PAGE_DEPTH] = [0; PAGE_DEPTH];
-#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(chaos_surface_services)]
 pub(crate) unsafe fn pointer_page() -> [u32; 4] {
     if !VISIBLE { return [0; 4]; }
     let mode = 1 | ((editor::active() as u32) << 1)
@@ -1353,9 +1353,9 @@ unsafe extern "C" fn show_image(owner:u32,path:*const u8,length:u32)->i32 {
     0
 }
 
-#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(chaos_surface_services)]
 mod theme_confirm;
-#[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(chaos_surface_services)]
 pub(crate) use theme_confirm::{theme_permit,theme_prompt};
 
 unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u32)->i32 {

@@ -60,7 +60,7 @@ mod cube_runtime;
 mod local_record;
 #[cfg(feature = "cube-intake")]
 mod cube_development;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_surface_services))]
 mod transition_runtime;
 #[cfg(feature = "cube-intake")]
 mod cube_input;

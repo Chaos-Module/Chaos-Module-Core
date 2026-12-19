@@ -42,6 +42,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(chaos_p67_v4)");
     println!("cargo:rustc-check-cfg=cfg(chaos_p65)");
     println!("cargo:rustc-check-cfg=cfg(chaos_elf_entry)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_surface_services)");
     match env::var("CHAOS_NATIVE_LAYOUT").as_deref() {
         Ok("p67_v4") => println!("cargo:rustc-cfg=chaos_p67_v4"),
         Ok("standard") | Err(env::VarError::NotPresent) => (),
@@ -51,6 +52,13 @@ fn main() {
         println!("cargo:rustc-cfg=chaos_target_generated");
         let symbols = fs::read_to_string(PathBuf::from(&directory).join("symbols.rs"))
             .expect("read generated target bindings");
+        // The optional scene/Cube host tail depends on the exact launcher
+        // and display ABI, independently of the LVGL major version.
+        if symbols.lines().any(|l| matches!(l,
+            r#"pub const TARGET_ID: &str = "p67-3.101.043";"# |
+            r#"pub const TARGET_ID: &str = "p67-4.103.053";"#)) {
+            println!("cargo:rustc-cfg=chaos_surface_services");
+        }
         if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p65-3.100.031";"#) {
             println!("cargo:rustc-cfg=chaos_p65");
             println!("cargo:rustc-cfg=chaos_elf_entry");

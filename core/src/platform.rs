@@ -11,11 +11,11 @@ use core::ffi::c_void;
 use crate::generated_symbols::*;
 #[cfg(all(feature="cube-intake", chaos_log_mask))]
 pub(crate) mod log_mask;
-#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_display;
-#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_health;
-#[cfg(all(feature="cube-intake",not(chaos_lvgl8),chaos_target_generated))]
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_storage;
 #[cfg(all(feature="cube-intake",chaos_application_service))]
 pub(crate) mod p67_apps;
@@ -41,9 +41,9 @@ pub(crate) mod p67_proxy;
 pub(crate) mod p67_spp;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67_local_name;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_surface_services))]
 pub(crate) mod p67_transitions;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_surface_services))]
 pub(crate) mod p67_memory;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod directory;
