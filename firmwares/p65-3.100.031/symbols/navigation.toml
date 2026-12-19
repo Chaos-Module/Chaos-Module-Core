@@ -72,3 +72,48 @@ calling_convention = "arm-aapcs"
 prototype = "void *(void *)"
 status = "static_recovered"
 evidence = "C853180..86 passes the page root to 1C14FB48 and retains its result as the settings scroll container."
+
+[[symbol]]
+name = "lv_obj_get_scroll_x"
+address = 0x0C8BC7C9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *)"
+status = "static_recovered"
+evidence = "ROM 37B0D8 returns negated spec_attr +28 or zero. 37C3A4 uses this X component to scroll."
+
+[[symbol]]
+name = "lv_obj_get_scroll_y"
+address = 0x0C8BC2D9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *)"
+status = "static_recovered"
+evidence = "ROM 37B0EC returns negated spec_attr +32 or zero. 37C540 consumes the corresponding Y component."
+
+[[symbol]]
+name = "lv_obj_get_scroll_bottom"
+address = 0x0C8BD781
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int32_t(const void *)"
+status = "static_recovered"
+evidence = "ROM 37C628 consults 37B114 during the scroll-to-Y bounds check. 37B114 measures children and vertical padding."
+
+[[symbol]]
+name = "lv_obj_scroll_to_x"
+address = 0x0C8BDB89
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, int32_t, uint32_t)"
+status = "static_recovered"
+evidence = "Lua scroll_to at CA53A6C passes object, position, animation to 37C3A4, using spec_attr +28."
+
+[[symbol]]
+name = "lv_obj_scroll_to_y"
+address = 0x0C8BD161
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *, int32_t, uint32_t)"
+status = "static_recovered"
+evidence = "ROM 37C540 subtracts requested position from negated spec_attr +32 and uses vertical scroll bounds, then calls 37BB40."

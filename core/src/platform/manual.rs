@@ -84,7 +84,7 @@ unsafe extern "C" fn label(parent: Obj) -> Obj {
     transmute::<usize, unsafe extern "C" fn(Obj) -> Obj>(LVX_LABEL_CREATE)(parent)
 }
 unsafe extern "C" fn set_text(obj: Obj, text: *const u8) {
-    transmute::<usize, unsafe extern "C" fn(Obj, *const u8)>(LV_LABEL_SET_TEXT)(obj, text)
+    transmute::<usize, unsafe extern "C" fn(Obj, *const u8)>(LVX_LABEL_SET_TEXT)(obj, text)
 }
 unsafe extern "C" fn set_size(obj: Obj, w: i32, h: i32) {
     style(obj, 1, w as u32);
@@ -170,7 +170,7 @@ pub const UI: chaos_ui::Backend = chaos_ui::Backend {
 };
 pub unsafe fn local_time() -> [u8; 6] {
     let mut ts = [0i64; 2];
-    if transmute::<usize, unsafe extern "C" fn(i32, *mut i64) -> i32>(CLOCK_GETTIME)(
+    if transmute::<usize, unsafe extern "C" fn(i32, *mut i64) -> i32>(NUTTX_CLOCK_GETTIME)(
         0,
         ts.as_mut_ptr(),
     ) != 0

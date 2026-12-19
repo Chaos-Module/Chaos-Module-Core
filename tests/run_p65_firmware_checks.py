@@ -113,6 +113,13 @@ def verify(ap):
     assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
     assert symbols["nuttx_usleep"] == 0x0C5098F1
     for key, target in {
+        "lvx_object_set_size": 0x378739, "lvx_object_delete": 0x37FF29,
+        "lv_obj_set_style_bg_color": 0x37EFB1, "lv_obj_set_style_bg_opa": 0x37EFDD,
+        "lv_obj_set_style_radius": 0x37F469, "lv_obj_set_style_text_color": 0x37F3C5,
+        "lv_obj_set_style_text_opa": 0x37F3F1, "lv_obj_set_style_text_font": 0x37F409,
+        "lv_obj_get_scroll_x": 0x37B0D9, "lv_obj_get_scroll_y": 0x37B0ED,
+        "lv_obj_get_scroll_bottom": 0x37B115, "lv_obj_scroll_to_x": 0x37C3A5,
+        "lv_obj_scroll_to_y": 0x37C541,
         "lv_obj_create": 0x387B79, "lv_obj_set_local_style_prop": 0x37E409,
         "lv_obj_add_event_cb": 0x388099, "lv_obj_set_scroll_dir": 0x37AFD9,
         "lv_obj_set_scrollbar_mode": 0x37AFAD, "nuttx_read": 0x1C158721,
@@ -133,8 +140,8 @@ def verify(ap):
     assert word(symbols["nuttx_statfs"] - XIP + 3) == 0x1C159759
     assert copied[0x159796:0x159798] == bytes.fromhex("4022")  # 64-byte statfs
     assert symbols["lvx_font_create"] == 0x0C2188ED
-    assert symbols["lv_label_set_text"] == 0x0C7B0C39
-    assert next(md.disasm(ap[0x544D76:0x544D7A], XIP + 0x544D76)).operands[0].imm | 1 == symbols["clock_gettime"]
+    assert symbols["lvx_label_set_text"] == 0x0C7B0C39
+    assert next(md.disasm(ap[0x544D76:0x544D7A], XIP + 0x544D76)).operands[0].imm | 1 == symbols["nuttx_clock_gettime"]
 
     assert word(0x15B4A0) == 0x1C12B329
     call = next(md.disasm(copied[0x12B32C:0x12B330], CODE + 0x12B32C))
