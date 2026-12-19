@@ -186,12 +186,35 @@ impl PageTransition {
         self.painted = Some(frame);
     }
 
+    /// The parent stays mounted for a later return.
     pub(crate) unsafe fn finish(self) {
-        let b = components::backend();
-        PagePush::place(&b, self.layers.background, 0);
-        PagePush::place(&b, self.layers.foreground, 0);
-        PagePush::place(&b, self.layers.clip, 0);
+        self.restore(true, true);
+    }
+
+    /// The owner deletes the outgoing tree immediately after this call.
+    /// Moving it back on screen would invalidate another full viewport.
+    pub(crate) unsafe fn finish_removing_outgoing(self) {
+        let forward = self.going_forward();
+        self.restore(!forward, forward);
+    }
+
+    unsafe fn restore(self, keep_rear: bool, keep_front: bool) {
         platform::lv_timer_del(self.timer);
-        if !self.shade.is_null() { platform::lvx_object_delete(self.shade); }
+        let b = components::backend();
+        if let Some(frame) = self.painted {
+            let viewport_x = frame.foreground_x - THEME.screen_w;
+            if keep_rear && frame.background_x != viewport_x {
+                PagePush::place(&b, self.layers.background, 0);
+            }
+            if keep_rear && viewport_x != 0 {
+                PagePush::place(&b, self.layers.clip, 0);
+            }
+            if keep_front && frame.foreground_x != 0 {
+                PagePush::place(&b, self.layers.foreground, 0);
+            }
+        }
+        // A retiring rear tree already owns the scrim. Let the parent's
+        // recursive deletion retire it in the same motion registry pass.
+        if keep_rear { platform::lvx_object_delete(self.shade); }
     }
 }

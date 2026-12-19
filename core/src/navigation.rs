@@ -400,8 +400,12 @@ unsafe fn finish_transition() {
     let Some(transition) = (*ptr::addr_of_mut!(TRANSITION)).take() else { return; };
     let forward = transition.going_forward();
     remove_swipe_edge();
-    transition.finish();
     show_layers(forward);
+    if forward {
+        transition.finish();
+    } else {
+        transition.finish_removing_outgoing();
+    }
     if DEPTH == 1 { capture_gesture(STACK[0].layer.canvas, false); }
     if !forward { pop(); }
 }

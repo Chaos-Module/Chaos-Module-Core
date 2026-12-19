@@ -92,7 +92,7 @@ unsafe extern "C" fn tick(timer: *mut c_void) {
 pub(super) unsafe fn finish() -> Option<Interrupted> {
     let slide = (*ptr::addr_of_mut!(SLIDE)).take()?;
     let spring = slide.motion.spring();
-    slide.motion.finish();
+    slide.motion.finish_removing_outgoing();
     if slide.body_only { platform::lv_obj_set_style_bg_opa(SURFACE, 255, 0); }
     drop(slide.retired);
     Some(Interrupted { previous: slide.previous, forward: slide.forward, body_only: slide.body_only,

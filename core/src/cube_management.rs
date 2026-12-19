@@ -86,7 +86,7 @@ impl Drop for Retired {
 #[cfg(chaos_target_generated)]
 struct Slide {
     motion: PageTransition,
-    _retired: Retired,
+    retired: Retired,
     previous: Screen,
     forward: bool,
 }
@@ -271,9 +271,13 @@ impl Page {
     unsafe fn finish_slide(&mut self) -> Option<(Screen, bool, chaos_ui::motion::Spring)> {
         let slide = self.slide.take()?;
         let spring = slide.motion.spring();
-        slide.motion.finish();
         if let Some(parked) = self.parked.as_ref() {
             platform::lvx_object_add_flag(parked.surface, chaos_ui::FLAG_HIDDEN);
+        }
+        if slide.retired.0.is_some() {
+            slide.motion.finish_removing_outgoing();
+        } else {
+            slide.motion.finish();
         }
         Some((slide.previous, slide.forward, spring))
     }
@@ -294,7 +298,7 @@ impl Page {
             outgoing.pair(incoming, forward), forward, spring, preparing, slide_tick)
         {
             platform::lv_obj_clear_flag(outgoing.canvas, chaos_ui::FLAG_HIDDEN);
-            self.slide = Some(Slide { motion, _retired: retired, previous, forward });
+            self.slide = Some(Slide { motion, retired, previous, forward });
         }
     }
 
