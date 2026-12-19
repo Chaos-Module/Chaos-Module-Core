@@ -54,6 +54,9 @@ pub(crate) unsafe fn widget_list(p: u32) -> bool {
     valid(p) && word(p, 0) == S.home_widget_list_class as u32
 }
 #[cfg(chaos_p65)]
+#[path = "home/watch_indexed.rs"]
+mod watch_indexed;
+#[cfg(chaos_p65)]
 #[path = "home/watch.rs"]
 mod watch;
 #[cfg(chaos_p65)]
@@ -292,23 +295,28 @@ pub(crate) unsafe fn is_notice_path(src: u32) -> bool {
         .enumerate()
         .all(|(i, &b)| ptr::read_volatile((src as *const u8).add(i)) == b)
 }
+const NOTICE_H: usize = if cfg!(chaos_p65) { 100 } else { 96 };
+const NOTICE_BYTES: usize = 1024 + 96 * NOTICE_H;
 #[repr(C, align(64))]
 struct Asset {
     header: [u32; 16],
-    payload: [u8; 10240],
+    payload: [u8; NOTICE_BYTES],
 }
 static mut EMPTY: Asset = Asset {
     header: [0; 16],
-    payload: [0; 10240],
+    payload: [0; NOTICE_BYTES],
 };
 pub(crate) unsafe fn notification_image() -> u32 {
     let asset = &mut *ptr::addr_of_mut!(EMPTY);
     if asset.header[0] != 0 {
         return asset.header.as_ptr() as u32;
     }
-    if !read_indexed(NOTICE_PATH, 96, 96, &mut asset.payload) {
+    if !read_indexed(NOTICE_PATH, 96, NOTICE_H as u8, &mut asset.payload) {
         return 0;
     }
+    #[cfg(chaos_p65)]
+    watch_indexed::remove_black(&mut asset.payload, 51);
+    #[cfg(not(chaos_p65))]
     for color in asset.payload[..1024].chunks_exact_mut(4) {
         if color[..3] == [0, 0, 0] {
             color[3] = 0
@@ -316,9 +324,9 @@ pub(crate) unsafe fn notification_image() -> u32 {
     }
     asset.header[..5].copy_from_slice(&[
         0x0a19,
-        96 << 16 | 96,
+        (NOTICE_H as u32) << 16 | 96,
         96,
-        10240,
+        NOTICE_BYTES as u32,
         asset.payload.as_ptr() as u32,
     ]);
     clean(asset);
@@ -358,6 +366,31 @@ pub(crate) unsafe fn draw_glass(
 #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(crate) mod battery;
 
+#[cfg(chaos_p65)]
+unsafe fn read_indexed(path: &[u8], w: u8, h: u8, payload: &mut [u8]) -> bool {
+    // Only called by the UI owner for validated stock resource names. Bound
+    // both file size and short reads, including a final EOF check.
+    static mut SCRATCH: [u8; watch_indexed::MAX + 512] = [0; watch_indexed::MAX + 512];
+    if path.last() != Some(&0) { return false; }
+    let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY, 0);
+    if fd < 0 { return false; }
+    let file = &mut *ptr::addr_of_mut!(SCRATCH);
+    let mut len = 0;
+    let mut eof = false;
+    for _ in 0..32 {
+        let ask = (file.len() - len).min(4096);
+        if ask == 0 { break; }
+        let n = platform::fs_read(fd, file.as_mut_ptr().add(len).cast(), ask as u32);
+        if n <= 0 || n as usize > ask {
+            eof = n == 0;
+            break;
+        }
+        len += n as usize;
+    }
+    platform::fs_close(fd) == 0 && eof && watch_indexed::decode(&file[..len], w, h, payload)
+}
+
+#[cfg(not(chaos_p65))]
 unsafe fn read_indexed(path: &[u8], w: u8, h: u8, payload: &mut [u8]) -> bool {
     let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY, 0);
     if fd < 0 {
