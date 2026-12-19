@@ -37,7 +37,15 @@ macro_rules! file {
     };
 }
 const PATHS: [Path; PARTICIPANTS] = [
+    // P65 mounts the package manager below /data/quickapp. The
+    // transaction log and Chaos preferences remain under /data/chaos.
+    #[cfg(chaos_p65)]
+    file!("quickapp/apps.json", "visible", MAX_JSON),
+    #[cfg(chaos_p65)]
+    file!("quickapp/apps.json_hide", "hidden", MAX_JSON),
+    #[cfg(not(chaos_p65))]
     file!("apps.json", "visible", MAX_JSON),
+    #[cfg(not(chaos_p65))]
     file!("apps.json_hide", "hidden", MAX_JSON),
     file!("chaos/appmgr_keep.bin", "keep", KEEP_LEN),
     file!("chaos/appmgr_excl.bin", "exclude", EXCL_LEN),

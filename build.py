@@ -897,7 +897,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
                      + update_spec
-                     + f'#[cfg(chaos_application_service)] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
+                     + f'#[cfg(any(chaos_application_service, chaos_p65))] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
                      + f"pub(crate) const EXTENSION_PAGES: &[u32] = &{routes};\n"
                      + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,

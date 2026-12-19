@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! UI-task access to the P67 3.101.043 native registry and quick app proxy.
+//! UI-task access to the v3 native registry and quick app proxy.
 //! Borrowed pointers are never stored in the catalog or across a UI callback.
 use super::{
     catalog::{Book, Entry, Package, Row, LOCKED, NATIVE},
@@ -211,6 +211,7 @@ pub(super) unsafe fn visibility(row: &Row, force: bool) -> Result<()> {
 }
 /// Only explicit admission or authenticated removal of the last protection
 /// can request a missing registration. Existing owners are left untouched.
+#[cfg(not(chaos_p65))]
 pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8], hide: bool) -> Result<bool> {
     if row.entry.locked() {
         return Err(-13);

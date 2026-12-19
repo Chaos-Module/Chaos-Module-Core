@@ -12,7 +12,7 @@ static mut TIMER:*mut c_void=ptr::null_mut();
 static mut VISIBLE:bool=false;
 static mut DIRTY:bool=true;
 
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) unsafe fn settled() -> bool {
     VISIBLE && !DIRTY && !CONTENT.is_null()
 }

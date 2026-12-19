@@ -118,14 +118,16 @@ struct HostV1 {
     health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
     #[cfg(chaos_surface_services)]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
-    #[cfg(chaos_application_service)]
+    #[cfg(chaos_p65)]
+    reserved_services: [usize; 4],
+    #[cfg(any(chaos_application_service, chaos_p65))]
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
     local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
     // A later service never shifts earlier optional ABI slots. Unavailable
     // services are null, as required by the SDK capability probes.
     #[cfg(chaos_p65)]
-    reserved_services: [usize; 6],
+    reserved_local: usize,
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(chaos_scoped_files)]
@@ -159,6 +161,8 @@ const _: () = {
             && mem::offset_of!(HostV1, dock) == 204
             && mem::offset_of!(HostV1, fan) == 220
             && mem::offset_of!(HostV1, media_defaults) == 224
+            && mem::offset_of!(HostV1, applications) == 244
+            && mem::offset_of!(HostV1, reserved_local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::size_of::<HostV1>() == 260);
@@ -245,12 +249,14 @@ impl HostV1 {
             health:platform::p67_health::command,
             #[cfg(chaos_surface_services)]
             health_record:platform::p67_health::record,
-            #[cfg(chaos_application_service)]
+            #[cfg(chaos_p65)]
+            reserved_services: [0; 4],
+            #[cfg(any(chaos_application_service, chaos_p65))]
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]
             local:local::command,
             #[cfg(chaos_p65)]
-            reserved_services: [0; 6],
+            reserved_local: 0,
             #[cfg(chaos_log_mask)]
             log_mask,
             #[cfg(chaos_scoped_files)]
@@ -659,10 +665,9 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         }
     }
     #[cfg(chaos_application_service)]
-    {
-        local::tick();
-        platform::p67_apps::tick();
-    }
+    local::tick();
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    platform::p67_apps::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {
         cube_pages::refresh_owner(owner);
