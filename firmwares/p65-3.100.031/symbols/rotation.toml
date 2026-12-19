@@ -1,0 +1,29 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "display_get_default"
+address = 0x0C8BBCB1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "lv_display_t *(void)"
+status = "static_recovered"
+evidence = "ROM 0x374F7C reads the default display from LVGL global +0x14, as in the rotation setter."
+
+[[symbol]]
+name = "display_get_rotation"
+address = 0x00375AE9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "uint32_t (lv_display_t *)"
+status = "static_recovered"
+evidence = "ROM 0x375AE8 extracts bits 1..2 at display +0x2EC and supports the default display."
+
+[[symbol]]
+name = "display_set_rotation"
+address = 0x0C8BBF01
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (lv_display_t *, uint32_t)"
+status = "static_recovered"
+evidence = "AP[37B2E8] Lua set_rotation handler 0x0CA4FC31 -> ROM 0x375AC0. Updates bits 1..2 and refreshes through 0x374ADC."

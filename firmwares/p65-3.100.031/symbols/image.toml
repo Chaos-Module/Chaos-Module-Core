@@ -1,0 +1,29 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "user_memalign"
+address = 0x0C50B309
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint32_t, uint32_t)"
+status = "static_recovered"
+evidence = "modlib 0x0C4F9C46 passes alignment and size to the user allocator on heap slot 0x3C3D7EDC."
+
+[[symbol]]
+name = "user_free"
+address = 0x0C50B29D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (void *)"
+status = "static_recovered"
+evidence = "0x0C50B29C passes the same user heap and pointer to 0x0C50A648."
+
+[[symbol]]
+name = "image_cache_drop"
+address = 0x0C77C9F9
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void (const void *)"
+status = "static_recovered"
+evidence = "0x0C732912. Non-null input is classified by 0x0C71A0C4 and removed from the header and decoded image caches (+0x100 and +0xFC) via 0x0C77C7FC."

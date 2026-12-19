@@ -16,7 +16,7 @@ FLASH, XIP = 0x2C0C0000, 0x0C0C0000
 DATA, CODE = 0x3C000000, 0x1C000000
 
 
-def verify(ap):
+def verify(ap, rom=None):
     profile = tomllib.loads((ROOT / "profile.toml").read_text())
     assert len(ap) == profile["ap_size_bytes"] and hashlib.sha256(ap).hexdigest() == profile["ap_sha256"]
     boot = profile["boot_identity"]
@@ -103,6 +103,8 @@ def verify(ap):
 
     # NSH, device registration, system properties and the stock task startup path.
     for call, key in (
+        (0x0CA4FC60, "display_set_rotation"), (0x0C4F9C46, "user_memalign"),
+        (0x0C732912, "image_cache_drop"),
         (0x0C83EAE4, "native_about_align_to"), (0x0C83EC08, "native_about_align_to"),
         (0x0CA66D8A, "brightness_apply"), (0x0CA6792E, "brightness_auto_set"),
         (0x0C84713A, "screen_dimmer_timeout_set"), (0x0CA69ABE, "screen_touch_palm_refresh"),
@@ -137,6 +139,7 @@ def verify(ap):
     assert word(symbols["nuttx_register_driver"] - 1 - XIP + 4) == 0x1C15A955
     assert symbols["nuttx_usleep"] == 0x0C5098F1
     for key, target in {
+        "display_get_default": 0x374F7D, "display_set_rotation": 0x375AC1,
         "lvx_object_set_size": 0x378739, "lvx_object_delete": 0x37FF29,
         "lv_obj_set_style_bg_color": 0x37EFB1, "lv_obj_set_style_bg_opa": 0x37EFDD,
         "lv_obj_set_style_radius": 0x37F469, "lv_obj_set_style_text_color": 0x37F3C5,
@@ -275,8 +278,45 @@ def verify(ap):
     call(dispatch)
     assert not get(timer_list+4) and not get(timer_list+8)
     assert freed == [first, second] and len(events) == 4
+    # Real allocator wrappers and cache key construction. Model the heap
+    # and the two cache containers, including the different source offsets.
+    put(0x3C3D7EDC, 0x1234)
+    put(0x3C452F10 + 0xFC, 0x1000, 0x2000)
+    image, operations = ram + 0xA000, []
+    def service(cpu, pc, size, user):
+        a, b, c = (cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        if pc == 0x0C77C7FC:
+            operations.append((a, get(b + (4 if a == 0x1000 else 0)), c))
+        elif pc == 0x0C50AAA8:
+            operations.append((a, b, c))
+            cpu.reg_write(UC_ARM_REG_R0, image)
+        else:
+            operations.append((a, b))
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+    for pc in (0x0C77C7FC, 0x0C50AAA8, 0x0C50A648):
+        cpu.hook_add(UC_HOOK_CODE, service, begin=pc, end=pc)
+    assert call("user_memalign", 16, 32) == image
+    put(image, 0x1019)
+    call("image_cache_drop", image)
+    call("user_free", image)
+    assert operations == [(0x1234, 16, 32), (0x2000, image, 0), (0x1000, image, 0), (0x1234, image)]
+    if rom is not None:
+        assert hashlib.sha256(rom).hexdigest() == "0c6de4bb49c30eddb696405a6299f106c995060f5c29ed248b496d5ab210c37e"
+        cpu.mem_map(0x300000, len(rom))
+        cpu.mem_write(0x300000, rom)
+        display = ram + 0x9000
+        put(0x3C452F10 + 0x14, display)
+        put(display + 0x2EC, 0xE9)
+        cpu.hook_add(UC_HOOK_CODE, service, begin=0x374ADC, end=0x374ADC)
+        assert call("display_get_default") == display
+        for angle in (2, 0):
+            call("display_set_rotation", display, angle)
+            assert operations[-1][0] == display
+            assert call("display_get_rotation", display) == angle
+            assert get(display + 0x2EC) == 0xE9 | (angle << 1)
+        print("P65 ROM default display and rotation roundtrip passed")
     print(f"{TARGET}: identity, {len(symbols)} bindings, registry, two pages and timer lifecycle passed")
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]).read_bytes())
+    verify(*(Path(path).read_bytes() for path in sys.argv[1:]))
