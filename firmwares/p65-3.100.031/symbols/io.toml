@@ -27,3 +27,12 @@ calling_convention = "arm-aapcs"
 prototype = "int(int fd)"
 status = "static_recovered"
 evidence = "NSH cp C5FF24E..50 closes write fd. Modlib C4FA4DA closes the input."
+
+[[symbol]]
+name = "nuttx_statfs"
+address = 0x0C8BD519
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *path, struct statfs *result)"
+status = "static_recovered"
+evidence = "AP C9D4B18 and C9D4B80 pass /data and result to veneer 1C159759. Stock VFS zeros 64 bytes. Block size +8, 64-bit total +16 and available +32."

@@ -1,6 +1,15 @@
 //! Typed adapters for the verified manual registration subset.
 use crate::{app::LauncherAppDescriptor, generated_symbols::*};
 use core::{ffi::c_void, mem::transmute, ptr};
+#[path = "p65_usage.rs"]
+mod usage;
+
+pub unsafe fn read_storage(out: *mut u8, len: u32) -> i32 {
+    if out.is_null() || !(1..=1024).contains(&len) {
+        return -22;
+    }
+    usage::read(NUTTX_STATFS, out, len)
+}
 type Obj = *mut c_void;
 type TimerCallback = extern "C" fn(Obj);
 

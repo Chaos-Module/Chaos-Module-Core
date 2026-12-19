@@ -98,6 +98,11 @@ def verify(ap):
     ):
         assert copied.startswith(name + b"\0", word(entry) - DATA)
         assert word(entry + 4) & 255 == prop
+    for call in (0x0C9D4B18, 0x0C9D4B80):
+        ins = next(md.disasm(ap[call-XIP:call-XIP+4], call))
+        assert ins.operands[0].imm | 1 == symbols["nuttx_statfs"]
+    assert word(symbols["nuttx_statfs"] - XIP + 3) == 0x1C159759
+    assert copied[0x159796:0x159798] == bytes.fromhex("4022")  # 64-byte statfs
     assert symbols["lvx_font_create"] == 0x0C2188ED
     assert symbols["lv_label_set_text"] == 0x0C7B0C39
     assert next(md.disasm(ap[0x544D76:0x544D7A], XIP + 0x544D76)).operands[0].imm | 1 == symbols["clock_gettime"]
