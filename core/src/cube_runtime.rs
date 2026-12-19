@@ -94,10 +94,8 @@ struct HostV1 {
     read_legacy: unsafe extern "C" fn(u32,*mut u8,u32)->i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     dock: extern "C" fn(u32,u32,Option<crate::cube_development::dot::Dock>)->i32,
-    #[cfg(chaos_p65)]
-    reserved_grid: usize,
-    #[cfg(chaos_surface_services)]
-    grid: unsafe extern "C" fn(u32,*const f32,Option<platform::p67_display::grid::Model>)->i32,
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    grid: unsafe extern "C" fn(u32,*const f32,Option<platform::watch_display::grid::Model>)->i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     legacy_slot: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
     #[cfg(chaos_p65)]
@@ -130,6 +128,8 @@ struct HostV1 {
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(chaos_scoped_files)]
     scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
+    #[cfg(chaos_p65)]
+    grid_planes: unsafe extern "C" fn(u32, u32, u32, *const f32) -> i32,
 }
 
 #[cfg(feature = "signed-updates")]
@@ -154,16 +154,19 @@ const _: () = {
     #[cfg(chaos_application_service)]
     assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
     #[cfg(chaos_p65)]
-    assert!(mem::offset_of!(HostV1, register_encoder) == 188
+    assert!(mem::offset_of!(HostV1, launcher) == 184
+            && mem::offset_of!(HostV1, register_encoder) == 188
             && mem::offset_of!(HostV1, slots) == 192
             && mem::offset_of!(HostV1, dock) == 204
+            && mem::offset_of!(HostV1, grid) == 208
             && mem::offset_of!(HostV1, fan) == 220
             && mem::offset_of!(HostV1, media_defaults) == 224
             && mem::offset_of!(HostV1, applications) == 244
             && mem::offset_of!(HostV1, reserved_local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
-            && mem::size_of::<HostV1>() == 260);
+            && mem::offset_of!(HostV1, grid_planes) == 260
+            && mem::size_of::<HostV1>() == 264);
     #[cfg(not(any(chaos_surface_services, chaos_p65)))]
     assert!(mem::size_of::<HostV1>() == 184);
 };
@@ -223,10 +226,8 @@ impl HostV1 {
             read_legacy,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             dock: crate::cube_development::dot::dock,
-            #[cfg(chaos_p65)]
-            reserved_grid: 0,
-            #[cfg(chaos_surface_services)]
-            grid: platform::p67_display::grid::register,
+            #[cfg(any(chaos_surface_services, chaos_p65))]
+            grid: platform::watch_display::grid::register,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             legacy_slot,
             #[cfg(chaos_p65)]
@@ -257,6 +258,8 @@ impl HostV1 {
             log_mask,
             #[cfg(chaos_scoped_files)]
             scoped_files: scoped::call,
+            #[cfg(chaos_p65)]
+            grid_planes: platform::watch_display::grid::planes,
         }
     }
 }
@@ -652,11 +655,13 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     // Input retirement must run even during a page transition.
     #[cfg(any(chaos_surface_services, chaos_p65))]
     crate::cube_development::maintain_pointer();
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     {
         if !crate::page_transition::animating() {
-            platform::p67_display::grid::poll();
+            platform::watch_display::grid::poll();
+            #[cfg(chaos_surface_services)]
             crate::cube_development::background::tick();
+            #[cfg(chaos_surface_services)]
             platform::p67_display::theme::tick();
             #[cfg(chaos_application_service)]
             platform::p67_display::control::tick();

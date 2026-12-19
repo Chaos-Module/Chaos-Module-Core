@@ -9,13 +9,13 @@ pub(crate) unsafe fn launcher() -> u32 {
 }
 
 pub(crate) unsafe fn curves_ready(grid: u32) -> bool {
-    grid != 0 && matches_grid(grid) && supported(grid) && !animating(grid) && display::frame_idle()
+    grid != 0 && matches_grid(grid) && supported(grid) && display::frame_idle()
 }
 
-unsafe fn animating(grid: u32) -> bool {
+pub(super) unsafe fn ready(grid: u32) -> bool {
     // Native C7EECEC sets bit 2 during the axis animation. C7EE374
     // clears it. The adjacent halfword is gesture state, not a counter.
-    ((grid + 0xaf2) as *const u8).read_volatile() & 4 != 0
+    ((grid + 0xaf2) as *const u8).read_volatile() & 4 == 0
 }
 
 pub(super) unsafe fn restore_layout(grid: u32) {
@@ -36,7 +36,7 @@ pub(crate) unsafe fn refresh_native(grid: u32) -> bool {
 
 pub(crate) unsafe fn stop_return_animations(grid: u32, icons: &[u32]) {
     let del: unsafe extern "C" fn(u32, u32) -> u32 = transmute(SYMBOLS.animation_delete);
-    if !animating(grid) {
+    if ready(grid) {
         for &icon in icons {
             del(icon, 0);
         }

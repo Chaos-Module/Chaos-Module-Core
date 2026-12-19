@@ -109,6 +109,10 @@ pub(crate) unsafe fn style_button(grid: u32) -> u32 {
 
 pub(super) unsafe fn supported(grid: u32) -> bool {
     // 0x10000 is the native edit state. Never take ownership while sorting.
+    #[cfg(chaos_p65)]
+    if mode(grid) != 1 || !watch::ready(grid) {
+        return false;
+    }
     matches!(mode(grid), 1 | 2)
         && word(SYMBOLS.launcher_grid_class as u32, 4) == SYMBOLS.launcher_grid_ctor as u32
         && word(SYMBOLS.launcher_grid_class as u32, 8) == SYMBOLS.launcher_grid_dtor as u32
