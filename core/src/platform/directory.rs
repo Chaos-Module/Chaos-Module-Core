@@ -7,7 +7,7 @@ use chaos_sdk::{
     DIRECTORY_PAGE_SIZE, ENTRY_DIRECTORY, ENTRY_FILE, ENTRY_OTHER, INVALID,
 };
 use core::mem;
-#[cfg(feature = "cube-intake")]
+#[cfg(all(feature = "cube-intake", any(chaos_scoped_files, chaos_surface_services)))]
 use super::p67_storage::File;
 
 const IO_ERROR: i32 = -5;
@@ -336,7 +336,7 @@ pub(crate) fn open_data_directory(
 /// Resolve a relative `/data` path after checking every parent directory with
 /// `O_NOFOLLOW`. This is shared by the authenticated ChaosConnect file reader
 /// and never accepts an absolute or traversal component.
-#[cfg(feature = "cube-intake")]
+#[cfg(all(feature = "cube-intake", any(chaos_scoped_files, chaos_surface_services)))]
 pub(crate) fn data_file_path(path: &[u8]) -> Result<[u8; DATA_RELATIVE_PATH_BYTES + 7], i32> {
     if path.is_empty() || !valid_data_relative_path(path) {
         return Err(INVALID);
@@ -357,7 +357,7 @@ pub(crate) fn data_file_path(path: &[u8]) -> Result<[u8; DATA_RELATIVE_PATH_BYTE
     Ok(absolute)
 }
 
-#[cfg(feature = "cube-intake")]
+#[cfg(all(feature = "cube-intake", any(chaos_scoped_files, chaos_surface_services)))]
 pub(crate) fn open_data_file(path: &[u8], flags: i32) -> Result<File, i32> {
     let absolute = data_file_path(path)?;
     File::open(&absolute, flags)

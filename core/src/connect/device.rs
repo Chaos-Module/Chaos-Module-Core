@@ -11,7 +11,9 @@ use crate::{
     io, platform,
     platform::native_modules::{missing_file, rename_path, unlink_if_present},
 };
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 use chaos_sdk::{valid_data_relative_path, DirectoryEntry, ENTRY_DIRECTORY};
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 use core::mem;
 
 #[cfg(chaos_application_service)]
@@ -22,12 +24,14 @@ const STAGE: &[u8] = b"/data/chaos/cube-connect.upload\0";
 const READ: i32 = platform::O_RDONLY | FS_O_NOFOLLOW;
 const WRITE: i32 = platform::O_WRONLY | platform::O_CREAT | platform::O_TRUNC | FS_O_NOFOLLOW;
 const SNAPSHOT_LIMIT: usize = 8192;
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 const FILE_LIMIT: u32 = 32 * 1024 * 1024;
 
 pub(crate) enum Reader {
     Snapshot,
     #[cfg(chaos_application_service)]
     Media(media::Reader),
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     File(crate::platform::p67_storage::File),
 }
 
@@ -118,6 +122,9 @@ impl Mailboxes for DeviceMailboxes {
     const TERMINAL: bool = true;
     #[cfg(chaos_application_service)]
     const DELIVERY: bool = true;
+    // File grants need the seekable storage backend. Mailbox transfers
+    // and local directory browsing use only sequential reads.
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     const FILES: bool = true;
 
     #[cfg(chaos_application_service)]
@@ -267,6 +274,7 @@ impl Mailboxes for DeviceMailboxes {
         Ok((Reader::Media(reader), length))
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn list_files(
         &mut self,
         path: &[u8],
@@ -277,10 +285,12 @@ impl Mailboxes for DeviceMailboxes {
         list_files(path, offset, limit, out)
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn stat_file(&mut self, path: &[u8]) -> Result<(bool, u32, u32), Error> {
         stat_file(path)
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn open_file(&mut self, path: &[u8]) -> Result<(Self::Reader, u32), Error> {
         let relative = relative(path)?;
         let file = crate::platform::directory::open_data_file(relative, READ)
@@ -291,22 +301,27 @@ impl Mailboxes for DeviceMailboxes {
         Ok((Reader::File(file), size))
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn remove_file(&mut self, path: &[u8], directory: bool) -> Result<(), Error> {
         remove_file(path, directory)
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn mkdir_file(&mut self, path: &[u8]) -> Result<(), Error> {
         mkdir_file(path)
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn rename_file(&mut self, from: &[u8], to: &[u8]) -> Result<(), Error> {
         rename_file(from, to)
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn copy_file(&mut self, from: &[u8], to: &[u8], overwrite: bool) -> Result<(), Error> {
         copy_file(from, to, overwrite)
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn stage_file(&mut self, path: &[u8], expected: u32, overwrite: bool) -> Result<Self::Stage, Error> {
         let relative = relative(path)?;
         if !write_allowed(relative) || expected > FILE_LIMIT {
@@ -318,6 +333,7 @@ impl Mailboxes for DeviceMailboxes {
         self.stage()
     }
 
+    #[cfg(any(chaos_scoped_files, chaos_surface_services))]
     fn publish_file(&mut self, stage: &mut Self::Stage, path: &[u8]) -> Result<(), Error> {
         let relative = relative(path)?;
         if !write_allowed(relative) {
@@ -372,6 +388,7 @@ impl Mailboxes for DeviceMailboxes {
         match _reader {
             #[cfg(chaos_application_service)]
             Reader::Media(reader) => reader.read(offset, out),
+            #[cfg(any(chaos_scoped_files, chaos_surface_services))]
             Reader::File(file) => {
                 if file.seek(offset as usize, 0).map_err(status)? != offset as usize {
                     return Err(Error::Io);
@@ -465,6 +482,7 @@ fn close(fd: i32) -> Result<(), Error> {
     }
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn status(code: i32) -> Error {
     match code {
         -2 => Error::NotFound,
@@ -475,6 +493,7 @@ fn status(code: i32) -> Error {
     }
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn relative(path: &[u8]) -> Result<&[u8], Error> {
     let relative = if path == b"/data" {
         &[][..]
@@ -487,6 +506,7 @@ fn relative(path: &[u8]) -> Result<&[u8], Error> {
     Ok(relative)
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn write_allowed(path: &[u8]) -> bool {
     // Preserve the module namespace even for file operations on its parent.
     if path == b"chaos" || super::cube_relative(path) {
@@ -507,6 +527,7 @@ fn write_allowed(path: &[u8]) -> bool {
     true
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn child_path(parent: &[u8], name: &[u8]) -> Result<[u8; chaos_sdk::DATA_RELATIVE_PATH_BYTES], Error> {
     if name.is_empty() || parent.len() + name.len() + usize::from(!parent.is_empty()) > chaos_sdk::DATA_RELATIVE_PATH_BYTES {
         return Err(Error::TooLarge);
@@ -523,6 +544,7 @@ fn child_path(parent: &[u8], name: &[u8]) -> Result<[u8; chaos_sdk::DATA_RELATIV
     Ok(out)
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn entry_size(parent: &[u8], entry: &DirectoryEntry) -> Result<u32, Error> {
     if entry.kind == ENTRY_DIRECTORY {
         return Ok(0);
@@ -534,6 +556,7 @@ fn entry_size(parent: &[u8], entry: &DirectoryEntry) -> Result<u32, Error> {
     u32::try_from(file.seek(0, 2).map_err(status)?).map_err(|_| Error::TooLarge)
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn scan_directory(path: &[u8], mut visit: impl FnMut(&DirectoryEntry, u16) -> Result<(), Error>) -> Result<u16, Error> {
     let (fd, _, _) = crate::platform::directory::open_data_directory_status(path, true).map_err(status)?;
     let result = (|| {
@@ -551,6 +574,7 @@ fn scan_directory(path: &[u8], mut visit: impl FnMut(&DirectoryEntry, u16) -> Re
     result
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn list_files(path: &[u8], offset: u32, limit: u8, out: &mut [u8]) -> Result<usize, Error> {
     let relative = relative(path)?;
     let total = scan_directory(relative, |_, _| Ok(()))?;
@@ -584,6 +608,7 @@ fn list_files(path: &[u8], offset: u32, limit: u8, out: &mut [u8]) -> Result<usi
     Ok(cursor)
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn stat_file(path: &[u8]) -> Result<(bool, u32, u32), Error> {
     let relative = relative(path)?;
     if let Ok((fd, _, _)) = crate::platform::directory::open_data_directory_status(relative, true) {
@@ -595,6 +620,7 @@ fn stat_file(path: &[u8]) -> Result<(bool, u32, u32), Error> {
     Ok((false, size, 0))
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn remove_file(path: &[u8], directory: bool) -> Result<(), Error> {
     let relative = relative(path)?;
     if !write_allowed(relative) { return Err(Error::Access); }
@@ -611,6 +637,7 @@ fn remove_file(path: &[u8], directory: bool) -> Result<(), Error> {
     if result == 0 { Ok(()) } else { Err(status(result)) }
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn mkdir_file(path: &[u8]) -> Result<(), Error> {
     let relative = relative(path)?;
     if !write_allowed(relative) { return Err(Error::Access); }
@@ -620,6 +647,7 @@ fn mkdir_file(path: &[u8]) -> Result<(), Error> {
     if result == 0 { Ok(()) } else { Err(status(result)) }
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn rename_file(from: &[u8], to: &[u8]) -> Result<(), Error> {
     let from = relative(from)?;
     let to = relative(to)?;
@@ -629,6 +657,7 @@ fn rename_file(from: &[u8], to: &[u8]) -> Result<(), Error> {
     if rename_path(&from, &to) { Ok(()) } else { Err(Error::Io) }
 }
 
+#[cfg(any(chaos_scoped_files, chaos_surface_services))]
 fn copy_file(from: &[u8], to: &[u8], overwrite: bool) -> Result<(), Error> {
     let from = relative(from)?;
     let to = relative(to)?;
