@@ -71,14 +71,19 @@ static void *image_resize(void *pointer, size_t old_length, size_t length) {
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../third_party/stb/stb_image.h"
 
-/* Returns a BGRA8888 buffer fitted to 284x440 without upscaling. */
+#ifdef CHAOS_DISPLAY_432X514
+enum { VIEW_WIDTH = 363, CAPTURE_LIMIT = 672 * 1024 };
+#else
+enum { VIEW_WIDTH = 284, CAPTURE_LIMIT = 512 * 1024 };
+#endif
+
+/* Fit the card's inner width without upscaling. Only the host can grant
+   the additional space needed for an uncompressed, full-screen still. */
 static void *decode_image(const uint8_t *data, uint32_t length, uint32_t *width,
                           uint32_t *height, allocate_fn alloc,
                           release_fn free_buffer) {
   int w, h, components;
-  /* The caller still limits normal files to 256 KiB. Full P67 stills use
-     uncompressed scanlines and need up to 512 KiB including chunk framing. */
-  if (!data || !length || length > 512 * 1024 || !width || !height || !alloc ||
+  if (!data || !length || length > CAPTURE_LIMIT || !width || !height || !alloc ||
       !free_buffer)
     return NULL;
   allocate = alloc;
@@ -93,9 +98,9 @@ static void *decode_image(const uint8_t *data, uint32_t length, uint32_t *width,
   if (!pixels)
     return NULL;
   uint32_t dw = (uint32_t)w, dh = (uint32_t)h;
-  if (dw > 284) {
-    dh = dh * 284 / dw;
-    dw = 284;
+  if (dw > VIEW_WIDTH) {
+    dh = dh * VIEW_WIDTH / dw;
+    dw = VIEW_WIDTH;
   }
   if (dh > 440) {
     dw = dw * 440 / dh;

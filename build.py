@@ -645,11 +645,12 @@ def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = (), *,
     )
 
 
-def build_image_decoder(output: Path) -> Path:
+def build_image_decoder(output: Path, *, wide: bool = False) -> Path:
     """Freestanding image viewer dependency, shared with the ARM Core tests."""
     subprocess.run(["clang", "--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mthumb",
                     "-mfloat-abi=soft", "-Oz", "-ffreestanding", "-fno-builtin", "-ffunction-sections",
-                    "-fdata-sections", "-I", str(ROOT / "core/native/freestanding"), "-c",
+                    "-fdata-sections", *(["-DCHAOS_DISPLAY_432X514"] if wide else []),
+                    "-I", str(ROOT / "core/native/freestanding"), "-c",
                     str(ROOT / "core/native/image_decode.c"), "-o", str(output)], check=True)
     return output
 
@@ -1057,7 +1058,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     ko_out = dist_target / "chaos_core.ko"
     extra_objects = []
     if cube_approvals is not None:
-        extra_objects.append(build_image_decoder(cube_approvals.parent / "image_decode.o"))
+        extra_objects.append(build_image_decoder(cube_approvals.parent / "image_decode.o",
+                                                  wide=display["width"] == 432))
     module_specs = probe_specs or cube_approvals
     if module_specs is not None and fw_profile["loader"]["type"] == "n67-staged-owned-buffer":
         relocator = module_specs.parent / "bundle.o"

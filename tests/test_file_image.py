@@ -12,13 +12,14 @@ from PIL import Image
 ROOT=Path(__file__).resolve().parents[1]
 
 class FileImageTests(unittest.TestCase):
+    wide = False
     @classmethod
     def setUpClass(cls):
         cls.directory=tempfile.TemporaryDirectory(prefix='chaos-image-')
         cls.addClassCleanup(cls.directory.cleanup)
         output=Path(cls.directory.name)/('decode.dll' if os.name=='nt' else 'decode.dylib')
         flags=['-Wl,/EXPORT:chaos_decode_image'] if os.name=='nt' else ['-fPIC']
-        subprocess.run(['clang','-shared',*flags,'-O1',str(ROOT/'core/native/image_decode.c'),'-o',str(output)],check=True)
+        subprocess.run(['clang','-shared',*flags,'-O1',*(['-DCHAOS_DISPLAY_432X514'] if cls.wide else []),str(ROOT/'core/native/image_decode.c'),'-o',str(output)],check=True)
         cls.library=ctypes.CDLL(str(output))
         if os.name=='nt':
             from _ctypes import FreeLibrary
@@ -70,7 +71,7 @@ class FileImageTests(unittest.TestCase):
                 self.assertLessEqual(abs(pixels[0]-40),3);self.assertLessEqual(abs(pixels[2]-240),3)
         rgba=Image.new('RGBA',(3,2),(1,2,3,50))
         self.assertEqual(self.run_decoder(self.fixture(rgba,'PNG'))[0],bytes((3,2,1,50))*6)
-        for size,expected in [((512,256),(284,142)),((200,1000),(88,440)),((1,1024),(1,440))]:
+        for size,expected in [((512,256),(363,181) if self.wide else (284,142)),((200,1000),(88,440)),((1,1024),(1,440))]:
             _,w,h,_=self.run_decoder(self.fixture(Image.new('RGB',size),'PNG'))
             self.assertEqual((w,h),expected)
 
@@ -79,8 +80,10 @@ class FileImageTests(unittest.TestCase):
         exe = Path(self.directory.name) / ("capture.exe" if os.name == "nt" else "capture")
         model = exe.with_suffix(".lib" if os.name == "nt" else ".a")
         subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-C", "panic=abort",
-                        "-C", "opt-level=2", str(module / "src/bridge.rs"), "-o", str(model)], check=True)
+                        "-C", "opt-level=2", *(["--cfg", 'feature="display-432x514"'] if self.wide else []),
+                        str(module / "src/bridge.rs"), "-o", str(model)], check=True)
         subprocess.run(["clang", "-O1", "-D_CRT_SECURE_NO_WARNINGS", "-I", str(ROOT / "sdk/include"),
+                        *(["-DCHAOS_DISPLAY_WIDTH=432", "-DCHAOS_DISPLAY_HEIGHT=514"] if self.wide else []),
                         str(module / "stream_test.c"), str(model),
                             *(["-Wl,-dead_strip"] if sys.platform == "darwin" else []),
                             "-o", str(exe)], check=True)
@@ -88,7 +91,7 @@ class FileImageTests(unittest.TestCase):
             path = exe.with_suffix("." + ext)
             subprocess.run([str(exe), str(kind), str(path)], check=True)
             with Image.open(path) as image:
-                self.assertEqual(image.size, (336, 480))
+                self.assertEqual(image.size, (432, 514) if self.wide else (336, 480))
                 self.assertEqual(image.n_frames if hasattr(image, "n_frames") else 1,
                                  1 if kind < 2 else 2)
                 if kind >= 2:
@@ -102,9 +105,9 @@ class FileImageTests(unittest.TestCase):
             body = path.read_bytes()
             self.assertGreater(len(body), 256 * 1024)
             pixels, w, h, _ = self.run_decoder(body)
-            self.assertEqual((w, h), (284, 405))
+            self.assertEqual((w, h), (363, 431) if self.wide else (284, 405))
             self.assertEqual(pixels[:4], bytes((0, 0, 0, 255)))
-            self.assertIsNone(self.run_decoder(body.ljust(512 * 1024 + 1, b"\0"))[0])
+            self.assertIsNone(self.run_decoder(body.ljust((672 if self.wide else 512) * 1024 + 1, b"\0"))[0])
 
     def test_invalid_limits_and_every_allocation_failure(self):
         for body in (b'',b'not an image',b'\x89PNG\r\n\x1a\n',b'x'*(256*1024+1),
@@ -120,5 +123,8 @@ class FileImageTests(unittest.TestCase):
                     # probe. Every allocation path must still be leak-free.
                     if result is not None:self.assertEqual((result,rw,rh),(baseline,w,h))
             self.assertIsNone(self.run_decoder(body,fail=attempts)[0])
+
+class WatchFileImageTests(FileImageTests):
+    wide = True
 
 if __name__=='__main__':unittest.main()
