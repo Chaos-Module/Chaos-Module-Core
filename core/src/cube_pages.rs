@@ -513,7 +513,9 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
     #[cfg(chaos_application_service)]
-    status_rows::begin(route, previous.as_ref());
+    let changing_page = status_rows::navigating(route, previous.as_ref(), FROM_MANAGER, was_confirmation);
+    #[cfg(chaos_application_service)]
+    status_rows::begin(route, changing_page);
     #[cfg(chaos_target_generated)]
     let previous_choices = {
         let old = ptr::replace(ptr::addr_of_mut!(CHOICES), [None; ROWS]);
@@ -610,11 +612,7 @@ pub(crate) unsafe fn repaint() {
         RENDER = Some(Render {
             owner,
             #[cfg(chaos_application_service)]
-            changing_page: !route.input && !was_confirmation && match previous.as_ref() {
-                Some(p) => p.route.owner == Some(owner) && p.route.depth != route.depth
-                    && !p.route.input,
-                None => FROM_MANAGER && route.depth == 0 && route.page == 0,
-            },
+            changing_page,
             content,
             title: header.title,
             directory: resident.directory,

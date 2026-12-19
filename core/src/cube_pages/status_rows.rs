@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Recreate the visible part of a returning status list first. A module may
+//! Mount the visible part of a navigating status list first. A module may
 //! pass stack strings. Only copied data and host action slots survive render.
 use super::*;
 
@@ -99,15 +99,30 @@ pub(super) unsafe fn pause() {
     }
 }
 
-pub(super) unsafe fn begin(route: Route, previous: Option<&Presented>) {
+/// Direct shortcuts and the More list enter the same module root. A same-page
+/// refresh, an input handoff or a confirmation must still render from live data.
+pub(super) fn navigating(
+    route: Route,
+    previous: Option<&Presented>,
+    direct: bool,
+    confirmation: bool,
+) -> bool {
+    if route.owner.is_none() || route.input || confirmation {
+        return false;
+    }
+    let root = route.depth == 0 && route.page == 0;
+    match previous {
+        None => direct && root,
+        Some(p) if p.route.input => false,
+        Some(p) if p.route.owner.is_none() => root,
+        Some(p) => p.route.owner == route.owner && p.route.depth != route.depth,
+    }
+}
+
+pub(super) unsafe fn begin(route: Route, navigating: bool) {
     clear();
     forget_mounted();
-    if route.owner.is_some()
-        && !route.input
-        && previous.is_some_and(|p| {
-            p.route.owner == route.owner && !p.route.input && p.route.depth > route.depth
-        })
-    {
+    if navigating {
         ROUTE = Some(route);
     }
 }
@@ -123,6 +138,11 @@ pub(super) unsafe fn defer(frame: &Render, flags: u32, labels: [&[u8]; 4]) -> Op
         return None;
     }
     let top = bookmark_y(route, list).unwrap_or(0).max(0);
+    // A row starting inside the window will be rendered immediately.
+    // Leave measuring its two text runs to the shared renderer, just once.
+    if frame.y >= top.saturating_sub(MARGIN) && frame.y < top.saturating_add(ui::SCREEN_H + MARGIN) {
+        return None;
+    }
     let [title, value, left, right] = labels;
     let h = chaos_ui::status_card_height(title, value)?;
     if nearby(top, frame.y, h) {
@@ -205,7 +225,7 @@ unsafe fn mount(parent: *mut c_void, top: Option<i32>, all: bool) {
         let row = (*ptr::addr_of_mut!(ITEMS))[i].take().unwrap();
         if !row.mount(parent) {
             // Rebuild synchronously on the next normal owner pass. A repaint
-            // of the same page cannot re-enter the return-only fast path.
+            // of the same page cannot re-enter the navigation fast path.
             DIRTY = true;
             return;
         }

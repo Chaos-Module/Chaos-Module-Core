@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exercise the production return queue and shared card renderer on the host.
+//! Exercise the production navigation queue and shared card renderer on the host.
 use core::{ffi::c_void, ptr};
 use std::sync::Mutex;
 
@@ -99,9 +99,42 @@ fn back_prioritizes_bookmark_and_preserves_actions_and_owner() {
         let mut label = *b"Clock\0";
         let queue = |frame: &Render, label: &[u8]| status_rows::defer(
             frame, 1, [label,b"app.clock\0",b"yes\0",b"no\0"]);
-        status_rows::begin(ROOT, None);
+        // A seven-card application page has three controls and a heading
+        // before the first card. Both shortcuts and More should build only
+        // the first screen plus prefetch before the first navigation frame.
+        let more = Presented { route: Route { owner: None, ..ROOT }, content: 12 as _ };
+        for (previous, direct) in [(None, true), (Some(&more), false)] {
+            let entering = status_rows::navigating(ROOT, previous, direct, false);
+            assert!(entering);
+            status_rows::begin(ROOT, entering);
+            let mut eager = Vec::new();
+            for index in 0..7 {
+                frame.y = 430 + 195 * index;
+                frame.count = 5 + 3 * index as usize;
+                if queue(&frame, &label).is_none() { eager.push(index); }
+            }
+            assert_eq!(eager, [0, 1]);
+            status_rows::resume();
+            let tick = STEP.unwrap();
+            tick(1 as _);
+            assert!(LABELS.lock().unwrap().is_empty());
+            // A back gesture before settle must discard all pending cards.
+            status_rows::clear();
+            tick(1 as _);
+            assert!(LABELS.lock().unwrap().is_empty());
+            assert!(matches!(STEP, None));
+        }
+        assert!(!status_rows::navigating(ROOT, None, false, false));
+        assert!(!status_rows::navigating(ROOT, Some(&more), false, true));
+        assert!(!status_rows::navigating(ROOT, (&*ptr::addr_of!(PRESENTED)).as_ref(), true, false));
+        assert!(!status_rows::navigating(Route { input: true, ..ROOT }, None, true, false));
+        assert!(!status_rows::navigating(Route { owner: Some(99), ..ROOT }, Some(&child), false, false));
+        assert!(status_rows::navigating(child.route, (&*ptr::addr_of!(PRESENTED)).as_ref(), false, false));
+        frame.count = 5;
+        frame.y = 1300;
+        status_rows::begin(ROOT, false);
         assert!(queue(&frame, &label).is_none());
-        status_rows::begin(ROOT, Some(&child));
+        status_rows::begin(ROOT, status_rows::navigating(ROOT, Some(&child), false, false));
         POSITION = 1200;
         assert!(queue(&frame, &label).is_none());
         ACTIONS[5] = Some(100);
@@ -128,7 +161,7 @@ fn back_prioritizes_bookmark_and_preserves_actions_and_owner() {
         assert_eq!(BINDS.lock().unwrap().len(), 1);
         ACTIVE = 42;
         MOVING = false;
-        status_rows::begin(ROOT, Some(&child));
+        status_rows::begin(ROOT, status_rows::navigating(ROOT, Some(&child), false, false));
         for _ in 0..2 { assert!(queue(&frame, &label).is_some()); }
         status_rows::resume();
         tick(1 as _);
@@ -137,7 +170,7 @@ fn back_prioritizes_bookmark_and_preserves_actions_and_owner() {
         assert_eq!(BINDS.lock().unwrap().len(), 3);
         assert!(matches!(STEP, None));
         NO_TIMER = true;
-        status_rows::begin(ROOT, Some(&child));
+        status_rows::begin(ROOT, status_rows::navigating(ROOT, Some(&child), false, false));
         assert!(queue(&frame, &label).is_some());
         status_rows::resume();
         assert_eq!(BINDS.lock().unwrap().len(), 4);
