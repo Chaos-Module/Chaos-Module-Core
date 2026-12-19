@@ -104,14 +104,14 @@ struct HostV1 {
     media_defaults: extern "C" fn(u32,u32)->i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     scene_split: crate::cube_development::background::SplitConfigure,
-    #[cfg(chaos_surface_services)]
-    theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::p67_display::theme::List)->i32,
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::watch_display::theme::List)->i32,
     #[cfg(chaos_surface_services)]
     health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
     #[cfg(chaos_surface_services)]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
     #[cfg(chaos_p65)]
-    reserved_services: [usize; 3],
+    reserved_health: [usize; 2],
     #[cfg(any(chaos_application_service, chaos_p65))]
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
@@ -160,6 +160,8 @@ const _: () = {
             && mem::offset_of!(HostV1, fan) == 220
             && mem::offset_of!(HostV1, media_defaults) == 224
             && mem::offset_of!(HostV1, scene_split) == 228
+            && mem::offset_of!(HostV1, theme) == 232
+            && mem::offset_of!(HostV1, reserved_health) == 236
             && mem::offset_of!(HostV1, applications) == 244
             && mem::offset_of!(HostV1, reserved_local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
@@ -235,14 +237,14 @@ impl HostV1 {
             media_defaults: crate::cube_development::capture::defaults,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             scene_split: crate::cube_development::background::configure_split,
-            #[cfg(chaos_surface_services)]
-            theme:platform::p67_display::theme::command,
+            #[cfg(any(chaos_surface_services, chaos_p65))]
+            theme:platform::watch_display::theme::command,
             #[cfg(chaos_surface_services)]
             health:platform::p67_health::command,
             #[cfg(chaos_surface_services)]
             health_record:platform::p67_health::record,
             #[cfg(chaos_p65)]
-            reserved_services: [0; 3],
+            reserved_health: [0; 2],
             #[cfg(any(chaos_application_service, chaos_p65))]
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]
@@ -655,8 +657,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         if !crate::page_transition::animating() {
             platform::watch_display::grid::poll();
             crate::cube_development::background::tick();
-            #[cfg(chaos_surface_services)]
-            platform::p67_display::theme::tick();
+            platform::watch_display::theme::tick();
             #[cfg(chaos_application_service)]
             platform::p67_display::control::tick();
         }

@@ -13,7 +13,7 @@ const TMP: [&[u8]; 2] = [
 ];
 const PREF: &[u8] = b"/data/chaos/theme.v2\0";
 const STAGE: &[u8] = b"/data/chaos/theme.v2.new\0";
-pub(in crate::platform::p67_display) unsafe fn read(path: &[u8], buf: &mut [u8], exact: bool) -> Result<(), i32> {
+pub(in super::super) unsafe fn read(path: &[u8], buf: &mut [u8], exact: bool) -> Result<(), i32> {
     if path.last() != Some(&0) {
         return Err(-22);
     }
@@ -42,7 +42,7 @@ pub(in crate::platform::p67_display) unsafe fn read(path: &[u8], buf: &mut [u8],
         Err(-5)
     }
 }
-pub(in crate::platform::p67_display) unsafe fn commit(path: &[u8], tmp: &[u8], data: &[u8]) -> Result<(), i32> {
+pub(in super::super) unsafe fn commit(path: &[u8], tmp: &[u8], data: &[u8]) -> Result<(), i32> {
     let flags = platform::O_WRONLY
         | platform::O_CREAT
         | platform::O_TRUNC

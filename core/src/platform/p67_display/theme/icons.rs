@@ -283,7 +283,7 @@ unsafe fn attach(obj: u32, launcher: bool) {
     let name = &b.original[..len.unwrap_or(0)];
     let index = if launcher {
         let id = super::super::grid::app_id(obj);
-        if cfg!(chaos_p67_v4) && id == 0 {
+        if cfg!(any(chaos_p67_v4, chaos_p65)) && id == 0 {
             return;
         }
         if id != 0 && id == crate::app::app_id() as u32 {
@@ -373,7 +373,7 @@ unsafe extern "C" fn paint(_timer: *mut c_void) {
     if super::super::power() != 2 || !home::stable() {
         return;
     }
-    #[cfg(not(chaos_p67_v4))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     if word(S.launcher_snapshot_slot as u32, 0) != 0 {
         return;
     }
@@ -399,8 +399,8 @@ unsafe extern "C" fn paint(_timer: *mut c_void) {
         let (x, y, w, h) = home::rect(b.obj);
         if home::flags(b.obj) & 1 != 0
             || word(b.obj, 48) & 0x60 != 0
-            || x >= 336
-            || y >= 480
+            || x >= crate::ui::SCREEN_W
+            || y >= crate::ui::SCREEN_H
             || x.saturating_add(w) <= 0
             || y.saturating_add(h) <= 0
         {

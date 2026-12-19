@@ -83,10 +83,13 @@ pub(crate) unsafe fn cursor_page() -> [u32; 4] {
 }
 /// Resolve only the currently mounted native activity. Home panels have
 /// independent lifetimes and are enumerated by the home adapter instead.
-#[cfg(not(chaos_p65))]
 pub(crate) unsafe fn foreground_resource_root() -> u32 {
     let page = top_page();
     if page == 0 {
+        return 0;
+    }
+    #[cfg(chaos_p65)]
+    if word(page, 40) & 0x00ff00ff != 0x00020011 {
         return 0;
     }
     let id = half(page, 0x16);

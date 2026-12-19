@@ -71,7 +71,7 @@ static mut ENTRY_PAGE:Option<(usize,u32)>=None;
 unsafe fn entry_page()->u32{
     ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
 }
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) unsafe fn open_app_icon(index:usize,page:u32) {
     if active_pages(index).is_some_and(|(pages,_)|pages.count>page) {
         ENTRY_PAGE=Some((index,page));
@@ -1354,9 +1354,9 @@ unsafe extern "C" fn show_image(owner:u32,path:*const u8,length:u32)->i32 {
     0
 }
 
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 mod theme_confirm;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) use theme_confirm::{theme_permit,theme_prompt};
 
 unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u32)->i32 {

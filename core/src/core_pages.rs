@@ -78,10 +78,10 @@ pub unsafe extern "C" fn open_settings(event:*mut c_void) {
 pub unsafe extern "C" fn open_tools(event:*mut c_void) {
     if clicked(event) { open(TOOLS_ID); }
 }
-#[cfg(all(feature="cube-intake",chaos_surface_services))]
+#[cfg(all(feature="cube-intake",any(chaos_surface_services, chaos_p65)))]
 unsafe extern "C" fn app_icon(event:*mut c_void) {
     if clicked(event) {
-        if let Some((i,page))=crate::platform::p67_display::theme::app_page() {
+        if let Some((i,page))=crate::platform::watch_display::theme::app_page() {
             crate::cube_pages::open_app_icon(i,page);
         }
     }
@@ -185,11 +185,11 @@ unsafe fn mount(state:&State,id:u16) {
     }
     if id==SETTINGS_ID {
         const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
-        #[cfg(all(feature="cube-intake",chaos_surface_services))]
-        let icon=crate::platform::p67_display::theme::app_page().is_some();
-        #[cfg(not(all(feature="cube-intake",chaos_surface_services)))]
+        #[cfg(all(feature="cube-intake",any(chaos_surface_services, chaos_p65)))]
+        let icon=crate::platform::watch_display::theme::app_page().is_some();
+        #[cfg(not(all(feature="cube-intake",any(chaos_surface_services, chaos_p65))))]
         let icon=false;
-        #[cfg(all(feature="cube-intake",chaos_surface_services))]
+        #[cfg(all(feature="cube-intake",any(chaos_surface_services, chaos_p65)))]
         if icon {
             chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+126,
             title:"应用图标\0".as_bytes(),value:"自定义 Chaos 图标\0".as_bytes()},app_icon);

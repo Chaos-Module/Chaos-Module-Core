@@ -3,7 +3,7 @@
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem::transmute, ptr};
 
-pub(crate) use super::framebuffer::{ioctl, power};
+pub(crate) use super::framebuffer::{ioctl, power, seek};
 #[path = "p67_display/cursor.rs"]
 pub(crate) mod cursor;
 #[path = "p67_display/thumbnail.rs"]
@@ -142,6 +142,8 @@ pub(crate) unsafe fn scale_corner(image: *mut c_void, zoom: i32) {
 pub(crate) mod grid;
 #[path = "p67_display/home.rs"]
 pub(crate) mod home;
+#[path = "p67_display/theme.rs"]
+pub(crate) mod theme;
 #[path = "p67_display/texture.rs"]
 pub(crate) mod texture;
 

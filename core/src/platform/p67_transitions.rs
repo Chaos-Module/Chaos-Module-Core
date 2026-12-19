@@ -18,7 +18,6 @@ use core::{
 };
 #[cfg(not(chaos_p65))]
 pub(crate) use foreground::cursor_page;
-#[cfg(not(chaos_p65))]
 pub(crate) use foreground::foreground_resource_root;
 #[cfg(chaos_application_service)]
 pub(crate) use foreground::activity_instance;

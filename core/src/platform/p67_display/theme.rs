@@ -1,14 +1,24 @@
 //! Exact-target type and image backend. Role assignments are tied to the
 //! approved archive, never to a name received from a caller.
+#[cfg_attr(chaos_p65, path = "theme/delivery.rs")]
 mod delivery;
+#[cfg_attr(chaos_p65, path = "theme/font.rs")]
 mod font;
+#[cfg_attr(chaos_p65, path = "theme/frames.rs")]
 mod frames;
+#[cfg_attr(chaos_p65, path = "theme/icons.rs")]
 mod icons;
+#[cfg_attr(chaos_p65, path = "theme/indexed.rs")]
 mod indexed;
+#[cfg_attr(chaos_p65, path = "theme/mapping.rs")]
 mod mapping;
+#[cfg_attr(chaos_p65, path = "theme/play.rs")]
 mod play;
+#[cfg_attr(chaos_p65, path = "theme/registry.rs")]
 mod registry;
+#[cfg_attr(chaos_p65, path = "theme/sfnt.rs")]
 mod sfnt;
+#[cfg_attr(chaos_p65, path = "theme/storage.rs")]
 pub(super) mod storage;
 use crate::{cube_intake, cube_pages, cube_runtime, generated_symbols::SYMBOLS as S, platform};
 use core::ptr;
