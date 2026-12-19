@@ -39,7 +39,8 @@ fn main() {
     let mut carrier = Carrier::new(store.clone(), &module);
     let clock = std::time::Instant::now();
     let now = || clock.elapsed().as_millis() as u64;
-    let read_only = std::env::args().any(|arg| arg == "--read-only");
+    let media = std::env::args().any(|arg| arg == "--media");
+    let read_only = media || std::env::args().any(|arg| arg == "--read-only");
     let mut pipe = Pipe {
         input: std::io::stdin().lock(),
         output: std::io::stdout().lock(),
@@ -48,7 +49,11 @@ fn main() {
     while carrier.poll(&mut pipe, now()) {
         // Emulate a local watch confirmation. The Flutter peer cannot call it.
         if let Some(epoch) = carrier.pending_approval(now()) {
-            assert!(carrier.decide(epoch, Some(!read_only), now()));
+            if media {
+                assert!(carrier.decide_media(epoch, now()));
+            } else {
+                assert!(carrier.decide(epoch, Some(!read_only), now()));
+            }
         }
     }
     assert_eq!(
@@ -81,6 +86,44 @@ impl Mailboxes for Store {
     type Reader = Vec<u8>;
     type Stage = Vec<u8>;
 
+    const MEDIA: bool = true;
+    fn list_media(
+        &mut self,
+        path: &[u8],
+        offset: u32,
+        limit: u8,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        if path != b"/data/chaos/media" || offset != 0 || limit == 0 {
+            return Err(Error::Access);
+        }
+        let name = b"chaos-1680000000000.png";
+        let header = [1, 0, 0, 0, 1, 0, name.len() as u8];
+        let listing = [
+            header.as_slice(),
+            name,
+            &[0],
+            &10243u32.to_le_bytes(),
+            &[0; 4],
+        ]
+        .concat();
+        out[..listing.len()].copy_from_slice(&listing);
+        Ok(listing.len())
+    }
+    fn stat_media(&mut self, path: &[u8]) -> Result<(bool, u32), Error> {
+        match path {
+            b"/data/chaos/media" => Ok((true, 0)),
+            b"/data/chaos/media/chaos-1680000000000.png" => Ok((false, 10243)),
+            _ => Err(Error::Access),
+        }
+    }
+    fn open_media(&mut self, path: &[u8]) -> Result<(Vec<u8>, u32), Error> {
+        let (dir, size) = self.stat_media(path)?;
+        if dir {
+            return Err(Error::Access);
+        }
+        Ok(((0..size).map(|i| i as u8).collect(), size))
+    }
     fn size(&mut self, path: Mailbox) -> Result<u32, Error> {
         self.0.borrow_mut().calls.push("stat");
         self.open(path).map(|(_, size)| size)
@@ -420,4 +463,59 @@ fn serial_reconnect_expires_the_old_approval_and_closes_silent_links() {
     assert!(carrier.poll(&mut link, 10_016));
     assert!(!carrier.poll(&mut link, 10_017));
     assert!(store.0.borrow().calls.is_empty());
+}
+
+#[test]
+fn media_needs_a_distinct_local_grant_and_never_grants_writes() {
+    let list = [path(b"/data/chaos/media"), vec![0, 0, 0, 0, 16]].concat();
+    let file = path(b"/data/chaos/media/chaos-1680000000000.png");
+    let mut s = Session::new(Store::default(), &module, 80);
+    let hello = request(&mut s, 1, 1, b"CCA1").1;
+    assert_eq!(&hello[11..], b"CUBE\x01");
+    assert_eq!(hello[7], 4);
+    assert!(!s.decide_media(79, 2));
+    assert!(s.decide(80, Some(true), 3));
+    assert!(!s.decide_media(80, 4));
+    assert_eq!(request(&mut s, 5, 2, &list).0, 3);
+    assert_eq!(request(&mut s, 6, 0x10, &file).0, 3);
+    s.disconnect();
+    s.attach(81);
+    request(&mut s, 7, 1, b"CCA1");
+    assert!(s.decide_media(81, 8));
+    assert_eq!(request(&mut s, 9, 0x42, &[]).1[4], 65);
+    assert_eq!(request(&mut s, 10, 2, &list).0, 0);
+    for limit in [0, 17, 255] {
+        let mut bad = list.clone();
+        *bad.last_mut().unwrap() = limit;
+        assert_eq!(request(&mut s, 11, 2, &bad).0, 1);
+    }
+    assert_eq!(request(&mut s, 12, 3, &file).0, 0);
+    assert_eq!(request(&mut s, 13, 0x10, &file).0, 0);
+    assert_eq!(
+        request(&mut s, 14, 0x11, &[254, 0, 0, 0, 4, 0]).1,
+        [254, 255, 0, 1]
+    );
+    assert_eq!(open_write(&mut s, 15, TEMP, 9), 3);
+    assert_eq!(request(&mut s, 16, 0x12, &[]).0, 0);
+    assert_eq!(
+        request(&mut s, 17, 0x10, &path(b"/data/chaos/settings.cfg")).0,
+        3
+    );
+}
+
+#[test]
+fn first_reply_starts_in_the_same_poll_and_authority_ends_on_disconnect() {
+    let mut carrier = connect::serial::Carrier::new(Store::default(), &module);
+    carrier.attach(9, 0);
+    let mut link = Link::default();
+    link.input.extend(record(1, b"CCA1"));
+    while !link.input.is_empty() {
+        assert!(carrier.poll(&mut link, 1));
+    }
+    assert_eq!(link.output.len(), 7);
+    assert!(!carrier.authorized());
+    assert!(carrier.decide_media(9, 2));
+    assert!(carrier.authorized());
+    carrier.disconnect();
+    assert!(!carrier.authorized());
 }

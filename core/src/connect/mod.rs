@@ -5,11 +5,11 @@
 
 #[cfg(feature = "cube-intake")]
 pub(crate) mod device;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
-pub(crate) mod p67;
 /// N67 rides the system L2 transport; it never opens its own SPP socket.
 #[cfg(chaos_lvgl8)]
 pub(crate) mod n67;
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+pub(crate) mod p67;
 pub(crate) mod serial;
 mod wire;
 
@@ -18,6 +18,7 @@ use wire::{crc_update, Request, Stream, CHUNK, CRC_START, MAX_PAYLOAD, MAX_RECOR
 const READ: u32 = 1;
 const WRITE: u32 = 2;
 const RENAME: u32 = 4;
+const MEDIA_READ: u32 = 64;
 const ASK: u8 = 2;
 const APPROVAL_MS: u64 = 60_000;
 const IDLE_MS: u64 = 15_000;
@@ -62,6 +63,18 @@ pub(crate) trait Mailboxes {
     type Reader;
     type Stage;
 
+    // Optional virtual tree. Neither a read grant nor a Cube upload grant
+    // authorizes browsing. Carriers without an isolated backend stay closed.
+    const MEDIA: bool = false;
+    fn list_media(&mut self, _: &[u8], _: u32, _: u8, _: &mut [u8]) -> Result<usize, Error> {
+        Err(Error::Access)
+    }
+    fn stat_media(&mut self, _: &[u8]) -> Result<(bool, u32), Error> {
+        Err(Error::Access)
+    }
+    fn open_media(&mut self, _: &[u8]) -> Result<(Self::Reader, u32), Error> {
+        Err(Error::Access)
+    }
     fn size(&mut self, path: Mailbox) -> Result<u32, Error>;
     fn open(&mut self, path: Mailbox) -> Result<(Self::Reader, u32), Error>;
     fn read(
@@ -172,6 +185,14 @@ impl<'a, F: Mailboxes> Session<'a, F> {
             None => 0,
         };
         self.state.idle_deadline = now_ms.saturating_add(IDLE_MS);
+        true
+    }
+
+    pub(crate) fn decide_media(&mut self, epoch: u32, now_ms: u64) -> bool {
+        if !F::MEDIA || !self.decide(epoch, Some(false), now_ms) {
+            return false;
+        }
+        self.state.mask |= MEDIA_READ;
         true
     }
 
@@ -338,7 +359,13 @@ impl<F: Mailboxes> State<'_, F> {
                     self.approval_deadline = now_ms.saturating_add(APPROVAL_MS);
                 }
             }
-            // A single in-flight file operation per ordered serial connection.
+            // Keep the original eleven bytes for older hosts. SPP can queue
+            // four ordered chunks, with only one file handle and reply buffer.
+            if F::MEDIA {
+                out[..11].copy_from_slice(&[1, 0, 8, 0x10, 0, 254, 0, 4, 0, 0, 0]);
+                out[11..16].copy_from_slice(b"CUBE\x01");
+                return Ok(16);
+            }
             out[..11].copy_from_slice(&[1, 0, 8, 0, 0, 254, 0, 1, 0, 0, 0]);
             return Ok(11);
         }
@@ -372,10 +399,33 @@ impl<F: Mailboxes> State<'_, F> {
             return Err(Error::Access);
         }
         match request.op {
+            0x02 if self.mask & MEDIA_READ != 0 => {
+                let (path, rest) = read_path(data)?;
+                let [a, b, c, d, limit @ 1..=16] = rest else {
+                    return Err(Error::Bad);
+                };
+                let offset = u32::from_le_bytes([*a, *b, *c, *d]);
+                if offset > u16::MAX as u32 {
+                    return Err(Error::Bad);
+                }
+                let size = self.files.list_media(path, offset, *limit, out)?;
+                if !(6..=out.len()).contains(&size) {
+                    return Err(Error::Io);
+                }
+                Ok(size)
+            }
             0x03 if self.mask & READ != 0 => {
-                let path = self.exact_mailbox(data)?;
-                let size = self.files.size(path)?;
+                let (path, rest) = read_path(data)?;
+                require_empty(rest)?;
+                let (directory, size) = match self.mailbox(path) {
+                    Ok(mailbox) => (false, self.files.size(mailbox)?),
+                    Err(Error::Access) if self.mask & MEDIA_READ != 0 => {
+                        self.files.stat_media(path)?
+                    }
+                    Err(error) => return Err(error),
+                };
                 out[..9].fill(0);
+                out[0] = u8::from(directory);
                 out[1..5].copy_from_slice(&size.to_le_bytes());
                 Ok(9)
             }
@@ -412,17 +462,20 @@ impl<F: Mailboxes> State<'_, F> {
                 if self.reader.is_some() {
                     return Err(Error::Busy);
                 }
-                let mailbox = self.exact_mailbox(data)?;
-                if !matches!(
-                    mailbox,
-                    Mailbox::Catalog
+                let (path, rest) = read_path(data)?;
+                require_empty(rest)?;
+                let (reader, length) = match self.mailbox(path) {
+                    Ok(
+                        mailbox @ (Mailbox::Catalog
                         | Mailbox::StatusSnapshot
                         | Mailbox::StatusReply
-                        | Mailbox::Result(_)
-                ) {
-                    return Err(Error::Access);
-                }
-                let (reader, length) = self.files.open(mailbox)?;
+                        | Mailbox::Result(_)),
+                    ) => self.files.open(mailbox)?,
+                    Err(Error::Access) if self.mask & MEDIA_READ != 0 => {
+                        self.files.open_media(path)?
+                    }
+                    _ => return Err(Error::Access),
+                };
                 self.reader = Some(reader);
                 out[..4].copy_from_slice(&length.to_le_bytes());
                 Ok(4)
@@ -468,7 +521,7 @@ impl<F: Mailboxes> State<'_, F> {
                 out[0] = 0;
                 Ok(1)
             }
-            0x03 | 0x05 | 0x07 | 0x10..=0x12 | 0x20..=0x23 => Err(Error::Access),
+            0x02 | 0x03 | 0x05 | 0x07 | 0x10..=0x12 | 0x20..=0x23 => Err(Error::Access),
             _ => Err(Error::Unsupported),
         }
     }

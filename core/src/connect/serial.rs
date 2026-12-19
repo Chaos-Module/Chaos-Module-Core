@@ -57,6 +57,14 @@ impl<'a, F: Mailboxes> Carrier<'a, F> {
         self.session.decide(epoch, permit_upload, now_ms)
     }
 
+    pub(crate) fn decide_media(&mut self, epoch: u32, now_ms: u64) -> bool {
+        self.session.decide_media(epoch, now_ms)
+    }
+
+    pub(crate) fn authorized(&self) -> bool {
+        self.attached && self.session.state.auth == Authorization::Allowed
+    }
+
     /// Run on the owner task with a monotonic clock. Returning false releases
     /// all session resources and tells the carrier to close the connection.
     pub(crate) fn poll(&mut self, link: &mut impl Serial, now_ms: u64) -> bool {
@@ -132,9 +140,14 @@ impl<'a, F: Mailboxes> Carrier<'a, F> {
                 return Err(());
             }
             if let Some(size) = reply {
-                self.sent = 0;
+                // Flush immediately while the stream is writable. Preserve the
+                // suffix on short writes, never read over an unsent response.
                 self.reply_size = size;
                 self.reply_deadline = now_ms.saturating_add(REPLY_MS);
+                self.sent = link.write(&session.response[..size])?;
+                if self.sent > size || (self.sent == size && session.state.closed) {
+                    return Err(());
+                }
                 break;
             }
         }
