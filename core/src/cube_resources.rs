@@ -155,6 +155,20 @@ impl ArchiveReader {
         if end < self.offset {
             return false;
         }
+        // On 043 the archive has already passed its complete hash. Seek over
+        // non-resource spans, especially the keyboard image before its license.
+        // Filesystem errors still fail closed and trigger the normal rollback.
+        #[cfg(chaos_application_service)]
+        if output.is_none() && end != self.offset {
+            if !unsafe { platform::p67_display::seek(self.fd, end as u32) } {
+                return false;
+            }
+            self.offset = end;
+            return true;
+        }
+        #[cfg(all(chaos_application_service, feature = "signed-updates"))]
+        let mut buffer = [0u8; 2048];
+        #[cfg(not(all(chaos_application_service, feature = "signed-updates")))]
         let mut buffer = [0u8; 512];
         while self.offset < end {
             let length = buffer.len().min(end - self.offset);
@@ -168,6 +182,10 @@ impl ArchiveReader {
                 if !unsafe { io::fs_write_all(fd, &buffer[..count]) } {
                     return false;
                 }
+            }
+            #[cfg(chaos_application_service)]
+            if (self.offset + count) / 32768 != self.offset / 32768 && self.offset + count < end {
+                platform::native_modules::delay(1_000);
             }
             self.offset += count;
         }
