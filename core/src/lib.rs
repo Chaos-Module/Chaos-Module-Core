@@ -115,9 +115,9 @@ static REGISTRATION_STARTED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
 #[cfg(not(chaos_lvgl8))]
-fn report_registration(state: &[u8]) {
+fn report_registration(state: &[u8]) -> bool {
     unsafe {
-        metrics::fs_write_file(b"/data/chaos/core-registration.state\0".as_ptr(), state);
+        metrics::fs_write_file(b"/data/chaos/core-registration.state\0".as_ptr(), state)
     }
 }
 
@@ -228,33 +228,46 @@ unsafe fn schedule_settings_entry() {
     SETTINGS_TIMER.store(timer, Ordering::Release);
 }
 
-/// Entry point run by NuttX `insmod` through the `.init_array` section.
-///
-/// Deliberately does nothing but schedule work. Touching the registry here is
-/// what crashed the first on-device attempt.
-#[no_mangle]
+/// Never touch the application registry on the loader thread. A negative
+/// result allows modlib to release this image, so it must leave no callback.
 #[cfg(not(chaos_lvgl8))]
-pub extern "C" fn chaos_core_init() {
-    if !platform::identity::boot_target_matches() { return; }
-    if REGISTRATION_STARTED.swap(true, Ordering::AcqRel) { return; }
+fn schedule_registration() -> i32 {
+    if !platform::identity::boot_target_matches() { return -19; }
+    if REGISTRATION_STARTED.swap(true, Ordering::AcqRel) { return 0; }
     #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
-    report_registration(b"waiting_ui\n");
+    if !report_registration(b"waiting_ui\n") && cfg!(chaos_elf_entry) {
+        REGISTRATION_STARTED.store(false, Ordering::Release);
+        return -5;
+    }
     unsafe {
         let timer = platform::lv_timer_create(register_on_ui_thread, 50, ptr::null_mut());
         if timer.is_null() {
             report_registration(b"timer_unavailable\n");
             REGISTRATION_STARTED.store(false, Ordering::Release);
-            return;
+            return -12;
         }
         REGISTER_TIMER.store(timer, Ordering::Release);
     }
+    0
 }
+
+#[cfg(chaos_elf_entry)]
+#[no_mangle]
+pub extern "C" fn chaos_core_init(info: *mut c_void) -> i32 {
+    if info.is_null() { return -22; }
+    schedule_registration()
+}
+
+#[cfg(not(any(chaos_lvgl8, chaos_elf_entry)))]
+#[no_mangle]
+pub extern "C" fn chaos_core_init() { let _ = schedule_registration(); }
 
 #[cfg(chaos_lvgl8)]
 #[no_mangle]
 pub extern "C" fn chaos_core_init() { let _=control_n67::chaos_n67_load(); }
 
+#[cfg(not(chaos_elf_entry))]
 #[used]
 #[link_section = ".init_array"]
 static INIT_ARRAY: extern "C" fn() = chaos_core_init;

@@ -112,6 +112,9 @@ def load_target_config(target_id: str) -> tuple[dict, dict, list[dict]]:
     expected_ui = {"nuttx-modlib-elf32-rel": "lvgl9", "n67-staged-owned-buffer": "lvgl8"}
     if backend not in expected_ui or ui_abi != expected_ui[backend] or dev_profile.get("loader", {}).get("family") != backend:
         raise SystemExit(f"Error: unsupported loader/UI ABI combination for {target_id}")
+    explicit = fw_profile["loader"].get("constructor_discovery") == "elf_entry"
+    if explicit != (target_id == "p65-3.100.031"):
+        raise SystemExit(f"Error: unexpected native entry convention for {target_id}")
     if backend == "n67-staged-owned-buffer":
         from toolchain.n67_loader import AP_SHA256
         if fw_profile.get("ap_sha256") != AP_SHA256.hex():
@@ -596,10 +599,11 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
     return objs[0]
 
 
-def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = ()) -> None:
+def link_module(raw_obj: Path, elf_out: Path, extra_objects: list[Path] = (), *,
+                entry_symbol: str | None = None) -> None:
     ld_lld = shutil.which("ld.lld") or "/opt/homebrew/bin/ld.lld"
     subprocess.run(
-        [ld_lld, "-r", "-T", str(LINKER_SCRIPT), "-o", str(elf_out), str(raw_obj), *map(str,extra_objects)],
+        [ld_lld, "-r", *(["-e", entry_symbol] if entry_symbol else []), "-T", str(LINKER_SCRIPT), "-o", str(elf_out), str(raw_obj), *map(str,extra_objects)],
         check=True,
     )
 
@@ -1011,11 +1015,13 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
             "-mfloat-abi=soft","-Oz","-ffreestanding","-fno-builtin","-ffunction-sections",
             "-c",str(ROOT/"loader/n67/bundle.c"),"-o",str(relocator)],check=True)
         extra_objects.append(relocator)
-    link_module(raw_obj, elf_out, extra_objects)
+    explicit = fw_profile["loader"].get("constructor_discovery") == "elf_entry"
+    entry = "chaos_core_init" if explicit else None
+    link_module(raw_obj, elf_out, extra_objects, entry_symbol=entry)
 
     from toolchain.elf_postprocess import validate_and_postprocess
 
-    ko_report = validate_and_postprocess(elf_out, ko_out)
+    ko_report = validate_and_postprocess(elf_out, ko_out, entry_symbol=entry)
     print(f"[build] Generated {ko_out.name} ({ko_report['size_bytes']} bytes, "
           f"{ko_report['sections']} sections)")
 
