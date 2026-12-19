@@ -60,7 +60,7 @@ mod cube_runtime;
 mod local_record;
 #[cfg(feature = "cube-intake")]
 mod cube_development;
-#[cfg(all(feature = "cube-intake", chaos_surface_services))]
+#[cfg(all(feature = "cube-intake", any(chaos_surface_services, chaos_p65)))]
 mod transition_runtime;
 #[cfg(feature = "cube-intake")]
 mod cube_input;

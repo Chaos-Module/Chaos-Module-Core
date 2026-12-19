@@ -8,8 +8,8 @@ use crate::platform;
 pub type MotionHandler = unsafe extern "C" fn(*const MotionSample,*mut PointerResult);
 pub type TransitionHandler = unsafe extern "C" fn(u32,u32,u32)->u32;
 
-#[cfg(chaos_surface_services)] fn supported()->bool{true}
-#[cfg(not(chaos_surface_services))] fn supported()->bool{false}
+#[cfg(any(chaos_surface_services, chaos_p65))] fn supported()->bool{true}
+#[cfg(not(any(chaos_surface_services, chaos_p65)))] fn supported()->bool{false}
 fn transition_owner(o:u32)->bool { unsafe { crate::cube_runtime::live_owner(o) } }
 
 #[cfg(any(chaos_surface_services, chaos_p65))]
@@ -43,8 +43,11 @@ pub extern "C" fn media_state(_:u32)->i32{-95}
 
 pub extern "C" fn transitions(o:u32,h:Option<TransitionHandler>)->i32 {
     if !supported() || !transition_owner(o) { return -95; }
-    #[cfg(chaos_surface_services)]
-    unsafe { return platform::p67_transitions::configure(o,h); }
-    #[cfg(not(chaos_surface_services))]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    unsafe {
+        if h.is_some_and(|f| !crate::cube_runtime::valid_handler(o, f as usize)) {return -13;}
+        return platform::p67_transitions::configure(o,h);
+    }
+    #[cfg(not(any(chaos_surface_services, chaos_p65)))]
     { let _=(o,h); -95 }
 }

@@ -50,9 +50,12 @@ pub(crate) mod p67_proxy;
 pub(crate) mod p67_spp;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67_local_name;
-#[cfg(all(feature = "cube-intake", chaos_surface_services))]
+#[cfg(all(feature = "cube-intake", any(chaos_surface_services, chaos_p65)))]
 pub(crate) mod p67_transitions;
 #[cfg(all(feature = "cube-intake", chaos_surface_services))]
+pub(crate) mod p67_memory;
+#[cfg(all(feature = "cube-intake", chaos_p65))]
+#[path = "platform/p65_memory.rs"]
 pub(crate) mod p67_memory;
 #[cfg(any(feature = "p2-probe", feature = "cube-intake"))]
 pub(crate) mod directory;

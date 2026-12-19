@@ -3,9 +3,12 @@
 use super::memory::{half, ram, word};
 #[cfg(chaos_p67_v4)]
 use crate::generated_symbols::SYMBOLS as S;
+#[cfg(not(chaos_p65))]
 use core::mem::transmute;
+#[cfg(chaos_p65)]
+pub(super) use crate::platform::watch_display::top_page;
 
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 const MANAGER: u32 = 0x2013ede4;
 
 /// The original .043 activity may discard its LVGL tree on pause. Match
@@ -27,7 +30,7 @@ pub(crate) unsafe fn activity_instance(ids: u32) -> Option<[u32; 3]> {
     Some([group, child, word(group, 32)])
 }
 
-#[cfg(not(chaos_p67_v4))]
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(super) unsafe fn top_page() -> u32 {
     let manager = MANAGER;
     // AP .043 app_list_get_page validates against the *total pages* at
@@ -68,6 +71,7 @@ pub(super) unsafe fn page_view(page: u32) -> u32 {
 
 /// Re-resolve the current descriptor each time. Only compare these values,
 /// never dereference a descriptor or view saved by a previous input callback.
+#[cfg(not(chaos_p65))]
 pub(crate) unsafe fn cursor_page() -> [u32; 4] {
     let descriptor = top_page();
     if descriptor == 0 {
@@ -79,6 +83,7 @@ pub(crate) unsafe fn cursor_page() -> [u32; 4] {
 }
 /// Resolve only the currently mounted native activity. Home panels have
 /// independent lifetimes and are enumerated by the home adapter instead.
+#[cfg(not(chaos_p65))]
 pub(crate) unsafe fn foreground_resource_root() -> u32 {
     let page = top_page();
     if page == 0 {
