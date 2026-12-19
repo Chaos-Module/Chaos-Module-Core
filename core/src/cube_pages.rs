@@ -1460,6 +1460,26 @@ macro_rules! keyboard_icon {
     ($name:literal) => { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_", $name, ".bin\0").as_ptr().cast() };
 }
 
+#[cfg(feature = "display-432x514")]
+unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
+    let editor = crate::cube_input::editor();
+    let dialog = editor == chaos_ui::KeyboardEditor::Dialog;
+    let left: chaos_ui::HeaderAction = if dialog && !DIALOG_COLLAPSED {
+        (keyboard_icon!("collapse"), toggle_keyboard)
+    } else {
+        (concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_ptr().cast(), back)
+    };
+    let right: chaos_ui::HeaderAction = if dialog {
+        (keyboard_icon!("more"), dialog_options)
+    } else {
+        (keyboard_icon!("confirm"), submit_keyboard)
+    };
+    components::header_backdrop(surface);
+    chaos_ui::watch_header(&components::backend(), &components::image_backend(), surface,
+        editor.title(), left, Some(right))
+}
+
+#[cfg(not(feature = "display-432x514"))]
 unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
     use chaos_ui::KeyboardEditor;
     let editor = crate::cube_input::editor();
@@ -1649,10 +1669,10 @@ unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*cons
         chaos_ui::keyboard_send_action(&b, &components::image_backend(), &components::keyboard_backend(),
             parent, 0, keyboard_icon!("send"), submit_keyboard);
         if DIALOG_COLLAPSED {
-            (ui::overlay_backend().hit_create)(parent, 6, 0, 258, 60, toggle_keyboard);
+            (ui::overlay_backend().hit_create)(parent, 6, 0, chaos_ui::DIALOG_INPUT_WIDTH, 60, toggle_keyboard);
         }
         if DIALOG_OPTIONS {
-            chaos_ui::action_pair(&b, frame.content, 86, "切换语言\0".as_bytes(),
+            chaos_ui::action_pair(&b, frame.content, chaos_ui::KEYBOARD_EDITOR_TOP, "切换语言\0".as_bytes(),
                 "取消输入\0".as_bytes(), Some(switch_dialog_language), Some(cancel_dialog));
         }
     }
