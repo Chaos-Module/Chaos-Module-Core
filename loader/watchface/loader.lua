@@ -150,7 +150,6 @@ local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
 local NATIVE_LOADER = false -- @CHAOS_NATIVE_LOADER@
-local read_target = false -- @CHAOS_READ_TARGET@
 local AUTOSTART_SUPPORTED = TARGET_DEVICE == "p67"
 local MODULE_NAME = "chaos_core"
 local DEVICE_PATH = "/dev/chaos"
@@ -196,6 +195,7 @@ end
 
 local autostart_text
 -- @CHAOS_DEPLOYMENT@
+local read_target = false -- @CHAOS_READ_TARGET@
 
 local function settings_state_text()
   if state.read_only then return "只读检查，未访问设置" end
@@ -268,7 +268,7 @@ function autostart_text()
 end
 
 local function backup_registration(body)
-  if direct_043 then exec("mkdir " .. CHAOS_DIR) end
+  if direct_package then exec("mkdir " .. CHAOS_DIR) end
   for slot = 1, 16 do
     local path = CHAOS_DIR .. "/" .. RC_BACKUP_NAME .. (slot == 1 and "" or "." .. slot)
     local backup, err = read_registration(path)
@@ -424,8 +424,8 @@ local function detect_firmware()
 -- @CHAOS_COMPAT_END@
   -- Merely opening the 043 installer after uninstall must not recreate
   -- /data/chaos. Do not overwrite a pre-existing or unreadable probe.
-  local path = direct_043 and "/data/.chaos-043-version.tmp" or CHAOS_DIR .. "/firmware.txt"
-  if direct_043 then
+  local path = direct_package and "/data/.chaos-043-version.tmp" or CHAOS_DIR .. "/firmware.txt"
+  if direct_package then
     local previous, err = read_registration(path)
     if previous or err then return "未知", false end
   end
@@ -584,7 +584,7 @@ local function staged_matches(path, expected, source)
       end
       a, b = adler_block(chunk, a, b)
       left, processed = left - #chunk, processed + #chunk
-      if direct_043 then
+      if direct_package then
         checkpoint(source and 2 * #chunk or #chunk)
       elseif left > 0 and processed >= 65536 then cooperate(); processed = 0 end
     end
@@ -670,11 +670,11 @@ end
 -- @CHAOS_COMPAT_END@
 -- ===== 安装流水线：每步一拍，让界面在步骤之间转一圈 =====
 local function deployment_steps()
-  if direct_043 and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
+  if direct_package and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
     return nil, "固件版本不匹配"
   end
   return {
-    fast = direct_043,
+    fast = direct_package,
 -- @CHAOS_COMPAT_BEGIN@
     { name = "1 部署独立资源", body = function()
 -- @CHAOS_DIRECT_043@
@@ -716,7 +716,7 @@ local function deployment_steps()
 -- @CHAOS_COMPAT_END@
         return true
       end },
-    { name = "2 保存选项", percent = direct_043 and 76, body = function()
+    { name = "2 保存选项", percent = direct_package and 76, body = function()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
@@ -761,7 +761,7 @@ local function deployment_steps()
           return false, "核心校验失败"
         end
         -- A previously registered startup script still uses the private KO.
-        if read_registration() == build_rc() then return sync_boot_core() end
+        if AUTOSTART_SUPPORTED and read_registration() == build_rc() then return sync_boot_core() end
         return true
       end },
 -- @CHAOS_COMPAT_END@
@@ -785,18 +785,21 @@ local function deployment_steps()
 -- @CHAOS_COMPAT_END@
         append_log("加载 Chaos Core")
         local receipt = CHAOS_DIR .. "/core-registration.state"
-        if direct_043 then
+        if direct_package then
           local previous, err = read_registration(receipt)
           if err or (previous and not remove_file(receipt)) then
             return false, "无法清理旧的注册状态"
           end
         end
-        local command = "insmod " .. (direct_043 and PACKAGE_CORE or CORE_KO_PATH) .. " " .. MODULE_NAME
-        if not exec(direct_043 and command .. " &" or command) then
+        local command = "insmod " .. (direct_package and PACKAGE_CORE or CORE_KO_PATH) .. " " .. MODULE_NAME
+        -- P65 NSH foreground execution returns the loader status. Only
+        -- 10 Pro acknowledges a separate background dispatch here.
+        local background = direct_package and TARGET_DEVICE == "p67"
+        if not exec(background and command .. " &" or command) then
           return false, "insmod失败，请查看日志"
         end
-        if direct_043 then
-          -- NSH only acknowledged dispatch. Yield between polls, and never
+        if direct_package then
+          -- Registration is asynchronous. Yield between polls, and never
           -- issue a second insmod if the first job's outcome is uncertain.
           state.load_pending = true
           local deadline = type(os.time) == "function" and os.time() + 6
@@ -805,8 +808,11 @@ local function deployment_steps()
             -- Core writes this receipt from its UI registration timer. A
             -- successful spawn alone does not mean the launcher has an app.
             local status = read_registration(receipt)
-            if status == "registered\n" then state.load_pending = false; break end
-            if status and status:match("\n$") and status ~= "waiting_ui\n" then
+            if status == "registered\n" and (TARGET_DEVICE ~= "p65" or module_loaded() == true) then
+              state.load_pending = false
+              break
+            end
+            if status and status:match("\n$") and status ~= "waiting_ui\n" and status ~= "registered\n" then
               return false, "应用注册失败，请重启后重试"
             end
             if deadline and os.time() >= deadline then break end
@@ -912,7 +918,7 @@ local function run_autostart(register, auto_progress, visible_page)
     if ok then append_log("片段已注册；请去管理器点击应用/重建，未验证开机执行") end
     return ok, why
   end
-  local ok, err = start_runner({ fast = direct_043, { name = "处理自启动片段", body = operation } },
+  local ok, err = start_runner({ fast = direct_package, { name = "处理自启动片段", body = operation } },
     "请到管理器重建", auto_progress)
   if not ok then set_status(err, V_ERR) end
 end
@@ -929,7 +935,7 @@ if not ready then
   log_file_api()
   append_log(reason)
 else
-  if not direct_043 then exec("mkdir " .. CHAOS_DIR) end
+  if not direct_package then exec("mkdir " .. CHAOS_DIR) end
   local saved = read_all(SETTINGS_ENTRY_CFG)
   if saved and #saved == 1 then state.inject_settings = saved:byte(1) ~= 0 end
   state.inject_launcher = read_all(LAUNCHER_CFG) ~= string.char(0)

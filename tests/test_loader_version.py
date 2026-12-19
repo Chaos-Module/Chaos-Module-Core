@@ -34,7 +34,7 @@ class CoreVersionTests(unittest.TestCase):
         self.assertNotIn('exec("cp ', direct)
         self.assertIn('local PACKAGE_CORE = ASSETS_DIR .. "/chaos_core.bin"', direct)
         self.assertIn('exec("mkdir " .. CHAOS_DIR)', direct)
-        self.assertIn('local command = "insmod " .. (direct_043 and PACKAGE_CORE or CORE_KO_PATH)', direct)
+        self.assertIn('local command = "insmod " .. (direct_package and PACKAGE_CORE or CORE_KO_PATH)', direct)
         other = build.render_loader(*args, firmware_version="4.103.053")
         self.assertNotIn("无效的表盘资源目录", other)
         self.assertIn("resolve_package_dir", other)

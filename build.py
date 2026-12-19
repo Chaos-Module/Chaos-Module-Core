@@ -332,15 +332,18 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
         output.write_text(content)
 
 
-def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = ()) -> list[str]:
-    return CORE_RESOURCES + (["home_content.bin"] if legacy_home else []) + list(bundled)
+def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = (), *, device_id: str = "p67") -> list[str]:
+    # The watch header is composed from live labels and two independent
+    # actions. The band-only composite is not referenced by the watch Core.
+    common = [name for name in CORE_RESOURCES if device_id != "p65" or name != "home_header.bin"]
+    return common + (["home_content.bin"] if legacy_home else []) + list(bundled)
 
 
 def core_asset_directory(target_id: str, source: Path = ASSET_SRC, *, legacy_home: bool = False,
                          bundled: tuple[str, ...] = ()) -> str:
     """Immutable resource namespace, shared verbatim by the KO and installer."""
     digest = hashlib.sha256(target_id.encode() + b"\0")
-    for name in sorted(core_resources(legacy_home, bundled)):
+    for name in sorted(core_resources(legacy_home, bundled, device_id=target_id.split("-")[0])):
         body = (source / name).read_bytes()
         digest.update(name.encode() + b"\0" + len(body).to_bytes(8, "little") + body)
     return "/data/chaos/assets/" + digest.hexdigest()
@@ -377,6 +380,24 @@ def watchface_helper(name: str) -> str:
 
 
 def render_firmware_check(device_id: str, firmware_version: str, *, theme: bool = False) -> str:
+    if (device_id, firmware_version) == ("p65", "3.100.031") and not theme:
+        # REV_INFO is not ro.build.id on this image. The full read-only
+        # property file identifies this build; the native entry also checks
+        # both firmware strings in flash before touching any OS service.
+        profile = tomllib.loads((FIRMWARES_DIR / "p65-3.100.031/profile.toml").read_text())
+        cells = profile["boot_identity"]
+        digest = cells["build_prop_sha256"]
+        if (profile["target_id"] != f"{device_id}-{firmware_version}" or cells["build_prop_bytes"] != 159
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("invalid P65 installer identity")
+        return f"""function()
+  local props, err = read_all("/etc/build.prop")
+  if err or not props then return "未知", false, "无法读取固件版本" end
+  local version = props:match("^ro%.build%.version=([^\\r\\n]+)")
+  local ok = #props == {cells['build_prop_bytes']} and version == TARGET_FIRMWARE
+      and sha256(props) == "{digest}"
+  return version or "未知", ok, ok and "" or "固件版本不匹配"
+end"""
     identity = watchface_identity(device_id, firmware_version, theme=theme)
     if identity is None:
         return "false"
@@ -402,7 +423,8 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
     width, height = display["width"], display["height"]
     if (width, height) not in ((336, 480), (432, 514)):
         raise ValueError("unsupported installer display")
-    if "-- @CHAOS_DEPLOYMENT@" in source:
+    deployment = "-- @CHAOS_DEPLOYMENT@" in source
+    if deployment:
         if source.count("-- @CHAOS_DEPLOYMENT@") != 1:
             raise ValueError("duplicate deployment template")
         source = source.replace("-- @CHAOS_DEPLOYMENT@",
@@ -412,9 +434,8 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         if source.count(token) != 1:
             raise ValueError(f"missing shared {key} marker")
         source = source.replace(token, (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8"))
-    # The 3.101.043 watchface already exposes the standard OS library and
-    # an absolute package directory. Omit compatibility code from the BIN.
-    direct = (device_id, firmware_version) == ("p67", "3.101.043")
+    # Only use the package directly on targets with a verified absolute path.
+    direct = direct_asset_directory(device_id, firmware_version) is not None
     def select_loader_path(match):
         compat, _, standard = match[1].partition("-- @CHAOS_DIRECT_043@\n")
         return standard if direct else compat
@@ -431,7 +452,9 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         marker: json.dumps(core_version),
     }
     if "-- @CHAOS_READ_TARGET@" in source:
-        replacements["false -- @CHAOS_READ_TARGET@"] = render_firmware_check(device_id, firmware_version)
+        preview_only = not deployment and device_id == "p65"
+        replacements["false -- @CHAOS_READ_TARGET@"] = (
+            "false" if preview_only else render_firmware_check(device_id, firmware_version))
     for marker_name, component in {
         'CHAOS_LOG_VIEW': 'log_view',
         'CHAOS_STAGE_PROGRESS': 'stage_progress',
@@ -446,9 +469,9 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
 
 
 def direct_asset_directory(device_id: str, firmware_version: str) -> str | None:
-    if (device_id, firmware_version) != ("p67", "3.101.043"):
+    if (device_id, firmware_version) not in (("p67", "3.101.043"), ("p65", "3.100.031")):
         return None
-    profile = tomllib.loads((FIRMWARES_DIR / "p67-3.101.043/profile.toml").read_text())
+    profile = tomllib.loads((FIRMWARES_DIR / f"{device_id}-{firmware_version}/profile.toml").read_text())
     face = profile["installer"]["watchface_id"]
     if not re.fullmatch(r"[a-zA-Z0-9]{12}", face):
         raise ValueError("invalid installer directory")
@@ -479,7 +502,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
     asset_dir = direct_asset_directory(device_id, firmware_version) or asset_dir
-    required = set(core_resources(legacy_home, bundled) + ["chaos_core.bin"])
+    required = set(core_resources(legacy_home, bundled, device_id=device_id) + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
     if set(payloads) != required:
@@ -490,7 +513,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         if type(size) is not int or size <= 0 or type(checksum) is not int or not 0 <= checksum <= 0xffffffff:
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
-    assets = core_resources(legacy_home, bundled)
+    assets = core_resources(legacy_home, bundled, device_id=device_id)
 
     # Generate embedded resources with lazy loading to avoid memory exhaustion at startup
     # Resources are loaded on-demand via __index metamethod, not pre-loaded into memory
@@ -1074,7 +1097,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     # Copy the resources the loader ships and the core reads.
     resource_bytes = [(name, (assets_out / name).read_bytes())
                       for name in loader_resources(dev_profile["device_id"])
-                      + core_resources(p2_probe, bundled_names)]
+                      + core_resources(p2_probe, bundled_names, device_id=dev_profile["device_id"])]
 
     native_loader = fw_profile["loader"]["type"] == "n67-staged-owned-buffer"
     if native_loader:
@@ -1090,10 +1113,10 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     loader_src = ROOT / "loader" / "watchface" / "loader.lua"
     loader_out = dist_target / "loader.lua"
     core_body = ko_out.read_bytes()
-    # P67 extracts every asset as a file. Duplicating those bytes as Lua
+    # P65 and P67 extract every asset as a file. Duplicating those bytes as Lua
     # instructions keeps several MiB of script data alive at activation and
     # leaves no contiguous buffer for the 336x480 compositor.
-    embedded_res = [] if dev_profile["device_id"] == "p67" else [
+    embedded_res = [] if dev_profile["device_id"] in ("p65", "p67") else [
         (n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and len(b) <= 65536]
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
@@ -1230,7 +1253,7 @@ def main() -> None:
                                    args.regen_assets, args.p2_probe)):
             parser.error("--ui-baseline requires --target only")
         try:
-            if args.target in discover_targets(pending=True):
+            if args.target in discover_targets(pending=True) or args.target == "p65-3.100.031":
                 from toolchain.installer_preview import build_preview
                 result = build_preview(ROOT, args.target, args.ui_baseline,
                                        render_presentation, prepare_target_assets)

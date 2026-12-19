@@ -20,6 +20,8 @@ def verify(ap, rom=None):
     profile = tomllib.loads((ROOT / "profile.toml").read_text())
     assert len(ap) == profile["ap_size_bytes"] and hashlib.sha256(ap).hexdigest() == profile["ap_sha256"]
     boot = profile["boot_identity"]
+    props = ap[0x2FEE6C:0x2FEE6C + boot["build_prop_bytes"]]
+    assert hashlib.sha256(props).hexdigest() == boot["build_prop_sha256"]
     assert boot["readable_start"] == FLASH and boot["readable_end"] == FLASH + len(ap)
     for key, prefix in (("version", b"ro.build.version="), ("build", b"REV_INFO=")):
         start = boot[key + "_address"] - FLASH

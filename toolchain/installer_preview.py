@@ -45,7 +45,8 @@ def build_preview(root: Path, target: str, ota: Path, render, prepare_assets) ->
     profile = tomllib.loads((root / "firmwares" / target / "profile.toml").read_text())
     device_id = profile["device_id"]
     if (profile["target_id"] != target or target != device_id + "-" + profile["firmware_version"]
-            or profile.get("native_ready") is not False or profile.get("preview") != "installer"):
+            or profile.get("preview") != "installer"
+            or (profile.get("native_ready", True) and "preview" not in profile["installer"])):
         raise ValueError("Invalid preview profile")
     device = tomllib.loads((root / "devices" / device_id / "device.toml").read_text())
     display = device["display"]

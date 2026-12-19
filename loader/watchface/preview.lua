@@ -116,6 +116,7 @@ local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local AUTOSTART_SUPPORTED = false
 local read_target = false -- @CHAOS_READ_TARGET@
 state.compatible = false
+state.preview_ram_only = TARGET_DEVICE == "p65"
 state.preview_action = "界面预览 · 查看日志"
 
 local function settings_state_text()

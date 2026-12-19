@@ -11,11 +11,18 @@ TARGET = "p65-3.100.031"
 
 
 class P65Target(unittest.TestCase):
-    def test_pending_target_is_excluded_from_full_core_builds(self):
-        self.assertIn(TARGET, build.discover_targets(pending=True))
-        self.assertNotIn(TARGET, build.discover_targets())
-        with self.assertRaisesRegex(SystemExit, "native ABI"):
-            build.load_target_config(TARGET)
+    def test_standard_target_keeps_exact_identity_and_explicit_entry(self):
+        self.assertIn(TARGET, build.discover_targets())
+        self.assertNotIn(TARGET, build.discover_targets(pending=True))
+        device, profile, symbols = build.load_target_config(TARGET)
+        self.assertEqual(profile["loader"]["constructor_discovery"], "elf_entry")
+        self.assertEqual(device["device_id"], "p65")
+        self.assertTrue(profile["boot_identity"]["match_build"])
+        self.assertNotEqual(profile["installer"]["watchface_id"], profile["installer"]["preview"]["watchface_id"])
+        self.assertIn("nuttx_insmod", {row["name"] for row in symbols})
+        self.assertEqual(build.direct_asset_directory("p65", "3.100.031"),
+                         "/data/app/watchface/market/990000000065/_lua/_Lua")
+        self.assertIsNone(build.direct_asset_directory("p65", "3.100.032"))
 
     def test_manual_core_requires_an_exclusive_target_and_exact_ota(self):
         from contextlib import redirect_stderr

@@ -195,7 +195,8 @@ end
 -- The optional P67 font compatibility endpoint can exist only while Core
 -- is resident. Older deployments may also own the path. Neither permits reload.
 -- 本项目不做 rmmod：卸载会留下悬空的 app 注册链。
-local direct_043 = TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043"
+local direct_package = (TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "3.101.043")
+                    or (TARGET_DEVICE == "p65" and TARGET_FIRMWARE == "3.100.031")
 local function module_loaded()
   if NATIVE_LOADER then
     local ok, native = pcall(io.open, "/dev/chaos_core", "rb")
@@ -212,7 +213,7 @@ local function module_loaded()
     if ok and legacy then legacy:close(); return true end
     -- P67 procfs can interleave records during concurrent registrations.
     -- A torn read is never evidence that a second load or removal is safe.
-    if direct_043 and modules:find("\0", 1, true) then return nil end
+    if direct_package and modules:find("\0", 1, true) then return nil end
     return false
   end
   local ok, legacy = pcall(io.open, DEVICE_PATH, "rb")
