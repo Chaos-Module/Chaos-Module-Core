@@ -147,6 +147,53 @@ fn next_open_recovers_interrupted_publish_but_never_overwrites_a_newer_catalog()
 }
 #[path = "../core/src/platform/p67_apps/snapshot.rs"]
 mod snapshot;
+#[path = "../core/src/platform/p67_apps/preview.rs"]
+mod preview;
+
+#[test]
+fn idle_launcher_can_renew_expired_display_only_after_a_complete_match() {
+    let mut apps = catalog::EMPTY.to_vec();
+    apps.resize(10_000, b' ');
+    put(A, &apps);
+    let display = snapshot::Snapshot::load().unwrap().display_only().unwrap();
+    let mut p = preview::Preview::from_display(display, 100);
+    assert_eq!(p.prepare(true, Some(24_999)), Ok(false));
+    assert!(p.fresh(Some(30_099)));
+    assert!(!p.fresh(Some(30_100)));
+    assert_eq!(p.prepare(false, Some(40_000)), Ok(false));
+    assert!(!p.fresh(Some(101))); // rolling the clock back cannot revive expired rows
+    assert_eq!(p.prepare(true, Some(41_000)), Ok(true));
+    assert!(!p.fresh(Some(41_000)));
+    assert_eq!(p.prepare(false, Some(41_010)), Ok(false)); // interrupted by navigation
+    assert_eq!(p.prepare(true, Some(41_100)), Ok(true));
+    assert!(!p.fresh(Some(41_100)));
+    assert_eq!(p.prepare(true, Some(41_250)), Ok(true));
+    assert!(p.fresh(Some(41_250)));
+    assert_eq!(p.at, 41_100);
+    assert_eq!(p.prepare(true, Some(41_400)), Ok(false));
+    assert!(!p.fresh(None));
+    fs(|s| assert!(s.handles.is_empty()));
+}
+
+#[test]
+fn idle_preparation_does_not_recover_or_accept_changed_data() {
+    put(A, catalog::EMPTY);
+    fs(|s| s.clock.push_back(1));
+    let mut p = unsafe { preview::Preview::capture(snapshot::Snapshot::load().unwrap()) }.unwrap();
+    put(B, catalog::EMPTY);
+    assert_eq!(p.prepare(false, Some(33_000)), Ok(false));
+    assert_eq!(p.prepare(true, Some(33_010)), Err(STALE));
+    assert!(!p.fresh(Some(33_010)));
+    let log = b"/data/chaos/apps.commit\0";
+    put(log, b"unfinished");
+    assert_eq!(p.prepare(false, Some(34_000)), Ok(false));
+    assert_eq!(p.prepare(true, Some(34_100)), Err(STALE));
+    fs(|s| {
+        assert_eq!(s.files[log.as_slice()], b"unfinished");
+        assert!(s.handles.is_empty());
+    });
+}
+
 #[test]
 fn multi_file_transition_preserves_hidden_state_and_refuses_stale_indices() {
     use catalog::{EXCLUDED, HIDDEN};

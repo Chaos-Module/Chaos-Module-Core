@@ -9,6 +9,7 @@ mod installed;
 mod journal;
 mod json;
 mod prefs;
+mod preview;
 mod registry;
 mod removal;
 mod size;
@@ -20,6 +21,7 @@ use catalog::{name, Entry, EXCLUDED, HIDDEN, LIMIT, RESTART};
 use core::{mem, ptr};
 use sha2::{Digest, Sha256};
 use snapshot::{bit, Snapshot};
+use preview::Preview;
 type Result<T> = core::result::Result<T, i32>;
 const BAD: i32 = -74;
 const STALE: i32 = -116;
@@ -81,26 +83,6 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-// The normal registration pass has already parsed the catalog. Keep just the
-// display rows briefly so opening a shortcut need not repeat that disk pass.
-// A paused timer, clock change or failed clock read cannot extend the lease.
-struct Preview {
-    rows: Snapshot,
-    at: u32,
-}
-impl Preview {
-    unsafe fn capture(list: Snapshot) -> Option<Self> {
-        if list.issues != 0 { return None; }
-        Some(Self {
-            rows: list.display_only().ok()?,
-            at: crate::platform::motion_milliseconds()?,
-        })
-    }
-    unsafe fn fresh(&self) -> bool {
-        catalog::preview_fresh(self.at, crate::platform::motion_milliseconds())
-    }
-}
-
 struct State {
     owner: u32,
     delay: u8,
@@ -141,7 +123,7 @@ pub(crate) unsafe fn finish_render() {
     if owner == state.owner && list.issues == 0 && !state.removal.busy() {
         state.preview = match state.recheck.as_ref() {
             // A cancelled or reversed slide does not renew an unverified preview.
-            Some((at, _)) => Some(Preview { rows: list, at: *at }),
+            Some((at, _)) => Some(Preview::from_display(list, *at)),
             None => Preview::capture(list),
         };
     }
@@ -379,7 +361,7 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         && state.detail && !cube_pages::changing_page(owner);
     let preview = state.preview.take().filter(|p| {
         rendering && op == LIST && !state.removal.busy()
-            && (size_redraw || cube_pages::changing_page(owner)) && p.fresh()
+            && (size_redraw || cube_pages::changing_page(owner)) && p.fresh(crate::platform::motion_milliseconds())
     });
     state.recheck = preview.as_ref().map(|p| (p.at, journal::DisplayCheck::new()));
     let mut s = match preview {
@@ -446,8 +428,8 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
 pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, size: u32) -> i32 {
     execute(owner, op, out, size).unwrap_or_else(|e| e)
 }
-/// 150 ms owner timer. Active detail scans do a bounded slice. An idle module
-/// without hidden records does no registry or filesystem work.
+/// 150 ms owner timer. Bound detail scans and display checks separately.
+/// A hidden manager can prepare rows only while Home or More is settled.
 pub(crate) unsafe fn tick() {
     access::tick();
     let moving = cube_pages::pending_redraw() || cube_pages::transitioning()
@@ -465,14 +447,29 @@ pub(crate) unsafe fn tick() {
         return;
     }
     let visible = cube_pages::visible_owner(state.owner);
-    let checking = visible && !moving && state.recheck.is_some();
+    let mut checking = visible && !moving && state.recheck.is_some();
     if !visible {
         state.size_redraw = false;
-        if state.removal.busy() || (!moving && state.delay == 0
-            && state.preview.as_ref().is_some_and(|p| !p.fresh())) {
-            state.preview = None;
-        }
         state.recheck = None;
+        if state.removal.busy() || state.suspended {
+            state.preview = None;
+        } else if let Some(preview) = state.preview.as_mut() {
+            let idle_entry = !moving && state.last.is_some()
+                && (crate::homepage::settled() || cube_pages::on_tools_list());
+            // When Chaos is in the background, only age the lease at the
+            // normal registry cadence. Do no speculative IO during navigation.
+            if !idle_entry && (moving || state.delay != 0) {
+                preview.cancel_renewal();
+            } else {
+                match preview.prepare(idle_entry, crate::platform::motion_milliseconds()) {
+                    Ok(worked) => checking = worked,
+                    Err(_) => {
+                        state.preview = None;
+                        checking = true;
+                    }
+                }
+            }
+        }
     } else if checking {
         // A partial comparison may not renew a preview or start a size scan.
         // A navigation or an action replaces the check with the render it owns.

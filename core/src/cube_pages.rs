@@ -426,6 +426,14 @@ pub(crate) unsafe fn pending_redraw() -> bool {
 }
 
 #[cfg(chaos_application_service)]
+pub(crate) unsafe fn on_tools_list() -> bool {
+    VISIBLE && !DIRTY && matches!(SELECTED, None) && !editor::active()
+        && (&*ptr::addr_of!(PRESENTED)).as_ref().is_some_and(|p| {
+            p.route.owner.is_none() && !p.route.input && p.route.page == 0
+        })
+}
+
+#[cfg(chaos_application_service)]
 pub(crate) unsafe fn changing_page(owner: u32) -> bool {
     (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)
 }
