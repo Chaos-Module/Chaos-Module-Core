@@ -128,6 +128,7 @@ def main():
         tests = [
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
             ("page_settling", "core/src/page_transition/settling.rs", ["chaos_ui"]),
+            ("navigation_gesture", "tests/navigation_gesture.rs", ["chaos_ui"]),
             ("status_rows", "tests/status_rows.rs", ["chaos_ui"]),
             ("transition_runtime", "tests/transition_runtime.rs", []),
             ("theme_indexed","tests/theme_indexed.rs",[]),

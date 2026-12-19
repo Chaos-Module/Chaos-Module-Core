@@ -14,6 +14,7 @@ struct Drag {
     start: Option<i32>,
     last_x: i32,
     last_ms: u32,
+    moved_at: Option<u32>,
     speed: i32,
     vertical: bool,
 }
@@ -24,6 +25,16 @@ pub(super) unsafe fn owns_pointer() -> bool { (&*ptr::addr_of!(DRAG)).is_some() 
 
 pub(super) unsafe fn tracking() -> bool {
     (&*ptr::addr_of!(DRAG)).as_ref().is_some_and(|drag| drag.start.is_some())
+}
+
+// Repeated samples at a stationary finger reset the velocity estimator,
+// but must not hold off visual services indefinitely. This is not a delay
+// on the gesture itself. The next changed coordinate is painted immediately.
+#[cfg(not(chaos_lvgl8))]
+pub(super) unsafe fn recent_input() -> bool {
+    let Some(drag) = (&*ptr::addr_of!(DRAG)).as_ref() else { return false; };
+    !drag.vertical && drag.moved_at.zip(platform::motion_milliseconds())
+        .is_some_and(|(last, now)| now.wrapping_sub(last) < 100)
 }
 
 unsafe fn can_start(object: *mut c_void) -> bool {
@@ -49,8 +60,9 @@ pub(crate) unsafe fn pointer_event(event: *mut c_void) -> bool {
     match code {
         1 if !owns_pointer() && can_start(object) => {
             let Some(origin) = platform::touch_point(event) else { return false; };
+            let moved_at = platform::motion_milliseconds();
             DRAG = Some(Drag { object, origin, start: None, last_x: origin.0,
-                last_ms: platform::motion_milliseconds().unwrap_or(0), speed: 0, vertical: false });
+                moved_at, last_ms: moved_at.unwrap_or(0), speed: 0, vertical: false });
             platform::lvx_object_add_flag(object, super::PRESS_LOCK);
             true
         }
@@ -71,9 +83,12 @@ unsafe fn move_pointer((x, y): (i32, i32)) {
     if drag.vertical { return; }
     let dx = x - drag.origin.0;
     let dy = (y - drag.origin.1).abs();
-    let now = platform::motion_milliseconds().unwrap_or(drag.last_ms);
+    let sample = platform::motion_milliseconds();
+    let now = sample.unwrap_or(drag.last_ms);
     let elapsed = now.wrapping_sub(drag.last_ms);
-    if drag.last_x != x || elapsed >= 80 {
+    let moved = drag.last_x != x;
+    if moved { drag.moved_at = sample; }
+    if moved || elapsed >= 80 {
         drag.speed = (x - drag.last_x) * 1_000 / elapsed.clamp(8, 100) as i32;
         drag.last_x = x;
         drag.last_ms = now;
@@ -89,6 +104,8 @@ unsafe fn move_pointer((x, y): (i32, i32)) {
         drag.start = (&*ptr::addr_of!(TRANSITION)).as_ref().map(|route| route.spring().value());
         FOLLOW_UP = None;
         motion::cancel_tap();
+    } else if !moved {
+        return;
     }
     if let (Some(start), Some(route)) = (drag.start, (&mut *ptr::addr_of_mut!(TRANSITION)).as_mut()) {
         route.follow_drag(start - dx.saturating_sub(SLOP).max(0) * ONE / THEME.screen_w);

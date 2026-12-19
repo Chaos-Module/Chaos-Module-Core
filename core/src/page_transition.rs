@@ -53,11 +53,11 @@ impl PageLayer {
     }
 }
 
-/// Checked only on the UI owner. Let a held swipe keep receiving service
-/// ticks even if the user leaves both layers on screen indefinitely.
+/// Prioritize navigation while the finger moves or the spring advances.
+/// A stationary held swipe still permits periodic visual service ticks.
 #[cfg(not(chaos_lvgl8))]
 pub(crate) unsafe fn animating() -> bool {
-    crate::cube_management::sliding()
+    crate::navigation::pending() || crate::cube_management::sliding()
         || (crate::cube_pages::transitioning() && !crate::navigation::dragging())
 }
 

@@ -73,10 +73,11 @@ static mut FOLLOW_UP: Option<Request> = None;
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut TRANSITION: Option<PageTransition> = None;
 
-/// UI owner only. A held swipe keeps both pages live even between timer ticks.
-#[cfg(chaos_application_service)]
+/// Visual work can wait from the first touch, before a back request or a
+/// horizontal drag has been recognized. A vertical scroll releases this guard.
+#[cfg(not(chaos_lvgl8))]
 pub(crate) unsafe fn pending() -> bool {
-    matches!(PENDING, Some(_))
+    matches!(PENDING, Some(_)) || touch_back::recent_input()
 }
 
 #[cfg(not(chaos_lvgl8))]
