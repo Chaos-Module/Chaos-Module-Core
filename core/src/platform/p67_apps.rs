@@ -107,7 +107,7 @@ struct State {
     last: Option<u32>,
     scan: Option<size::Scan>,
     preview: Option<Preview>,
-    recheck: Option<u32>,
+    recheck: Option<(u32, journal::DisplayCheck)>,
     detail: bool,
     size_redraw: bool,
     watching: bool,
@@ -139,9 +139,9 @@ pub(crate) unsafe fn finish_render() {
     let Some((owner, list)) = (*ptr::addr_of_mut!(RENDER_LIST)).take() else { return; };
     let state = &mut *ptr::addr_of_mut!(STATE);
     if owner == state.owner && list.issues == 0 && !state.removal.busy() {
-        state.preview = match state.recheck {
+        state.preview = match state.recheck.as_ref() {
             // A cancelled or reversed slide does not renew an unverified preview.
-            Some(at) => Some(Preview { rows: list, at }),
+            Some((at, _)) => Some(Preview { rows: list, at: *at }),
             None => Preview::capture(list),
         };
     }
@@ -381,7 +381,7 @@ unsafe fn execute(owner: u32, op: u32, out: *mut Catalog, size: u32) -> Result<i
         rendering && op == LIST && !state.removal.busy()
             && (size_redraw || cube_pages::changing_page(owner)) && p.fresh()
     });
-    state.recheck = preview.as_ref().map(|p| p.at);
+    state.recheck = preview.as_ref().map(|p| (p.at, journal::DisplayCheck::new()));
     let mut s = match preview {
         Some(preview) => preview.rows,
         None if matches!(op, LIST | SYSTEM | SIZE) => Snapshot::listing()?,
@@ -474,22 +474,28 @@ pub(crate) unsafe fn tick() {
         }
         state.recheck = None;
     } else if checking {
-        state.recheck = None;
-        // Do not walk an outdated package directory. A change or read
-        // error gets a normal verified render, including read-only warnings.
-        let current = state.preview.as_ref().is_some_and(|previous| {
-            journal::matches_display(&previous.rows.revision) == Ok(true)
-        });
-        if current {
-            if let (Some(verified), Some(now)) =
-                (state.preview.as_mut(), crate::platform::motion_milliseconds())
-            {
-                verified.at = now;
+        // A partial comparison may not renew a preview or start a size scan.
+        // A navigation or an action replaces the check with the render it owns.
+        let result = match (&mut state.recheck, &state.preview) {
+            (Some((_, check)), Some(old)) => check.advance(&old.rows.revision),
+            _ => Err(STALE),
+        };
+        match result {
+            Ok(None) => {}
+            Ok(Some(true)) => {
+                state.recheck = None;
+                if let (Some(verified), Some(now)) =
+                    (state.preview.as_mut(), crate::platform::motion_milliseconds())
+                {
+                    verified.at = now;
+                }
             }
-        } else {
-            state.scan = None;
-            state.preview = None;
-            cube_pages::refresh_owner(state.owner);
+            Ok(Some(false)) | Err(_) => {
+                state.recheck = None;
+                state.scan = None;
+                state.preview = None;
+                cube_pages::refresh_owner(state.owner);
+            }
         }
     }
     if !visible || !state.detail {

@@ -51,6 +51,55 @@ fn rolled_back() {
     });
 }
 #[test]
+fn display_checks_yield_on_time_or_bytes_without_holding_files() {
+    setup();
+    put(A, &[b'a'; 18_000]);
+    let expected = journal::revision(&journal::snapshot().unwrap());
+    let mut check = journal::DisplayCheck::new();
+    fs(|s| s.clock.extend([100, 102]));
+    assert_eq!(check.advance(&expected), Ok(None));
+    fs(|s| assert!(s.handles.is_empty()));
+    // Without a clock, no tick may consume more than 16 blocks of 512 B.
+    for _ in 0..2 {
+        assert_eq!(check.advance(&expected), Ok(None));
+        fs(|s| assert!(s.handles.is_empty()));
+    }
+    assert_eq!(check.advance(&expected), Ok(Some(true)));
+    fs(|s| assert!(s.handles.is_empty()));
+    put(B, b"Hidden");
+    let mut changed = journal::DisplayCheck::new();
+    assert_eq!(changed.advance(&expected), Ok(None));
+    assert_eq!(changed.advance(&expected), Ok(None));
+    assert_eq!(changed.advance(&expected), Ok(Some(false)));
+    fs(|s| assert!(s.handles.is_empty()));
+}
+
+#[test]
+fn display_check_rejects_interrupted_publication_and_resized_sources() {
+    setup();
+    put(A, &[b'a'; 1200]);
+    let expected = journal::revision(&journal::snapshot().unwrap());
+    let mut check = journal::DisplayCheck::new();
+    fs(|s| s.clock.extend([10, 12]));
+    assert_eq!(check.advance(&expected), Ok(None));
+    put(A, b"changed");
+    assert_eq!(check.advance(&expected), Err(STALE));
+    fs(|s| assert!(s.handles.is_empty()));
+    setup();
+    let expected = journal::revision(&journal::snapshot().unwrap());
+    let mut check = journal::DisplayCheck::new();
+    fs(|s| s.clock.extend([100, 103]));
+    assert_eq!(check.advance(&expected), Ok(None));
+    put(b"/data/chaos/apps.commit\0", b"unfinished");
+    assert_eq!(check.advance(&expected), Err(STALE));
+    fs(|s| assert!(s.handles.is_empty()));
+    setup();
+    put(A, b"");
+    assert_eq!(journal::DisplayCheck::new().advance(&expected), Err(BAD));
+    fs(|s| assert!(s.handles.is_empty()));
+}
+
+#[test]
 fn prepare_or_publish_failure_leaves_both_lists_intact() {
     for phase in 0..5 {
         setup();

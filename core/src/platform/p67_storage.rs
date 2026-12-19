@@ -111,7 +111,7 @@ impl File {
         }
         self.eof()
     }
-    fn eof(&self) -> Result<(), i32> {
+    pub(crate) fn eof(&self) -> Result<(), i32> {
         let mut b = 0u8;
         match unsafe { platform::fs_read(self.0, (&mut b as *mut u8).cast(), 1) } {
             0 => Ok(()),

@@ -72,17 +72,81 @@ pub(super) fn revision(files: &Files) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// Only compare an already parsed, issue-free display snapshot. Read one
-/// bounded file at a time. A change or any error takes the full listing path.
-/// Mutating callers must still obtain their own authoritative snapshot.
-pub(super) fn matches_display(expected: &[u8; 32]) -> Result<bool> {
-    recover()?;
-    let mut hash = Sha256::new();
-    for i in 0..COUNT {
-        include(&mut hash, &read(i)?);
+/// A display-only verification can yield between chunks. Never retain an
+/// open file across UI callbacks. Commands always take a fresh full snapshot.
+pub(super) struct DisplayCheck {
+    hash: Sha256,
+    index: usize,
+    offset: usize,
+    length: usize,
+}
+
+impl DisplayCheck {
+    pub(super) fn new() -> Self {
+        Self { hash: Sha256::new(), index: 0, offset: 0, length: 0 }
     }
-    let current: [u8; 32] = hash.finalize().into();
-    Ok(&current == expected)
+
+    // A live journal needs the normal verified listing and recovery path.
+    // Do not perform a write transaction inside a display refresh slice.
+    fn clean_journal() -> Result<()> {
+        match disk::File::open(LOG, crate::platform::O_RDONLY) {
+            Err(-2) => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Err(STALE),
+        }
+    }
+
+    /// None means more work remains. Bound both bytes and time between
+    /// yields, even if the device clock goes away. A single VFS operation
+    /// can still outlast the budget.
+    pub(super) fn advance(&mut self, expected: &[u8; 32]) -> Result<Option<bool>> {
+        let start = unsafe { crate::platform::motion_milliseconds() };
+        let mut remaining = 16;
+        let mut buffer = [0; 512];
+        Self::clean_journal()?;
+        while self.index < COUNT {
+            let path = &PATHS[self.index];
+            let file = match disk::File::open(path.live, crate::platform::O_RDONLY) {
+                Err(-2) if self.index != 0 && self.offset == 0 => None,
+                other => Some(other?),
+            };
+            if let Some(file) = file {
+                let length = file.seek(0, 2)?;
+                if length == 0 || length > path.limit { return Err(BAD); }
+                if self.offset == 0 {
+                    self.length = length;
+                    self.hash.update((length as u32).to_le_bytes());
+                } else if length != self.length {
+                    return Err(STALE);
+                }
+                file.seek(self.offset, 0)?;
+                while self.offset < length {
+                    let n = buffer.len().min(length - self.offset);
+                    file.read(&mut buffer[..n])?;
+                    self.hash.update(&buffer[..n]);
+                    self.offset += n;
+                    remaining -= 1;
+                    if self.offset < length && spent(start, remaining) { return Ok(None); }
+                }
+                file.eof()?;
+            } else {
+                include(&mut self.hash, &[]);
+                remaining -= 1;
+            }
+            self.index += 1;
+            self.offset = 0;
+            if self.index < COUNT && spent(start, remaining) { return Ok(None); }
+        }
+        Self::clean_journal()?;
+        let current: [u8; 32] = core::mem::take(&mut self.hash).finalize().into();
+        Ok(Some(&current == expected))
+    }
+}
+
+fn spent(start: Option<u32>, remaining: usize) -> bool {
+    remaining == 0 || start.is_some_and(|s| unsafe {
+        crate::platform::motion_milliseconds().is_some_and(|now| now.wrapping_sub(s) >= 2)
+    })
 }
 
 pub(super) fn empty_catalog() -> bool {
