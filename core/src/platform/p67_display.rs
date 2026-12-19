@@ -2,6 +2,8 @@
 mod layout;
 pub(crate) mod grid;
 pub(crate) mod theme;
+#[cfg(chaos_application_service)]
+pub(crate) mod control;
 pub(crate) mod home;
 pub(crate) mod texture;
 pub(crate) mod cursor;

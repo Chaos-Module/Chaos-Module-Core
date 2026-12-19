@@ -658,6 +658,8 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             platform::p67_display::grid::poll();
             crate::cube_development::background::tick();
             platform::p67_display::theme::tick();
+            #[cfg(chaos_application_service)]
+            platform::p67_display::control::tick();
         }
     }
     #[cfg(chaos_application_service)]
