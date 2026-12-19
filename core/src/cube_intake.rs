@@ -1,6 +1,9 @@
 //! Stage reviewed Cube packages and their native images in the Core worker.
 //! Bundles are pinned by hash. Only a designated external slot accepts signed updates.
 
+#[cfg(chaos_application_service)]
+#[path = "cube_dispatch.rs"]
+mod dispatch;
 #[path = "cube_resources.rs"]
 mod resources;
 #[path = "cube_storage.rs"]
@@ -187,6 +190,36 @@ pub(crate) fn connect_mailbox(mailbox: crate::connect::Mailbox) -> Option<&'stat
     }
 }
 
+#[cfg(chaos_application_service)]
+static NOTICES: dispatch::Notices<COUNT> = dispatch::Notices::new();
+
+/// A notification only schedules a check. process_package still validates
+/// the request, digest, lifecycle state and owner as for a regular scan.
+#[cfg(chaos_application_service)]
+pub(crate) fn connect_published(destination: crate::connect::Mailbox) {
+    use crate::connect::Mailbox::*;
+    match destination {
+        Incoming(i) | Load(i) | Stop(i) => NOTICES.post(Some(i)),
+        StatusRequest => NOTICES.post(None),
+        _ => {}
+    }
+}
+
+#[cfg(chaos_application_service)]
+pub(crate) fn ui_finished(index: usize) {
+    NOTICES.post(Some(index));
+}
+
+#[cfg(chaos_application_service)]
+fn activity() -> dispatch::Activity {
+    use crate::connect::p67::{status, Status};
+    match status() {
+        Status::Connected => dispatch::Activity::Connected,
+        Status::Starting | Status::Listening => dispatch::Activity::Listening,
+        _ => dispatch::Activity::Off,
+    }
+}
+
 struct WorkerSlot<'a> {
     package: &'a ApprovedPackage,
     #[cfg(feature = "signed-updates")]
@@ -316,9 +349,10 @@ fn update_watch(index: usize, change: impl Fn(u8) -> Option<u8>) -> bool {
     let Some(state) = WATCH_STATES.get(index) else {
         return false;
     };
-    state
-        .try_update(Ordering::AcqRel, Ordering::Acquire, change)
-        .is_ok()
+    let changed = state.try_update(Ordering::AcqRel, Ordering::Acquire, change).is_ok();
+    #[cfg(chaos_application_service)]
+    if changed { NOTICES.post(Some(index)); }
+    changed
 }
 
 pub(crate) fn request_watch_start(index: usize) -> bool {
@@ -486,8 +520,12 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     storage::collect_legacy_images(&slots);
     let mut catalog_published = false;
     let mut published = None;
+    #[cfg(chaos_application_service)]
+    let mut targeted_rounds = 0u8;
     loop {
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
+            #[cfg(chaos_application_service)]
+            if !NOTICES.take(index) && targeted_rounds != 0 { continue; }
             if !slot.storage_ready { slot.prepare(); }
             if slot.storage_ready {
                 process_package(index, package, slot, driver_ready);
@@ -529,6 +567,25 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         // Module switches apply on the UI owner; their preference file is
         // written here so no UI callback ever opens a file.
         crate::touch_palm::flush();
+        #[cfg(chaos_application_service)]
+        {
+            // Give an unannounced local request a full scan even under a
+            // sustained stream of phone traffic. Never sleep with open files.
+            if targeted_rounds < 8 {
+                let waiting = slots.iter().any(|s| matches!(s.pending,
+                    Pending::Enable | Pending::Remove | Pending::Close));
+                if NOTICES.wait(POLL_US, waiting, activity, delay) {
+                    targeted_rounds += 1;
+                    continue;
+                }
+            } else {
+                delay(1_000);
+                targeted_rounds = 0;
+                continue;
+            }
+            targeted_rounds = 0;
+        }
+        #[cfg(not(chaos_application_service))]
         delay(POLL_US);
         // Skip expensive filesystem scans only after startup and completed work.
         // Watch actions and lease release interrupt the wait at the normal tick.
@@ -536,6 +593,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             && slots.iter().all(|s| matches!(s.pending, Pending::Idle) && !s.auto)
         {
             for _ in 1..5 {
+                #[cfg(chaos_application_service)]
+                if NOTICES.posted() || !matches!(activity(), dispatch::Activity::Off) { break; }
                 if !cube_runtime::idle_backoff_requested()
                     || WATCH_STATES.iter().any(|s| s.load(Ordering::Acquire) & WATCH_BITS != 0)
                 { break; }

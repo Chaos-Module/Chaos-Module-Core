@@ -58,6 +58,7 @@ class CubeProbe(CoreProbe):
         self.resource_trial = root + b"/.resources-trial"
         self.expected_constructor_resources = {}
         self.io_yields = 0
+        self.notice_wait = 0
         self.worker_instruction_budget = 30_000_000
         self.registrations = []
         self.device_write = None
@@ -77,6 +78,15 @@ class CubeProbe(CoreProbe):
             assert not self.ui_phase
             self.io_yields += 1
             return 0
+        # Hold an uneventful sequence of atomic notification checks to the
+        # same one-second worker boundary used by the file-based fixtures.
+        if microseconds in (10_000, 25_000, 100_000):
+            assert not self.ui_phase and not self.handles
+            self.notice_wait += microseconds
+            if self.notice_wait < 1_000_000:
+                return 0
+            microseconds = 1_000_000
+        self.notice_wait = 0
         return super().sleep(microseconds)
 
     def boot(self, image):

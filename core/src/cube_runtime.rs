@@ -547,6 +547,12 @@ struct Mailbox {
 unsafe impl Sync for Mailbox {}
 
 impl Mailbox {
+    fn finish(&self, _index: usize) {
+        self.state.store(FINISHED, Ordering::Release);
+        #[cfg(chaos_application_service)]
+        crate::cube_intake::ui_finished(_index);
+    }
+
     const fn new() -> Self {
         Self {
             state: AtomicU8::new(IDLE),
@@ -646,7 +652,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
                         }
                         Some(false) => {
                             mailbox.outcome.get().write(Outcome::DeactivationFailed);
-                            mailbox.state.store(FINISHED, Ordering::Release);
+                            mailbox.finish(index);
                             continue;
                         }
                         Some(true) => {}
@@ -654,7 +660,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
                 }
             }
             mailbox.outcome.get().write(transition(index, action));
-            mailbox.state.store(FINISHED, Ordering::Release);
+            mailbox.finish(index);
         }
     }
     cube_pages::repaint();
