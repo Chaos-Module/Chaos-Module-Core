@@ -230,7 +230,10 @@ def verify(ap,build):
     english,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(192,60) and n['style'].get(7)==72]
     m.click(english);m.tick(150);assert_scroll((330,170),176)
     m.frame(4_000)
-    m.click(header_button(258));m.tick(150)
+    # The visible header must still commit edits queued before the next repaint.
+    confirm = header_button(258)
+    raw_key('X');raw_key('Y')
+    m.click(confirm);m.tick(150)
     caller, = (h for h,n in m.nodes.items() if under(h,root) and n['text']=='混合输入测试')
     assert not visible(caller)
     m.frame(64)
@@ -241,13 +244,13 @@ def verify(ap,build):
     assert max(first,231 + 249 * 2 // 3) < last < 480,last
     assert visible(caller)
     m.frame(4_000)
-    assert '混合输入测试' in labels(root) and 'qwE “' in labels(root)
+    assert {'混合输入测试','qwE “XY'} <= labels(root),labels(root)
     m.select('混合输入测试');m.tick(150)
     m.select('中');m.select('R')
     # Header back cancels edits and restores prior accepted test value.
     back=header_button(6)
     m.click(back);m.tick(150);m.frame(4_000)
-    assert '混合输入测试' in labels(root) and 'qwE “' in labels(root) and 'qwE “r' not in labels(root)
+    assert {'混合输入测试','qwE “XY'} <= labels(root) and 'qwE “XYr' not in labels(root)
     tap(visible_row('数字测试'))
     numeric, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,271))
     numeric_editor, = (h for h,n in m.nodes.items() if n['parent']==m.nodes[numeric]['parent']
@@ -267,8 +270,10 @@ def verify(ap,build):
     # The demo opts into a percent suffix. The accepted bytes stay numeric.
     tap(visible_row('数字测试'));m.frame(4_000)
     assert {'数字输入','调整至','12%'} <= labels(root),labels(root)
-    tap(header_button(258));m.frame(4_000)
-    assert '12' in labels(root) and '12%' not in labels(root)
+    confirm = header_button(258)
+    raw_key('8')
+    tap(confirm);m.frame(4_000)
+    assert '128' in labels(root) and '128%' not in labels(root),labels(root)
     # Collapsing a conversation keeps the draft and does not accept it.
     tap(visible_row('对话测试'));m.frame(4_000)
     assert {'对话','输入消息'} <= labels(root),labels(root)
@@ -298,12 +303,13 @@ def verify(ap,build):
     assert 'Q' in labels(root) and 'a' in labels(root)
     send, = (h for h,n in m.nodes.items() if visible(h) and n['events']
              and n.get('size')==(60,60) and n['style'][7]==270 and n['style'][8]==0 and m.nodes[n['parent']]['size']==(336,60))
+    raw_key('B')
     tap(send);m.frame(4_000)
-    assert {'对话测试','a','12','qwE “'} <= labels(root),labels(root)
+    assert {'对话测试','ab','128','qwE “XY'} <= labels(root),labels(root)
     tap(visible_row('对话测试'));m.frame(4_000)
     tap(header_button(258));m.frame(4_000)
     tap(visible_row('取消输入'));m.frame(4_000)
-    assert '对话测试' in labels(root) and 'a' in labels(root)
+    assert '对话测试' in labels(root) and 'ab' in labels(root)
 
     # Pause during dismissal after a second Back. Neither the retired editor
     # nor the pending return may run after the page resumes.
