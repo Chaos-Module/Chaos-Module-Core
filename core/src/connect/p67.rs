@@ -1,4 +1,4 @@
-//! P67 worker. The watch UI opts in and owns every authorization decision.
+//! Classic Bluetooth worker. The watch UI opts in and owns every authorization decision.
 
 use super::{
     device::DeviceMailboxes,
@@ -266,8 +266,27 @@ impl Serial for Socket {
     }
 }
 
+#[cfg(chaos_p65)]
+extern "C" fn connection_callback(
+    app: *mut c_void, address: *const u8, channel: u16, port: u16, state: u32,
+) {
+    // P65 reports disconnected=0 and connected=2. Only PTY-open supplies a name.
+    if state == 0 {
+        unsafe { EVENTS.capture(app, address, 1, channel, port, ptr::null()) }
+    }
+}
+
+#[cfg(chaos_p65)]
+extern "C" fn proxy_callback(
+    app: *mut c_void, address: *const u8, channel: u16, port: u16, name: *const u8,
+) {
+    unsafe { EVENTS.capture(app, address, 0, channel, port, name) }
+}
+
+#[cfg(not(chaos_p65))]
 extern "C" fn connection_callback(_: *mut c_void, _: *const u8, _: u16, _: u16, _: u32) {}
 
+#[cfg(not(chaos_p65))]
 extern "C" fn proxy_callback(
     app: *mut c_void,
     address: *const u8,

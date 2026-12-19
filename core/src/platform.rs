@@ -22,6 +22,8 @@ pub(crate) mod p67_apps;
 pub mod identity;
 #[cfg(chaos_p65)]
 mod p65_usage;
+#[cfg(all(chaos_p65, feature = "cube-intake"))]
+mod p65_pty;
 #[cfg(chaos_p65)]
 pub(crate) unsafe fn read_data_usage(output: *mut u8, len: u32) -> i32 {
     p65_usage::read(SYMBOLS.nuttx_statfs, output, len)
