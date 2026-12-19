@@ -35,8 +35,15 @@ struct Config {
     alpha: u32,
 }
 impl Config {
+    fn clear_dial(self) -> bool {
+        cfg!(chaos_p65) && self.flags & 64 != 0 && self.flags & 15 != 0
+    }
+    fn uses_frame(self) -> bool {
+        self.back.is_some() || self.clear_dial()
+    }
     fn frozen(self) -> bool {
-        (self.back.is_some() || self.glass.is_some() || self.flags & KEEP_SNAPSHOT != 0)
+        !self.clear_dial()
+            && (self.back.is_some() || self.glass.is_some() || self.flags & KEEP_SNAPSHOT != 0)
             && (self.back.is_none() || self.period == 0)
             && (self.glass.is_none() || self.glass_period == 0)
     }
@@ -211,7 +218,7 @@ unsafe fn reclaim() {
     { done &= home::watch_art::retire(&mut batch); }
     #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     { done &= home::battery::retire(&mut batch); }
-    if !SETTINGS.is_some_and(|c| c.back.is_some()) {
+    if !SETTINGS.is_some_and(Config::uses_frame) {
         for image in &mut *ptr::addr_of_mut!(FRAMES) {
             done &= image.retire(&mut batch);
         }
@@ -273,7 +280,13 @@ pub(crate) extern "C" fn configure_split(
         let next = Config {
             owner,
             flags,
-            period,
+            // The clear mode has no filter callback. Separate watch activities
+            // still need the native dial, with the same idle backoff as V3.
+            period: if cfg!(chaos_p65) && flags & 64 != 0 && period == 0 {
+                500
+            } else {
+                period
+            },
             glass_period,
             back,
             glass,
@@ -303,40 +316,86 @@ unsafe fn visible(p: u32) -> bool {
     w > 0 && h > 0 && x < W as i32 && y < H as i32 && x.saturating_add(w) > 0 && y.saturating_add(h) > 0
 }
 
+// Compare the small sample first. A changed dial needs one full-resolution
+// copy while we still hold its native snapshot. The glass filter can reuse
+// the sample, and the front buffer never references the borrowed pixels.
+#[cfg(chaos_p65)]
+unsafe fn capture_clear(
+    raw: &mut [u32; AREA],
+    id: u32,
+    bg: &mut Cache,
+    batch: &mut Batch,
+    now: u32,
+) -> Option<u32> {
+    let next = ACTIVE ^ 1;
+    let mut hash = 0;
+    let captured = display::clear_dial(raw, |sample, bytes, stride| {
+        hash = cache::signature(sample);
+        if !bg.changed(id, hash) {
+            return true;
+        }
+        let mut copied = false;
+        FRAMES[next].paint(batch, W, H, false, |out| {
+            copied = display::copy_dial(bytes, stride, out);
+        }).is_some() && copied
+    });
+    if !captured || id != home::dial_id() || bg.expired(platform::motion_milliseconds().unwrap_or(now)) {
+        return None;
+    }
+    if bg.changed(id, hash) {
+        ACTIVE = next;
+        FRAME_ID = FRAME_ID.wrapping_add(1);
+    }
+    bg.publish(id, hash);
+    Some(hash)
+}
+
 unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, sliding: bool) {
     let id = home::dial_id();
     let bg = &mut *ptr::addr_of_mut!(CACHE);
     let buttons = &mut *ptr::addr_of_mut!(GLASS_CACHE);
-    let back = cfg.back.filter(|_| {
-        // A fully opened real-time panel also follows animated dials. Use
-        // one adaptive probe for all visible consumers, never one per panel.
-        if sliding
-            || (cfg.period != 0
-                && bg.ready
-                && roots
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &p)| cfg.flags & (1 << i.min(3)) != 0 && visible(p)))
-        {
-            return bg.live_due(now, id, cfg.period);
-        }
+    // All visible consumers share a single adaptive probe, even when a
+    // live panel is fully open and the dial underneath is still animating.
+    let back_due = if !cfg.uses_frame() {
+        false
+    } else if sliding
+        || (cfg.period != 0
+            && bg.ready
+            && roots
+                .iter()
+                .enumerate()
+                .any(|(i, &p)| cfg.flags & (1 << i.min(3)) != 0 && visible(p)))
+    {
+        bg.live_due(now, id, cfg.period)
+    } else {
         roots
             .iter()
             .enumerate()
             .any(|(i, &root)| root != 0 && cfg.flags & (1 << i.min(3)) != 0)
             && bg.due(now, id, cfg.period, false)
-    });
+    };
     let shown = !sliding
         && ((cfg.flags & 16 != 0 && visible(roots[1]))
             || (cfg.flags & 32 != 0 && visible(roots[0]) && visible(home::style_button(roots[0]))));
     let glass = cfg
         .glass
         .filter(|_| shown && buttons.due(now, id, cfg.glass_period, true));
-    if back.is_none() && glass.is_none() {
+    if !back_due && glass.is_none() {
         return;
     }
     let raw = &mut *ptr::addr_of_mut!(RAW.0);
-    let (id, hash) = if let Some(source) = FROZEN {
+    let clock = || platform::motion_milliseconds().unwrap_or(now);
+    let source = FROZEN;
+    #[cfg(chaos_p65)]
+    let source = if back_due && cfg.clear_dial() {
+        let Some(hash) = capture_clear(raw, id, bg, batch, now) else {
+            return;
+        };
+        Some((id, hash))
+    } else {
+        source
+    };
+    let (id, hash) = if let Some(source) = source {
         source
     } else {
         if !display::thumbnail(raw) || id != home::dial_id() {
@@ -349,8 +408,7 @@ unsafe fn update(cfg: Config, now: u32, roots: [u32; 5], batch: &mut Batch, slid
         source
     };
     let working = &mut *ptr::addr_of_mut!(WORK.0);
-    let clock = || platform::motion_milliseconds().unwrap_or(now);
-    if let Some(filter) = back {
+    if let Some(filter) = cfg.back.filter(|_| back_due) {
         if !bg.changed(id, hash) {
             bg.publish(id, hash);
         } else if !bg.expired(clock()) {
@@ -444,7 +502,7 @@ pub(crate) unsafe fn tick() {
             || (cfg.flags & 16 != 0 && visible(roots[1])),
     );
     let mut sliding = false;
-    if cfg.period != 0 && cfg.back.is_some() {
+    if cfg.period != 0 && cfg.uses_frame() {
         for (i, &root) in roots.iter().enumerate() {
             if root != 0 && cfg.flags & (1 << i.min(3)) != 0 {
                 // Lazy tiles can first appear mid-swipe. Attach only the
@@ -506,22 +564,23 @@ pub(crate) unsafe fn tick() {
         return;
     }
     update(cfg, now, roots, &mut batch, false);
-    let texture = if CACHE.ready && cfg.back.is_some() {
+    let texture = if CACHE.ready && cfg.uses_frame() {
         FRAMES[ACTIVE].handle()
     } else {
         0
     };
     let transparent = cfg.flags & 64 != 0;
+    let clear_native = transparent && texture == 0;
     let mut dirty = if REFRESH_PREVIEWS { cfg.flags & 14 } else { 0 };
     REFRESH_PREVIEWS = false;
     for (i, &p) in roots.iter().enumerate() {
         let enabled = cfg.flags & (1 << i.min(3)) != 0 && (texture != 0 || transparent);
-        if apply_layer(i, if enabled { p } else { 0 }, transparent, texture) {
+        if apply_layer(i, if enabled { p } else { 0 }, clear_native, texture) {
             dirty |= 1 << i;
         }
     }
     let parents = core::array::from_fn(|i| {
-        if transparent || LAYERS[i].texture != 0 {
+        if clear_native || LAYERS[i].texture != 0 {
             LAYERS[i].parent
         } else {
             0
@@ -537,7 +596,8 @@ pub(crate) unsafe fn tick() {
     }
     #[cfg(chaos_p65)]
     if home::watch_art::update(roots[1], parents[1] != 0,
-        (cfg.flags & 16 != 0 && material().is_some()).then_some(cfg.alpha),
+        ((cfg.flags & 16 != 0 && material().is_some()) || (transparent && parents[1] != 0))
+            .then_some(cfg.alpha),
         backdrop(), FRAME_ID, &mut batch) {
         dirty |= 2;
     }

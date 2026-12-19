@@ -8,7 +8,7 @@ pub(crate) use super::framebuffer::{ioctl, power, seek};
 pub(crate) mod cursor;
 #[path = "p67_display/thumbnail.rs"]
 mod thumbnail;
-pub(crate) use thumbnail::thumbnail;
+pub(crate) use thumbnail::{clear_dial, copy_dial, thumbnail};
 #[path = "p67_display/layout.rs"]
 mod layout;
 pub(crate) use layout::launcher;
