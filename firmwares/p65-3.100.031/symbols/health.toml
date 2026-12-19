@@ -1,0 +1,11 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "fitness_reload_vigor"
+address = 0x0C7400B5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void)"
+status = "static_recovered"
+evidence = "Vigor UI init C7401F4 and refresh C74038C call C7400B4 with no arguments. C67EDE0 reads the dated v1 view, 24 + 380 bytes. The updater publishes charts and kcal, steps, hours and minutes at 3C3BB760 + 4/70/DC/148."

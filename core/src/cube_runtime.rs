@@ -106,12 +106,10 @@ struct HostV1 {
     scene_split: crate::cube_development::background::SplitConfigure,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     theme: unsafe extern "C" fn(u32,u32,u32,u32,*mut platform::watch_display::theme::List)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     health: unsafe extern "C" fn(u32,u32,u32,u32,u32,u32)->i32,
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
-    #[cfg(chaos_p65)]
-    reserved_health: [usize; 2],
     #[cfg(any(chaos_application_service, chaos_p65))]
     applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
     #[cfg(chaos_application_service)]
@@ -141,9 +139,9 @@ const _: () = {
     assert!(mem::offset_of!(HostV1,request_numeric)==80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     assert!(mem::offset_of!(HostV1, health) == 236);
-    #[cfg(chaos_surface_services)]
+    #[cfg(any(chaos_surface_services, chaos_p65))]
     assert!(mem::offset_of!(HostV1, health_record) == 240);
     #[cfg(all(chaos_surface_services,not(chaos_application_service)))]
     assert!(mem::size_of::<HostV1>() == 244);
@@ -161,7 +159,6 @@ const _: () = {
             && mem::offset_of!(HostV1, media_defaults) == 224
             && mem::offset_of!(HostV1, scene_split) == 228
             && mem::offset_of!(HostV1, theme) == 232
-            && mem::offset_of!(HostV1, reserved_health) == 236
             && mem::offset_of!(HostV1, applications) == 244
             && mem::offset_of!(HostV1, reserved_local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
@@ -239,12 +236,10 @@ impl HostV1 {
             scene_split: crate::cube_development::background::configure_split,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             theme:platform::watch_display::theme::command,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             health:platform::p67_health::command,
-            #[cfg(chaos_surface_services)]
+            #[cfg(any(chaos_surface_services, chaos_p65))]
             health_record:platform::p67_health::record,
-            #[cfg(chaos_p65)]
-            reserved_health: [0; 2],
             #[cfg(any(chaos_application_service, chaos_p65))]
             applications:platform::p67_apps::command,
             #[cfg(chaos_application_service)]

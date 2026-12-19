@@ -2,6 +2,9 @@ use super::{
     codec::*,
     storage::{load, pair, Bytes, View},
 };
+#[cfg(chaos_p65)]
+const HISTORY: &[u8] = b"/data/fitness/view/sleep/view_sleep_v1\0";
+#[cfg(not(chaos_p65))]
 const HISTORY: &[u8] = b"/data/fitness/view/sleep/view_sleep_v2\0";
 const HISTORY_TEMP: &[u8] = b"/data/chaos/sleep-history.stage\0";
 const DETAIL_TEMP: &[u8] = b"/data/chaos/sleep-detail.stage\0";
@@ -25,6 +28,8 @@ pub(super) fn set(day: Day, before: u32, hours: u32, deep: u32) -> Result<u32, i
     if value != hours * 3600 {
         return Err(-17);
     }
+    #[cfg(chaos_p65)]
+    super::p65::ensure_view(true)?;
     pair(
         View {
             path,
@@ -48,9 +53,15 @@ pub(super) fn set(day: Day, before: u32, hours: u32, deep: u32) -> Result<u32, i
     Ok(value)
 }
 
-fn notify(day: Day) -> bool {
+fn notify(_day: Day) -> bool {
     use crate::platform;
-    let packet = [0x15u32, day.now, day.date];
+    #[cfg(not(chaos_p65))]
+    let packet = [0x15u32, _day.now, _day.date];
+    // P65 app_data_update declares one byte. The sleep listener consumes
+    // exactly the type byte and reloads the dated history on the UI thread.
+    #[cfg(chaos_p65)]
+    let packet = [0x15u8];
+    let bytes = core::mem::size_of_val(&packet);
     unsafe {
         // Open the existing instance with our own nonblocking publisher fd.
         // Never register a new topic or reuse a fitness-task descriptor.
@@ -58,9 +69,9 @@ fn notify(day: Day) -> bool {
         if fd < 0 {
             return false;
         }
-        let sent = platform::fs_write(fd, packet.as_ptr().cast(), 12);
+        let sent = platform::fs_write(fd, packet.as_ptr().cast(), bytes as _);
         let closed = platform::fs_close(fd);
-        sent == 12 && closed == 0
+        sent == bytes as _ && closed == 0
     }
 }
 
@@ -81,6 +92,8 @@ pub(super) fn edit(
     let mut detail = Bytes::zeroed((stages.len().max(1) + STAGE).min(MAX_STAGE))?;
     let (n, m, _) = prepare_sleep(day, wanted, &view, &stages, &mut next, &mut detail)?;
     let saved = read_sleep(day, &next[..n], &detail[..m])?;
+    #[cfg(chaos_p65)]
+    super::p65::ensure_view(true)?;
     pair(
         View {
             path,

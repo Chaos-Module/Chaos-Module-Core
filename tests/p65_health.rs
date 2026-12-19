@@ -57,7 +57,7 @@ fn short_history_and_stages_never_alias_a_neighbour() {
         Err(-95)
     );
     history[n..n + 28].fill(0x5a);
-    put(&mut history, 16, 2);
+    codec::put(&mut history, 16, 2);
     assert_eq!(
         prepare_sleep(
             DAY,
@@ -103,4 +103,91 @@ fn pending_stand_only_applies_when_active() {
         let t = Totals::read([0, slot << 24], 4, standing, hour).unwrap();
         assert_eq!((t.kcal, t.hours), (kcal, expected));
     }
+}
+
+include!("p67_storage_fixture.rs");
+#[path = "../core/src/platform/p67_health/p65.rs"]
+mod p65;
+#[path = "../core/src/platform/p67_health/storage.rs"]
+mod storage;
+fn same_day(day: Day) -> bool {
+    day.date == DAY.date && fs(|s| s.clock.pop_front() != Some(0))
+}
+const VIGOR_FILE: &[u8] = b"/data/fitness/view/vigor/20261212_vigor_v1\n\0";
+#[test]
+fn first_save_and_interleaved_vigor_edits() {
+    let mut edit = p65::activity(DAY, None).unwrap();
+    assert_eq!(p65::current(DAY), Ok(0));
+    fs(|s| assert!(s.files.is_empty()));
+    edit.changed = CALORIES | INTENSITY | STAND;
+    edit.calories = 345;
+    edit.intensity = 30;
+    edit.standing = 5;
+    let later = Day {
+        now: DAY.now + 90,
+        ..DAY
+    };
+    let mut saved = p65::activity(later, Some(edit)).unwrap();
+    assert_eq!(p65::activity(later, None), Ok(saved));
+    assert_eq!(p65::set(later, 0, 1256), Ok(1256));
+    saved.changed = STAND;
+    assert_eq!(p65::activity(later, Some(saved)), Err(STALE));
+    assert_eq!(p65::set(later, 0, 598), Err(STALE));
+    fs(|s| {
+        assert_eq!(s.reloads, 2);
+        assert!(s.handles.is_empty());
+        assert_eq!(s.files.len(), 1);
+        let b = &s.files[VIGOR_FILE];
+        assert_eq!(u32_at(b, 8), later.now);
+        assert_eq!(u32_at(b, HEADER + 4), 345);
+        assert_eq!(u32_at(b, HEADER + 8), 30 | (5 << 16));
+    });
+}
+#[test]
+fn preserve_chart_pending_and_tail_and_never_overwrite_truncated_data() {
+    p65::set(DAY, 0, 120).unwrap();
+    let mut raw = fs(|s| s.files[VIGOR_FILE].clone());
+    raw[HEADER + COUNTS + 3] = 48;
+    raw[HEADER + DELTA] = 70;
+    raw[HEADER + DELTA + 2] = 6;
+    raw[HEADER + DELTA + 6] = 1;
+    raw[HEADER + 15..HEADER + HOUR_FLAGS].fill(0x5a);
+    raw[VIGOR - 16..].fill(0xab);
+    put(VIGOR_FILE, &raw);
+    assert_eq!(p65::current(DAY), Ok(190));
+    assert_eq!(p65::set(DAY, 190, 69), Err(-16));
+    assert_eq!(p65::set(DAY, 190, 230), Ok(230));
+    codec::put(&mut raw, HEADER, 160);
+    let mut edit = p65::activity(DAY, None).unwrap();
+    assert_eq!((edit.calories, edit.standing), (6, 1));
+    edit.changed = CALORIES | STAND;
+    edit.calories = 26;
+    edit.standing = 4;
+    p65::activity(DAY, Some(edit)).unwrap();
+    codec::put(&mut raw, HEADER + 4, 20);
+    raw[HEADER + 10] = 3;
+    fs(|s| assert_eq!(s.files[VIGOR_FILE], raw));
+    raw.pop();
+    put(VIGOR_FILE, &raw);
+    assert_eq!(p65::set(DAY, 230, 50), Err(INVALID));
+    fs(|s| assert_eq!(s.files[VIGOR_FILE], raw));
+}
+#[test]
+fn rollback_vigor_after_midnight_and_skip_failed_refresh() {
+    fs(|s| s.clock.extend([1, 0]));
+    assert_eq!(p65::set(DAY, 0, 414), Err(STALE));
+    fs(|s| {
+        assert!(s.files.is_empty());
+        assert_eq!(s.reloads, 0);
+    });
+    p65::set(DAY, 0, 414).unwrap();
+    fs(|s| s.fail_sync = true);
+    assert_eq!(p65::set(DAY, 414, 200), Err(-5));
+    fs(|s| s.clock.extend([1, 0]));
+    assert_eq!(p65::set(DAY, 414, 200), Err(STALE));
+    assert_eq!(p65::current(DAY), Ok(414));
+    fs(|s| {
+        assert_eq!(s.files.len(), 1);
+        assert_eq!(s.reloads, 1);
+    });
 }

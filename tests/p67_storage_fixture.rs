@@ -10,6 +10,8 @@ struct Fs {
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     handles: BTreeMap<i32, (Vec<u8>, usize)>,
     clock: std::collections::VecDeque<u32>,
+    #[cfg(chaos_p65)]
+    reloads: usize,
     fail_rename: bool,
     fail_on: Option<Vec<u8>>,
     interrupt_on: Option<Vec<u8>>,
@@ -28,6 +30,8 @@ mod generated_symbols {
         pub user_memalign: unsafe extern "C" fn(u32, u32) -> *mut u8,
         pub user_free: unsafe extern "C" fn(*mut u8),
         pub capture_lseek: unsafe extern "C" fn(i32, i64, u32) -> i64,
+        #[cfg(chaos_p65)]
+        pub fitness_reload_vigor: unsafe extern "C" fn(),
         pub nuttx_fsync: unsafe extern "C" fn(i32) -> i32,
     }
     unsafe extern "C" fn alloc(_: u32, n: u32) -> *mut u8 {
@@ -62,10 +66,16 @@ mod generated_symbols {
             }
         })
     }
+    #[cfg(chaos_p65)]
+    unsafe extern "C" fn reload() {
+        fs(|s| s.reloads += 1);
+    }
     pub const SYMBOLS: Symbols = Symbols {
         user_memalign: alloc,
         user_free: release,
         capture_lseek: seek,
+        #[cfg(chaos_p65)]
+        fitness_reload_vigor: reload,
         nuttx_fsync: sync,
     };
 }
@@ -133,6 +143,12 @@ mod platform {
     pub unsafe fn fs_close(fd: i32) -> i32 {
         fs(|s| s.handles.remove(&fd).unwrap());
         0
+    }
+    #[cfg(chaos_p65)]
+    pub mod directory {
+        pub fn ensure_directory(path: &[u8]) -> bool {
+            path.starts_with(b"/data/fitness") && path.ends_with(&[0])
+        }
     }
     pub mod native_modules {
         use super::*;

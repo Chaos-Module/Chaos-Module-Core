@@ -5,7 +5,15 @@ use crate::platform::{
     p67_storage::{self, File},
 };
 pub(super) use p67_storage::matches;
-pub(super) type Bytes = p67_storage::Buffer<MAX_VIEW>;
+pub(super) type Bytes = p67_storage::Buffer<
+    {
+        if MAX_VIEW > super::codec::MAX_STAGE {
+            MAX_VIEW
+        } else {
+            super::codec::MAX_STAGE
+        }
+    },
+>;
 const IO: i32 = -5;
 pub(super) fn load(path: &[u8], limit: usize, optional: bool) -> Result<Bytes, i32> {
     p67_storage::load(path, limit, optional)
@@ -122,7 +130,7 @@ pub(super) fn pair(
 
 /// V3 keeps the timeline in the history file. Re-check any in-flight native
 /// view before and after publishing, and never roll back over a newer writer.
-#[cfg(any(chaos_p67_v4, test))]
+#[cfg(any(chaos_p67_v4, chaos_p65, test))]
 pub(super) fn single(view: View<'_>, ready: impl Fn() -> Result<(), i32>) -> Result<(), i32> {
     view.stage(view.next)?;
     ready()?;

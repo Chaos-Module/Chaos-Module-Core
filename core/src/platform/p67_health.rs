@@ -1,29 +1,60 @@
-//! P67 adapter for signed-off foreground local fitness edits.
+//! Firmware adapters for signed-off foreground local fitness edits.
 //! All buffers are scoped to one synchronous call on the UI thread.
 mod codec;
 mod details;
 mod vitality;
 pub(crate) use details::Edit;
+#[cfg(not(chaos_p65))]
 mod guard;
+#[cfg(not(chaos_p65))]
 mod live;
-#[cfg(not(chaos_p67_v4))]
-mod sleep;
+#[cfg(chaos_p65)]
+mod p65;
+#[cfg(chaos_p65)]
+use p65 as live;
+#[cfg(chaos_p65)]
+use p65 as steps;
 #[cfg(chaos_p67_v4)]
 mod history_v3;
+#[cfg(not(chaos_p67_v4))]
+mod sleep;
 #[cfg(chaos_p67_v4)]
 mod sleep_v3;
 #[cfg(chaos_p67_v4)]
 use sleep_v3 as sleep;
+#[cfg(not(chaos_p65))]
 mod steps;
 mod storage;
-use crate::{cube_intake, cube_pages, cube_runtime, generated_symbols::SYMBOLS, platform};
+use crate::{cube_intake, cube_pages, cube_runtime, platform};
 use codec::{Day, STALE};
 
 fn today() -> Result<Day, i32> {
     let (t, d) = platform::calendar::snapshot().ok_or(-5)?;
     let now = u32::try_from(t).map_err(|_| -22)?;
-    let offset = unsafe { core::ptr::read_volatile(SYMBOLS.fitness_timezone as *const i32) };
     let elapsed = d.hour * 3600 + d.minute * 60 + d.second;
+    #[cfg(not(chaos_p65))]
+    let offset = unsafe {
+        core::ptr::read_volatile(crate::generated_symbols::SYMBOLS.fitness_timezone as *const i32)
+    };
+    #[cfg(chaos_p65)]
+    let offset = {
+        // Recover the offset from the same validated local snapshot. This
+        // works on either side of UTC midnight and avoids a second RTC read.
+        let years = d.year - 1970;
+        let days = years * 365 + (d.year - 1969) / 4 + d.day - 1
+            + (1..d.month)
+                .map(|m| platform::calendar::month_days(d.year, m))
+                .sum::<u32>();
+        let local = days
+            .checked_mul(86400)
+            .and_then(|n| n.checked_add(elapsed))
+            .ok_or(STALE)?;
+        let seconds = i32::try_from(i64::from(local) - t).map_err(|_| STALE)?;
+        if seconds % 900 != 0 {
+            return Err(STALE);
+        }
+        seconds / 900
+    };
     if !(-48..=56).contains(&offset)
         || now.checked_add_signed(offset * 900).ok_or(-22)? % 86400 != elapsed
     {
