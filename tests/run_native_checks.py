@@ -133,6 +133,7 @@ def main():
             ("status_rows", "tests/status_rows.rs", ["chaos_ui"]),
             ("transition_runtime", "tests/transition_runtime.rs", []),
             ("theme_indexed","tests/theme_indexed.rs",[]),
+            ("dial_pixels", "core/src/platform/p67_display/dial_pixels.rs", []),
             ("scene_pixels","tests/scene_pixels.rs",[]),
             ("card_order","tests/card_order.rs",[]),
             ("health_views","tests/health_views.rs",[]),

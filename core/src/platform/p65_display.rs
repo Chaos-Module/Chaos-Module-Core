@@ -6,6 +6,9 @@ use core::{ffi::c_void, mem::transmute, ptr};
 pub(crate) use super::framebuffer::{ioctl, power};
 #[path = "p67_display/cursor.rs"]
 pub(crate) mod cursor;
+#[path = "p67_display/thumbnail.rs"]
+mod thumbnail;
+pub(crate) use thumbnail::thumbnail;
 
 fn data_range(p: usize, size: usize) -> bool {
     platform::live_record(p as u32, size as u32)

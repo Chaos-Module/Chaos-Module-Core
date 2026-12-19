@@ -476,6 +476,41 @@ def verify(ap, rom=None):
         assert hashlib.sha256(rom).hexdigest() == "0c6de4bb49c30eddb696405a6299f106c995060f5c29ed248b496d5ab210c37e"
         cpu.mem_map(0x300000, len(rom))
         cpu.mem_write(0x300000, rom)
+        # Exercise the stock borrow/render/return logic, including the
+        # three busy bits. Model only the dial renderer and LVGL leaves.
+        dial, pool, view = 0x3C46C060, 0x3C4793E4, ram+0xB700
+        images = [ram+0xB800+i*0x40 for i in range(3)]
+        draws, drops = [], []
+        def dial_service(cpu, pc, size, user):
+            a, b, c = [cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2)]
+            result = {0x37AB0C: 0, 0x378BA4: 432, 0x378BB8: 514}.get(pc, 0)
+            if pc == 0x1C149C14:
+                assert a == view and b == 15 and c in images
+                draws.append(c)
+                result = rendered
+            if pc == 0x0C77C9F8:
+                drops.append(a)
+            cpu.reg_write(UC_ARM_REG_R0, result)
+            cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+        hooks = [cpu.hook_add(UC_HOOK_CODE, dial_service, begin=pc, end=pc)
+                 for pc in (0x37AB0C, 0x378BA4, 0x378BB8, 0x1C149C14, 0x0C77C9F8)]
+        put(dial, 0)
+        for i, image_ptr in enumerate(images):
+            put(pool+8*i, image_ptr, 0xA4)
+        assert not call("dial_snapshot")
+        put(dial, view)
+        rendered = 0
+        assert not call("dial_snapshot") and drops == draws == [images[0]]
+        assert get(pool+4) == 0xA4
+        rendered = 1
+        assert [call("dial_snapshot") for _ in range(4)] == images + [0]
+        assert draws[1:] == images and not call("dial_snapshot_return", view)
+        for i in (2, 0, 1):
+            assert get(pool+8*i+4) == 0xA5
+            assert call("dial_snapshot_return", images[i]) == 1
+            assert get(pool+8*i+4) == 0xA4 and drops[-1] == images[i]
+        for hook in hooks:
+            cpu.hook_del(hook)
         # Run the stock installed-app walker and name/context queries with
         # synthetic data. The only registry leaf modeled is the name map.
         proxy, installed, info, pkg, entries, ctx = [ram + 0x5000 + i*512 for i in range(6)]
