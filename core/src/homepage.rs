@@ -67,10 +67,21 @@ pub unsafe fn mount(root:*mut c_void) {
     resume();
 }
 pub unsafe fn resume() {
+    resume_home(true);
+}
+
+#[cfg(chaos_target_generated)]
+pub(crate) unsafe fn after_pop() {
+    // The retained tree is already on screen. Keep /proc reads and module
+    // callbacks out of the last frame. A changed owner must still be rebuilt.
+    resume_home(false);
+}
+
+unsafe fn resume_home(immediate: bool) {
     if ROOT.is_null() {return;}
     VISIBLE=true;
     if TIMER.is_null() {TIMER=platform::lv_timer_create(tick,1000,ptr::null_mut());}
-    refresh();
+    if immediate || TIMER.is_null() { refresh(); } else { repaint(); }
 }
 pub unsafe fn pause() {
     #[cfg(chaos_target_generated)]

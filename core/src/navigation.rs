@@ -387,7 +387,7 @@ unsafe fn pop() {
     STACK[DEPTH] = Page::EMPTY;
     DEPTH -= 1;
     set_visible(STACK[DEPTH].layer.canvas, true);
-    STACK[DEPTH].resume();
+    if DEPTH == 0 { homepage::after_pop(); } else { STACK[DEPTH].resume(); }
 }
 
 unsafe fn finish_transition() {
