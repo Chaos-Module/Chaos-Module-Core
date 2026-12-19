@@ -55,7 +55,7 @@ def build_release(host, target: str) -> Path:
             packages = result["cube_intake"]["packages"]
             if {p["id"]: p["package_sha256"] for p in packages} != approved:
                 raise ValueError(f"{variant} approval mismatch")
-            installer = stage / "core" / f"chaos-{variant}.bin"
+            installer = stage / "core" / ("chaos-little.bin" if variant == "core" else "chaos-full.bin")
             shutil.copyfile(output / "chaos-installer.bin", installer)
             digest = host.sha256_file(installer)
             if digest != result["installer"]["sha256"]:

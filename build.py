@@ -1117,9 +1117,16 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     preview_stats = write_preview(preview_source / "loader_main.bin", preview_path)
 
     installer_out = dist_target / "chaos-installer.bin"
+    installer_profile = fw_profile
+    if output_dir is not None and bundle_cubes:
+        edition = "Little" if catalog_only else "Full"
+        installer = dict(fw_profile["installer"])
+        installer["watchface_title"] = f"Chaos {edition} {target_id}"
+        installer_profile = {**fw_profile, "installer": installer}
+        report["edition"] = edition
     build_installer_package(
         target_id=target_id,
-        fw_profile=fw_profile,
+        fw_profile=installer_profile,
         loader_path=loader_out,
         resources=package_resources,
         out_path=installer_out,
@@ -1194,7 +1201,7 @@ def main() -> None:
     parser.add_argument("--regen-assets", action="store_true",
                         help="Re-derive device images from design/Chaos/ before building")
     parser.add_argument("action", nargs="?", choices=["release"])
-    parser.add_argument("--release", action="store_true", help="Publish Core, full installer and official Cubes")
+    parser.add_argument("--release", action="store_true", help="Publish Little and Full installers and official Cubes")
     args = parser.parse_args()
 
     if args.release or args.action:

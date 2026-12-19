@@ -20,13 +20,18 @@ python3 build.py --all --release
 每个目标单独输出到 `dist/release/<target>/`。以文件管理为例：
 
 ```text
-core/chaos-core.bin
+core/chaos-little.bin
 core/chaos-full.bin
 cube/Chaos-Module-FileManagement/Chaos-Module-FileManagement.cube
 manifest.json
 ```
 
-两个安装表盘使用同一表盘 ID，任选其一。仅 Core 版不内置任何 Cube（含键盘），保留同批独立包的审批信息。完整版内置当前目标支持的全部公开业务 Cube。私有扩展包单独发行。普通构建仍默认内置键盘。
+两个安装表盘使用同一表盘 ID，任选其一。私有扩展包单独发行。普通开发构建仍默认内置键盘。
+
+- **Little 精简包** 只带 Core 和运行资源，包含 ChaosConnect 及同批模块的审批摘要。所有 Cube（包括键盘）均由手机按需传送。适合节省手环存储。
+- **Full 全量包** 内含当前目标全部公开业务 Cube。优先从安装器恢复，仍需通过完整校验。表盘原件占用的空间随表盘保留。
+
+手机端移除会删除已部署的 Cube 归档、运行映像及模块资源，保留设置与业务数据。手环上的关闭开关只停止运行。换用 Little 不会主动清空已有部署。
 
 清单记录安装包和独立包的 SHA-256、模块提交及跳过项。每次成功构建会替换该目标的分发目录，`--clean` 也会清理它。构建后运行 `python3 tests/verify_release.py p67-3.101.043` 可逐字节核对安装表盘和独立包。
 
