@@ -331,98 +331,132 @@ local function ready_for_changes()
 end
 
 -- @CHAOS_COMPAT_BEGIN@
--- ===== 表盘包目录解析 =====
--- p67-4.103.053 注入的 SCRIPT_PATH 是 io.open 读不了的虚拟前缀（B:1/_lua/_Lua/），
--- 但安装后的包文件实际落在 /data/app/watchface/market/<id>/。优先信任 SCRIPT_PATH，
--- 读不到 chaos_core.bin 时用 nsh 列目录发现真实解包位置。
--- 注意：nsh 在 os.execute 内支持 > 重定向，但 find -type d 兼容性差；
---       改用 ls 枚举条目名，配合逐一 io.open 探测，始终写到 /tmp/ 保证可写。
+-- 资源部署（净室方案，行为规格来自对 Canopus band-11 安装器的只读研究）：
+--   • p67-4.103.053 真机事实：market 目录 io.open 不可读（VFS 审计包装拒绝），
+--     SCRIPT_PATH 是虚拟前缀，io.open 与 nsh cp 都可能 open_rdfd failed: 2，
+--     nsh 无 find 命令；ls > 重定向到 /data/chaos 可用，条目带尾斜杠。
+--   • Canopus 方案：固件把 io.open 换成 Lua 包装闭包，原始 C opener 保留为
+--     该闭包的第 1 个上值；恢复原始 opener 后即可直读受限路径。
+--     本目标符号库无实测 opener 地址，故由 p67_v4.lua 以「上值 + C 函数性状」
+--     恢复出 _G._chaos_open，不做地址强校验；错拿上值只会读失败。
+--   • 安全兜底：无论直读还是 cp，落盘产物一律经 staged_matches 的
+--     size + Adler-32 清单校验后才提交，错读不可能写坏目标。
 local MARKET_ROOT = "/data/app/watchface/market"
-
-local function path_readable(path)
-  local ok, fh = pcall(io.open, path, "rb")
-  if ok and fh then fh:close(); return true end
-  return false
-end
-
--- 安装器以 _lua/_Lua/<name> 打包所有资源；设备解压时保留该子路径，
--- 所以包内文件的真实位置是 MARKET_ROOT/<id>/_lua/_Lua/<name>，
--- 而非 MARKET_ROOT/<id>/<name>。每次探测都同时检查两种布局。
 local LUA_SUBDIR = "_lua/_Lua/"
 
-local function probe_dir(base)
-  -- base 末尾含 /
-  if path_readable(base .. LUA_SUBDIR .. "chaos_core.bin") then
-    return base .. LUA_SUBDIR
-  end
-  if path_readable(base .. "chaos_core.bin") then
-    return base
-  end
-  return nil
-end
-
-local function resolve_package_dir()
-  append_log("[调试] SCRIPT_PATH=" .. tostring(SCRIPT_PATH))
-  -- 1. 非虚拟路径：SCRIPT_PATH 直接可读（其他固件）
-  if type(SCRIPT_PATH) == "string" then
-    if path_readable(SCRIPT_PATH .. "chaos_core.bin") then
-      append_log("[调试] 包目录: SCRIPT_PATH")
-      return SCRIPT_PATH
+local function market_ids()
+  local ids = {}
+  local seen = {}
+  local function add(id)
+    if type(id) == "string" and #id > 0 and id:find("[^%w]") == nil and not seen[id] then
+      seen[id] = true
+      ids[#ids + 1] = id
     end
-    append_log("[调试] SCRIPT_PATH 下无 chaos_core.bin")
   end
-  -- 2. ls 枚举 market 子目录。
-  --    写到 /data/chaos/（由 mkdir 步骤保证存在）而非 /tmp/（NuttX 无此目录）。
   local listing_path = CHAOS_DIR .. "/market.lst"
   pcall(os.remove, listing_path)
   os.execute("ls " .. MARKET_ROOT .. " > " .. listing_path)
   local listing = read_all(listing_path, "r")
-  append_log("[调试] ls结果: " .. tostring(listing and listing:gsub("\n","\\n") or "nil"))
+  pcall(os.remove, listing_path)
   if type(listing) == "string" then
+    append_log("[调试] ls结果: " .. tostring(listing:gsub("\n", "\\n")))
     for entry in listing:gmatch("[^%s\r\n]+") do
-      local base = MARKET_ROOT .. "/" .. entry .. "/"
-      local found = probe_dir(base)
-      if found then
-        append_log("[调试] 包目录(ls): " .. found)
-        return found
-      end
+      add((entry:gsub("/+$", "")))
     end
   end
-  -- 3. find 兜底：搜 chaos_core.bin，从完整路径倒推目录。
-  local find_path = CHAOS_DIR .. "/core_loc.lst"
-  pcall(os.remove, find_path)
-  os.execute("find " .. MARKET_ROOT .. " -name chaos_core.bin > " .. find_path)
-  local found_text = read_all(find_path, "r")
-  if type(found_text) == "string" then
-    for raw_line in found_text:gmatch("[^\r\n]+") do
-      local line = raw_line:match("^%s*(.-)%s*$")
-      local dir = line:match("^(.*)/[^/]+$")
-      if dir and dir ~= "" and dir ~= MARKET_ROOT then
-        append_log("[调试] 包目录(find): " .. dir .. "/")
-        return dir .. "/"
-      end
-    end
-  end
-  -- 4. 已知包 id 兜底（从历史崩溃栈帧提取）；同时检查 _lua/_Lua/ 子目录
-  for _, id in ipairs({"979820260926", "926029268329296"}) do
-    local base = MARKET_ROOT .. "/" .. id .. "/"
-    local found = probe_dir(base)
-    if found then
-      append_log("[调试] 包目录(hardcoded): " .. found)
-      return found
-    end
-  end
-  append_log("[调试] 未找到包目录")
-  return nil
+  for _, id in ipairs({"979820260926", "926029268329296"}) do add(id) end
+  return ids
 end
 
--- ===== 包内大文件复制 =====
--- p67-4.103.053：
---   • io.open 对 market 目录无读权限
---   • find / ls 重定向不可用（find 命令不存在，ls > 重定向无效）
---   • SCRIPT_PATH（如 B:6/_lua/_Lua/）对 io.open 不可读，
---     但 nsh cp 命令可以直接使用该路径（LVGL src= 也用这条路径加载图片）
--- 因此：直接 cp SCRIPT_PATH/<name> → dest.new → mv dest，完全绕过 io.open。
+local function package_sources(name)
+  local sources = {}
+  if type(SCRIPT_PATH) == "string" then sources[#sources + 1] = SCRIPT_PATH .. name end
+  for _, id in ipairs(market_ids()) do
+    sources[#sources + 1] = MARKET_ROOT .. "/" .. id .. "/" .. LUA_SUBDIR .. name
+    sources[#sources + 1] = MARKET_ROOT .. "/" .. id .. "/" .. name
+  end
+  return sources
+end
+
+local cp_source_prefix
+
+local function stage_body(body, tmp, expected)
+  local out, _, code = io.open(tmp, "wb")
+  if not out and code == 2 then
+    exec("mkdir " .. CHAOS_DIR)
+    out = io.open(tmp, "wb")
+  end
+  if not out then return false end
+  local ok_write = true
+  local offset, length = 1, #body
+  while offset <= length do
+    local chunk_end = math.min(offset + 65535, length)
+    local ok, wrote = pcall(function() return out:write(body:sub(offset, chunk_end)) end)
+    if not ok or not wrote then ok_write = false; break end
+    offset = chunk_end + 1
+    if direct_package then checkpoint(chunk_end - offset + 65635) end
+  end
+  local ok_close, closed = pcall(out.close, out)
+  if not ok_write or not ok_close or not closed then return false end
+  return staged_matches(tmp, expected)
+end
+
+-- 直读通道：经恢复的原始 opener 一次性读出包内资源（清单校验在落盘后进行）。
+local function read_package_resource(src, expected)
+  local open = _G._chaos_open
+  if type(open) ~= "function" then return nil end
+  local ok, file = pcall(open, src, "rb")
+  if not ok or not file then return nil end
+  local ok_read, body = pcall(file.read, file, expected and expected.size + 1 or "*a")
+  local ok_close = pcall(file.close, file)
+  if not ok_read or type(body) ~= "string" or not ok_close then return nil end
+  if expected and #body ~= expected.size then return nil end
+  return body
+end
+
+local function commit_staged(tmp, dest)
+  local ok, err = commit_file(tmp, dest)
+  if not ok then pcall(os.remove, tmp) end
+  return ok, err
+end
+
+local function deploy_via_cp(name, dest)
+  append_log("[调试] 部署 " .. name)
+  local tmp = dest .. ".new"
+  local expected = PAYLOADS and PAYLOADS[name]
+  local sources = {}
+  if cp_source_prefix then sources[#sources + 1] = cp_source_prefix .. name end
+  for _, src in ipairs(package_sources(name)) do sources[#sources + 1] = src end
+  local failures = {}
+  for _, src in ipairs(sources) do
+    pcall(os.remove, tmp)
+    -- 通道一：原始 opener 直读 + 暂存校验。
+    local body = read_package_resource(src, expected)
+    if type(body) == "string" and stage_body(body, tmp, expected) then
+      cp_source_prefix = src:match("^(.*)/[^/]+$")
+      append_log("[调试] 源路径(直读): " .. src)
+      local ok, err = commit_staged(tmp, dest)
+      if ok then append_log("[调试] ✓ 直读部署成功: " .. dest) end
+      return ok, err
+    end
+    -- 通道二：nsh cp + 暂存校验（opener 不可用或直读失败时）。
+    if body == nil and exec("cp " .. src .. " " .. tmp) and staged_matches(tmp, expected) then
+      cp_source_prefix = src:match("^(.*)/[^/]+$")
+      append_log("[调试] 源路径(cp): " .. src)
+      if not exec("mv " .. tmp .. " " .. dest) then
+        pcall(os.remove, tmp)
+        return false, "mv 失败: " .. dest
+      end
+      append_log("[调试] ✓ cp部署成功: " .. dest)
+      return true
+    end
+    pcall(os.remove, tmp)
+    failures[#failures + 1] = src
+  end
+  append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
+  return false, "部署失败: " .. name
+end
+
 -- @CHAOS_COMPAT_END@
 -- 按清单分块校验可读的暂存文件，再提交到目标路径。
 -- Validate bounded blocks. Each string.byte call returns 16 bytes at once,
@@ -477,38 +511,37 @@ local function staged_matches(path, expected, source)
 end
 
 -- @CHAOS_COMPAT_BEGIN@
+-- cp 部署：逐候选源实测。market 目录 io.open 不可读、SCRIPT_PATH 是
+-- 虚拟前缀，都无法预先探测；唯一可靠的判定是把文件 cp 到 /data/chaos
+-- 下的暂存路径（io.open 可读），再按清单校验大小与 Adler-32。
+-- 校验通过的源路径缓存下来：同一安装流程里后续资源直接优先复用。
+local cp_source_prefix
+
 local function deploy_via_cp(name, dest)
   append_log("[调试] cp方式部署 " .. name)
   local tmp = dest .. ".new"
-  pcall(os.remove, tmp)
-  -- 源路径优先级：
-  -- 1. resolve_package_dir（其他固件/非虚拟路径）
-  -- 2. SCRIPT_PATH（p67-4.103.053 虚拟路径，nsh cp 可用）
-  local package_dir = resolve_package_dir()
-  local src
-  if package_dir then
-    src = package_dir .. name
-    append_log("[调试] 源路径(resolve): " .. src)
-  elseif type(SCRIPT_PATH) == "string" then
-    src = SCRIPT_PATH .. name
-    append_log("[调试] 源路径(SCRIPT_PATH): " .. src)
-  else
-    return false, "无法确定源路径: " .. name
-  end
-  if not exec("cp " .. src .. " " .. tmp) then
+  local expected = PAYLOADS and PAYLOADS[name]
+  local sources = {}
+  if cp_source_prefix then sources[#sources + 1] = cp_source_prefix .. name end
+  for _, src in ipairs(package_sources(name)) do sources[#sources + 1] = src end
+  local failures = {}
+  for _, src in ipairs(sources) do
     pcall(os.remove, tmp)
-    return false, "cp 失败: " .. src
-  end
-  if not staged_matches(tmp, PAYLOADS and PAYLOADS[name]) then
+    if exec("cp " .. src .. " " .. tmp) and staged_matches(tmp, expected) then
+      cp_source_prefix = src:match("^(.*)/[^/]+$")
+      append_log("[调试] 源路径: " .. src)
+      if not exec("mv " .. tmp .. " " .. dest) then
+        pcall(os.remove, tmp)
+        return false, "mv 失败: " .. dest
+      end
+      append_log("[调试] ✓ cp部署成功: " .. dest)
+      return true
+    end
     pcall(os.remove, tmp)
-    return false, "暂存资源校验失败 " .. name
+    failures[#failures + 1] = src
   end
-  if not exec("mv " .. tmp .. " " .. dest) then
-    pcall(os.remove, tmp)
-    return false, "mv 失败: " .. dest
-  end
-  append_log("[调试] ✓ cp部署成功: " .. dest)
-  return true
+  append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
+  return false, "cp 失败: " .. name
 end
 
 -- @CHAOS_COMPAT_END@

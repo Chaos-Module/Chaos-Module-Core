@@ -37,7 +37,8 @@ class CoreVersionTests(unittest.TestCase):
         self.assertIn('local command = "insmod " .. (direct_package and PACKAGE_CORE or CORE_KO_PATH)', direct)
         other = build.render_loader(*args, firmware_version="4.103.053")
         self.assertNotIn("无效的表盘资源目录", other)
-        self.assertIn("resolve_package_dir", other)
+        self.assertIn("deploy_via_cp", other)
+        self.assertIn("package_sources", other)
 
     def test_p67_043_does_not_include_v4_compatibility_setup(self):
         source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")

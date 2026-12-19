@@ -155,3 +155,39 @@ end
 if type(os.rename) == "function" then
     print("[chaos-loader] os.rename=" .. tostring(os.rename))
 end
+
+-- ===== io.open 读通道恢复 =====
+-- 行为规格（来自对 Canopus band-11 安装器的只读研究，独立实现）：
+-- 该系列固件把 io.open 替换为带 VFS 路径审计的 Lua 包装闭包，
+-- 原始 C opener 保留为该闭包的第 1 个上值；受限路径（market 解包目录、
+-- 设备节点）只能经原始 opener 访问。
+-- 本目标符号库没有实测的 opener 地址可供强校验（区别于 Canopus 的
+-- PROFILE.io_open 匹配），因此采用三层兜底：
+--   1) 上值必须是 C 函数（getinfo what=="C"），排除取到另一个 Lua 包装；
+--   2) io.open 本身已是 C 函数时直接使用，不做任何替换；
+--   3) 经该 opener 读到的每个部署产物仍必须通过清单 size + Adler-32
+--      校验（staged_matches），错拿上值只会导致部署失败，不会写坏目标。
+_G._p67_io_recover_result, _G._chaos_open = (function()
+    local D = debug
+    if type(D) ~= "table" or type(D.getupvalue) ~= "function" or type(D.getinfo) ~= "function" then
+        return "debug unavail", nil
+    end
+    if type(io) ~= "table" or type(io.open) ~= "function" then
+        return "no io.open", nil
+    end
+    local open = io.open
+    local wrapped = D.getinfo(open, "S")
+    if type(wrapped) ~= "table" then return "no info", nil end
+    if wrapped.what == "C" then return "unwrapped", open end
+    local _, original = D.getupvalue(open, 1)
+    if type(original) ~= "function" then return "no upvalue", nil end
+    local original_info = D.getinfo(original, "S")
+    if type(original_info) ~= "table" or original_info.what ~= "C" then
+        return "upvalue not C", nil
+    end
+    return "OK " .. tostring(original), original
+end)()
+print("[chaos-loader] io.recover: " .. tostring(_G._p67_io_recover_result))
+if type(_G._chaos_open) == "function" then
+    print("[chaos-loader] control io.open=" .. tostring(_G._chaos_open))
+end
