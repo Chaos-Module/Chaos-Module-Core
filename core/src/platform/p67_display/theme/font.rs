@@ -10,7 +10,6 @@ static mut FACES: [u32; CAP] = [0; CAP];
 static mut FAMILY: [u8; 16] = *b"ChaosUI-0000000\0";
 static mut GEN: u32 = 0;
 static mut SLOT: u8 = 0;
-static mut LAST: u32 = 0;
 static mut READY: bool = false;
 unsafe fn manager() -> Result<u32, i32> {
     let fm = word(S.type_manager as u32, 0);
@@ -113,10 +112,10 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
     if SLOT == 0 {
         return Ok(true);
     }
-    if READY && now.wrapping_sub(LAST) < 450 {
-        return Ok(true);
-    }
-    LAST = now;
+    // Re-scan on every UI tick. Quick-app views can create their labels after
+    // the theme page has finished, so a long throttle would briefly show the
+    // fallback MiSans before the replacement family is attached.
+    let _ = now;
     let pm = manager()?;
     let mut need = [false; CAP];
     let mut found = false;
@@ -130,13 +129,9 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
         return Err(-11);
     }
     let open: unsafe extern "C" fn(*const u8, u32, u32) -> u32 = transmute(S.type_open);
-    let mut made = 0;
     for (i, &required) in need.iter().enumerate() {
         if !required || FACES[i] != 0 {
             continue;
-        }
-        if made == 2 {
-            return Ok(false);
         }
         let p = open(ptr::addr_of!(FAMILY).cast(), i as u32 + 8, 0);
         if !valid(p, 40) {
@@ -154,10 +149,10 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
             return Err(-22);
         }
         FACES[i] = p;
-        made += 1;
     }
     // Font creation can change the list. Walk it again after the last factory call.
     let mut applied = 0;
+    let mut complete = true;
     visit(pm, |p, r, base, i| {
         let ours = FACES[i];
         if ours != 0 && family(r) && ft(base) {
@@ -168,9 +163,11 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
                 applied += 1
             } else if current == replacement {
                 applied += 1
+            } else {
+                complete = false
             }
         }
     })?;
-    READY = applied != 0;
+    READY = applied != 0 && complete;
     Ok(READY)
 }

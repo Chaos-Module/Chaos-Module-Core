@@ -44,6 +44,10 @@ pub(crate) struct DeviceMailboxes {
     terminal: Option<(u32, crate::platform::terminal::Session)>,
     #[cfg(chaos_application_service)]
     next_terminal_lease: u32,
+    #[cfg(chaos_application_service)]
+    delivery: Option<super::delivery::Transaction>,
+    #[cfg(chaos_application_service)]
+    next_delivery_token: u32,
 }
 
 impl DeviceMailboxes {
@@ -56,6 +60,10 @@ impl DeviceMailboxes {
             terminal: None,
             #[cfg(chaos_application_service)]
             next_terminal_lease: 1,
+            #[cfg(chaos_application_service)]
+            delivery: None,
+            #[cfg(chaos_application_service)]
+            next_delivery_token: 1,
         }
     }
 
@@ -69,6 +77,8 @@ impl DeviceMailboxes {
                 length: 0,
                 terminal: None,
                 next_terminal_lease: 1,
+                delivery: None,
+                next_delivery_token: 1,
             },
             &connect_module,
         )
@@ -97,6 +107,15 @@ impl DeviceMailboxes {
     }
 }
 
+#[cfg(chaos_application_service)]
+impl DeviceMailboxes {
+    fn delivery_mut(&mut self, token: u32) -> Result<&mut super::delivery::Transaction, Error> {
+        let transaction = self.delivery.as_mut().ok_or(Error::NotFound)?;
+        if transaction.token() != token { return Err(Error::Sequence); }
+        Ok(transaction)
+    }
+}
+
 impl Mailboxes for DeviceMailboxes {
     #[cfg(chaos_application_service)]
     type Reader = Reader;
@@ -108,6 +127,8 @@ impl Mailboxes for DeviceMailboxes {
     const SELECTABLE: u8 = super::grants::ENABLED;
     #[cfg(chaos_application_service)]
     const TERMINAL: bool = true;
+    #[cfg(chaos_application_service)]
+    const DELIVERY: bool = true;
     const FILES: bool = true;
 
     #[cfg(chaos_application_service)]
@@ -116,6 +137,68 @@ impl Mailboxes for DeviceMailboxes {
             let _ = session.interrupt();
             let _ = session.reap();
         }
+        if let Some(transaction) = self.delivery.take() {
+            let _ = unsafe { transaction.abort() };
+        }
+    }
+
+    #[cfg(chaos_application_service)]
+    fn delivery_begin(&mut self, data: &[u8]) -> Result<(u32, u8, u32, u32), Error> {
+        if self.delivery.is_some() {
+            return Err(Error::Busy);
+        }
+        let mut token = self.next_delivery_token;
+        if token == 0 { token = 1; }
+        self.next_delivery_token = token.wrapping_add(1).max(1);
+        let transaction = unsafe { super::delivery::Transaction::begin(token, data)? };
+        let ticket = transaction.ticket();
+        self.delivery = Some(transaction);
+        Ok(ticket)
+    }
+
+    #[cfg(chaos_application_service)]
+    #[cfg(chaos_application_service)]
+    fn delivery_status(&mut self, token: u32) -> Result<(u32, u8, u32, u32), Error> {
+        Ok(self.delivery_mut(token)?.ticket())
+    }
+
+    #[cfg(chaos_application_service)]
+    fn delivery_open_file(&mut self, token: u32, data: &[u8]) -> Result<(u32, u8, u32, u32), Error> {
+        let transaction = self.delivery_mut(token)?;
+        unsafe { transaction.open_file(data)?; }
+        Ok(transaction.ticket())
+    }
+
+    #[cfg(chaos_application_service)]
+    fn delivery_write(&mut self, token: u32, data: &[u8]) -> Result<(u32, u8, u32, u32), Error> {
+        let transaction = self.delivery_mut(token)?;
+        unsafe { transaction.write(data)?; }
+        Ok(transaction.ticket())
+    }
+
+    #[cfg(chaos_application_service)]
+    fn delivery_end_file(&mut self, token: u32) -> Result<(u32, u8, u32, u32), Error> {
+        let transaction = self.delivery_mut(token)?;
+        unsafe { transaction.end_file()?; }
+        Ok(transaction.ticket())
+    }
+
+    #[cfg(chaos_application_service)]
+    fn delivery_commit(&mut self, token: u32) -> Result<(u32, u8, u32, u32), Error> {
+        if self.delivery.as_ref().is_none_or(|v| v.token() != token) {
+            return Err(Error::Sequence);
+        }
+        let transaction = self.delivery.take().ok_or(Error::NotFound)?;
+        unsafe { transaction.commit() }
+    }
+
+    #[cfg(chaos_application_service)]
+    fn delivery_abort(&mut self, token: u32) -> Result<(u32, u8, u32, u32), Error> {
+        if self.delivery.as_ref().is_none_or(|v| v.token() != token) {
+            return Err(Error::Sequence);
+        }
+        let transaction = self.delivery.take().ok_or(Error::NotFound)?;
+        Ok(unsafe { transaction.abort() })
     }
 
     #[cfg(chaos_application_service)]

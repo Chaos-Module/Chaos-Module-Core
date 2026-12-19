@@ -331,7 +331,7 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 Some(open_approval),
             );
         }
-        View::Approval(approval, _selected) => {
+        View::Approval(approval, selected) => {
             let value = match approval {
                 Approval::Missing => "暂无连接请求\0",
                 Approval::Waiting => "仅本次连接\0",
@@ -354,31 +354,53 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 },
             );
             if approval == Approval::Waiting {
-                for (y, title, action) in [
-                    (
-                        43,
-                        "完整访问\0",
-                        allow_full as unsafe extern "C" fn(*mut c_void),
-                    ),
-                    (121, "允许投递模块\0", allow_transfer),
-                    (199, "仅查看模块状态\0", allow_read),
+                chaos_ui::section_heading(&b, page.body, top + 92, "快速授权\0".as_bytes());
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 137,
+                    70,
+                    "完整访问\0".as_bytes(),
+                    Some(allow_full),
+                );
+                chaos_ui::section_heading(&b, page.body, top + 225, "按需选择\0".as_bytes());
+                let choices: &[(u8, &str, unsafe extern "C" fn(*mut c_void))] = &[
+                    (crate::connect::grants::CUBES, "模块管理\0", toggle_cubes),
+                    (crate::connect::grants::BROWSE, "文件浏览\0", toggle_browse),
+                    (crate::connect::grants::UPLOAD, "文件上传\0", toggle_upload),
+                    (crate::connect::grants::CHANGE, "文件修改\0", toggle_change),
+                    (crate::connect::grants::THEMES, "系统美化包\0", toggle_themes),
+                    (crate::connect::grants::TERMINAL, "远程终端\0", toggle_terminal),
                     #[cfg(chaos_application_service)]
-                    (277, "下载截图与录屏\0", allow_media),
-                    (
-                        if cfg!(chaos_application_service) { 355 } else { 277 },
-                        "拒绝连接\0",
-                        deny,
-                    ),
-                ] {
-                    chaos_ui::action_card_with_height(
+                    (crate::connect::grants::CAPTURES, "截屏与录屏\0", toggle_captures),
+                ];
+                for (index, (bit, title, action)) in choices.iter().enumerate() {
+                    let y = top + 270 + index as i32 * 78;
+                    chaos_ui::compact_toggle_card(
                         &b,
                         page.body,
-                        top + y,
-                        70,
+                        y,
                         title.as_bytes(),
-                        Some(action),
+                        selected & *bit != 0,
+                        Some(*action),
                     );
                 }
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 270 + choices.len() as i32 * 78 + 12,
+                    70,
+                    "确认所选权限\0".as_bytes(),
+                    Some(submit_selected),
+                );
+                chaos_ui::action_card_with_height(
+                    &b,
+                    page.body,
+                    top + 270 + choices.len() as i32 * 78 + 90,
+                    70,
+                    "拒绝连接\0".as_bytes(),
+                    Some(deny),
+                );
             }
         }
     }
@@ -417,10 +439,6 @@ unsafe fn apply_choice(event: *mut c_void, choice: Permission) {
     }
 }
 
-unsafe extern "C" fn allow_transfer(event: *mut c_void) {
-    apply_choice(event, Permission::Transfer);
-}
-
 unsafe fn apply_grants(event: *mut c_void, selected: u8) {
     let page = &mut *ptr::addr_of_mut!(APPROVAL);
     if page.visible && !page.submitted && core_pages::clicked(event) {
@@ -437,13 +455,41 @@ unsafe extern "C" fn allow_full(event: *mut c_void) {
     apply_grants(event, crate::connect::grants::ENABLED);
 }
 
+unsafe fn toggle_grant(event: *mut c_void, bit: u8) {
+    let page = &mut *ptr::addr_of_mut!(APPROVAL);
+    if page.visible && !page.submitted && core_pages::clicked(event) {
+        page.selected ^= bit;
+    }
+}
+
+unsafe extern "C" fn toggle_cubes(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::CUBES);
+}
+unsafe extern "C" fn toggle_browse(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::BROWSE);
+}
+unsafe extern "C" fn toggle_upload(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::UPLOAD);
+}
+unsafe extern "C" fn toggle_change(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::CHANGE);
+}
+unsafe extern "C" fn toggle_themes(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::THEMES);
+}
+unsafe extern "C" fn toggle_terminal(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::TERMINAL);
+}
 #[cfg(chaos_application_service)]
-unsafe extern "C" fn allow_media(event: *mut c_void) {
-    apply_choice(event, Permission::Media);
+unsafe extern "C" fn toggle_captures(event: *mut c_void) {
+    toggle_grant(event, crate::connect::grants::CAPTURES);
 }
-unsafe extern "C" fn allow_read(event: *mut c_void) {
-    apply_choice(event, Permission::Read);
+
+unsafe extern "C" fn submit_selected(event: *mut c_void) {
+    let selected = (*ptr::addr_of!(APPROVAL)).selected;
+    apply_grants(event, selected);
 }
+
 unsafe extern "C" fn deny(event: *mut c_void) {
     apply_choice(event, Permission::Deny);
 }

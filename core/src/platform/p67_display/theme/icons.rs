@@ -109,6 +109,14 @@ unsafe fn static_image(name: &[u8], poster: bool) -> Result<(), i32> {
     }
     Ok(())
 }
+
+pub(super) unsafe fn validate_delivery_image(path: &[u8]) -> Result<(), i32> {
+    static_image(path, false)
+}
+
+pub(super) unsafe fn validate_delivery_animation(path: &[u8]) -> Result<(), i32> {
+    play::check(path)
+}
 unsafe fn animated(i: usize) -> bool {
     if i == OWN {
         APP == 1

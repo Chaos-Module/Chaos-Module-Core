@@ -5,6 +5,8 @@
 
 #[cfg(feature = "cube-intake")]
 pub(crate) mod device;
+#[cfg(chaos_application_service)]
+mod delivery;
 /// N67 rides the system L2 transport; it never opens its own SPP socket.
 #[cfg(chaos_lvgl8)]
 pub(crate) mod n67;
@@ -104,6 +106,7 @@ pub(crate) trait Mailboxes {
     const MEDIA: bool = false;
     const FILES: bool = false;
     const TERMINAL: bool = false;
+    const DELIVERY: bool = false;
     const SELECTABLE: u8 = 0;
     fn revoke_services(&mut self) {}
     fn nsh_open(&mut self) -> Result<(u32, u8, i32), Error> {
@@ -116,6 +119,34 @@ pub(crate) trait Mailboxes {
         Err(Error::Access)
     }
     fn nsh_close(&mut self, _: u32) -> Result<(), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_begin(&mut self, _: &[u8]) -> Result<(u32, u8, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_status(&mut self, _: u32) -> Result<(u32, u8, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_open_file(&mut self, _: u32, _: &[u8]) -> Result<(u32, u8, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_write(&mut self, _: u32, _: &[u8]) -> Result<(u32, u8, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_end_file(&mut self, _: u32) -> Result<(u32, u8, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_commit(&mut self, _: u32) -> Result<(u32, u8, u32, u32), Error> {
+        Err(Error::Access)
+    }
+    #[cfg(chaos_application_service)]
+    fn delivery_abort(&mut self, _: u32) -> Result<(u32, u8, u32, u32), Error> {
         Err(Error::Access)
     }
     fn list_media(&mut self, _: &[u8], _: u32, _: u8, _: &mut [u8]) -> Result<usize, Error> {
@@ -739,6 +770,40 @@ impl<F: Mailboxes> State<'_, F> {
                 self.files.nsh_close(u32::from_le_bytes([*a, *b, *c, *d]))?;
                 Ok(0)
             }
+            #[cfg(chaos_application_service)]
+            0x60 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                ticket(out, self.files.delivery_begin(data)?)
+            }
+            #[cfg(chaos_application_service)]
+            0x61 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                let token = delivery_token(data)?;
+                ticket(out, self.files.delivery_status(token)?)
+            }
+            #[cfg(chaos_application_service)]
+            0x62 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                let (token, rest) = delivery_parts(data)?;
+                ticket(out, self.files.delivery_open_file(token, rest)?)
+            }
+            #[cfg(chaos_application_service)]
+            0x63 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                let (token, rest) = delivery_parts(data)?;
+                ticket(out, self.files.delivery_write(token, rest)?)
+            }
+            #[cfg(chaos_application_service)]
+            0x64 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                let token = delivery_token(data)?;
+                ticket(out, self.files.delivery_end_file(token)?)
+            }
+            #[cfg(chaos_application_service)]
+            0x65 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                let token = delivery_token(data)?;
+                ticket(out, self.files.delivery_commit(token)?)
+            }
+            #[cfg(chaos_application_service)]
+            0x66 if self.mask & INSTALL != 0 && F::DELIVERY => {
+                let token = delivery_token(data)?;
+                ticket(out, self.files.delivery_abort(token)?)
+            }
             0x41 => {
                 require_empty(data)?;
                 out[0] = 0;
@@ -959,6 +1024,28 @@ fn read_path(data: &[u8]) -> Result<(&[u8], &[u8]), Error> {
         return Err(Error::Bad);
     }
     rest.split_at_checked(count).ok_or(Error::Bad)
+}
+
+#[cfg(chaos_application_service)]
+fn delivery_token(data: &[u8]) -> Result<u32, Error> {
+    let [a, b, c, d] = data else { return Err(Error::Bad); };
+    Ok(u32::from_le_bytes([*a, *b, *c, *d]))
+}
+
+#[cfg(chaos_application_service)]
+fn delivery_parts(data: &[u8]) -> Result<(u32, &[u8]), Error> {
+    let (token, rest) = data.split_at_checked(4).ok_or(Error::Bad)?;
+    Ok((u32::from_le_bytes(token.try_into().unwrap()), rest))
+}
+
+#[cfg(chaos_application_service)]
+fn ticket(out: &mut [u8], value: (u32, u8, u32, u32)) -> Result<usize, Error> {
+    if out.len() < 13 { return Err(Error::Io); }
+    out[..4].copy_from_slice(&value.0.to_le_bytes());
+    out[4] = value.1;
+    out[5..9].copy_from_slice(&value.2.to_le_bytes());
+    out[9..13].copy_from_slice(&value.3.to_le_bytes());
+    Ok(13)
 }
 
 fn require_empty(data: &[u8]) -> Result<(), Error> {
