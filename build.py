@@ -474,6 +474,13 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
             raise ValueError("invalid payload checksum")
         rows.append(f'  [{json.dumps(name)}] = {{size = {size}, adler32 = {checksum}}},')
     assets = core_resources(legacy_home, bundled)
+    # Only archives in the generated intake catalog have a second, mandatory
+    # native verifier. Never defer a KO or an arbitrary presentation resource.
+    native_checked = [
+        f'PAYLOADS[{json.dumps(name)}].native_cube = true' for name in bundled
+        if (device_id, firmware_version) == ("p67", "3.101.043")
+        and re.fullmatch(r"cube-[a-z][a-z0-9_-]{0,30}\.bin", name)
+    ]
 
     # Generate embedded resources with lazy loading to avoid memory exhaustion at startup
     # Resources are loaded on-demand via __index metamethod, not pre-loaded into memory
@@ -512,7 +519,7 @@ local EMBEDDED_RESOURCES = setmetatable({}, {__index = function(t, k) return loa
         'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
         asset_marker: json.dumps(asset_dir),
         'false -- @CHAOS_CORE_ASSETS@': '{' + ', '.join(map(json.dumps, assets)) + '}',
-        'false -- @CHAOS_PAYLOADS@': "{\n" + "\n".join(rows) + "\n}",
+        'false -- @CHAOS_PAYLOADS@': "{\n" + "\n".join(rows) + "\n}\n" + "\n".join(native_checked),
         '-- @CHAOS_EMBEDDED_RESOURCES@': embedded_resources,
     }
     for token,value in replacements.items():
