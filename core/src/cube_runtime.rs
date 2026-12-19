@@ -636,11 +636,11 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     #[cfg(any(chaos_surface_services, chaos_p65))]
     crate::cube_development::capture::refresh();
+    // Input retirement must run even during a page transition.
+    #[cfg(any(chaos_surface_services, chaos_p65))]
+    crate::cube_development::maintain_pointer();
     #[cfg(chaos_surface_services)]
     {
-        // Never defer owner cleanup, clocks or explicit redraws. Only the
-        // visual services can wait while a shared slide advances on a timer.
-        crate::cube_development::maintain_pointer();
         if !crate::page_transition::animating() {
             platform::p67_display::grid::poll();
             crate::cube_development::background::tick();

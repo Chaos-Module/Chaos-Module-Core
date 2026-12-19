@@ -82,7 +82,7 @@ static mut SELECTED: Option<usize> = None;
 static mut FROM_MANAGER: bool = false;
 static mut OPENING: Option<usize> = None;
 static mut STACK: [u32; PAGE_DEPTH] = [0; PAGE_DEPTH];
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) unsafe fn pointer_page() -> [u32; 4] {
     if !VISIBLE { return [0; 4]; }
     let mode = 1 | ((editor::active() as u32) << 1)

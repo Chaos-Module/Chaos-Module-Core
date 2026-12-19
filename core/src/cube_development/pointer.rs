@@ -6,10 +6,12 @@ use crate::{
     components, cube_runtime,
     platform::{
         self,
-        p67_display::{self as display, cursor as hw, home},
+        watch_display::{self as display, cursor as hw, home},
     },
 };
-use chaos_ui::cursor::WristCursor;
+use chaos_ui::{cursor::WristCursor, THEME};
+const W: i32 = THEME.screen_w;
+const H: i32 = THEME.screen_h;
 use core::{ffi::c_void, ptr};
 
 type Obj = *mut c_void;
@@ -123,7 +125,7 @@ impl Device {
         }
         if ROOT == self.cursor.root {
             self.cursor
-                .show(&components::backend(), &hw::BACKEND, 168, 240, 0, false);
+                .show(&components::backend(), &hw::BACKEND, W / 2, H / 2, 0, false);
         }
     }
     unsafe fn sample(&mut self, now: u32, rotation: i32) -> Result<MotionSample, bool> {
@@ -182,7 +184,7 @@ impl Device {
             return Err(false);
         }
         let key = (
-            platform::p67_transitions::cursor_page(),
+            display::cursor_page(),
             crate::navigation::pointer_page(),
             crate::cube_pages::pointer_page(),
             rotation,
@@ -233,8 +235,8 @@ impl Device {
             return packet;
         }
         let ready = r.direct != 1 || r.gesture != WAITING;
-        let x = r.x.clamp(24, 311);
-        let y = r.y.clamp(24, 455);
+        let x = r.x.clamp(24, W - 25);
+        let y = r.y.clamp(24, H - 25);
         self.cursor.show(
             &components::backend(),
             &hw::BACKEND,
@@ -249,7 +251,11 @@ impl Device {
         }
         let (px, py, down) = if r.direct == 1 {
             self.legacy = None;
-            (r.raw_x.clamp(0, 335), r.raw_y.clamp(0, 479), r.down == 1)
+            (
+                r.raw_x.clamp(0, W - 1),
+                r.raw_y.clamp(0, H - 1),
+                r.down == 1,
+            )
         } else {
             if self.legacy.is_none() && (1..=5).contains(&r.gesture) {
                 self.legacy = Some((r.gesture, x, y, now));

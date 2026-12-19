@@ -1,4 +1,4 @@
-//! P67-only adapters for the four legacy Cube services.
+//! Target-selected adapters for Cube visual and media services.
 //! The module boundary carries lifecycle and configuration ownership. Firmware
 //! work remains in this Core adapter and is guarded by the generated target.
 use crate::platform;
@@ -12,15 +12,15 @@ pub type TransitionHandler = unsafe extern "C" fn(u32,u32,u32)->u32;
 #[cfg(not(chaos_surface_services))] fn supported()->bool{false}
 fn transition_owner(o:u32)->bool { unsafe { crate::cube_runtime::live_owner(o) } }
 
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 mod gyro;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 mod pointer;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub use pointer::motion;
-#[cfg(chaos_surface_services)]
+#[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) use pointer::maintain as maintain_pointer;
-#[cfg(not(chaos_surface_services))]
+#[cfg(not(any(chaos_surface_services, chaos_p65)))]
 pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
 #[cfg(chaos_surface_services)]
 pub(crate) mod dot;

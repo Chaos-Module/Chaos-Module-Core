@@ -13,6 +13,11 @@ use crate::generated_symbols::*;
 pub(crate) mod log_mask;
 #[cfg(all(feature="cube-intake",chaos_surface_services))]
 pub(crate) mod p67_display;
+#[cfg(all(feature="cube-intake",chaos_surface_services))]
+pub(crate) use p67_display as watch_display;
+#[cfg(all(feature="cube-intake",chaos_p65))]
+#[path = "platform/p65_display.rs"]
+pub(crate) mod watch_display;
 #[cfg(all(feature="cube-intake", any(chaos_surface_services, chaos_p65)))]
 pub(crate) mod framebuffer;
 #[cfg(all(feature="cube-intake",chaos_surface_services))]
