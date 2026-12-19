@@ -88,6 +88,18 @@ impl Mailboxes for Store {
 
     const MEDIA: bool = true;
     const FILES: bool = true;
+    fn mkdir_file(&mut self, _: &[u8]) -> Result<(), Error> {
+        self.0.borrow_mut().calls.push("mkdir");
+        Ok(())
+    }
+    fn remove_file(&mut self, _: &[u8], _: bool) -> Result<(), Error> {
+        self.0.borrow_mut().calls.push("remove");
+        Ok(())
+    }
+    fn rename_file(&mut self, _: &[u8], _: &[u8]) -> Result<(), Error> {
+        self.0.borrow_mut().calls.push("rename");
+        Ok(())
+    }
     fn stage_file(&mut self, _: &[u8], _: u32, _: bool) -> Result<Vec<u8>, Error> {
         self.0.borrow_mut().calls.push("ordinary file");
         Ok(Vec::new())
@@ -619,4 +631,28 @@ fn file_grants_do_not_route_cube_paths_to_the_file_backend() {
     assert!(store.0.borrow().calls.is_empty());
     assert_eq!(open_write(&mut session, 4, b"/data/notes.txt", 9), 0);
     assert_eq!(store.0.borrow().calls, ["ordinary file"]);
+}
+
+#[test]
+fn ordinary_file_changes_work_with_no_cube_grant_and_cannot_publish_requests() {
+    use connect::grants::*;
+    let store = Store::default();
+    let mut session = Session::new(store.clone(), &module, 77);
+    request(&mut session, 1, 1, b"CCA1");
+    let regular = path(b"/data/notes");
+    let renamed = [regular.clone(), path(b"/data/other")].concat();
+    let publish = [path(TEMP), path(INCOMING)].concat();
+    assert!(session.set_grants(77, Some(UPLOAD), 2));
+    assert_eq!(request(&mut session, 3, 4, &regular).0, 0);
+    assert_eq!(request(&mut session, 4, 4, &path(TEMP)).0, 3);
+    assert_eq!(request(&mut session, 5, 5, &regular).0, 3);
+    assert_eq!(request(&mut session, 6, 7, &renamed).0, 3);
+    assert!(session.set_grants(77, Some(CHANGE), 7));
+    assert_eq!(request(&mut session, 8, 4, &regular).0, 3);
+    assert_eq!(request(&mut session, 9, 5, &regular).0, 0);
+    assert_eq!(request(&mut session, 10, 7, &renamed).0, 0);
+    assert_eq!(request(&mut session, 11, 5, &path(TEMP)).0, 3);
+    assert_eq!(request(&mut session, 12, 6, &path(INCOMING)).0, 3);
+    assert_eq!(request(&mut session, 13, 7, &publish).0, 3);
+    assert_eq!(store.0.borrow().calls, ["mkdir", "remove", "rename"]);
 }

@@ -611,11 +611,22 @@ impl<F: Mailboxes> State<'_, F> {
                 out[1..5].copy_from_slice(&size.to_le_bytes());
                 Ok(9)
             }
-            0x05 if self.mask & RENAME != 0 => {
+            0x04 if self.mask & FILE_WRITE != 0 && F::FILES => {
+                let (path, tail) = read_path(data)?;
+                require_empty(tail)?;
+                if cube_path(path) {
+                    return Err(Error::Access);
+                }
+                self.files.mkdir_file(path).map(|()| 0)
+            }
+            0x05 if self.mask & (RENAME | FILE_CHANGE) != 0 => {
                 let (path, tail) = read_path(data)?;
                 require_empty(tail)?;
                 if self.mask & FILE_CHANGE != 0 && F::FILES && !cube_path(path) {
                     return self.files.remove_file(path, false).map(|()| 0);
+                }
+                if self.mask & RENAME == 0 {
+                    return Err(Error::Access);
                 }
                 let name = self.upload_name(path)?;
                 if self
@@ -631,14 +642,20 @@ impl<F: Mailboxes> State<'_, F> {
             0x06 if self.mask & FILE_CHANGE != 0 && F::FILES => {
                 let (path, tail) = read_path(data)?;
                 require_empty(tail)?;
+                if cube_path(path) {
+                    return Err(Error::Access);
+                }
                 self.files.remove_file(path, true).map(|()| 0)
             }
-            0x07 if self.mask & RENAME != 0 => {
+            0x07 if self.mask & (RENAME | FILE_CHANGE) != 0 => {
                 let (from, rest) = read_path(data)?;
                 let (to, tail) = read_path(rest)?;
                 require_empty(tail)?;
                 if self.mask & FILE_CHANGE != 0 && F::FILES && !cube_path(from) && !cube_path(to) {
                     return self.files.rename_file(from, to).map(|()| 0);
+                }
+                if self.mask & RENAME == 0 {
+                    return Err(Error::Access);
                 }
                 let name = self.upload_name(from)?;
                 let destination = self.exact_mailbox(rest)?;
