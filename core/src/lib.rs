@@ -12,43 +12,47 @@ use core::panic::PanicInfo;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-pub mod app;
 pub mod about_data;
+pub mod app;
 #[cfg(feature = "cube-intake")]
 mod brightness;
+pub mod components;
+pub mod core_pages;
 #[cfg(feature = "cube-intake")]
-mod screen_timeout;
-#[cfg(feature="cube-intake")]
-mod terminal;
+mod cube_abi;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 mod local_name;
-pub mod components;
 #[cfg(chaos_target_generated)]
 pub mod motion;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod navigation;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
-mod scroll_indicator;
-#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod page_transition;
-pub mod core_pages;
 #[cfg(feature = "cube-intake")]
-mod cube_abi;
+mod screen_timeout;
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+mod scroll_indicator;
+#[cfg(feature = "cube-intake")]
+mod terminal;
 // The carrier owns the session. P67 enables it from the watch settings page.
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+mod cards;
 #[cfg(feature = "cube-intake")]
 #[allow(dead_code)]
 mod connect;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 mod connect_ui;
+#[cfg(chaos_lvgl8)]
+pub mod control_n67;
+#[cfg(feature = "cube-intake")]
+mod cube_development;
+#[cfg(feature = "cube-intake")]
+mod cube_input;
 #[cfg(feature = "cube-intake")]
 mod cube_intake;
-#[cfg(all(feature = "cube-intake", chaos_target_generated))]
-mod cards;
 #[cfg(feature = "cube-intake")]
 #[cfg(feature = "cube-intake")]
 mod cube_management;
-#[cfg(feature = "cube-intake")]
-mod motion_gallery;
 #[cfg(feature = "cube-intake")]
 mod cube_pages;
 #[cfg(feature = "cube-intake")]
@@ -56,18 +60,14 @@ mod cube_pages;
 mod cube_readouts;
 #[cfg(feature = "cube-intake")]
 mod cube_runtime;
-#[cfg(all(feature = "cube-intake", chaos_application_service))]
-mod local_record;
-#[cfg(feature = "cube-intake")]
-mod cube_development;
-#[cfg(all(feature = "cube-intake", any(chaos_surface_services, chaos_p65)))]
-mod transition_runtime;
-#[cfg(feature = "cube-intake")]
-mod cube_input;
-#[cfg(chaos_lvgl8)]
-pub mod control_n67;
 #[cfg(not(chaos_target_generated))]
 pub mod generated_symbols;
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+mod local_record;
+#[cfg(feature = "cube-intake")]
+mod motion_gallery;
+#[cfg(all(feature = "cube-intake", any(chaos_surface_services, chaos_p65)))]
+mod transition_runtime;
 #[cfg(chaos_target_generated)]
 pub mod generated_symbols { include!(concat!(env!("CHAOS_BINDINGS_DIR"), "/symbols.rs")); }
 #[cfg(not(chaos_target_generated))]
@@ -83,21 +83,21 @@ pub mod io;
 pub mod mem;
 pub mod metrics;
 pub mod modules;
+#[cfg(feature = "p2-probe")]
+mod p2_probe;
 #[cfg(not(chaos_lvgl8))]
 pub mod platform;
 #[cfg(chaos_lvgl8)]
 #[path="platform_lvgl8.rs"]
 pub mod platform;
+#[cfg(feature = "p2-probe")]
+mod plugin_files;
+#[cfg(feature = "p2-probe")]
+mod plugin_pages;
 #[cfg_attr(chaos_p65, path = "platform/p65_settings.rs")]
 pub mod settings_entry;
 pub mod touch_palm;
 pub mod ui;
-#[cfg(feature = "p2-probe")]
-mod p2_probe;
-#[cfg(feature = "p2-probe")]
-mod plugin_pages;
-#[cfg(feature = "p2-probe")]
-mod plugin_files;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -146,8 +146,10 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         _ => b"registration_rejected\n",
     });
     if result == 0 {
-        #[cfg(all(feature = "cube-intake", chaos_application_service))]
-        unsafe { platform::about::install_shortcut(); }
+        #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+        unsafe {
+            platform::about::install_shortcut();
+        }
         unsafe { schedule_settings_entry() };
         #[cfg(not(chaos_lvgl8))]
         touch_palm::restore();

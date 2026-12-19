@@ -30,7 +30,11 @@ pub(crate) fn installation(
     identity: &[u8],
     expected: Option<&[u8]>,
 ) -> Result<[u8; TAG], i32> {
-    let mut mac = keyed(key, b"Chaos/p67-3.101.043/installed/v1");
+    #[cfg(chaos_p65)]
+    let domain = b"Chaos/p65-3.100.031/installed/v1";
+    #[cfg(not(chaos_p65))]
+    let domain = b"Chaos/p67-3.101.043/installed/v1";
+    let mut mac = keyed(key, domain);
     mac.update(manifest);
     mac.update(identity);
     if let Some(tag) = expected {

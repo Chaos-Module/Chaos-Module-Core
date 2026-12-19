@@ -13,15 +13,15 @@ mod keyboard_motion;
 #[cfg(chaos_target_generated)]
 mod transition;
 
+#[cfg(any(chaos_application_service, chaos_p65))]
+mod app_confirm;
 mod cards;
+#[cfg(any(chaos_application_service, chaos_p65))]
+pub(crate) mod provider_route;
 #[cfg(any(chaos_application_service, chaos_p65))]
 mod status_rows;
 #[cfg(any(chaos_application_service, chaos_p65))]
-mod app_confirm;
-#[cfg(chaos_application_service)]
-pub(crate) mod provider_route;
-#[cfg(any(chaos_application_service, chaos_p65))]
-pub(crate) use app_confirm::{app_permit,app_prompt};
+pub(crate) use app_confirm::{app_permit, app_prompt};
 #[cfg(chaos_target_generated)]
 pub(crate) mod extension;
 const PAGE_DEPTH: usize = 8;
@@ -179,8 +179,11 @@ unsafe fn bookmark_y(route: Route, list: ListIdentity) -> Option<i32> {
 #[cfg(chaos_target_generated)]
 unsafe fn remember_list(route: Route, list: ListIdentity, y: i32) {
     let bookmarks = &mut *ptr::addr_of_mut!(BOOKMARKS);
-    let end = bookmarks.iter().position(|entry|
-        entry.is_some_and(|bookmark| bookmark.route == route && bookmark.list == list))
+    let end = bookmarks
+        .iter()
+        .position(|entry| {
+            entry.is_some_and(|bookmark| bookmark.route == route && bookmark.list == list)
+        })
         .unwrap_or(LIST_BOOKMARKS - 1);
     bookmarks[..=end].rotate_right(1);
     bookmarks[0] = Some(ListBookmark { route, list, y });
@@ -339,8 +342,10 @@ pub(crate) unsafe fn resume() {
         DIRTY = true;
     }
     VISIBLE = true;
-    #[cfg(chaos_application_service)]
-    if provider_route::recreated() { return; }
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    if provider_route::recreated() {
+        return;
+    }
     repaint();
     #[cfg(any(chaos_application_service, chaos_p65))]
     status_rows::resume();
@@ -354,8 +359,10 @@ pub(crate) unsafe fn pause() {
     #[cfg(chaos_scoped_files)]
     if SELECTED.is_some_and(|i| crate::cube_intake::service_role(i) == 8) { DIRTY = true; }
     cards::cancel_masked();
-    #[cfg(chaos_application_service)]
-    { DIRTY |= platform::p67_apps::access::suspend(); }
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    {
+        DIRTY |= platform::p67_apps::access::suspend();
+    }
     #[cfg(chaos_target_generated)]
     editor::cancel();
     cancel_repaint();
@@ -386,11 +393,14 @@ pub(crate) unsafe fn retire_hidden_list(layer: crate::page_transition::PageLayer
 
 pub(crate) unsafe fn destroy() {
     #[cfg(any(chaos_application_service, chaos_p65))]
-    { status_rows::clear(); status_rows::forget_mounted(); }
-    #[cfg(chaos_application_service)]
+    {
+        status_rows::clear();
+        status_rows::forget_mounted();
+    }
+    #[cfg(any(chaos_application_service, chaos_p65))]
     provider_route::destroy();
     cards::cancel_masked();
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     platform::p67_apps::access::suspend();
     #[cfg(chaos_target_generated)]
     editor::reset();
@@ -433,10 +443,13 @@ pub(crate) unsafe fn pending_redraw() -> bool {
 
 #[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) unsafe fn on_tools_list() -> bool {
-    VISIBLE && !DIRTY && matches!(SELECTED, None) && !editor::active()
-        && (&*ptr::addr_of!(PRESENTED)).as_ref().is_some_and(|p| {
-            p.route.owner.is_none() && !p.route.input && p.route.page == 0
-        })
+    VISIBLE
+        && !DIRTY
+        && matches!(SELECTED, None)
+        && !editor::active()
+        && (&*ptr::addr_of!(PRESENTED))
+            .as_ref()
+            .is_some_and(|p| p.route.owner.is_none() && !p.route.input && p.route.page == 0)
 }
 
 #[cfg(any(chaos_application_service, chaos_p65))]
@@ -533,14 +546,22 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     let previous_choices = {
         let old = ptr::replace(ptr::addr_of_mut!(CHOICES), [None; ROWS]);
-        if previous.as_ref().is_some_and(|view| view.route == route && !route.input) {
-            old.map(|choice| choice.map(|mut choice| {
-                if choice.kind == ROW_SWITCH {
-                    choice.position = crate::motion::switch_position(choice.track, choice.checked);
-                }
-                choice
-            }))
-        } else { [None; ROWS] }
+        if previous
+            .as_ref()
+            .is_some_and(|view| view.route == route && !route.input)
+        {
+            old.map(|choice| {
+                choice.map(|mut choice| {
+                    if choice.kind == ROW_SWITCH {
+                        choice.position =
+                            crate::motion::switch_position(choice.track, choice.checked);
+                    }
+                    choice
+                })
+            })
+        } else {
+            [None; ROWS]
+        }
     };
     #[cfg(chaos_target_generated)]
     if let Some(previous) = previous.as_ref().filter(|view| !view.route.input) {
@@ -566,10 +587,16 @@ pub(crate) unsafe fn repaint() {
     #[cfg(chaos_target_generated)]
     if departure.is_none() {
         let retain = previous.as_ref().is_some_and(|view| {
-            !view.route.input && !route.input && !crate::motion::reduced_motion()
-                && (view.route.owner == route.owner || view.route.owner.is_none()
-                    || (route.owner.is_none() && (0..COUNT).any(|index|
-                        active_pages(index).is_some_and(|(_, owner)| Some(owner) == view.route.owner))))
+            !view.route.input
+                && !route.input
+                && !crate::motion::reduced_motion()
+                && (view.route.owner == route.owner
+                    || view.route.owner.is_none()
+                    || (route.owner.is_none()
+                        && (0..COUNT).any(|index| {
+                            active_pages(index)
+                                .is_some_and(|(_, owner)| Some(owner) == view.route.owner)
+                        })))
         });
         if !retain { retired.discard(); }
     }
@@ -652,19 +679,32 @@ pub(crate) unsafe fn repaint() {
         #[cfg(any(chaos_application_service, chaos_p65))]
         {
             platform::p67_apps::finish_render();
-            #[cfg(chaos_application_service)]
-            if status == 0 { provider_route::rendered(); }
+            #[cfg(any(chaos_application_service, chaos_p65))]
+            if status == 0 {
+                provider_route::rendered();
+            }
         }
         let frame = ptr::replace(ptr::addr_of_mut!(RENDER), None).unwrap();
-        DELETE_PERMIT=None;
-        if let Some(mode)=NAVIGATE {
-            if mode==3 {
-                #[cfg(chaos_application_service)]
-                if provider_route::close() {return;}
-                SELECTED=None;
-                if FROM_MANAGER {FROM_MANAGER=false;platform::activity_page_back();return;}
-            } else if mode==2 {DEPTH=0;STACK[0]=0;} else if DEPTH>0 {DEPTH-=1;}
-            DIRTY=true;
+        DELETE_PERMIT = None;
+        if let Some(mode) = NAVIGATE {
+            if mode == 3 {
+                #[cfg(any(chaos_application_service, chaos_p65))]
+                if provider_route::close() {
+                    return;
+                }
+                SELECTED = None;
+                if FROM_MANAGER {
+                    FROM_MANAGER = false;
+                    platform::activity_page_back();
+                    return;
+                }
+            } else if mode == 2 {
+                DEPTH = 0;
+                STACK[0] = 0;
+            } else if DEPTH > 0 {
+                DEPTH -= 1;
+            }
+            DIRTY = true;
             schedule_repaint();
             // A redirect is an intermediate render. Preserve the destination's
             // saved reading position for the next repaint.
@@ -793,9 +833,13 @@ pub(crate) unsafe fn can_drag_to_parent() -> bool {
     {
         return false;
     }
-    #[cfg(chaos_application_service)]
-    if provider_route::owns_back() { return false; }
-    let Some((_, owner)) = SELECTED.and_then(active_pages) else { return false; };
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    if provider_route::owns_back() {
+        return false;
+    }
+    let Some((_, owner)) = SELECTED.and_then(active_pages) else {
+        return false;
+    };
     (&*ptr::addr_of!(PRESENTED)).as_ref().is_some_and(|view| {
         view.route.owner == Some(owner) && view.route.depth == 0 && !view.route.input
             && view.route.page == STACK[0]
@@ -846,8 +890,10 @@ pub(crate) unsafe fn back_within_tools() -> bool {
     #[cfg(chaos_scoped_files)]
     deferred::invalidate();
     cards::cancel_masked();
-    #[cfg(chaos_application_service)]
-    if provider_route::restore() {return true;}
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    if provider_route::restore() {
+        return true;
+    }
     if DEPTH == 0 {
         // A provider's folder hierarchy lives inside page zero. Only leave
         // for the manager after the provider has no local Back action.
@@ -957,8 +1003,14 @@ unsafe fn dispatch_click(action_index: usize, event: *mut c_void) {
         (active_pages(index), ACTIONS[action_index])
     {
         let permit = match CONFIRMATION {
-            Some(confirmation) if confirmation.owner==owner && confirmation.action==action && confirmation.button==action_index=>Some(confirmation),
-            _=>None,
+            Some(confirmation)
+                if confirmation.owner == owner
+                    && confirmation.action == action
+                    && confirmation.button == action_index =>
+            {
+                Some(confirmation)
+            }
+            _ => None,
         };
         dispatch_action(module, owner, action, permit, editing);
     }
@@ -1125,8 +1177,9 @@ unsafe extern "C" fn row(
         );
         #[cfg(chaos_target_generated)]
         if button.is_some() {
-            if let Some(mark) = mark.filter(|_| previous_choice(frame, action, ROW_RADIO)
-                .is_some_and(|choice| !choice.checked)) {
+            if let Some(mark) = mark.filter(|_| {
+                previous_choice(frame, action, ROW_RADIO).is_some_and(|choice| !choice.checked)
+            }) {
                 components::radio_to(mark, true);
             }
             CHOICES[frame.count] = Some(Choice { action: action as u16,
@@ -1586,19 +1639,38 @@ unsafe extern "C" fn chinese_keyboard(owner:u32,candidates:*const CandidateBar)-
     candidate_page(owner,candidates,0)
 }
 
-unsafe extern "C" fn candidate_page(owner:u32,candidates:*const CandidateBar,flags:u32)->i32 {
-    if flags & !3 != 0 {return -22;}
-    if !cube_runtime::is_ui_owner() {return -13;}
-    if candidates.is_null() || !candidates.is_aligned() {return -22;}
-    let bar=&*candidates;
-    if bar.size!=mem::size_of::<CandidateBar>() as u32 || bar.count>12 {return -22;}
-    let mut values:[&[u8];12]=[b"\0";12];
-    for (index,word) in bar.words.iter().take(bar.count as usize).enumerate() {
-        let Some(end)=word.iter().position(|byte|*byte==0) else{return -22;};
-        if end==0 || str::from_utf8(&word[..end]).is_err() || word[..end].iter().any(u8::is_ascii_control) {return -22;}
-        values[index]=&word[..=end];
+unsafe extern "C" fn candidate_page(
+    owner: u32,
+    candidates: *const CandidateBar,
+    flags: u32,
+) -> i32 {
+    if flags & !3 != 0 {
+        return -22;
     }
-    draw_keyboard(owner,3,&values[..bar.count as usize],flags)
+    if !cube_runtime::is_ui_owner() {
+        return -13;
+    }
+    if candidates.is_null() || !candidates.is_aligned() {
+        return -22;
+    }
+    let bar = &*candidates;
+    if bar.size != mem::size_of::<CandidateBar>() as u32 || bar.count > 12 {
+        return -22;
+    }
+    let mut values: [&[u8]; 12] = [b"\0"; 12];
+    for (index, word) in bar.words.iter().take(bar.count as usize).enumerate() {
+        let Some(end) = word.iter().position(|byte| *byte == 0) else {
+            return -22;
+        };
+        if end == 0
+            || str::from_utf8(&word[..end]).is_err()
+            || word[..end].iter().any(u8::is_ascii_control)
+        {
+            return -22;
+        }
+        values[index] = &word[..=end];
+    }
+    draw_keyboard(owner, 3, &values[..bar.count as usize], flags)
 }
 unsafe fn configure_candidate_list(list: *mut c_void) {
     platform::lv_obj_set_scroll_dir(list,platform::LV_DIR_VER);
@@ -1660,15 +1732,30 @@ fn keyboard_edit_action(action:u16)->bool {
     (32..=126).contains(&action) || action==chaos_ui::KEYBOARD_BACKSPACE
         || action==chaos_ui::KEYBOARD_ENTER || action>267 // Unicode symbols; 256..267 are candidate selections.
 }
-unsafe extern "C" fn input_preview(owner:u32,committed:*const u8,composing:*const u8)->i32 {
-    if !cube_runtime::is_ui_owner() {return -13;}
-    let Some(frame)=(&mut *ptr::addr_of_mut!(RENDER)).as_mut() else{return -22;};
-    if frame.owner!=owner || frame.count>=ROWS || frame.keyboard {return -22;}
-    let Some(committed)=text(committed,512) else{return -22;};
-    let composing=if composing.is_null() {None}else {
-        let Some(value)=text(composing,32) else{return -22;};Some(value)
+unsafe extern "C" fn input_preview(owner: u32, committed: *const u8, composing: *const u8) -> i32 {
+    if !cube_runtime::is_ui_owner() {
+        return -13;
+    }
+    let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else {
+        return -22;
     };
-    if matches!(INPUT_RETURN, None) { return -22; }
+    if frame.owner != owner || frame.count >= ROWS || frame.keyboard {
+        return -22;
+    }
+    let Some(committed) = text(committed, 512) else {
+        return -22;
+    };
+    let composing = if composing.is_null() {
+        None
+    } else {
+        let Some(value) = text(composing, 32) else {
+            return -22;
+        };
+        Some(value)
+    };
+    if matches!(INPUT_RETURN, None) {
+        return -22;
+    }
     let b = components::backend();
     let editor = crate::cube_input::editor();
     let dialog = editor == chaos_ui::KeyboardEditor::Dialog;
@@ -1806,14 +1893,27 @@ pub(crate) mod scoped_confirm {
     }
 
     pub(crate) unsafe fn prompt(owner: u32, yes: u32, back: u32, question: &[u8]) -> i32 {
-        let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else { return -13 };
-        if frame.owner != owner || frame.count != 0 || frame.list_navigation.is_some()
-            || matches!(CONFIRMATION, Some(_)) || yes == back
-            || !(1..65535).contains(&yes) || !(1..65535).contains(&back) {
+        let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut() else {
+            return -13;
+        };
+        if frame.owner != owner
+            || frame.count != 0
+            || frame.list_navigation.is_some()
+            || matches!(CONFIRMATION, Some(_))
+            || yes == back
+            || !(1..65535).contains(&yes)
+            || !(1..65535).contains(&back)
+        {
             return -22;
         }
-        let Some(text) = question.split_inclusive(|&b| b == 0).next() else { return -22 };
-        if text.len() < 2 || text.len() > 96 || text.last() != Some(&0) || str::from_utf8(text).is_err() {
+        let Some(text) = question.split_inclusive(|&b| b == 0).next() else {
+            return -22;
+        };
+        if text.len() < 2
+            || text.len() > 96
+            || text.last() != Some(&0)
+            || str::from_utf8(text).is_err()
+        {
             return -22;
         }
         let mut permit = Confirmation {

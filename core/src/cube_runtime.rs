@@ -15,11 +15,11 @@ use core::{
     sync::atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering},
 };
 
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 mod local;
 #[cfg(chaos_scoped_files)]
 mod scoped;
-#[cfg(chaos_application_service)]
+#[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) use local::installation_tag;
 
 const UI_POLL_MS: u32 = 150;
@@ -111,13 +111,9 @@ struct HostV1 {
     #[cfg(any(chaos_surface_services, chaos_p65))]
     health_record: unsafe extern "C" fn(u32,u32,*mut platform::p67_health::Edit,u32)->i32,
     #[cfg(any(chaos_application_service, chaos_p65))]
-    applications: unsafe extern "C" fn(u32,u32,*mut platform::p67_apps::Catalog,u32)->i32,
-    #[cfg(chaos_application_service)]
-    local: unsafe extern "C" fn(u32,u32,*mut u8,u32)->i32,
-    // A later service never shifts earlier optional ABI slots. Unavailable
-    // services are null, as required by the SDK capability probes.
-    #[cfg(chaos_p65)]
-    reserved_local: usize,
+    applications: unsafe extern "C" fn(u32, u32, *mut platform::p67_apps::Catalog, u32) -> i32,
+    #[cfg(any(chaos_application_service, chaos_p65))]
+    local: unsafe extern "C" fn(u32, u32, *mut u8, u32) -> i32,
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(chaos_scoped_files)]
@@ -160,7 +156,7 @@ const _: () = {
             && mem::offset_of!(HostV1, scene_split) == 228
             && mem::offset_of!(HostV1, theme) == 232
             && mem::offset_of!(HostV1, applications) == 244
-            && mem::offset_of!(HostV1, reserved_local) == 248
+            && mem::offset_of!(HostV1, local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::offset_of!(HostV1, grid_planes) == 260
@@ -241,11 +237,9 @@ impl HostV1 {
             #[cfg(any(chaos_surface_services, chaos_p65))]
             health_record:platform::p67_health::record,
             #[cfg(any(chaos_application_service, chaos_p65))]
-            applications:platform::p67_apps::command,
-            #[cfg(chaos_application_service)]
-            local:local::command,
-            #[cfg(chaos_p65)]
-            reserved_local: 0,
+            applications: platform::p67_apps::command,
+            #[cfg(any(chaos_application_service, chaos_p65))]
+            local: local::command,
             #[cfg(chaos_log_mask)]
             log_mask,
             #[cfg(chaos_scoped_files)]
@@ -299,10 +293,20 @@ extern "C" fn set_screen_timeout_ms(owner:u32,milliseconds:u32)->i32 {
     crate::screen_timeout::set_ms(milliseconds)
 }
 
-unsafe extern "C" fn get_datetime(owner:u32,out:*mut platform::calendar::DateTime)->i32 {
-    if !is_ui_owner() || !cube_pages::callback_owner(owner) {return -13;}
-    if out.is_null() || !out.is_aligned() {return -22;}
-    match platform::calendar::now() {Some(value)=>{out.write(value);0},None=>-5}
+unsafe extern "C" fn get_datetime(owner: u32, out: *mut platform::calendar::DateTime) -> i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) {
+        return -13;
+    }
+    if out.is_null() || !out.is_aligned() {
+        return -22;
+    }
+    match platform::calendar::now() {
+        Some(value) => {
+            out.write(value);
+            0
+        }
+        None => -5,
+    }
 }
 extern "C" fn set_date(owner:u32,month:u32,day:u32)->i32 {
     if !is_ui_owner() || !unsafe {cube_pages::event_owner(owner)} {return -13;}
@@ -340,13 +344,16 @@ pub(crate) unsafe fn service_owner(owner:u32) -> bool {
     owner != 0 && is_ui_owner() && (cube_pages::callback_owner(owner) ||
         STOPPING == owner || STARTING.is_some_and(|(_,id)| id==owner))
 }
-pub(crate) unsafe fn valid_handler(owner:u32, address:usize)->bool {
-    if !service_owner(owner) {return false;}
-    if STARTING.is_some_and(|(_,id)| id==owner) {
-        return ACTIVATING_IMAGE.is_some_and(|image|image.contains_callback(address));
+pub(crate) unsafe fn valid_handler(owner: u32, address: usize) -> bool {
+    if !service_owner(owner) {
+        return false;
     }
-    owner_index(owner).and_then(|index|active(index))
-        .is_some_and(|(image,_)|image.contains_callback(address))
+    if STARTING.is_some_and(|(_, id)| id == owner) {
+        return ACTIVATING_IMAGE.is_some_and(|image| image.contains_callback(address));
+    }
+    owner_index(owner)
+        .and_then(|index| active(index))
+        .is_some_and(|(image, _)| image.contains_callback(address))
 }
 #[cfg(all(not(chaos_lvgl8),chaos_target_generated))]
 pub(crate) unsafe fn starting(owner:u32)->bool{STARTING.is_some_and(|(_,id)|id==owner)}
@@ -404,19 +411,47 @@ unsafe extern "C" fn legacy_slot(owner:u32,slot:u32,out:*mut u8,capacity:u32)->i
     let Some(path)=crate::cube_intake::legacy_setting(index,slot) else{return -2;};
     read_setting(path,out,capacity)
 }
-unsafe fn read_setting(path:&[u8],out:*mut u8,capacity:u32)->i32 {
-    if out.is_null() || capacity==0 || capacity>512 {return -22;}
-    let fd=platform::fs_open(path.as_ptr(),platform::O_RDONLY|crate::generated_symbols::FS_O_NOFOLLOW,0);
-    if fd<0 {return if platform::native_modules::missing_file(fd) {-2}else{-5};}
-    let mut bytes=[0;513];let mut count=0;
-    while count<bytes.len() {
-        let got=platform::fs_read(fd,bytes.as_mut_ptr().add(count).cast(),(bytes.len()-count) as u32);
-        if got<0 || got as usize>bytes.len()-count {platform::fs_close(fd);return -5;}
-        if got==0 {break;}count+=got as usize;
+unsafe fn read_setting(path: &[u8], out: *mut u8, capacity: u32) -> i32 {
+    if out.is_null() || capacity == 0 || capacity > 512 {
+        return -22;
     }
-    if platform::fs_close(fd)!=0 {return -5;}
-    if count as u32>capacity {return -28;}
-    ptr::copy_nonoverlapping(bytes.as_ptr(),out,count);count as i32
+    let fd = platform::fs_open(
+        path.as_ptr(),
+        platform::O_RDONLY | crate::generated_symbols::FS_O_NOFOLLOW,
+        0,
+    );
+    if fd < 0 {
+        return if platform::native_modules::missing_file(fd) {
+            -2
+        } else {
+            -5
+        };
+    }
+    let mut bytes = [0; 513];
+    let mut count = 0;
+    while count < bytes.len() {
+        let got = platform::fs_read(
+            fd,
+            bytes.as_mut_ptr().add(count).cast(),
+            (bytes.len() - count) as u32,
+        );
+        if got < 0 || got as usize > bytes.len() - count {
+            platform::fs_close(fd);
+            return -5;
+        }
+        if got == 0 {
+            break;
+        }
+        count += got as usize;
+    }
+    if platform::fs_close(fd) != 0 {
+        return -5;
+    }
+    if count as u32 > capacity {
+        return -28;
+    }
+    ptr::copy_nonoverlapping(bytes.as_ptr(), out, count);
+    count as i32
 }
 unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
     if !is_ui_owner(){return -13;}
@@ -437,10 +472,16 @@ unsafe extern "C" fn write_config(owner:u32,bytes:*const u8,length:u32)->i32 {
 }
 #[cfg(chaos_log_mask)]
 unsafe extern "C" fn log_mask(owner: u32, value: i32) -> i32 {
-    let Some(index) = owner_index(owner) else { return -13 };
-    if crate::cube_intake::service_role(index) != 7 { return -13; }
+    let Some(index) = owner_index(owner) else {
+        return -13;
+    };
+    if crate::cube_intake::service_role(index) != 7 {
+        return -13;
+    }
     if value != -1 {
-        let Ok(mask) = u8::try_from(value) else { return -22 };
+        let Ok(mask) = u8::try_from(value) else {
+            return -22;
+        };
         if !STARTING.is_some_and(|(_, id)| id == owner) && !cube_pages::event_owner(owner) {
             return -13;
         }
@@ -509,8 +550,8 @@ extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
     0
 }
 
-unsafe fn release_system(owner:u32) {
-    #[cfg(chaos_application_service)]
+unsafe fn release_system(owner: u32) {
+    #[cfg(any(chaos_application_service, chaos_p65))]
     platform::p67_apps::release_reader(owner);
     let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
     if let Some((other,original))=ROTATION_OWNER {
@@ -657,8 +698,9 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             platform::p67_display::control::tick();
         }
     }
-    #[cfg(chaos_application_service)]
+    #[cfg(any(chaos_application_service, chaos_p65))]
     {
+        #[cfg(chaos_application_service)]
         crate::screen_timeout::transfer::tick();
         local::tick();
     }
@@ -730,11 +772,13 @@ unsafe fn transition(index: usize, action: Action) -> Outcome {
             };
             let host = ptr::addr_of_mut!(HOSTS).cast::<HostV1>().add(index);
             host.write(HostV1::new(owner, resident.resource_sampler));
-            STARTING=Some((index,owner));
-            ACTIVATING_IMAGE=Some(resident);
-            let activated=crate::cube_input::activate(index,owner,resident,|| cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast())));
-            STARTING=None;
-            ACTIVATING_IMAGE=None;
+            STARTING = Some((index, owner));
+            ACTIVATING_IMAGE = Some(resident);
+            let activated = crate::cube_input::activate(index, owner, resident, || {
+                cube_readouts::activate(index, owner, resident, || (resident.activate)(host.cast()))
+            });
+            STARTING = None;
+            ACTIVATING_IMAGE = None;
             if activated == 0 {
                 slot.write(Slot::Active(resident));
                 cube_pages::mark_changed(index);
