@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 from .cube_modules import build_all
@@ -21,6 +22,14 @@ def publish(stage: Path, destination: Path) -> None:
 
 
 def build_release(host, target: str) -> Path:
+    try:
+        from elftools.elf.elffile import ELFFile  # noqa: F401
+    except ImportError as error:
+        raise RuntimeError(
+            "Release builds require pyelftools. Install the pinned host dependency "
+            f"for this interpreter with `{sys.executable} -m pip install -r requirements-build.txt`."
+        ) from error
+
     _, firmware, symbols = host.load_target_config(target)
     work = host.BUILD_DIR / target / "release"
     hashes = {}

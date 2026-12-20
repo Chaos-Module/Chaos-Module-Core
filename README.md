@@ -123,7 +123,15 @@ git clone --recurse-submodules https://github.com/Chaos-Module/Chaos-Module-Core
 cd Chaos-Module-Core
 ```
 
-依赖 Python 3.11+、Rust 1.99.0、`thumbv8m.main-none-eabi` 标准库和 PATH 中的 `ld.lld`。P67 3.101.043 的 Core 预链接还需要 `pyelftools`。找到 `llvm-objcopy` 时，构建器会移除冗余符号并复核加载段。Rust 版本及目标见 `rust-toolchain.toml`。
+依赖 Python 3.11+、Rust 1.99.0、`thumbv8m.main-none-eabi` 标准库和 PATH 中的 `ld.lld`。P67 3.101.043 的 Core 预链接和 Release 需要 `pyelftools`。使用仓库固定版本创建主机构建环境：
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-build.txt
+.venv/bin/python build.py --target p67-3.101.043 release
+```
+
+缺少依赖时，Release 会在编译 Cube 之前给出安装提示。找到 `llvm-objcopy` 时，构建器会移除冗余符号并复核加载段。Rust 版本及目标见 `rust-toolchain.toml`。
 
 ```sh
 python3 build.py --list-targets
