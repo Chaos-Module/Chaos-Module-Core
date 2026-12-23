@@ -657,10 +657,15 @@ def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_a
         ],
         cwd=ROOT, check=True, env=environment,
     )
-    deps_dir = cargo_dir / rust_target / "release" / "deps"
-    objs = sorted(deps_dir.glob("chaos_core-*.o"), key=lambda p: p.stat().st_mtime, reverse=True)
+    release_dir = cargo_dir / rust_target / "release"
+    # Older Cargo writes rustc --emit=obj output to deps/. Newer nightly
+    # toolchains keep it under build/chaos_core/<hash>/out/. Always select the
+    # newest emitted object across both layouts so incremental rebuilds cannot
+    # link an older cached object.
+    objs = sorted(release_dir.rglob("chaos_core-*.o"),
+                  key=lambda p: p.stat().st_mtime_ns, reverse=True)
     if not objs:
-        raise SystemExit(f"Error: no chaos_core-*.o found in {deps_dir}")
+        raise SystemExit(f"Error: no chaos_core-*.o found under {release_dir}")
     return objs[0]
 
 
@@ -973,6 +978,11 @@ def loader_resources(device_id: str) -> list[str]:
             if device_id == "p67" or name != "loader_autostart.bin"]
 
 
+def loader_boot_inject(device_id: str) -> str:
+    """Return the boot-loading mechanism recorded in the Core build report."""
+    return "loader-watchface" if device_id == "n67" else "none"
+
+
 def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
                           *, dist: Path | None = None, legacy_home: bool = False,
                           preview: bool = False,
@@ -1121,6 +1131,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     report = {
         "core_asset_directory": runtime_dir,
         "autostart_registration": "rc.d" if dev_profile["device_id"] == "p67" else "unsupported",
+        # N67 replaces the unavailable rc.d hook with an opt-in loader-watchface boot injection.
+        "loader_boot_inject": loader_boot_inject(dev_profile["device_id"]),
         "persistent_autoload_verified": fw_profile["loader"]["persistent_autoload"],
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
         "target_id": target_id,

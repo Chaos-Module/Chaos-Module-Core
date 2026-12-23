@@ -1,9 +1,12 @@
 //! Native ChaosConnect pages. The UI owns controls and submits session choices.
 
+#[cfg(not(chaos_lvgl8))]
+use crate::connect::p67::{self, Discovery, Permission, Status};
+#[cfg(chaos_lvgl8)]
+use crate::connect::n67::{self as p67, Discovery, Permission, Status};
 use crate::{
     app::FirmwarePageDescriptor,
     components,
-    connect::p67::{self, Discovery, Permission, Status},
     core_pages, platform, ui,
 };
 use chaos_ui::InfoCardSpec;
@@ -168,7 +171,7 @@ pub extern "C" fn on_destroy(page: *mut c_void) -> i32 {
 unsafe extern "C" fn connect_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(CONNECT);
     if state.visible && state.timer == timer {
-        #[cfg(chaos_target_generated)]
+        #[cfg(all(chaos_target_generated, not(chaos_lvgl8)))]
         if crate::navigation::transitioning() || crate::navigation::pending() {
             return;
         }

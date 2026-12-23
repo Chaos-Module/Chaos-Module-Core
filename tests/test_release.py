@@ -7,10 +7,24 @@ import unittest
 from unittest.mock import patch
 
 import build
-from toolchain.release import publish
+from toolchain.release import installer_names, publish
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_installer_names_include_device(self):
+        self.assertEqual(installer_names("p67-4.103.053"), {
+            "core": "chaos-little-10pro.bin",
+            "full": "chaos-full-10pro.bin",
+        })
+        self.assertEqual(installer_names("n67-3.1.190"), {
+            "core": "chaos-little-9pro.bin",
+            "full": "chaos-full-9pro.bin",
+        })
+        self.assertEqual(installer_names("p65-3.100.031"), {
+            "core": "chaos-little-rw6.bin",
+            "full": "chaos-full-rw6.bin",
+        })
+
     @patch("build.shutil.rmtree", side_effect=AssertionError("unexpected cleanup"))
     def test_reject_conflicts_before_clean_or_build(self, _cleanup):
         for flags in (["--clean"], ["--approve-cube", "all"], ["--core"], ["--module", "keyboard"]):

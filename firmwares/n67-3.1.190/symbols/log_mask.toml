@@ -1,0 +1,11 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+# N67 3.1.190 AP 3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f.
+[[symbol]]
+name = "syslog_mask"
+address = 0x20097D2C
+isa = "data"
+prototype = "volatile uint8_t"
+status = "static_recovered"
+evidence = "N67 setlogmask builtin 0x0C0FBA00 uses a letter jump table; its common path at 0x0C0FBA7E stores the public mask (a=3,d=255,e=15,i=127,n=63,r=1,w=31) through literal 0x20097D2C. MiBand Studio N67 QEMU: GDB breakpoint at 0x0C0FBA00 hit on 'setlogmask d'; x/4bx 0x20097D2C was 7f before and ff after the command returned."

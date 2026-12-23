@@ -149,6 +149,20 @@ local function module_loaded()
     return false
   end
   local modules, err = read_all("/proc/modules", "r")
+  if (type(modules) ~= "string" or err)
+      and TARGET_DEVICE == "p67" and TARGET_FIRMWARE == "4.103.053" then
+    -- 053's restricted Lua path cannot open /proc/modules directly, while the
+    -- NSH child can. Use a temporary regular file under /data so the same
+    -- exact module-list check still decides whether Core is resident.
+    local probe = CHAOS_DIR .. "/.modules.probe"
+    pcall(os.remove, probe)
+    local rc = os.execute("cat /proc/modules > " .. probe)
+    if rc == true or rc == 0 then
+      local body = read_all(probe, "r")
+      if type(body) == "string" then modules, err = body, nil end
+    end
+    pcall(os.remove, probe)
+  end
   if type(modules) == "string" and not err then
     for line in modules:gmatch("[^\r\n]+") do
       if line:match("^%s*([^,%s]+)") == MODULE_NAME then return true end

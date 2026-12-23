@@ -302,6 +302,10 @@ impl<'a, F: Mailboxes> Session<'a, F> {
         (self.state.auth == Authorization::Pending).then_some(self.state.epoch)
     }
 
+    pub(crate) fn authorized(&self) -> bool {
+        self.state.auth == Authorization::Allowed
+    }
+
     /// Resolve a live prompt from the watch UI. The peer cannot issue this call.
     pub(crate) fn decide(&mut self, epoch: u32, permit_upload: Option<bool>, now_ms: u64) -> bool {
         if self.pending_approval(now_ms) != Some(epoch) {

@@ -1,7 +1,7 @@
 //! UI-thread-only v4 input lifetime. The native v4 build exposes reader
 //! detachment and timer suspension. No input destructor has been verified.
 //! Keep one inert device across activations, never a Cube callback or sensor.
-use super::{data_range, release, set_period, Reader, S};
+use super::{data_range, diag, release, set_period, Reader, S};
 use core::{mem::transmute, ptr};
 
 const NODE_BYTES: usize = 0x16c;
@@ -42,12 +42,18 @@ unsafe fn pause(timer: u32) {
 }
 
 pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
+    diag::add(diag::V4_CREATE_CALLS, 1);
     if READER != 0 {
+        diag::set(diag::V4_CREATE_STAGE, 1);
+        diag::flush();
         return None;
     }
     let default_display: unsafe extern "C" fn() -> u32 = transmute(S.display_get_default);
     let display = default_display();
+    diag::set(diag::V4_DISPLAY, display);
     if !data_range(display as usize, 0x308) {
+        diag::set(diag::V4_CREATE_STAGE, 2);
+        diag::flush();
         return None;
     }
     if DEVICE == 0 {
@@ -57,12 +63,40 @@ pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
         DEVICE = new();
     }
     let input = DEVICE;
-    let timer = scan_timer(input)?;
+    diag::set(diag::V4_DEVICE, input);
+    let timer = match scan_timer(input) {
+        Some(timer) => timer,
+        None => {
+            diag::set(diag::V4_CREATE_STAGE, 3);
+            if data_range(input as usize, 0x30) {
+                diag::set(diag::V4_INPUT_WORD0, ptr::read_volatile(input as *const u8) as u32);
+                diag::set(diag::V4_INPUT_WORD4, word(input, 4));
+                diag::set(diag::V4_DISPLAY_WORD24, word(input, 0x24));
+            }
+            diag::flush();
+            return None;
+        }
+    };
+    diag::set(diag::V4_TIMER, timer);
+    diag::set(diag::V4_TIMER_WORD0, word(timer, 0));
+    diag::set(diag::V4_TIMER_WORD8, word(timer, 8));
+    diag::set(diag::V4_TIMER_WORD12, word(timer, 12));
+    diag::set(diag::V4_INPUT_WORD0, ptr::read_volatile(input as *const u8) as u32);
+    diag::set(diag::V4_INPUT_WORD4, word(input, 4));
+    diag::set(diag::V4_DISPLAY_WORD24, word(input, 0x24));
     if word(input, 4) != 0 || ptr::read_volatile(input as *const u8) != 0 {
+        diag::set(diag::V4_CREATE_STAGE, 4);
+        diag::flush();
         return None;
     }
     pause(timer);
-    if word(input, 0x24) != display || !set_period(timer, 20) {
+    let period_ok = set_period(timer, 20);
+    diag::set(diag::V4_SET_PERIOD_OK, period_ok as u32);
+    diag::set(diag::V4_TIMER_WORD0, word(timer, 0));
+    diag::set(diag::V4_DISPLAY_WORD24, word(input, 0x24));
+    if word(input, 0x24) != display || !period_ok {
+        diag::set(diag::V4_CREATE_STAGE, 5);
+        diag::flush();
         return None;
     }
     let kind: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_type);
@@ -72,10 +106,14 @@ pub(crate) unsafe fn create(callback: Reader) -> Option<u32> {
     bind(input, callback);
     READER = callback as usize as u32;
     resume(timer);
+    diag::set(diag::V4_CREATE_STAGE, 0x100);
+    diag::add(diag::CURSOR_CREATE_OK, 1);
+    diag::flush();
     Some(input)
 }
 
 pub(crate) unsafe fn destroy(input: u32) {
+    diag::add(diag::V4_DESTROY_CALLS, 1);
     if input != DEVICE || READER == 0 {
         return;
     }

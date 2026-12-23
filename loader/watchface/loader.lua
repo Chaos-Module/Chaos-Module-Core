@@ -34,6 +34,10 @@ local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
 -- 系统设置页那一行由 Core 的 settings_entry 注入，这个文件是它的开关。
 local SETTINGS_ENTRY_CFG = CHAOS_DIR .. "/settings.cfg"
 local LAUNCHER_CFG = CHAOS_DIR .. "/launcher.cfg"
+-- N67 has no rc.d/insmod boot hook. Its boot-resident loader watchface reads
+-- this opt-in written from the same "register to launcher" switch and injects
+-- the already deployed Core once after boot.
+local BOOT_INJECT_CFG = CHAOS_DIR .. "/boot-inject.cfg"
 local SETTINGS_STATE = CHAOS_DIR .. "/settings.state"
 
 -- Core 写回设置注入的结果：0 成功 / 1 版本不符 / 2 页面重建中 / 3 未注册 / 9 其他
@@ -369,17 +373,46 @@ local function market_ids()
   return ids
 end
 
+local market_tree
+local function list_market_tree()
+  if market_tree then return market_tree end
+  local path = CHAOS_DIR .. "/market-tree.txt"
+  pcall(os.remove, path)
+  os.execute("ls -R " .. MARKET_ROOT .. " > " .. path)
+  local text = read_all(path, "r")
+  pcall(os.remove, path)
+  market_tree = type(text) == "string" and text or ""
+  local shown = market_tree:gsub("\n", "\\n")
+  append_log("[调试] 递归目录: " .. shown:sub(1, 6000))
+  return market_tree
+end
+
 local function package_sources(name)
   local sources = {}
-  if type(SCRIPT_PATH) == "string" then sources[#sources + 1] = SCRIPT_PATH .. name end
+  local seen = {}
+  local function add(path)
+    if type(path) == "string" and not seen[path] then
+      seen[path] = true
+      sources[#sources + 1] = path
+    end
+  end
+  if type(SCRIPT_PATH) == "string" then add(SCRIPT_PATH .. name) end
+  for line in list_market_tree():gmatch("[^\r\n]+") do
+    local listed = line:match("^(.-):%s*$")
+    if listed then add(listed .. "/" .. name) end
+  end
   for _, id in ipairs(market_ids()) do
-    sources[#sources + 1] = MARKET_ROOT .. "/" .. id .. "/" .. LUA_SUBDIR .. name
-    sources[#sources + 1] = MARKET_ROOT .. "/" .. id .. "/" .. name
+    add(MARKET_ROOT .. "/" .. id .. "/" .. LUA_SUBDIR .. name)
+    add(MARKET_ROOT .. "/" .. id .. "/" .. name)
+    add(MARKET_ROOT .. "/" .. id .. "/_Lua/" .. name)
+    add(MARKET_ROOT .. "/" .. id .. "/_Lua/_Lua/" .. name)
+    add(MARKET_ROOT .. "/" .. id .. "/resources/" .. LUA_SUBDIR .. name)
   end
   return sources
 end
 
 local read_source_prefix
+local staged_matches
 
 local function stage_body(body, tmp, expected)
   local out, _, code = io.open(tmp, "wb")
@@ -405,14 +438,96 @@ end
 -- 直读通道：经恢复的原始 opener 一次性读出包内资源（清单校验在落盘后进行）。
 local function read_package_resource(src, expected)
   local open = _G._chaos_open
-  if type(open) ~= "function" then return nil end
-  local ok, file = pcall(open, src, "rb")
-  if not ok or not file then return nil end
-  local ok_read, body = pcall(file.read, file, expected and expected.size + 1 or "*a")
-  local ok_close = pcall(file.close, file)
-  if not ok_read or type(body) ~= "string" or not ok_close then return nil end
-  if expected and #body ~= expected.size then return nil end
+  if type(open) ~= "function" then return nil, "no-opener" end
+  local ok, file, open_err, open_code = pcall(open, src, "rb")
+  if not ok then return nil, "call-error:" .. tostring(file) end
+  if not file then
+    return nil, "open-failed:" .. tostring(open_err) .. "/" .. tostring(open_code)
+  end
+  local ok_read, body, read_err = pcall(file.read, file, expected and expected.size + 1 or "*a")
+  pcall(file.close, file)
+  if not ok_read then return nil, "read-error:" .. tostring(body) end
+  if type(body) ~= "string" then return nil, "read-nil:" .. tostring(read_err) end
+  if expected and #body ~= expected.size then
+    return nil, "size:" .. tostring(#body) .. "/" .. tostring(expected.size)
+  end
   return body
+end
+
+local function u32le(s, at)
+  local a, b, c, d = s:byte(at, at + 3)
+  if not d then return nil end
+  return a + b * 256 + c * 65536 + d * 16777216
+end
+
+-- 4.103.053 不把安装包展开成 _lua/_Lua 目录；资源都在 market/<id>/resource.bin
+-- 的 watchface 容器里。按 installer/package.py 的公开布局按名称定位并只读取
+-- 当前资源块，避免把整个 3 MB 容器加载进 Lua 内存。
+local function read_container_resource(path, name, expected)
+  local file, err, code = io.open(path, "rb")
+  if not file then
+    return nil, "open:" .. tostring(err) .. "/" .. tostring(code)
+  end
+  local ok, body, why = pcall(function()
+    local header = file:read(0x158)
+    if type(header) ~= "string" or #header < 0x158 then return nil, "short-header" end
+    if u32le(header, 1) ~= 0x1234A55A then return nil, "bad-magic" end
+    local count = u32le(header, 0xD9)
+    local table_offset = u32le(header, 0xDD)
+    if not count or not table_offset or count <= 0 or count > 1024 then
+      return nil, "bad-table"
+    end
+    if not file:seek("set", table_offset) then return nil, "seek-table" end
+    local table_data = file:read(count * 16)
+    if type(table_data) ~= "string" or #table_data < count * 16 then
+      return nil, "short-table"
+    end
+    local wanted = "_lua/_Lua/" .. name
+    for index = 0, count - 1 do
+      local at = index * 16 + 1
+      local offset = u32le(table_data, at + 8)
+      local length = u32le(table_data, at + 12)
+      if offset and length and length >= 20 and file:seek("set", offset) then
+        local block_head = file:read(20)
+        if type(block_head) == "string" and #block_head == 20 then
+          local packed = u32le(block_head, 1)
+          local payload_length = packed % 16777216
+          local name_length = math.floor(packed / 16777216)
+          if name_length > 0 and payload_length > 0
+              and length == 20 + name_length + payload_length then
+            local member = file:read(name_length)
+            if member == wanted then
+              local data = file:read(payload_length)
+              if type(data) ~= "string" or #data ~= payload_length then
+                return nil, "short-payload"
+              end
+              if expected and #data ~= expected.size then
+                return nil, "size:" .. tostring(#data) .. "/" .. tostring(expected.size)
+              end
+              return data
+            end
+          end
+        end
+      end
+    end
+    return nil, "member-missing"
+  end)
+  pcall(file.close, file)
+  if not ok then return nil, "error:" .. tostring(body) end
+  if type(body) ~= "string" then return nil, tostring(why) end
+  return body
+end
+
+local function container_paths()
+  local paths, seen = {}, {}
+  for _, id in ipairs(market_ids()) do
+    local path = MARKET_ROOT .. "/" .. id .. "/resource.bin"
+    if not seen[path] then
+      seen[path] = true
+      paths[#paths + 1] = path
+    end
+  end
+  return paths
 end
 
 local function deploy_resource(name, dest)
@@ -421,18 +536,62 @@ local function deploy_resource(name, dest)
   local expected = PAYLOADS and PAYLOADS[name]
   local open = _G._chaos_open
   if type(open) ~= "function" then
-    return false, "io直读通道不可用(" .. tostring(_G._p67_io_recover_result) .. ")"
+    if TARGET_DEVICE ~= "n67" then
+      return false, "io直读通道不可用(" .. tostring(_G._p67_io_recover_result) .. ")"
+    end
+    -- N67 3.1.190 没有 p67-v4 的控制 io.open 通道；保留原有 NSH cp/mv
+    -- 暂存路径，并在 mv 提交前用清单的 size 与 Adler-32 校验暂存文件。
+    local failures = {}
+    local function try_copy(src)
+      pcall(os.remove, tmp)
+      if exec("cp " .. src .. " " .. tmp) and staged_matches(tmp, expected) then
+        if exec("mv " .. tmp .. " " .. dest) then
+          local prefix = src:match("^(.*)/[^/]+$")
+          read_source_prefix = prefix and (prefix .. "/") or nil
+          append_log("[调试] ✓ cp部署成功: " .. dest)
+          return true
+        end
+        failures[#failures + 1] = src .. "(mv失败)"
+      else
+        failures[#failures + 1] = src .. "(cp或校验失败)"
+      end
+      pcall(os.remove, tmp)
+      return false
+    end
+    if read_source_prefix and try_copy(read_source_prefix .. name) then return true end
+    for _, src in ipairs(package_sources(name)) do
+      if try_copy(src) then return true end
+    end
+    append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
+    return false, "cp部署失败: " .. name
   end
   local sources = {}
   if read_source_prefix then sources[#sources + 1] = read_source_prefix .. name end
   for _, src in ipairs(package_sources(name)) do sources[#sources + 1] = src end
   local failures = {}
-  for _, src in ipairs(sources) do
+  for _, path in ipairs(container_paths()) do
     pcall(os.remove, tmp)
-    local body = read_package_resource(src, expected)
+    local body, reason = read_container_resource(path, name, expected)
     if type(body) == "string" then
       if stage_body(body, tmp, expected) then
-        read_source_prefix = src:match("^(.*)/[^/]+$")
+        append_log("[调试] 源路径(容器): " .. path .. "#" .. name)
+        local ok, err = commit_file(tmp, dest)
+        if not ok then pcall(os.remove, tmp) end
+        if ok then append_log("[调试] ✓ 容器部署成功: " .. dest) end
+        return ok, err
+      end
+      failures[#failures + 1] = path .. "#" .. name .. "(校验失败)"
+    else
+      failures[#failures + 1] = path .. "#" .. name .. "(容器:" .. tostring(reason) .. ")"
+    end
+  end
+  for _, src in ipairs(sources) do
+    pcall(os.remove, tmp)
+    local body, reason = read_package_resource(src, expected)
+    if type(body) == "string" then
+      if stage_body(body, tmp, expected) then
+        local prefix = src:match("^(.*)/[^/]+$")
+        read_source_prefix = prefix and (prefix .. "/") or nil
         append_log("[调试] 源路径(直读): " .. src)
         local ok, err = commit_file(tmp, dest)
         if not ok then pcall(os.remove, tmp) end
@@ -441,7 +600,7 @@ local function deploy_resource(name, dest)
       end
       failures[#failures + 1] = src .. "(校验失败)"
     else
-      failures[#failures + 1] = src .. "(不可读)"
+      failures[#failures + 1] = src .. "(不可读)[" .. tostring(reason) .. "]"
     end
   end
   append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
@@ -470,7 +629,7 @@ local function adler_block(chunk, a, b)
   return a % 65521, b % 65521
 end
 
-local function staged_matches(path, expected, source)
+function staged_matches(path, expected, source)
   if not expected then return false end
   local ok, file = pcall(io.open, path, "rb")
   if not ok or not file then return nil end
@@ -613,7 +772,10 @@ local function deployment_steps()
         local fresh = not state.loaded and module_loaded() == false
         local function save_launcher()
           if not fresh and not launcher_dirty then return true end
-          return write_file(LAUNCHER_CFG, string.char(state.inject_launcher and 1 or 0))
+          local value = string.char(state.inject_launcher and 1 or 0)
+          local ok, err = write_file(LAUNCHER_CFG, value)
+          if not ok or not NATIVE_LOADER then return ok, err end
+          return write_file(BOOT_INJECT_CFG, value)
         end
         -- Enable the destination before removing the previous entry.
         if state.inject_launcher then
@@ -847,6 +1009,26 @@ end
 local ok, err = pcall(build_ui)
 if not ok then
   print("[chaos-loader] UI 构建失败: " .. tostring(err))
+end
+
+-- N67 boot path: the loader is the resident watchface, so it is already
+-- running when the device finishes booting. After one explicit deployment has
+-- written boot-inject.cfg, schedule one automatic injection per boot.
+if ok and NATIVE_LOADER and state.compatible and state.inject_launcher
+    and not state.loaded and not state.load_pending then
+  local boot_timer = optional_timer {
+    period = 1200, repeat_count = -1, paused = true,
+    cb = function(timer)
+      timer:delete()
+      boot_timer = nil
+      if runner or state.manual_only or not state.compatible or state.loaded or state.load_pending then return end
+      if not state.inject_launcher or read_all(BOOT_INJECT_CFG) ~= string.char(1) then return end
+      append_log("[BOOT] 开机自动注入 Chaos")
+      refresh_log_label()
+      install_core()
+    end,
+  }
+  if boot_timer then boot_timer:resume() end
 end
 
 return {

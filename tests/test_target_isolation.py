@@ -97,3 +97,24 @@ class TargetIsolationTests(unittest.TestCase):
             del partial[name]
             with self.assertRaises(ValueError):
                 build.render_loader(*arguments, partial, **options)
+
+    def test_n67_boot_inject_is_loader_opt_in_and_not_an_rc_registration(self):
+        device, firmware, _ = build.load_target_config("n67-3.1.190")
+        names = build.CORE_RESOURCES + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
+        payloads = {name: {"size": 1, "adler32": 1} for name in names}
+        source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")
+        rendered = build.render_loader(
+            source, "0.1.0", "/data/chaos/assets/" + "a" * 64, payloads,
+            device_id=device["device_id"], firmware_version=firmware["firmware_version"],
+            native_loader=True,
+        )
+        self.assertIn('local NATIVE_LOADER = true', rendered)
+        self.assertIn('local BOOT_INJECT_CFG = CHAOS_DIR .. "/boot-inject.cfg"', rendered)
+        self.assertIn('if not ok or not NATIVE_LOADER then return ok, err end', rendered)
+        self.assertIn('if ok and NATIVE_LOADER and state.compatible and state.inject_launcher', rendered)
+        self.assertIn('read_all(BOOT_INJECT_CFG) ~= string.char(1)', rendered)
+        self.assertIn('install_core()', rendered)
+        self.assertNotIn("loader_autostart.bin", build.loader_resources("n67"))
+        self.assertIn("loader_autostart.bin", build.loader_resources("p67"))
+        self.assertEqual(build.loader_boot_inject("n67"), "loader-watchface")
+        self.assertEqual(build.loader_boot_inject("p67"), "none")

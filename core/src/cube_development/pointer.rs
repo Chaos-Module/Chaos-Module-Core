@@ -52,16 +52,35 @@ fn clock() -> Option<u32> {
 }
 impl Device {
     unsafe fn start() -> Option<Self> {
-        let cursor = WristCursor::create(&components::backend(), &hw::BACKEND, display::layer())?;
+        hw::diag::add(hw::diag::START_TRIES, 1);
+        hw::diag::set(hw::diag::START_STAGE, 1);
+        let Some(cursor) = WristCursor::create(&components::backend(), &hw::BACKEND, display::layer()) else {
+            hw::diag::add(hw::diag::START_ERRORS, 1);
+            hw::diag::flush();
+            return None;
+        };
+        hw::diag::set(hw::diag::CURSOR_CREATE_OK, 1);
+        hw::diag::set(hw::diag::START_STAGE, 2);
         let Some(input) = hw::create(read) else {
+            hw::diag::set(hw::diag::START_STAGE, 3);
+            hw::diag::add(hw::diag::START_ERRORS, 1);
+            hw::diag::flush();
             hw::discard(cursor.root);
             return None;
         };
+        hw::diag::set(hw::diag::HW_CREATE_OK, 1);
+        hw::diag::set(hw::diag::START_STAGE, 4);
         if !home::listen(cursor.root as u32, deleted, 36) {
+            hw::diag::set(hw::diag::START_STAGE, 5);
+            hw::diag::add(hw::diag::START_ERRORS, 1);
+            hw::diag::flush();
             hw::destroy(input);
             hw::discard(cursor.root);
             return None;
         }
+        hw::diag::set(hw::diag::HOME_LISTEN_OK, 1);
+        hw::diag::set(hw::diag::START_STAGE, 0x100);
+        hw::diag::flush();
         ROOT = cursor.root;
         Some(Self {
             input,
@@ -159,6 +178,8 @@ impl Device {
                                 -sign * gyro::axis(packet[3], ms).unwrap_or(0),
                                 sign * gyro::axis(packet[2], ms).unwrap_or(0),
                             );
+                            hw::diag::set(hw::diag::LAST_DELTA_X, delta.0 as u32);
+                            hw::diag::set(hw::diag::LAST_DELTA_Y, delta.1 as u32);
                         }
                     }
                     self.raw = Some(packet);
@@ -199,7 +220,10 @@ impl Device {
             page: self.serial,
             dx: delta.0,
             dy: delta.1,
-            contact: hw::touching(self.input) as u32,
+            contact: {
+                hw::diag::add(hw::diag::TOUCHING_CALLS, 1);
+                hw::touching(self.input) as u32
+            },
             valid: 1,
             raw,
             flipped: rotation as u32,
@@ -207,7 +231,22 @@ impl Device {
     }
     unsafe fn frame(&mut self, sub: Subscription) -> hw::Packet {
         let mut packet = hw::Packet::default();
-        let Some(now) = clock().filter(|_| display::power() == 2) else {
+        hw::diag::add(hw::diag::FRAME_CALLS, 1);
+        let power = display::power();
+        hw::diag::set(hw::diag::POWER_RAW, power as u32);
+        let clock_value = clock();
+        if let Some(value) = clock_value {
+            hw::diag::set(hw::diag::LAST_CLOCK, value);
+        } else {
+            hw::diag::add(hw::diag::FRAME_CLOCK_NONE, 1);
+        }
+        let Some(now) = clock_value.filter(|_| power == 2) else {
+            if clock_value.is_some() {
+                hw::diag::add(hw::diag::FRAME_POWER_NOT2, 1);
+            }
+            if hw::diag::get(hw::diag::FRAME_CALLS) == 1 {
+                hw::diag::flush();
+            }
             if self.page.is_some() {
                 (sub.handler)(&MotionSample::default(), &mut PointerResult::default());
             }
@@ -216,12 +255,25 @@ impl Device {
             return packet;
         };
         if !hw::cadence(self.input, 20) {
+            hw::diag::add(hw::diag::CADENCE_FAIL, 1);
+            hw::diag::flush();
             self.wait(sub.handler, now, true);
             return packet;
         }
-        let sample = match self.sample(now, platform::rotation::get()) {
-            Ok(sample) => sample,
+        let rotation = platform::rotation::get();
+        hw::diag::set(hw::diag::ROTATION, rotation as u32);
+        let sample = match self.sample(now, rotation) {
+            Ok(sample) => {
+                hw::diag::add(hw::diag::SAMPLE_OK, 1);
+                hw::diag::add(hw::diag::VALID_SAMPLE_COUNT, 1);
+                sample
+            }
             Err(disconnect) => {
+                if disconnect {
+                    hw::diag::add(hw::diag::SAMPLE_DISCONNECT, 1);
+                } else {
+                    hw::diag::add(hw::diag::SAMPLE_QUIET, 1);
+                }
                 self.wait(sub.handler, now, disconnect);
                 return packet;
             }
@@ -275,25 +327,31 @@ impl Device {
 }
 
 unsafe extern "C" fn read(input: u32, data: Obj) {
+    hw::diag::add(hw::diag::READ_CALLS, 1);
     if data.is_null() {
         return;
     }
     let output = data.cast::<hw::Packet>();
     output.write_unaligned(hw::Packet::default());
     let Some(dev) = (&mut *ptr::addr_of_mut!(DEVICE)).as_mut() else {
+        hw::diag::add(hw::diag::READ_NO_DEV, 1);
         return;
     };
     if dev.input != input {
+        hw::diag::add(hw::diag::READ_BAD_INPUT, 1);
         return;
     }
     let Some(sub) = ACTIVE.filter(|s| ROOT == dev.cursor.root && cube_runtime::live_owner(s.owner))
     else {
+        hw::diag::add(hw::diag::READ_PARKED, 1);
         dev.park();
         return;
     };
+    hw::diag::add(hw::diag::READ_FRAME_CALLS, 1);
     output.write_unaligned(dev.frame(sub));
 }
 pub(crate) unsafe fn maintain() {
+    hw::diag::add(hw::diag::MAINTAIN_CALLS, 1);
     if ACTIVE.is_some_and(|s| !cube_runtime::live_owner(s.owner)) {
         ACTIVE = None;
     }
@@ -315,10 +373,19 @@ pub(crate) unsafe fn maintain() {
         return;
     }
     DEVICE = Device::start();
+    hw::diag::set(hw::diag::MAINTAIN_DEVICE_PRESENT, (&*ptr::addr_of!(DEVICE)).is_some() as u32);
     RETRY_START = (&*ptr::addr_of!(DEVICE)).is_none().then_some(now);
 }
 pub extern "C" fn motion(owner: u32, handler: Option<MotionHandler>) -> i32 {
     unsafe {
+        hw::diag::add(hw::diag::MOTION_CALLS, 1);
+        hw::diag::set(hw::diag::ACTIVE_OWNER, owner);
+        if handler.is_some() {
+            hw::diag::add(hw::diag::MOTION_ENABLE_CALLS, 1);
+        } else {
+            hw::diag::add(hw::diag::MOTION_DISABLE_CALLS, 1);
+        }
+        hw::diag::flush();
         if !cube_runtime::service_owner(owner)
             || handler.is_some_and(|f| !cube_runtime::valid_handler(owner, f as usize))
         {

@@ -40,7 +40,7 @@ mod cards;
 #[cfg(feature = "cube-intake")]
 #[allow(dead_code)]
 mod connect;
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod connect_ui;
 #[cfg(chaos_lvgl8)]
 pub mod control_n67;

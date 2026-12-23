@@ -7,6 +7,7 @@ import sys
 from verify_artifacts import ROOT, parse_container
 from build import discover_targets, load_target_config
 from toolchain.cube_package import inspect_package
+from toolchain.release import installer_names
 
 
 def verify(target):
@@ -29,17 +30,21 @@ def verify(target):
         assert package["id"] == module["id"] and package["package_sha256"] == module["sha256"]
         assets[f'_lua/_Lua/cube-{module["id"]}.bin'] = path.read_bytes()
     assert set((base / "cube").rglob("*.cube")) == files
-    expected_installers = {"chaos-little.bin", "chaos-full.bin"}
+    names = installer_names(target)
+    expected_installers = {names["core"], names["full"]}
     assert {p.name for p in (base / "core").glob("*.bin")} == expected_installers
     assert set(manifest["installers"]) == expected_installers
     for variant in ("little", "full"):
-        path = base / "core" / f"chaos-{variant}.bin"
+        path = base / "core" / names["core" if variant == "little" else "full"]
         data = path.read_bytes()
         assert hashlib.sha256(data).hexdigest() == manifest["installers"][path.name]
         assert data[0x68:0xa8].split(b"\0", 1)[0] == f"Chaos {variant.title()} {target}".encode()
         report_path = ROOT / "build" / target / "release" / ("core" if variant == "little" else "full")
         report = json.loads((report_path / "build-report.json").read_text(encoding="utf-8"))
         assert report["edition"] == variant.title() and report["installer"]["sha256"] == manifest["installers"][path.name]
+        if target == "n67-3.1.190":
+            assert report["autostart_registration"] == "unsupported"
+            assert report["loader_boot_inject"] == "loader-watchface"
         assert {p["id"]: p["package_sha256"] for p in report["cube_intake"]["packages"]} == {
             m["id"]: m["sha256"] for m in manifest["modules"]}
         contents = parse_container(data)

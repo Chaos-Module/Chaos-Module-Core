@@ -1,0 +1,4 @@
+# CacheManagement may remove scoped cache/log entries; LogLevel may read/write
+# the verified N67 syslog mask byte.
+cache_management = 8
+log_level = 7

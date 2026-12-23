@@ -259,6 +259,7 @@ pub(crate) fn load_cube(
             image.len() == length && <[u8; 32]>::from(Sha256::digest(image)) == *digest
         }, |start, size, descriptor| {
             read_descriptor(start as usize, size as usize, descriptor as usize, id)
+                .and_then(|resident| resident.with_flat_writable())
         })
     };
     match result {

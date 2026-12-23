@@ -1,0 +1,63 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+# N67 3.1.190 AP 3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f.
+[[symbol]]
+name = "bt_gap_handle_slot"
+address = 0x200D55E4
+isa = "data"
+prototype = "void *volatile"
+status = "static_recovered"
+evidence = "bttool builtin GAP command table 0x0C709830.. holds getname handler 0x0C3C4000. That handler loads its handle from 0x200D55E4 (runtime value 0x3CFFD9A8). GDB run on MiBand Studio N67: gap getname reached 0x0C3BD25C and returned the handle's name."
+
+[[symbol]]
+name = "bt_gap_local_name_get"
+address = 0x0C3BD25D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "const char *(void *handle)"
+status = "static_recovered"
+evidence = "GDB breakpoint 0x0C3BD25C hit for bttool gap getname; at entry r0=0x3CFFD9A8, 0x200D55E4's slot. After finish r0=0x200D5508 containing the device name. A later call after gap setname ChaosTest returned the same pointer with ChaosTest."
+
+[[symbol]]
+name = "bt_gap_local_name_set"
+address = 0x0C3BD211
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *handle, const char *name, uint8_t length_with_nul)"
+status = "static_recovered"
+evidence = "bttool setname handler 0x0C3C4040 calls 0x0C3BD210 with (handle, text, strlen+1). GDB breakpoint: r0=0x3CFFD9A8, r1=ChaosTest, r2=10; finish returned 0 and a later getter returned ChaosTest."
+
+[[symbol]]
+name = "bt_gap_context_slot"
+address = 0x200D5758
+isa = "data"
+prototype = "void *volatile"
+status = "static_recovered"
+evidence = "At the GDB hardware watchpoint on 0x200D55E4 during bttool startup, r9 held 0x200D5758 and [r9] was 0x3D38D438 (the context passed as r0 to the GAP initializer 0x0C3B92DC)."
+
+[[symbol]]
+name = "bt_gap_context_create"
+address = 0x0C3B995D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *()"
+status = "static_recovered"
+evidence = "bttool main 0x0C3CE7E4 calls 0x0C3B995C after option parsing, then stores its returned context pointer into a bttool global; this is the only call before invoking the static initializer 0x0C3B92DC."
+
+[[symbol]]
+name = "bt_gap_handle_init"
+address = 0x0C3B92DD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void *context, void *handle_slot, void *descriptor)"
+status = "static_recovered"
+evidence = "bttool main at 0x0C3CE85A calls this through the static object's vtable+4 with r0=[0x200D5758], r1=0x200D55E4 and r2=0x200AD7F4. GDB watchpoint on 0x200D55E4 stopped inside this routine on the store that published a non-null GAP handle."
+
+[[symbol]]
+name = "bt_gap_init_descriptor"
+address = 0x200AD7F4
+isa = "data"
+prototype = "const void *"
+status = "static_recovered"
+evidence = "Fixed third argument loaded from the literal pool at 0x0C3CE9A8 when bttool main calls the GAP handle initializer 0x0C3B92DC."

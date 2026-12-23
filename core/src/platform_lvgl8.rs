@@ -9,6 +9,10 @@ use crate::generated_symbols::*;
 #[path="platform/directory.rs"] pub(crate) mod directory;
 #[cfg(feature="cube-intake")]
 #[path="platform/n67_l2.rs"] pub(crate) mod l2;
+#[cfg(all(feature="cube-intake", chaos_n67_scoped_files))]
+#[path="platform/log_mask.rs"] pub(crate) mod log_mask;
+#[cfg(all(feature="cube-intake", chaos_n67_scoped_files))]
+#[path="platform/n67_radio.rs"] pub(crate) mod n67_radio;
 
 pub const LV_ALIGN_TOP_LEFT:u32=1;
 pub const LV_ALIGN_TOP_MID:u32=2;

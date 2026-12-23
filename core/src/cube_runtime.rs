@@ -17,7 +17,7 @@ use core::{
 
 #[cfg(any(chaos_application_service, chaos_p65))]
 mod local;
-#[cfg(chaos_scoped_files)]
+#[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 mod scoped;
 #[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) use local::installation_tag;
@@ -114,12 +114,29 @@ struct HostV1 {
     applications: unsafe extern "C" fn(u32, u32, *mut platform::p67_apps::Catalog, u32) -> i32,
     #[cfg(any(chaos_application_service, chaos_p65))]
     local: unsafe extern "C" fn(u32, u32, *mut u8, u32) -> i32,
+    // 053 has the scoped-file host without the application/log services.
+    // Keep the published host-tail offsets so the scoped_files ABI stays at
+    // 256; these reserved slots are never called and remain zero.
+    #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+    _reserved_applications: usize,
+    #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+    _reserved_local: usize,
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
+    #[cfg(all(chaos_scoped_files, not(chaos_log_mask)))]
+    _reserved_log_mask: usize,
     #[cfg(chaos_scoped_files)]
     scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
     #[cfg(chaos_p65)]
     grid_planes: unsafe extern "C" fn(u32, u32, u32, *const f32) -> i32,
+    // N67 exposes the verified syslog mask at 252 and scoped files at 256.
+    // Reserve the unpublished part of the tail before these two members.
+    #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+    _n67_reserved_tail: [usize; 17],
+    #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+    log_mask: unsafe extern "C" fn(u32, i32) -> i32,
+    #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+    scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
 }
 
 #[cfg(feature = "signed-updates")]
@@ -139,8 +156,10 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, health) == 236);
     #[cfg(any(chaos_surface_services, chaos_p65))]
     assert!(mem::offset_of!(HostV1, health_record) == 240);
-    #[cfg(all(chaos_surface_services,not(chaos_application_service)))]
+    #[cfg(all(chaos_surface_services, not(chaos_application_service), not(chaos_scoped_files)))]
     assert!(mem::size_of::<HostV1>() == 244);
+    #[cfg(all(chaos_surface_services, chaos_scoped_files, not(chaos_application_service)))]
+    assert!(mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
     #[cfg(chaos_application_service)]
     assert!(mem::offset_of!(HostV1, applications) == 244 && mem::offset_of!(HostV1, local) == 248 && mem::offset_of!(HostV1, log_mask) == 252 && mem::offset_of!(HostV1, scoped_files) == 256 && mem::size_of::<HostV1>() == 260);
     #[cfg(chaos_p65)]
@@ -161,8 +180,12 @@ const _: () = {
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::offset_of!(HostV1, grid_planes) == 260
             && mem::size_of::<HostV1>() == 264);
-    #[cfg(not(any(chaos_surface_services, chaos_p65)))]
+    #[cfg(not(any(chaos_surface_services, chaos_p65, chaos_n67_scoped_files)))]
     assert!(mem::size_of::<HostV1>() == 184);
+    #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+    assert!(mem::offset_of!(HostV1, log_mask) == 252
+            && mem::offset_of!(HostV1, scoped_files) == 256
+            && mem::size_of::<HostV1>() == 260);
 };
 
 impl HostV1 {
@@ -196,9 +219,13 @@ impl HostV1 {
             local_name: Some(local_name),
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             rename_local: Some(rename_local),
-            #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+            #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+            local_name: Some(n67_local_name),
+            #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+            rename_local: Some(n67_rename_local),
+            #[cfg(all(any(chaos_lvgl8, not(chaos_target_generated)), not(chaos_n67_scoped_files)))]
             local_name: None,
-            #[cfg(any(chaos_lvgl8, not(chaos_target_generated)))]
+            #[cfg(all(any(chaos_lvgl8, not(chaos_target_generated)), not(chaos_n67_scoped_files)))]
             rename_local: None,
             motion: crate::cube_development::motion,
             overlay: crate::cube_development::overlay,
@@ -240,12 +267,24 @@ impl HostV1 {
             applications: platform::p67_apps::command,
             #[cfg(any(chaos_application_service, chaos_p65))]
             local: local::command,
+            #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+            _reserved_applications: 0,
+            #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+            _reserved_local: 0,
             #[cfg(chaos_log_mask)]
             log_mask,
+            #[cfg(all(chaos_scoped_files, not(chaos_log_mask)))]
+            _reserved_log_mask: 0,
             #[cfg(chaos_scoped_files)]
             scoped_files: scoped::call,
             #[cfg(chaos_p65)]
             grid_planes: platform::watch_display::grid::planes,
+            #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+            _n67_reserved_tail: [0; 17],
+            #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+            log_mask: n67_log_mask,
+            #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+            scoped_files: scoped::call,
         }
     }
 }
@@ -490,6 +529,26 @@ unsafe extern "C" fn log_mask(owner: u32, value: i32) -> i32 {
     i32::from(platform::log_mask::current())
 }
 
+#[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+unsafe extern "C" fn n67_log_mask(owner: u32, value: i32) -> i32 {
+    let Some(index) = owner_index(owner) else {
+        return -13;
+    };
+    if crate::cube_intake::service_role(index) != 7 {
+        return -13;
+    }
+    if value != -1 {
+        let Ok(mask) = u8::try_from(value) else {
+            return -22;
+        };
+        if !STARTING.is_some_and(|(_, id)| id == owner) && !cube_pages::event_owner(owner) {
+            return -13;
+        }
+        platform::log_mask::apply(mask);
+    }
+    i32::from(platform::log_mask::current())
+}
+
 unsafe extern "C" fn set_system_about(owner:u32,field:u32,text:*const u8,length:u32)->i32 {
     if owner_index(owner).is_none() || !STARTING.is_some_and(|(_,id)|id==owner) && !cube_pages::event_owner(owner) {return -13;}
     if length>63 || length!=0 && text.is_null() {return -22;}
@@ -529,6 +588,32 @@ unsafe extern "C" fn rename_local(owner: u32, text: *const u8, length: u32) -> i
     if length > 31 || (length != 0 && text.is_null()) { return -22; }
     let name = if length == 0 { &[] } else { core::slice::from_raw_parts(text, length as usize) };
     crate::local_name::request(owner, name)
+}
+
+#[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+unsafe extern "C" fn n67_local_name(owner: u32, out: *mut u8, capacity: u32) -> i32 {
+    if !is_ui_owner() || !cube_pages::callback_owner(owner) {
+        return -13;
+    }
+    platform::n67_radio::snapshot(out, capacity)
+}
+
+#[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
+unsafe extern "C" fn n67_rename_local(owner: u32, text: *const u8, length: u32) -> i32 {
+    if owner_index(owner).is_none()
+        || !(STARTING.is_some_and(|(_, id)| id == owner) || cube_pages::event_owner(owner))
+    {
+        return -13;
+    }
+    if length > 31 || (length != 0 && text.is_null()) {
+        return -22;
+    }
+    let name = if length == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text, length as usize)
+    };
+    platform::n67_radio::rename(owner, name)
 }
 
 static BACKOFF_OWNER: AtomicU32 = AtomicU32::new(0);

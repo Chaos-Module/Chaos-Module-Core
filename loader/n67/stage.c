@@ -38,7 +38,13 @@ struct request {
 static void barrier(void) { __asm__ volatile("dsb sy\n\tisb sy" ::: "memory"); }
 static uint32_t checksum(const uint8_t *p, uint32_t n) {
     uint32_t a = 1, b = 0;
-    for (uint32_t i = 0; i < n; ++i) { a = (a + p[i]) % 65521; b = (b + a) % 65521; }
+    /* Branch reduction avoids slow per-byte division in the NSH stage. */
+    for (uint32_t i = 0; i < n; ++i) {
+        a += p[i];
+        if (a >= 65521) a -= 65521;
+        b += a;
+        if (b >= 65521) b -= 65521;
+    }
     return b << 16 | a;
 }
 static int identity(void) {

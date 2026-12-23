@@ -178,7 +178,15 @@ _G._p67_io_recover_result, _G._chaos_open = (function()
     local open = io.open
     local wrapped = D.getinfo(open, "S")
     if type(wrapped) ~= "table" then return "no info", nil end
-    if wrapped.what == "C" then return "unwrapped", open end
+    if wrapped.what == "C" then
+        for i = 1, 5 do
+            local name, value = D.getupvalue(open, i)
+            if not name then break end
+            print("[chaos-loader] io.open upvalue " .. i .. ": " .. tostring(name)
+                .. " " .. type(value) .. " " .. tostring(value))
+        end
+        return "unwrapped", open
+    end
     local _, original = D.getupvalue(open, 1)
     if type(original) ~= "function" then return "no upvalue", nil end
     local original_info = D.getinfo(original, "S")

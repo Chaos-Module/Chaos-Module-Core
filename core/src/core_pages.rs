@@ -184,7 +184,7 @@ unsafe fn mount(state:&State,id:u16) {
         return;
     }
     if id==SETTINGS_ID {
-        const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", not(chaos_lvgl8), chaos_target_generated));
+        const HAS_CONNECT: bool = cfg!(all(feature="cube-intake", chaos_target_generated));
         #[cfg(all(feature="cube-intake",any(chaos_surface_services, chaos_p65)))]
         let icon=crate::platform::watch_display::theme::app_page().is_some();
         #[cfg(not(all(feature="cube-intake",any(chaos_surface_services, chaos_p65))))]
@@ -197,7 +197,7 @@ unsafe fn mount(state:&State,id:u16) {
         #[cfg(feature="p2-probe")]
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(icon) + i32::from(cfg!(feature="cube-intake"))),
             title:"插件管理\0".as_bytes(),value:"管理第三方chaos插件\0".as_bytes()},crate::plugin_pages::open);
-        #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+        #[cfg(all(feature = "cube-intake", chaos_target_generated))]
         chaos_ui::navigation_card(&b,content,chaos_ui::InfoCardSpec {y:top+6,
             title:b"ChaosConnect\0",value:"连接安卓同步器\0".as_bytes()},crate::connect_ui::open);
         let manager_y = top+6 + 120 * (i32::from(HAS_CONNECT) + i32::from(icon));

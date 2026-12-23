@@ -5,6 +5,8 @@ use chaos_ui::cursor::CursorBackend;
 use core::{ffi::c_void, mem::transmute, ptr};
 type Obj = *mut c_void;
 type Reader = unsafe extern "C" fn(u32, Obj);
+#[path = "cursor_diag.rs"]
+pub(crate) mod diag;
 
 // The 031 indev has a smaller header. Its packet, arc and timer formats
 // are independently verified against the 031 AP and ROM.
@@ -13,6 +15,7 @@ const TIMER: u32 = DISPLAY + 4;
 const PRESSED: u32 = if cfg!(chaos_p65) { 8 } else { 12 };
 
 pub(crate) unsafe fn release(input: u32) {
+    diag::add(diag::RESET_CALLS, 1);
     let reset: unsafe extern "C" fn(u32, u32) = transmute(S.pointer_reset);
     reset(input, 0);
 }
@@ -102,22 +105,41 @@ const _: () = {
     assert!(core::mem::size_of::<Packet>() == if cfg!(chaos_p67_v4) { 36 } else { 20 });
 };
 
-// .031 AP C2958BC describes 24-byte gyro events. C4D4340 checks file
-// flag bit 6 before waiting. C605B68 forwards a scalar interval to 0xA81.
+// .031/043 use the 24-byte gyro event (timestamp, x/y/z, temperature).
+// Newer sensor_gyro also carries int32 status, making the event 32 bytes.
+// The leading timestamp and x/y/z layout is identical; accept both sizes.
+// The .031 AP C4D4340 checks file flag bit 6 before waiting. C605B68
+// forwards a scalar interval to 0xA81.
 pub(crate) unsafe fn open() -> i32 {
-    let fd = platform::fs_open(
-        b"/dev/uorb/sensor_gyro0\0".as_ptr(),
-        platform::O_RDONLY | 0x40,
-        0,
-    );
-    if fd < 0 {
-        return -1;
+    let paths = [
+        b"/dev/uorb/sensor_gyro0\0".as_slice(),
+        b"/dev/uorb/sensor_gyro\0".as_slice(),
+    ];
+    for (index, path) in paths.iter().enumerate() {
+        diag::add(diag::OPEN_CALLS, 1);
+        let fd = platform::fs_open(path.as_ptr(), platform::O_RDONLY | 0x40, 0);
+        if fd >= 0 {
+            diag::set(diag::OPEN_FD, fd as u32);
+            diag::set(diag::OPEN_PATH_INDEX, index as u32);
+            // 4.103.053 does not accept the legacy scalar interval ioctl on every
+            // sensor HAL build. Keep the subscribed fd and use its default cadence
+            // instead of closing the only usable gyro stream.
+            let rc = ioctl(fd, 0xa81, 20_000);
+            diag::set(diag::IOCTL_RC, rc as u32);
+            diag::flush();
+            return fd;
+        }
+        let errno: unsafe extern "C" fn() -> *const i32 = transmute(S.nuttx_errno_location);
+        let code = errno().read().unsigned_abs();
+        if index == 0 {
+            diag::set(diag::OPEN_ERR_0, code);
+        } else {
+            diag::set(diag::OPEN_ERR_1, code);
+        }
     }
-    if ioctl(fd, 0xa81, 20_000) < 0 {
-        platform::fs_close(fd);
-        return -1;
-    }
-    fd
+    diag::set(diag::OPEN_FD, u32::MAX);
+    diag::flush();
+    -1
 }
 pub(crate) enum Sample {
     New([u32; 5]),
@@ -128,29 +150,84 @@ pub(crate) enum Sample {
 pub(crate) fn timestamp(raw: &[u32; 5]) -> u64 {
     u64::from(raw[0]) | u64::from(raw[1]) << 32
 }
+unsafe fn read_size(fd: i32, event: &mut [u32; 8], bytes: u32) -> i32 {
+    let mut size = platform::fs_read(fd, event.as_mut_ptr().cast(), bytes);
+    if size == -1 {
+        let errno: unsafe extern "C" fn() -> *const i32 = transmute(S.nuttx_errno_location);
+        size = -errno().read().saturating_abs();
+    }
+    size
+}
+
 pub(crate) unsafe fn poll(fd: i32) -> Sample {
-    let mut newest = None;
+    let call = diag::add(diag::POLL_CALLS, 1);
+    let mut newest: Option<[u32; 5]> = None;
     for _ in 0..8 {
-        let mut event = [0u32; 6];
-        let mut size = platform::fs_read(fd, event.as_mut_ptr().cast(), 24);
-        if size == -1 {
-            let errno: unsafe extern "C" fn() -> *const i32 = transmute(S.nuttx_errno_location);
-            size = -errno().read().saturating_abs();
+        let mut event = [0u32; 8];
+        // 053 AP metadata (0xCD3EDC) confirms sensor_gyro esize=32. NuttX
+        // returns zero when a readable event is larger than the supplied
+        // buffer, so a 24-byte probe would look like "no data" forever.
+        // Read the firmware's native event size first on v4; 043 keeps 24.
+        let mut size = read_size(fd, &mut event, if cfg!(chaos_p67_v4) { 32 } else { 24 });
+        if size == -22 {
+            size = read_size(fd, &mut event, if cfg!(chaos_p67_v4) { 24 } else { 32 });
+            if size == -22 {
+                // Be tolerant of a packed 28-byte variant as well.
+                size = read_size(fd, &mut event, 28);
+            }
+        }
+        let reads = diag::add(diag::READ_ATTEMPTS, 1);
+        diag::set(diag::LAST_READ_SIZE, size as u32);
+        if reads == 1 || (diag::get(diag::FIRST_READ_SIZE) == 0 && size != 0) {
+            diag::set(diag::FIRST_READ_SIZE, size as u32);
         }
         match size {
             -4 => continue,
-            0 | -11 | -61 => return newest.map_or(Sample::Empty, Sample::New),
-            24 => {
+            0 | -11 | -61 => {
+                diag::set(diag::LAST_POLL_RESULT, size as u32);
+                let outcome = if let Some(packet) = newest {
+                    if diag::add(diag::POLL_NEW, 1) == 1 {
+                        diag::set(diag::FIRST_TS_LOW, packet[0]);
+                        diag::set(diag::FIRST_TS_HIGH, packet[1]);
+                        diag::set(diag::FIRST_X_BITS, packet[2]);
+                        diag::set(diag::FIRST_Y_BITS, packet[3]);
+                        diag::set(diag::FIRST_Z_BITS, packet[4]);
+                        diag::set(diag::FIRST_TEMP_BITS, event[5]);
+                        diag::set(diag::FIRST_STATUS, event[6]);
+                    }
+                    Sample::New(packet)
+                } else {
+                    diag::add(diag::POLL_EMPTY, 1);
+                    Sample::Empty
+                };
+                if call == 1 || call % 32 == 0 {
+                    diag::flush();
+                }
+                return outcome;
+            }
+            24..=32 => {
                 let packet = [event[0], event[1], event[2], event[3], event[4]];
                 if newest
                     .as_ref()
                     .is_none_or(|p| timestamp(&packet) > timestamp(p))
                 {
+                    diag::set(diag::LAST_TS_LOW, packet[0]);
+                    diag::set(diag::LAST_TS_HIGH, packet[1]);
                     newest = Some(packet)
                 }
             }
-            _ => return Sample::Fault,
+            _ => {
+                diag::add(diag::POLL_FAULT, 1);
+                diag::set(diag::LAST_POLL_RESULT, size as u32);
+                diag::flush();
+                return Sample::Fault;
+            }
         }
+    }
+    diag::add(diag::POLL_BACKLOG, 1);
+    diag::set(diag::LAST_POLL_RESULT, 8);
+    if call == 1 || call % 32 == 0 {
+        diag::flush();
     }
     Sample::Backlog
 }

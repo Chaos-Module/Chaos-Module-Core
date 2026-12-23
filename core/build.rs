@@ -36,6 +36,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
     println!("cargo:rustc-check-cfg=cfg(chaos_application_service)");
     println!("cargo:rustc-check-cfg=cfg(chaos_scoped_files)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_n67_scoped_files)");
     println!("cargo:rustc-check-cfg=cfg(chaos_log_mask)");
     println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
     println!("cargo:rerun-if-env-changed=CHAOS_NATIVE_LAYOUT");
@@ -52,6 +53,8 @@ fn main() {
         println!("cargo:rustc-cfg=chaos_target_generated");
         let symbols = fs::read_to_string(PathBuf::from(&directory).join("symbols.rs"))
             .expect("read generated target bindings");
+        let n67 = symbols.lines().any(|l|
+            l == r#"pub const TARGET_ID: &str = "n67-3.1.190";"#);
         // The optional scene/Cube host tail depends on the exact launcher
         // and display ABI, independently of the LVGL major version.
         if symbols.lines().any(|l| matches!(l,
@@ -69,6 +72,15 @@ fn main() {
             println!("cargo:rustc-cfg=chaos_application_service");
             println!("cargo:rustc-cfg=chaos_log_mask");
             println!("cargo:rustc-cfg=chaos_scoped_files");
+        }
+        if n67 {
+            // N67 v1.0 host extension: scoped cache/log cleanup is shared with
+            // the existing Cube and uses only the already-bound VFS reads.
+            println!("cargo:rustc-cfg=chaos_n67_scoped_files");
+        }
+        if symbols.lines().any(|l| l == r#"pub const TARGET_ID: &str = "p67-4.103.053";"#) {
+            println!("cargo:rustc-cfg=chaos_scoped_files");
+            println!("cargo:rustc-cfg=chaos_log_mask");
         }
         for name in ["symbols.rs", "identity.rs"] {
             println!("cargo:rerun-if-changed={directory}/{name}");

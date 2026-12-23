@@ -409,7 +409,7 @@ static mut MOTION_GALLERY_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor 
     on_ui_destroy: Some(crate::motion_gallery::on_destroy),
     ..PAGE_TEMPLATE
 };
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 const CONNECT_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_create: Some(crate::connect_ui::on_create),
     on_resume: Some(crate::connect_ui::on_resume),
@@ -418,13 +418,13 @@ const CONNECT_TEMPLATE: FirmwarePageDescriptor = FirmwarePageDescriptor {
     on_ui_destroy: Some(crate::connect_ui::on_destroy),
     ..PAGE_TEMPLATE
 };
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 static mut CONNECT_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     page_name: b"chaos_connect\0".as_ptr(),
     page_id: crate::connect_ui::CONNECT_ID,
     ..CONNECT_TEMPLATE
 };
-#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
 static mut CONNECT_APPROVAL_DESC: FirmwarePageDescriptor = FirmwarePageDescriptor {
     page_name: b"chaos_connect_approval\0".as_ptr(),
     page_id: crate::connect_ui::APPROVAL_ID,
@@ -457,9 +457,7 @@ pub(crate) fn internal_page(id: u16) -> Option<*mut FirmwarePageDescriptor> {
         crate::core_pages::TOOLS_ID => core::ptr::addr_of_mut!(TOOLS_DESC),
         crate::cube_management::PAGE_ID => core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC),
         crate::motion_gallery::PAGE_ID => core::ptr::addr_of_mut!(MOTION_GALLERY_DESC),
-        #[cfg(not(chaos_lvgl8))]
         crate::connect_ui::CONNECT_ID => core::ptr::addr_of_mut!(CONNECT_DESC),
-        #[cfg(not(chaos_lvgl8))]
         crate::connect_ui::APPROVAL_ID => core::ptr::addr_of_mut!(CONNECT_APPROVAL_DESC),
         _ => return None,
     })
@@ -558,7 +556,7 @@ pub fn register() -> i32 {
             (*core::ptr::addr_of_mut!(CUBE_MANAGEMENT_DESC)).app_id = chosen;
             (*core::ptr::addr_of_mut!(MOTION_GALLERY_DESC)).app_id = chosen;
         }
-        #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+        #[cfg(all(feature = "cube-intake", chaos_target_generated))]
         {
             (*core::ptr::addr_of_mut!(CONNECT_DESC)).app_id = chosen;
             (*core::ptr::addr_of_mut!(CONNECT_APPROVAL_DESC)).app_id = chosen;
@@ -575,9 +573,9 @@ pub fn register() -> i32 {
             core::ptr::addr_of!(TOOLS_DESC).cast::<c_void>(),
             #[cfg(feature="p2-probe")]
             core::ptr::addr_of!(PLUGINS_DESC).cast::<c_void>(),
-            #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(all(feature = "cube-intake", chaos_target_generated))]
             core::ptr::addr_of!(CONNECT_DESC).cast::<c_void>(),
-            #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
+            #[cfg(all(feature = "cube-intake", chaos_target_generated))]
             core::ptr::addr_of!(CONNECT_APPROVAL_DESC).cast::<c_void>(),
             #[cfg(feature = "cube-intake")]
             core::ptr::addr_of!(CUBE_MANAGEMENT_DESC).cast::<c_void>(),

@@ -1,0 +1,20 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+# P67 4.103.053 AP 808c3c53f773611509011157305f69b183ef93986babdd007a36623008ca13b1.
+[[symbol]]
+name = "syslog_mask"
+address = 0x200EE4E8
+isa = "data"
+prototype = "volatile uint8_t"
+status = "static_recovered"
+evidence = "Byte 0 of the 0x37-byte syslog mask table. AP 4.103.053 0C9FB87A resolves this table; 0C9FB87C/7E reads and writes table[channel], and 0CA6BC86 copies table[0] into initialized device state +0x164."
+
+[[symbol]]
+name = "syslog_exchange"
+address = 0x0C9FB869
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int mask)"
+status = "static_recovered"
+evidence = "AP 4.103.053 0C9FB868 accepts (channel << 8) | mask, updates table[channel] at 0x200EE4E8, and returns the prior byte. Channel 0 notifies registered listeners at 0C9FB88E via 0CA6709C with callback 0C9FB851, which updates device state +0x164. Stock setlogmask handler 0C1C3A18 calls this function with the public letter masks (a=3, d=255, e=15, i=127, n=63, o=0, r=1, w=31)."

@@ -29,7 +29,7 @@ const RETRY_US: u32 = 500_000;
 /// Re-walk the connection list this often while idle: connections appear and
 /// disappear with the phone, and the list is cheap to read.
 const REFRESH_TICKS: u32 = 100;
-const MAX_EPOCH: u32 = u32::MAX >> 2;
+const MAX_EPOCH: u32 = u32::MAX >> 8;
 /// Two frames of pipelining; the peer is bounded by the CCN1 window anyway.
 const QUEUE: usize = 2;
 /// The SAR submit rejects `len + 1 >= mtu`; keep envelope headroom.
@@ -44,6 +44,7 @@ pub(crate) enum Status {
     Connected,
     Stopping,
     RecoveryRequired,
+    Authorizing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,19 @@ pub(crate) enum Permission {
     Transfer = 3,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Discovery {
+    Off,
+    Requested,
+    Visible,
+    Failed,
+}
+
+pub(crate) fn discovery() -> Discovery {
+    Discovery::Off
+}
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -61,6 +75,8 @@ static STATUS: AtomicU8 = AtomicU8::new(Status::Off as u8);
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static DECISION: AtomicU32 = AtomicU32::new(0);
 static RESOLVED: AtomicU32 = AtomicU32::new(0);
+static GRANT_DECISION: AtomicU32 = AtomicU32::new(0);
+static GRANTS_RESOLVED: AtomicU32 = AtomicU32::new(0);
 static TX_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// One queued envelope: producer is the Bluetooth callback, consumer the worker.
@@ -96,6 +112,7 @@ pub(crate) fn status() -> Status {
         x if x == Status::Starting as u8 => Status::Starting,
         x if x == Status::Listening as u8 => Status::Listening,
         x if x == Status::Connected as u8 => Status::Connected,
+        x if x == Status::Authorizing as u8 => Status::Authorizing,
         x if x == Status::Stopping as u8 => Status::Stopping,
         x if x == Status::RecoveryRequired as u8 => Status::RecoveryRequired,
         _ => Status::Off,
@@ -158,6 +175,35 @@ pub(crate) fn decide(epoch: u32, permission: Permission) -> bool {
                 Ordering::Acquire,
             )
             .is_ok()
+}
+
+/// Replace the current connection grant set from the watch UI.
+pub(crate) fn decide_grants(epoch: u32, selected: u8) -> bool {
+    if selected & !super::grants::ENABLED != 0 {
+        return false;
+    }
+    let live = pending() == Some(epoch) || authorized_epoch() == Some(epoch);
+    live && GRANT_DECISION
+        .compare_exchange(
+            0,
+            (epoch << 8) | u32::from(selected),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+pub(crate) fn authorized_epoch() -> Option<u32> {
+    let epoch = RESOLVED.load(Ordering::Acquire) >> 2;
+    let grants = GRANTS_RESOLVED.load(Ordering::Acquire) >> 8;
+    (status() == Status::Connected && enabled())
+        .then_some(if grants != 0 { grants } else { epoch })
+        .filter(|value| *value != 0)
+}
+
+pub(crate) fn granted_mask(epoch: u32) -> Option<u8> {
+    let value = GRANTS_RESOLVED.load(Ordering::Acquire);
+    (value >> 8 == epoch && epoch != 0 && enabled()).then_some(value as u8)
 }
 
 pub(crate) fn resolved(epoch: u32) -> Option<Permission> {
@@ -282,6 +328,9 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             }
             PENDING.store(0, Ordering::Release);
             DECISION.store(0, Ordering::Release);
+            GRANT_DECISION.store(0, Ordering::Release);
+            GRANTS_RESOLVED.store(0, Ordering::Release);
+            RESOLVED.store(0, Ordering::Release);
             STATUS.store(Status::Off as u8, Ordering::Release);
             handle = 0;
             delay(RETRY_US);
@@ -306,6 +355,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                 }
                 handle = frame.handle;
                 RESOLVED.store(0, Ordering::Release);
+                GRANT_DECISION.store(0, Ordering::Release);
+                GRANTS_RESOLVED.store(0, Ordering::Release);
                 session.attach(epoch);
             }
             active = true;
@@ -317,6 +368,17 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             }
         }
         let decision = DECISION.swap(0, Ordering::AcqRel);
+        let grants = GRANT_DECISION.swap(0, Ordering::AcqRel);
+        let grants_epoch = grants >> 8;
+        let grants_applied = if grants != 0 {
+            session.set_grants(grants_epoch, Some(grants as u8), now)
+        } else {
+            false
+        };
+        if grants_applied {
+            GRANTS_RESOLVED.store(grants, Ordering::Release);
+            RESOLVED.store(0, Ordering::Release);
+        }
         if decision != 0 && handle != 0 {
             let permission = match decision & 3 {
                 3 => Some(true),
@@ -325,6 +387,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             };
             if session.decide(decision >> 2, permission, now) {
                 RESOLVED.store(decision, Ordering::Release);
+                GRANTS_RESOLVED.store(0, Ordering::Release);
             }
         }
         PENDING.store(
@@ -336,7 +399,14 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             Ordering::Release,
         );
         let (status, interval) = if active {
-            (Status::Connected, STREAM_POLL_US)
+            (
+                if session.authorized() {
+                    Status::Connected
+                } else {
+                    Status::Authorizing
+                },
+                STREAM_POLL_US,
+            )
         } else {
             (Status::Listening, if crate::cube_runtime::idle_backoff_requested() { 200_000 } else { IDLE_POLL_US })
         };

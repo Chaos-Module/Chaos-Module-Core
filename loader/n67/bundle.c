@@ -15,7 +15,11 @@ static void put_word(uint8_t *p, uint32_t n) {
 static uint32_t adler(const uint8_t *p, uint32_t size) {
     uint32_t a = 1, b = 0;
     for (uint32_t i = 0; i < size; ++i) {
-        a = (a + p[i]) % 65521; b = (b + a) % 65521;
+        /* Avoid per-byte UDIV: this target otherwise spends minutes here. */
+        a += p[i];
+        if (a >= 65521) a -= 65521;
+        b += a;
+        if (b >= 65521) b -= 65521;
     }
     return b << 16 | a;
 }

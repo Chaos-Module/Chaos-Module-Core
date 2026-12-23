@@ -9,6 +9,23 @@ from .cube_modules import build_all
 from .cube_package import prepare_device_package
 
 
+INSTALLER_DEVICE_SUFFIX = {
+    "p67": "10pro",
+    "n67": "9pro",
+    "p65": "rw6",
+}
+
+
+def installer_names(target: str) -> dict[str, str]:
+    """Return the release installer names for a target's device family."""
+    device_id = target.split("-", 1)[0]
+    suffix = INSTALLER_DEVICE_SUFFIX.get(device_id, device_id)
+    return {
+        "core": f"chaos-little-{suffix}.bin",
+        "full": f"chaos-full-{suffix}.bin",
+    }
+
+
 def publish(stage: Path, destination: Path) -> None:
     previous = stage.parent / "previous"
     if destination.exists():
@@ -56,6 +73,7 @@ def build_release(host, target: str) -> Path:
         (stage / "cube").mkdir()
         manifest = {"target": target, "ap_sha256": firmware["ap_sha256"],
                     "installers": {}, "modules": [], "skipped": report["skipped"]}
+        names = installer_names(target)
         for variant in ("core", "full"):
             output = work / variant
             host.build_target(target, False, approved_cubes=paths, bundle_cubes=True,
@@ -64,7 +82,7 @@ def build_release(host, target: str) -> Path:
             packages = result["cube_intake"]["packages"]
             if {p["id"]: p["package_sha256"] for p in packages} != approved:
                 raise ValueError(f"{variant} approval mismatch")
-            installer = stage / "core" / ("chaos-little.bin" if variant == "core" else "chaos-full.bin")
+            installer = stage / "core" / names[variant]
             shutil.copyfile(output / "chaos-installer.bin", installer)
             digest = host.sha256_file(installer)
             if digest != result["installer"]["sha256"]:

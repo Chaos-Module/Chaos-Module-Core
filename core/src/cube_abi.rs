@@ -56,6 +56,17 @@ impl Resident {
         Some(self)
     }
 
+    /// N67 materializes a Cube's code and data into one flat allocation.
+    /// Its Cube data is writable in place, so scoped requests inside that
+    /// allocation share the image's range rather than a second allocation.
+    pub(crate) fn with_flat_writable(mut self) -> Option<Self> {
+        if self.start == 0 || self.start % 4 != 0 || self.end <= self.start {
+            return None;
+        }
+        self.writable = (self.start, self.end);
+        Some(self)
+    }
+
     pub(crate) fn contains_writable(self, address: usize, length: usize) -> bool {
         let (start, end) = self.writable;
         start != 0 && length != 0 && address >= start && address < end && length <= end - address

@@ -7,7 +7,7 @@ use chaos_sdk::{
     DIRECTORY_PAGE_SIZE, ENTRY_DIRECTORY, ENTRY_FILE, ENTRY_OTHER, INVALID,
 };
 use core::mem;
-#[cfg(all(feature = "cube-intake", any(chaos_scoped_files, chaos_surface_services)))]
+#[cfg(all(feature = "cube-intake", not(chaos_lvgl8), any(chaos_scoped_files, chaos_surface_services)))]
 use super::p67_storage::File;
 
 const IO_ERROR: i32 = -5;
@@ -489,7 +489,7 @@ pub(crate) fn visit_directory(path:&[u8],limit:usize,
     }
 }
 
-#[cfg(chaos_scoped_files)]
+#[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 pub(crate) fn scoped_next(path: &[u8], offset: u32, row: &mut DirectoryEntry) -> Result<Option<u32>, i32> {
     let (fd, mut absolute, end) = open_data_directory_status(path, true)?;
     let result = read_entries(fd, offset, core::slice::from_mut(row));
@@ -502,13 +502,35 @@ pub(crate) fn scoped_next(path: &[u8], offset: u32, row: &mut DirectoryEntry) ->
     }
     absolute[end] = b'/';
     absolute[end+1..end+1+name.len()].copy_from_slice(name);
-    let file = super::p67_storage::File::open(&absolute[..end+2+name.len()], super::O_RDONLY)?;
-    Ok(Some(file.seek(0, 2)? as u32))
+    let path = &absolute[..end+2+name.len()];
+    #[cfg(not(chaos_lvgl8))]
+    {
+        let file = super::p67_storage::File::open(path, super::O_RDONLY)?;
+        Ok(Some(file.seek(0, 2)? as u32))
+    }
+    #[cfg(chaos_lvgl8)]
+    {
+        // N67 has no independently verified seek entry in the recovered
+        // symbol table. Measure through the already-bound VFS read path so
+        // the cache scanner reports real sizes without introducing a guess.
+        let fd = unsafe { fs_open(path.as_ptr(), super::O_RDONLY, 0) };
+        if fd < 0 { return Err(IO_ERROR); }
+        let mut total = 0u32;
+        let mut buffer = [0u8; 2048];
+        let result = loop {
+            let n = unsafe { fs_read(fd, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+            if n < 0 || n as usize > buffer.len() { break Err(IO_ERROR); }
+            if n == 0 { break Ok(Some(total)); }
+            total = total.saturating_add(n as u32);
+        };
+        if unsafe { fs_close(fd) } != 0 { return Err(IO_ERROR); }
+        result
+    }
 }
 
 // Target policy for role 8. The API takes a parent and a verified child,
 // so the service cannot remove any of the roots themselves.
-#[cfg(chaos_scoped_files)]
+#[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 pub(crate) fn in_service_scope(path: &[u8]) -> bool {
     [b"cache".as_slice(), b"quickapp/cache", b"log", b"offlinelog"].iter().any(|root| {
         path == *root || path.strip_prefix(*root).is_some_and(|tail| tail.starts_with(b"/"))

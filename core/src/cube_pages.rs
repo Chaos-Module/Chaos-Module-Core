@@ -295,7 +295,7 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 pub(crate) unsafe fn create(root: *mut c_void) {
     #[cfg(any(chaos_application_service, chaos_p65))]
     { status_rows::clear(); status_rows::forget_mounted(); }
-    #[cfg(chaos_scoped_files)]
+    #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::invalidate();
     cards::cancel_masked();
     #[cfg(chaos_target_generated)]
@@ -354,9 +354,9 @@ pub(crate) unsafe fn resume() {
 pub(crate) unsafe fn pause() {
     #[cfg(any(chaos_application_service, chaos_p65))]
     status_rows::pause();
-    #[cfg(chaos_scoped_files)]
+    #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::invalidate();
-    #[cfg(chaos_scoped_files)]
+    #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     if SELECTED.is_some_and(|i| crate::cube_intake::service_role(i) == 8) { DIRTY = true; }
     cards::cancel_masked();
     #[cfg(any(chaos_application_service, chaos_p65))]
@@ -457,7 +457,7 @@ pub(crate) unsafe fn changing_page(owner: u32) -> bool {
     (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)
 }
 
-#[cfg(any(chaos_application_service, chaos_scoped_files))]
+#[cfg(any(chaos_application_service, chaos_scoped_files, chaos_n67_scoped_files))]
 pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
     VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_,id)|id==owner)
 }
@@ -887,7 +887,7 @@ pub(crate) unsafe fn back_within_tools() -> bool {
             return true;
         }
     }
-    #[cfg(chaos_scoped_files)]
+    #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::invalidate();
     cards::cancel_masked();
     #[cfg(any(chaos_application_service, chaos_p65))]
@@ -1511,7 +1511,7 @@ unsafe extern "C" fn repaint_tick(timer: *mut c_void) {
 }
 
 unsafe fn cancel_repaint() {
-    #[cfg(chaos_scoped_files)]
+    #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::cancel();
     #[cfg(chaos_target_generated)]
     scrolling::cancel();
@@ -1847,7 +1847,7 @@ unsafe extern "C" fn preference(
     0
 }
 
-#[cfg(chaos_scoped_files)]
+#[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 pub(crate) mod deferred {
     use super::*;
     static mut TIMER: *mut c_void = ptr::null_mut();
@@ -1879,7 +1879,7 @@ pub(crate) mod deferred {
     }
 }
 
-#[cfg(chaos_scoped_files)]
+#[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 pub(crate) mod scoped_confirm {
     use super::*;
 
