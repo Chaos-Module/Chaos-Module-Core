@@ -593,6 +593,24 @@ def check(ap, build, identifier="system_appearance"):
         assert m.words(battery + 56)[0] == address + 512
 
     check_battery(70)
+    # A covered scene is still mounted. Returning should not create a new
+    # view or expose the original black mask while the dial is sampled.
+    previous = texture(launcher)
+    mask_before = m.words(battery + 52)[0]
+    # A stock refresh before drawing must not expose even one black frame.
+    word(battery + 52, original_mask)
+    m.event(battery, 23)
+    assert m.words(battery + 52)[0] == mask_before
+    word(battery + 52, address + 512)
+    m.event(battery, 23)
+    assert m.words(battery + 52)[0] == address + 512
+    word(battery + 52, mask_before)
+    word(desc + 0x24, 1)
+    wait()
+    assert texture(launcher) == previous and m.words(battery + 52)[0] == mask_before
+    word(desc + 0x24, 0)
+    wait()
+    check_battery(70)
     assert texture(launcher) == texture(widget) == texture(control) and not texture(
         notice
     )
@@ -787,6 +805,17 @@ def check(ap, build, identifier="system_appearance"):
     palette = m.words(icon + 16)[0]
     assert bytes(m.cpu.mem_read(palette, 8)) == bytes([0, 0, 0, 0, 0, 1, 0, 255])
     assert m.files[notice_path][15] == 255
+    # A newly populated list owns an opaque scroll container. A recycled
+    # one may reset its opacity while retaining the same native address.
+    scroller = native(notice, "home_widget_list_class")
+    wait()
+    assert texture(notice) and m.nodes[scroller]["style"][29] == 0
+    m.nodes[scroller]["style"][29] = 255
+    wait()
+    assert m.nodes[scroller]["style"][29] == 0
+    m.nodes[scroller]["style"][29] = 51
+    wait()
+    assert m.nodes[scroller]["style"][29] == 51
     # Disappearing layout buttons release their optional backing image on
     # the next safe GPU boundary without needing to disable the module.
     backing, = [m.words(d + 16)[0] for d in texture(track)
@@ -817,6 +846,7 @@ def check(ap, build, identifier="system_appearance"):
         and m.nodes[layout_button]["flags"] & 2
     )
     assert m.name(m.words(notice_icon + 52)[0]) == notice_path
+    assert not events(scroller) and m.nodes[scroller]["style"][29] == 51
     assert m.nodes[notice_card]["style"][29] == 255
     for p in [
         launcher,
@@ -938,6 +968,28 @@ def dot(m, stub, symbols, word, tap, request):
     assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == 300000
     timeout(18000)
     step()
+    step(6001)
+    assert panel in children(root)
+    step(90)
+    assert 0 < m.nodes[arc]["style"][95] < 255
+    step(100)
+    assert panel not in children(root)
+    # Use a 32-bit lv_hit_test_info_t, as supplied by LVGL before PRESSED.
+    hit = m.alloc(16)
+    def accepts(target, x, y):
+        m.cpu.mem_write(hit, struct.pack("<IIii", hit + 8, 1, x, y))
+        m.event(target, 19, hit)
+        return m.words(hit + 4)[0] == 1
+
+    gesture(ball, 300, 36)
+    step(200)
+    _, panel = children(root)
+    assert accepts(panel, 300, 36) and accepts(panel, 205, 61)
+    assert not accepts(panel, 160, 320)
+    step(33)
+    assert not accepts(panel, 205, 61) and not accepts(ball, 300, 36)
+    step(200)
+    assert panel not in children(root) and accepts(ball, 300, 36)
     request("disable_request", b"disabled\n")
     assert m.words(symbols["screen_dimmer_timeout_ms"])[0] == 18000
     assert not children(root) and not any(

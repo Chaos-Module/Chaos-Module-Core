@@ -3,14 +3,28 @@
 //! Keep native records untouched. A wrapper always retains its own fallback,
 //! owner and record. Restore from that live record before releasing a family.
 use super::{valid, word, S};
-use core::{mem::transmute, ptr};
+use core::{ffi::c_void, mem::transmute, ptr};
 const CAP: usize = 113;
 type Body = [u32; 7];
 static mut FACES: [u32; CAP] = [0; CAP];
 static mut FAMILY: [u8; 16] = *b"ChaosUI-0000000\0";
 static mut GEN: u32 = 0;
 static mut SLOT: u8 = 0;
-static mut READY: bool = false;
+static mut TIMER: *mut c_void = ptr::null_mut();
+
+// Only the custom family needs frame-rate discovery. Keep file I/O, theme
+// settings and icon maintenance on the slow UI queue.
+unsafe extern "C" fn on_frame(timer: *mut c_void) {
+    if timer != TIMER
+        || SLOT == 0
+        || super::super::power() != 2
+        || crate::platform::p67_transitions::foreground_resource_root() == 0
+        || !super::super::frame_idle()
+    {
+        return;
+    }
+    let _ = tick();
+}
 static mut REPAINT: bool = false;
 
 unsafe fn repaint() {
@@ -20,9 +34,8 @@ unsafe fn repaint() {
     // A quick app may already have drawn its labels before the face was
     // available. Re-resolve the mounted view after a busy frame.
     let root = crate::platform::p67_transitions::foreground_resource_root();
-    if root == 0 {
-        REPAINT = false;
-    } else if super::super::frame_idle() {
+    // A quick-app page may create its faces before it mounts the root.
+    if root != 0 && super::super::frame_idle() {
         REPAINT = false;
         super::super::home::invalidate(root);
     }
@@ -106,7 +119,10 @@ pub(super) unsafe fn release() -> Result<(), i32> {
     }
     REPAINT = false;
     SLOT = 0;
-    READY = false;
+    if !TIMER.is_null() {
+        crate::platform::lv_timer_del(TIMER);
+        TIMER = ptr::null_mut();
+    }
     Ok(())
 }
 pub(super) unsafe fn start(slot: u8, path: &[u8]) -> Result<(), i32> {
@@ -123,28 +139,51 @@ pub(super) unsafe fn start(slot: u8, path: &[u8]) -> Result<(), i32> {
     let register: unsafe extern "C" fn(*const u8, *const u8) = transmute(S.type_register);
     register(ptr::addr_of!(FAMILY).cast(), path.as_ptr());
     SLOT = slot;
-    READY = false;
+    // Allocation failure leaves the ordinary maintenance tick in place.
+    TIMER = crate::platform::lv_timer_create(on_frame, 16, ptr::null_mut());
     Ok(())
 }
-pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
+unsafe fn apply(p: u32, base: u32, ours: u32) -> bool {
+    let current = body(p);
+    let replacement = body(ours);
+    if current == replacement {
+        return true;
+    }
+    if current != body(base) {
+        return false;
+    }
+    put(p, replacement);
+    REPAINT = true;
+    true
+}
+
+pub(super) unsafe fn tick() -> Result<bool, i32> {
     if SLOT == 0 {
         return Ok(true);
     }
-    // Re-scan on every UI tick. Quick-app views can create their labels after
-    // the theme page has finished, so a long throttle would briefly show the
-    // fallback MiSans before the replacement family is attached.
-    let _ = now;
+    repaint();
     let pm = manager()?;
     let mut need = [false; CAP];
+    let mut missing = false;
     let mut found = false;
-    visit(pm, |_, r, base, i| {
+    let mut complete = true;
+    visit(pm, |p, r, base, i| {
         if family(r) && ft(base) {
-            need[i] = true;
-            found = true
+            found = true;
+            if FACES[i] == 0 {
+                missing = true;
+                need[i] = true;
+            } else {
+                complete &= apply(p, base, FACES[i]);
+            }
         }
     })?;
     if !found {
         return Err(-11);
+    }
+    if !missing {
+        repaint();
+        return Ok(complete);
     }
     let open: unsafe extern "C" fn(*const u8, u32, u32) -> u32 = transmute(S.type_open);
     for (i, &required) in need.iter().enumerate() {
@@ -169,25 +208,15 @@ pub(super) unsafe fn tick(now: u32) -> Result<bool, i32> {
         FACES[i] = p;
     }
     // Font creation can change the list. Walk it again after the last factory call.
-    let mut applied = 0;
-    let mut complete = true;
+    let mut applied = false;
+    complete = true;
     visit(pm, |p, r, base, i| {
-        let ours = FACES[i];
-        if ours != 0 && family(r) && ft(base) {
-            let current = body(p);
-            let replacement = body(ours);
-            if current == body(base) {
-                put(p, replacement);
-                REPAINT = true;
-                applied += 1
-            } else if current == replacement {
-                applied += 1
-            } else {
-                complete = false
-            }
+        if family(r) && ft(base) {
+            let ours = FACES[i];
+            complete &= ours != 0 && apply(p, base, ours);
+            applied = true;
         }
     })?;
-    READY = applied != 0 && complete;
     repaint();
-    Ok(READY)
+    Ok(applied && complete)
 }

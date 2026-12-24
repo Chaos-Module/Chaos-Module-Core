@@ -86,6 +86,7 @@ class FileImageTests(unittest.TestCase):
                         *(["-DCHAOS_DISPLAY_WIDTH=432", "-DCHAOS_DISPLAY_HEIGHT=514"] if self.wide else []),
                         str(module / "stream_test.c"), str(model),
                             *(["-Wl,-dead_strip"] if sys.platform == "darwin" else []),
+                            *(["-Wl,--gc-sections"] if sys.platform.startswith("linux") else []),
                             "-o", str(exe)], check=True)
         for kind, ext in enumerate(("bmp", "png", "apng", "gif")):
             path = exe.with_suffix("." + ext)

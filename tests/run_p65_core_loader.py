@@ -44,7 +44,7 @@ class Standard(RW6):
         if name == b"/data/chaos/chaos_core.ko":
             return super().open(path, flags, mode)
         if flags == 1:
-            assert name in (b"/data/chaos/launcher.cfg", b"/data/chaos/disable-touch-palm.cfg")
+            assert name in (b"/data/chaos/launcher.cfg", b"/data/chaos/disable-touch-palm.cfg", b"/data/chaos/agreement.cfg")
             return -1
         assert name == b"/data/chaos/core-registration.state" and flags == 0x26 and mode == 0o644
         return -1 if self.failure == "open" else 4

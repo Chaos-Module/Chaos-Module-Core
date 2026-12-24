@@ -1,11 +1,12 @@
 """Dispatch the production Core's UI callbacks on the stock P67 v4 page records."""
 import argparse
+import hashlib
 from pathlib import Path
 
 from unicorn.arm_const import UC_ARM_REG_R4, UC_ARM_REG_R5
 
 from p67_v4_core import Core
-from run_p67_v4_core import CANDIDATES, PAGES, Runtime
+from run_p67_v4_core import CANDIDATES, CONSENT, PAGES, Runtime
 
 
 class Screen(Runtime):
@@ -17,6 +18,9 @@ class Screen(Runtime):
 
     def __init__(self, ap, core):
         super().__init__(ap, core)
+        self.files[CONSENT] = hashlib.sha256(
+            (Path(__file__).resolve().parents[1] / "core/src/agreement.txt").read_bytes()
+        ).digest()
         self.check(CANDIDATES[0])
         self.nodes = {}
         self.next_object = 0x20030000
@@ -202,7 +206,7 @@ class Screen(Runtime):
 
 EXPECTED = {
     0: {"工具", "更多"},
-    1: {"ChaosConnect", "模块管理", "关于", "动效预览"},
+    1: {"ChaosConnect", "模块管理", "关于", "动效预览", "用户协议"},
     2: {"Chaos Core", "运行设备", "固件版本", "4.103.053", "Xiaomi Smart Band\n10 Pro"},
     3: {"工具", "编辑", "暂无已启用功能"},
     5: {"Connect", "未连接", "App 权限"},

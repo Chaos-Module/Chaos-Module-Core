@@ -91,8 +91,16 @@ fn existing_native_labels_resize_for_long_and_short_values_without_losing_clicks
     }
 }
 
+#[path = "../core/src/agreement.rs"] mod agreement;
+mod cube_intake { pub fn agreement_changed() {} }
+static TARGET:AtomicI64=AtomicI64::new(0);
+static REMAINING:AtomicI64=AtomicI64::new(0);
 mod platform {
     use super::*;
+    pub const LIST_INDICATOR_EVENTS:(u32,u32)=(12,36);
+    pub fn motion_event_object(_: *mut c_void) -> *mut c_void { TARGET.load(Ordering::Relaxed) as _ }
+    pub fn list_scroll_bottom(_: *mut c_void) -> i32 { REMAINING.load(Ordering::Relaxed) as _ }
+    pub fn list_scroll_y(_: *mut c_void) -> i32 { 1800-list_scroll_bottom(core::ptr::null_mut()) }
     pub const LV_ALIGN_TOP_LEFT: u32 = 1;
     pub const LV_ALIGN_TOP_MID: u32 = 2;
     pub const LV_OBJ_FLAG_CLICKABLE: u32 = 2;
@@ -153,7 +161,7 @@ mod platform {
     pub unsafe fn lv_obj_set_style_bg_color(obj: *mut c_void, color: u32, _: u32) { mutate(obj, |n|n.background=color); }
     pub unsafe fn lv_obj_set_style_radius(obj: *mut c_void, radius: i32, _: u32) { mutate(obj, |n|n.radius=radius); }
     pub unsafe fn lv_obj_add_event_cb(obj: *mut c_void, cb: *const c_void, code: u32, _: *mut c_void) {
-        assert_eq!(code, 7);
+        assert!(matches!(code,7|12));
         mutate(obj, |n| n.event = cb as usize);
     }
     pub unsafe fn lv_event_get_code(event: *mut c_void) -> u32 { event as usize as u32 }
@@ -447,4 +455,88 @@ fn core_settings_about_use_native_components_real_metadata_and_independent_lifet
     assert!(text_is_visible("读取失败"));
     core_pages::on_destroy(about_ptr);
     assert_eq!(active_timers(),0);
+}
+
+#[test]
+fn agreement_requires_the_end_and_a_successful_explicit_save() {
+    let _guard=TEST_LOCK.lock().unwrap();
+    reset();
+    fn dispatch(id:usize, code:usize) {
+        let handler=STATE.lock().unwrap().nodes[id-1].event;
+        assert_ne!(handler,0);
+        TARGET.store(id as i64,Ordering::Relaxed);
+        let cb:unsafe extern "C" fn(*mut c_void)=unsafe{core::mem::transmute(handler)};
+        unsafe{cb(code as _)};
+    }
+    fn card(title:&str)->usize {
+        STATE.lock().unwrap().nodes.iter().find(|n|n.text==title).unwrap().parent
+    }
+    let list=node("agreement");
+    unsafe{agreement::render(list,true)};
+    for line in agreement::TEXT.lines() { assert!(text_is_visible(line),"{line}"); }
+    let accept=card("请滑至底部");
+    assert_eq!(STATE.lock().unwrap().nodes[accept-1].flags & 2,0);
+    REMAINING.store(80,Ordering::Relaxed);
+    dispatch(list as usize,12);
+    dispatch(accept,7);
+    agreement::flush(||panic!("accepted early"),||panic!("unexpected withdrawal"));
+    assert!(!agreement::accepted());
+    dispatch(card("不同意并退出"),7);
+    assert_eq!(STATE.lock().unwrap().backs,1);
+    assert!(!agreement::accepted());
+    REMAINING.store(0,Ordering::Relaxed);
+    dispatch(list as usize,12);
+    assert!(text_is_visible("已阅读并同意"));
+    assert_ne!(STATE.lock().unwrap().nodes[accept-1].flags & 2,0);
+    assert!(!agreement::accepted());
+    dispatch(accept,7);
+    assert!(!agreement::accepted());
+    agreement::flush(||false,||panic!("unexpected withdrawal"));
+    unsafe {agreement::refresh()};
+    assert!(text_is_visible("保存失败，重试"));
+    assert!(!agreement::accepted());
+    dispatch(accept,7);
+    agreement::flush(||true,||panic!("unexpected withdrawal"));
+    assert!(agreement::accepted());
+    unsafe{agreement::reset()};
+    reset();
+    unsafe{agreement::render(node("review"),false)};
+    assert!(agreement::TEXT.lines().all(text_is_visible));
+    assert!(!text_is_visible("已阅读并同意"));
+    let revoke=card("撤回同意");
+    let confirm=card("返回");
+    dispatch(revoke,7);
+    assert!(text_is_visible("确认撤回并退出"));
+    assert!(agreement::accepted() && !agreement::pending());
+    dispatch(revoke,7);
+    assert!(text_is_visible("撤回同意"));
+    agreement::flush(||panic!(),||panic!("cancelled"));
+    dispatch(revoke,7);
+    unsafe {agreement::cancel_confirmation(); agreement::refresh_review();}
+    assert!(text_is_visible("撤回同意"));
+    dispatch(revoke,7);
+    dispatch(confirm,7);
+    assert!(agreement::pending() && !agreement::required());
+    dispatch(confirm,7);
+    agreement::flush(||panic!("unexpected save"),||false);
+    unsafe {agreement::refresh_review()};
+    assert!(agreement::accepted() && text_is_visible("撤回失败，重试"));
+    dispatch(revoke,7);
+    dispatch(confirm,7);
+    agreement::flush(||panic!(),||true);
+    assert!(!agreement::accepted() && agreement::pending() && agreement::stopping());
+    assert!(!agreement::required());
+    unsafe {agreement::refresh_review()};
+    assert!(text_is_visible("正在停用模块…"));
+    agreement::flush(||panic!(),||panic!("already removed"));
+    agreement::stopped();
+    assert!(agreement::required() && !agreement::accepted() && !agreement::pending());
+    agreement::flush(||panic!(),||panic!("duplicate withdrawal"));
+    unsafe{agreement::reset()};
+    reset();
+    unsafe{agreement::render(node("reopened"),true)};
+    let accept=card("请滑至底部");
+    dispatch(accept,7);
+    assert!(agreement::required());
+    unsafe{agreement::reset()};
 }

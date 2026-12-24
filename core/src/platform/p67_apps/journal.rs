@@ -173,7 +173,15 @@ pub(super) fn listing() -> Result<(Files, u32)> {
     let mut invalid = 0;
     let mut inspect = |i: usize, issue| {
         let result = if i < 2 {
-            disk::load(PATHS[i].live, MAX_VIEW, i != 0)
+            // The package manager can replace the catalog between seek,
+            // read and EOF. Reopen once, never splice two partial reads.
+            // Leave the transactional snapshot and recovery paths strict.
+            let load = || disk::load(PATHS[i].live, MAX_VIEW, i != 0);
+            match load() {
+                Err(IO | STALE) => load(),
+                Err(-2 | BAD) if i == 0 => load(),
+                result => result,
+            }
         } else {
             read(i)
         };

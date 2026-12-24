@@ -246,6 +246,9 @@ class IntakeMachine(ModuleMachine):
         self.task_slot = next(s["address"] for s in self.bindings if s["name"] == "nuttx_running_task")
         self.directories = {"/data", "/data/photos"}
         self.files["/data/photos/note.txt"] = SAMPLE
+        self.files["/data/chaos/agreement.cfg"] = sha256(
+            (Path(__file__).resolve().parents[1] / "core/src/agreement.txt").read_bytes()
+        ).digest()
         self.module_path = module_path
         self.open_number_to_corrupt = None
         self.module_opens = 0

@@ -20,8 +20,8 @@ struct Binding {
 }
 static mut BINDINGS: [Option<Binding>; 5] = [None; 5];
 
-// Native scroll observers run before the next draw. Only exchange the
-// visibility of an exact preview pair here. Sampling stays on the UI tick.
+// Exchange only exact preview pairs before draw. The battery follows
+// this scroll using the published frame. Dial sampling stays on the UI tick.
 static mut PANELS: [u32; 5] = [0; 5];
 unsafe extern "C" fn scroll(event: *mut c_void) {
     if event.is_null() {
@@ -47,11 +47,16 @@ unsafe extern "C" fn scroll(event: *mut c_void) {
         let Some(binding) = BINDINGS[i] else { continue };
         let root = binding.root;
         if home::parent(home::parent(root)) == panel
-            && home::flags(root) & 1 != 0
             && super::super::power() == 2
             && crate::cube_runtime::live_owner(binding.owner)
         {
-            reveal(i, root);
+            if home::flags(root) & 1 != 0 && !reveal(i, root) {
+                continue;
+            }
+            #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+            if i == 1 && binding.live {
+                crate::cube_development::background::follow_battery(root);
+            }
         }
     }
 }

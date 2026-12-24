@@ -730,3 +730,30 @@ fn p65_catalog_transaction_uses_the_quickapp_paths_and_preserves_root_files() {
         assert!(s.handles.is_empty());
     });
 }
+
+#[test]
+fn pretty_printed_catalog_survives_one_interrupted_read() {
+    let rows: Vec<_> = (0..17).map(|i| format!(r#"{{
+        "package": "test.example.app{i}",
+        "names": [{{"lang": "defaults", "value": "示例{i}"}}],
+        "versionName": "1.0",
+        "fingerprint": "010203040506070809101112131415161718191a",
+        "icon": "{}",
+        "standalone": true,
+        "installedTimestamp": 0
+    }}"#, "x".repeat(380))).collect();
+    let data = format!("{{\n    \"InstalledApps\": [\n{}\n    ]\n}}", rows.join(",\n"));
+    assert!(data.len() > 10240);
+    put(A, data.as_bytes());
+    fs(|s| s.fail_reads = 1);
+    let snap = snapshot::Snapshot::listing().unwrap();
+    assert_eq!(snap.issues, 0);
+    assert_eq!(snap.book().count, 17);
+    for (i, entry) in snap.book().entries().iter().enumerate() {
+        assert_eq!(catalog::name(&entry.entry.name), format!("示例{i}").as_bytes());
+        assert!(entry.signed);
+    }
+    fs(|s| s.fail_reads = 2);
+    assert!(matches!(snapshot::Snapshot::listing(), Err(-5)));
+    fs(|s| assert!(s.handles.is_empty()));
+}

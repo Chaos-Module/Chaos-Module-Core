@@ -28,6 +28,9 @@ const QUEUED: u8 = 1;
 const RUNNING: u8 = 2;
 const FINISHED: u8 = 3;
 const RELEASING: u8 = 4;
+// An enable raced withdrawal. Keep its verified image and request intact
+// until consent returns. No activation or signed-update trial runs meanwhile.
+const HELD: u8 = 5;
 
 #[repr(C)]
 struct HostV1 {
@@ -757,6 +760,10 @@ pub(crate) fn cancel(index: usize) -> bool {
         .is_ok()
 }
 
+pub(crate) fn held(index: usize) -> bool {
+    MAILBOXES[index].state.load(Ordering::Acquire) == HELD
+}
+
 pub(crate) fn take_result(index: usize) -> Option<Outcome> {
     let mailbox = &MAILBOXES[index];
     if mailbox.state.load(Ordering::Acquire) != FINISHED {
@@ -768,6 +775,11 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    #[cfg(chaos_target_generated)]
+    {
+        crate::touch_palm::sync_consent();
+        if crate::navigation::check_consent(true) { return; }
+    }
     #[cfg(any(chaos_surface_services, chaos_p65))]
     crate::cube_development::capture::refresh();
     // Input retirement must run even during a page transition.
@@ -796,12 +808,21 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
         cube_pages::refresh_owner(owner);
     }
     for (index, mailbox) in MAILBOXES.iter().enumerate() {
+        if held(index) && crate::cube_intake::modules_allowed() {
+            mailbox.state.store(QUEUED, Ordering::Release);
+        }
         if mailbox.state.load(Ordering::Acquire)==RELEASING || mailbox
             .state
             .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
             let action = mailbox.action.get().read();
+            if matches!(action, Action::Enable(_)) && !crate::cube_intake::modules_allowed()
+                && active(index).is_none()
+            {
+                mailbox.state.store(HELD, Ordering::Release);
+                continue;
+            }
             #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
             if matches!(action, Action::Disable) {
                 if let Some((_, owner)) = active(index) {

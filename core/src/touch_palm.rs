@@ -29,6 +29,12 @@ pub(crate) fn set(value: u32) -> i32 {
     if value > 1 {
         return -22;
     }
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    {
+        if !crate::agreement::accepted() { return -13; }
+        remember_original();
+        SAVED.store(value as u8 + 1, Ordering::Release);
+    }
     apply(value == 1);
     PENDING.store(value as u8 + 1, Ordering::Release);
     0
@@ -49,8 +55,45 @@ pub(crate) fn flush() {
 /// Restore the saved preference once at startup, after the UI owner exists.
 /// A missing preference leaves the firmware default untouched.
 pub(crate) fn restore() {
-    if let Some(value) = read() {
+    let value = read();
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    {
+        SAVED.store(value.map_or(0, |v| v + 1), Ordering::Release);
+        sync_consent();
+    }
+    #[cfg(not(all(feature = "cube-intake", chaos_target_generated)))]
+    if let Some(value) = value {
         apply(value == 1);
+    }
+}
+
+// These values use the same encoding as PENDING. Only the UI owner changes
+// the firmware setting. Rolling it back must never enqueue a preference write.
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+static SAVED: AtomicU8 = AtomicU8::new(0);
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+static ORIGINAL: AtomicU8 = AtomicU8::new(0);
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+fn remember_original() {
+    if ORIGINAL.load(Ordering::Acquire) == 0 {
+        ORIGINAL.store(get() as u8 + 1, Ordering::Release);
+    }
+}
+
+#[cfg(all(feature = "cube-intake", chaos_target_generated))]
+pub(crate) fn sync_consent() {
+    if crate::agreement::accepted() {
+        let saved = SAVED.load(Ordering::Acquire);
+        if saved != 0 && ORIGINAL.load(Ordering::Acquire) == 0 {
+            remember_original();
+            apply(saved == 2);
+        }
+    } else if crate::agreement::stopping() || crate::agreement::required() {
+        let original = ORIGINAL.swap(0, Ordering::AcqRel);
+        if original != 0 {
+            apply(original == 2);
+        }
     }
 }
 

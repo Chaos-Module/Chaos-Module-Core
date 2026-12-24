@@ -228,6 +228,8 @@ struct WorkerSlot<'a> {
     pending: Pending,
     prepared_resources: bool,
     protects_resources: bool,
+    /// Temporary stop owns the UI mailbox, never a user close/remove request.
+    suspending: bool,
     deployed: bool,
     storage_ready: bool,
     restart_required: bool,
@@ -346,6 +348,7 @@ pub(crate) fn deployed_module(index: usize) -> bool {
 }
 
 fn update_watch(index: usize, change: impl Fn(u8) -> Option<u8>) -> bool {
+    if !modules_allowed() { return false; }
     let Some(state) = WATCH_STATES.get(index) else {
         return false;
     };
@@ -483,6 +486,34 @@ pub fn start() {
     }
 }
 
+#[cfg(chaos_target_generated)]
+pub(crate) fn agreement_changed() {
+    #[cfg(chaos_application_service)]
+    NOTICES.post(None);
+}
+
+#[cfg(chaos_target_generated)]
+const CONSENT: &[u8] = b"/data/chaos/agreement.cfg\0";
+
+// Read once before publishing the application so repeat launches do not
+// briefly show the gate while waiting for the package worker.
+#[cfg(chaos_target_generated)]
+pub(crate) fn restore_agreement() {
+    let mut saved = [0u8; 33];
+    let n = unsafe { io::chaos_fs_read(CONSENT.as_ptr(), saved.as_mut_ptr(), 33) };
+    crate::agreement::restore(n == 32 && saved[..32] == Sha256::digest(crate::agreement::TEXT.as_bytes())[..]);
+}
+
+pub(crate) fn modules_allowed() -> bool {
+    #[cfg(chaos_target_generated)]
+    { crate::agreement::accepted() }
+    #[cfg(not(chaos_target_generated))]
+    { true }
+}
+
+#[path = "cube_consent.rs"]
+mod consent;
+
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     #[cfg(not(chaos_lvgl8))]
     let driver_ready = register_device();
@@ -498,6 +529,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         pending: Pending::Idle,
         prepared_resources: false,
         protects_resources: false,
+        suspending: false,
         deployed: false,
         storage_ready: false,
         restart_required: false,
@@ -523,11 +555,29 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     #[cfg(chaos_application_service)]
     let mut targeted_rounds = 0u8;
     loop {
+        #[cfg(chaos_target_generated)]
+        if crate::agreement::pending() {
+            crate::agreement::flush(
+                || publish_status(b"/data/chaos/agreement.cfg.stage\0", CONSENT,
+                    &Sha256::digest(crate::agreement::TEXT.as_bytes())),
+                || unlink_if_present(CONSENT),
+            );
+            // A consent change affects every slot, even on a targeted wakeup.
+            #[cfg(chaos_application_service)]
+            { targeted_rounds = 0; }
+        }
+        #[cfg(chaos_target_generated)]
+        let stopping = crate::agreement::stopping();
+        #[cfg(not(chaos_target_generated))]
+        let stopping = false;
+        let mut stopped = true;
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
             #[cfg(chaos_application_service)]
             if !NOTICES.take(index) && targeted_rounds != 0 { continue; }
             if !slot.storage_ready { slot.prepare(); }
-            if slot.storage_ready {
+            if stopping {
+                stopped &= consent::suspend(index, slot, driver_ready);
+            } else if slot.storage_ready && modules_allowed() {
                 process_package(index, package, slot, driver_ready);
                 // The FIFO worker can outrank LVGL. Let the owner drain startup
                 // registrations even when all archives are smaller than a slice.
@@ -549,6 +599,10 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             let _ = WATCH_STATES[index].try_update(Ordering::Release, Ordering::Relaxed, |old| {
                 Some(view as u8 | (old & WATCH_BITS & !finished))
             });
+        }
+        #[cfg(chaos_target_generated)]
+        if stopping && stopped {
+            crate::agreement::stopped();
         }
         let states = core::array::from_fn(|index| slots[index].snapshot());
         if published != Some(states) && publish_snapshot(STATUS_STAGE, STATUS_PATH, &states, None) {
@@ -572,8 +626,9 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             // Give an unannounced local request a full scan even under a
             // sustained stream of phone traffic. Never sleep with open files.
             if targeted_rounds < 8 {
-                let waiting = slots.iter().any(|s| matches!(s.pending,
-                    Pending::Enable | Pending::Remove | Pending::Close));
+                let waiting = (stopping && !stopped) || (modules_allowed() &&
+                    slots.iter().any(|s| matches!(s.pending,
+                        Pending::Enable | Pending::Remove | Pending::Close)));
                 if NOTICES.wait(POLL_US, waiting, activity, delay) {
                     targeted_rounds += 1;
                     continue;
@@ -586,13 +641,15 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             targeted_rounds = 0;
         }
         #[cfg(not(chaos_application_service))]
-        delay(POLL_US);
+        delay(if stopping && !stopped { 150_000 } else { POLL_US });
         // Skip expensive filesystem scans only after startup and completed work.
         // Watch actions and lease release interrupt the wait at the normal tick.
         if catalog_published && published == Some(states)
             && slots.iter().all(|s| matches!(s.pending, Pending::Idle) && !s.auto)
         {
             for _ in 1..5 {
+                #[cfg(chaos_target_generated)]
+                if crate::agreement::pending() { break; }
                 #[cfg(chaos_application_service)]
                 if NOTICES.posted() || !matches!(activity(), dispatch::Activity::Off) { break; }
                 if !cube_runtime::idle_backoff_requested()
@@ -742,7 +799,11 @@ fn process_package(
         queue_ui(index, package, slot, pending, Action::Disable, request);
         return;
     }
+    // A cancelled removal can fall through here while the withdrawal pass
+    // drains its mailbox. Never start a new transaction from that path.
+    if !modules_allowed() { return; }
     process_inbox(package, slot);
+    if !modules_allowed() { return; }
     if start_requested || slot.auto {
         // The switch only writes a bit. Enabling from the watch or from the
         // bundled default uses the same verified deployment path as delivery.
@@ -1027,6 +1088,7 @@ fn finish_cleanup(package: &ApprovedPackage, slot: &mut WorkerSlot) {
         slot.deployed = false;
         // An explicit delete stays off; the installer copy is not re-applied
         // until the user switches it on again.
+        slot.auto = false;
         save_enabled(package, slot, false);
         slot.pending = Pending::Idle;
     }
@@ -1040,6 +1102,7 @@ fn finish_stop(package: &ApprovedPackage, slot: &mut WorkerSlot, status: &'stati
         if status == b"inactive\n" {
             // The user closed the module: keep the deployment, start it off
             // after a restart.
+            slot.auto = false;
             save_enabled(package, slot, false);
         }
         slot.pending = Pending::Idle;

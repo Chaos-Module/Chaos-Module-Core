@@ -129,6 +129,9 @@ typedef struct {
     int32_t x, y;
     uint8_t clock[8];
 } cube_fan_request;
+/* Query with pixels == NULL. Return 1 to keep the collapsed dot in stills.
+ * This does not affect recording, hit testing or the menu itself. */
+#define CUBE_FAN_SHOW_IN_SCREENSHOT 10u
 typedef uint32_t (*cube_fan_model)(const cube_fan_request *, uint8_t *);
 typedef struct {
     cube_scene_host base;

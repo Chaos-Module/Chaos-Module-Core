@@ -282,6 +282,21 @@ pub(crate) unsafe fn moving(roots: &[u32; 5]) -> bool {
 // P67 stock empty-list asset. Only read the exact firmware-owned
 // resource. No file path or native object is supplied by a Cube.
 pub(crate) const NOTICE_PATH: &[u8] = b"/resource/app/notifications/no_message.bin\0";
+// Populated notifications mount their own scrolling xwin below the
+// notification root. This container is distinct from the empty-state image.
+pub(crate) unsafe fn notice_container(node: u32) -> bool {
+    if !valid(node) {
+        return false;
+    }
+    if word(node, 0) == S.home_box_class as u32 {
+        return true;
+    }
+    #[cfg(not(chaos_p67_v4))]
+    if widget_list(node) {
+        return true;
+    }
+    false
+}
 pub(crate) unsafe fn notice_source(obj: u32) -> Option<u32> {
     if valid(obj) && word(obj, 0) == S.home_img_class as u32 {
         Some(word(obj, 0x34))

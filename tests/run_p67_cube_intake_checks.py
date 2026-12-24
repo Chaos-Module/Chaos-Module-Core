@@ -38,6 +38,10 @@ PACKAGES = []
 class CubeProbe(CoreProbe):
     def __init__(self, ap, package):
         super().__init__(ap, {}, b"")
+        # This fixture exercises module lifecycle after first-run consent.
+        self.files[b"/data/chaos/agreement.cfg"] = hashlib.sha256(
+            (Path(__file__).resolve().parents[1] / "core/src/agreement.txt").read_bytes()
+        ).digest()
         self.package = package
         self.paths = {key: package[key].encode("ascii") for key in
                       ("inbox", "claimed", "stage", "published", "status", "status_stage",

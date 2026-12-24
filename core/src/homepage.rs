@@ -11,6 +11,8 @@ static mut CLOCK:*mut c_void=ptr::null_mut();
 static mut TIMER:*mut c_void=ptr::null_mut();
 static mut VISIBLE:bool=false;
 static mut DIRTY:bool=true;
+#[cfg(chaos_target_generated)]
+static mut GATED:bool=false;
 
 #[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) unsafe fn settled() -> bool {
@@ -45,6 +47,20 @@ unsafe fn rebuild() {
 pub(crate) unsafe fn repaint() {
     if !VISIBLE {return;}
     #[cfg(chaos_target_generated)]
+    if GATED {
+        if !crate::agreement::accepted() {
+            crate::agreement::refresh();
+            return;
+        }
+        // Called on the UI tick after the click has returned.
+        crate::agreement::reset();
+        crate::motion::forget_tree(BODY_ROOT);
+        if !BODY_ROOT.is_null() {platform::lvx_object_delete(BODY_ROOT);}
+        GATED=false;
+        BODY_ROOT=chaos_ui::page_surface(&components::backend(),ROOT);
+        CLOCK=components::home_header(ROOT).clock;
+    }
+    #[cfg(chaos_target_generated)]
     if crate::cube_pages::extension::home_changed() {DIRTY=true;}
     if DIRTY {rebuild();cube_readouts::refresh();}
 }
@@ -64,6 +80,18 @@ pub unsafe fn mount(root:*mut c_void) {
     if root.is_null() {return;}
     ROOT=root;CONTENT=ptr::null_mut();DIRTY=true;
     BODY_ROOT=chaos_ui::page_surface(&components::backend(),root);
+    #[cfg(chaos_target_generated)]
+    if !crate::agreement::accepted() {
+        GATED=true;
+        crate::agreement::reset();
+        if !BODY_ROOT.is_null() {
+            let list=crate::core_pages::scrolling_body(BODY_ROOT);
+            CLOCK=components::titled_header(BODY_ROOT,crate::agreement::TITLE,ui::back_clicked).clock;
+            crate::agreement::render(list,true);
+        }
+        resume();
+        return;
+    }
     CLOCK = components::home_header(root).clock;
     resume();
 }
@@ -92,6 +120,8 @@ pub unsafe fn pause() {
     if !timer.is_null() {platform::lv_timer_del(timer);}
 }
 pub unsafe fn unmount() {
+    #[cfg(chaos_target_generated)]
+    { crate::agreement::reset(); GATED=false; }
     #[cfg(chaos_target_generated)]
     crate::motion::forget_tree(ROOT);
     #[cfg(chaos_target_generated)]

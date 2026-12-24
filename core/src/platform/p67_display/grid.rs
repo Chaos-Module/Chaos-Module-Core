@@ -86,8 +86,11 @@ unsafe fn finish_return() {
         RENDER_PENDING = true;
     }
 }
-unsafe fn reset_view() {
-    control(0);
+// Camera op 0 also discards the user's pitch and zoom. Only reset the
+// model when starting a new session, not when the native grid is rebuilt.
+unsafe fn stop_motion() {
+    control(4);
+    control(12);
 }
 /// Absolute last painted edge, including visible title children. Only
 /// shorten the extra space reserved by list mode or custom RW6 curves.
@@ -275,6 +278,7 @@ unsafe fn configure(
     }
     PROVIDER = owner;
     MODEL = model;
+    control(0);
     if !curves.is_null() {
         CURVES = Some((curves as *const [u32; WORDS]).read());
     }
@@ -336,8 +340,7 @@ static mut EDIT_GRID: u32 = 0;
 unsafe fn forget_owner() {
     OWNER = 0;
     COUNT = 0;
-    reset_view();
-    control(12);
+    stop_motion();
     REVISION = 0;
     HOOK_REVISION = 0;
 }
@@ -359,9 +362,7 @@ unsafe fn draw() {
         return;
     }
     if COUNT != n {
-        control(12);
-        reset_view();
-        control(4);
+        stop_motion();
         COUNT = n;
     }
     DRAWING = true;
@@ -446,7 +447,7 @@ unsafe fn restore() {
     let owner = OWNER;
     OWNER = 0;
     COUNT = 0;
-    reset_view();
+    stop_motion();
     REVISION = 0;
     HOOK_REVISION = 0;
     fw::detach(owner, &icons[..n]);
@@ -473,8 +474,7 @@ unsafe fn prepare(grid: u32) -> bool {
     }
     OWNER = grid;
     COUNT = n;
-    reset_view();
-    control(12);
+    stop_motion();
     let returning = EDIT_GRID == grid && fw::visible(grid);
     if returning {
         for (i, &icon) in icons[..n].iter().enumerate() {
@@ -486,7 +486,7 @@ unsafe fn prepare(grid: u32) -> bool {
     if !fw::attach(grid, &icons[..n]) {
         OWNER = 0;
         COUNT = 0;
-        reset_view();
+        stop_motion();
         return false;
     }
     if returning {
@@ -638,8 +638,7 @@ pub(crate) unsafe fn destroyed(object: u32) {
     if OWNER == object {
         OWNER = 0;
         COUNT = 0;
-        reset_view();
-        control(12);
+        stop_motion();
         HOOK_REVISION = 0;
     }
 }
@@ -669,8 +668,7 @@ unsafe extern "C" fn class_event(_class: u32, event: u32) {
         COUNT = 0;
         REVISION = 0;
         HOOK_REVISION = 0;
-        reset_view();
-        control(12);
+        stop_motion();
         RENDER_PENDING = false;
         fw::frame_timer_active(false);
         fw::detach_for_edit(owner, &icons[..n]);

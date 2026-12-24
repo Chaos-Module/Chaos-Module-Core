@@ -468,6 +468,25 @@ unsafe fn material() -> Option<&'static [u32; ATLAS]> {
     MATERIAL[FRONT].read()
 }
 
+// Follow the same immutable frame that the live control panel will draw.
+// The scroll observer runs before rendering and never captures the dial.
+#[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+pub(crate) unsafe fn follow_battery(root: u32) {
+    let layer = LAYERS[1];
+    let Some(cfg) = SETTINGS else { return };
+    if root == 0 || layer.parent != root || layer.texture != FRAMES[ACTIVE].handle()
+        || cfg.flags & 2 == 0 || !cfg.uses_frame()
+    {
+        return;
+    }
+    if let (Some(frame), Some(now)) = (backdrop(), platform::motion_milliseconds()) {
+        let live = cfg.period != 0 && layer.view == 0;
+        REFRESH_PREVIEWS |= home::battery::update(
+            root, frame, FRAME_ID, now, true, live, &mut Batch::default(),
+        );
+    }
+}
+
 pub(crate) unsafe fn tick() {
     reclaim();
     let Some(cfg) = SETTINGS else {
@@ -492,14 +511,27 @@ pub(crate) unsafe fn tick() {
         ASLEEP = false;
         LAST_ROOTS = roots;
     }
+    // An app temporarily hides the entire home scene. Do not tear down
+    // its still-mounted layers while it is covered. DELETE callbacks retire
+    // destroyed nodes, and a different root is rebound on return.
+    if roots == [0; 5] {
+        controls::animate(false);
+        return;
+    }
     let mut batch = Batch::default();
     if cfg.flags & 128 != 0 && selector::poll(roots[0], now, &mut batch) {
         // A native layout write can destroy the panel synchronously.
         return;
     }
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+    if cfg.flags & 2 != 0 && cfg.uses_frame() {
+        home::battery::prepare(now);
+    }
     controls::animate(
         (cfg.flags & (128 | 32) != 0 && visible(roots[0]))
-            || (cfg.flags & 16 != 0 && visible(roots[1])),
+            || (cfg.flags & 16 != 0 && visible(roots[1]))
+            || (cfg!(not(any(chaos_p67_v4, chaos_p65)))
+                && cfg.flags & 2 != 0 && cfg.uses_frame() && visible(roots[1])),
     );
     let mut sliding = false;
     if cfg.period != 0 && cfg.uses_frame() {
@@ -507,8 +539,7 @@ pub(crate) unsafe fn tick() {
             if root != 0 && cfg.flags & (1 << i.min(3)) != 0 {
                 // Lazy tiles can first appear mid-swipe. Attach only the
                 // draw listener to the last complete frame, never a new image.
-                if i != 0
-                    && CACHE.ready
+                if CACHE.ready
                     && LAYERS[i].parent == 0
                     && home::listen(root, gone, DELETE)
                 {
@@ -531,6 +562,8 @@ pub(crate) unsafe fn tick() {
         // No view creation, layout changes or other panel snapshots during
         // the gesture. The UI owner publishes only a fully painted frame.
         if !platform::p67_transitions::frame_idle() {
+            #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+            follow_battery(roots[1]);
             return;
         }
         let previous = ACTIVE;
@@ -538,7 +571,7 @@ pub(crate) unsafe fn tick() {
         #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
         if LAYERS[1].parent == roots[1] && LAYERS[1].view == 0 {
             if let Some(frame) = backdrop() {
-                REFRESH_PREVIEWS |= home::battery::update(roots[1], frame, FRAME_ID, now, true, &mut batch);
+                REFRESH_PREVIEWS |= home::battery::update(roots[1], frame, FRAME_ID, now, true, true, &mut batch);
             }
         }
         if ACTIVE != previous {
@@ -556,6 +589,8 @@ pub(crate) unsafe fn tick() {
         return;
     }
     if !home::stable() || home::moving(&roots) {
+        #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+        follow_battery(roots[1]);
         (&mut *ptr::addr_of_mut!(CACHE)).motion(now);
         (&mut *ptr::addr_of_mut!(GLASS_CACHE)).motion(now);
         return;
@@ -589,7 +624,8 @@ pub(crate) unsafe fn tick() {
     #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
     if parents[1] != 0 && !transparent {
         if let Some(frame) = backdrop() {
-            if home::battery::update(parents[1], frame, FRAME_ID, now, false, &mut batch) {
+            let live = cfg.period != 0 && LAYERS[1].view == 0;
+            if home::battery::update(parents[1], frame, FRAME_ID, now, false, live, &mut batch) {
                 dirty |= 2;
             }
         }

@@ -17,12 +17,18 @@ pub(crate) unsafe fn ioctl(fd: i32, request: u32, arg: usize) -> i32 {
 const WIDTH: u32 = chaos_ui::THEME.screen_w as u32;
 const HEIGHT: u32 = chaos_ui::THEME.screen_h as u32;
 pub(crate) const FRAME_SIZE: usize = (WIDTH * HEIGHT * 3) as usize;
-pub(crate) unsafe fn snapshot(frame: &mut [u8; FRAME_SIZE]) -> bool {
-    let fd = platform::fs_open(b"/dev/fb0\0".as_ptr(), platform::O_RDONLY, 0);
-    if fd < 0 {
-        return false;
+// One descriptor per capture job. Plane offsets can change on every
+// page flip, so only the fd is reused, never the validated layout.
+pub(crate) struct Framebuffer(i32);
+
+impl Framebuffer {
+    pub(crate) unsafe fn open() -> Option<Self> {
+        let fd = platform::fs_open(b"/dev/fb0\0".as_ptr(), platform::O_RDONLY, 0);
+        (fd >= 0).then(|| Self(fd))
     }
-    let ok = (|| {
+
+    pub(crate) unsafe fn snapshot(&self, frame: &mut [u8; FRAME_SIZE]) -> bool {
+        let fd = self.0;
         let mut video = [0u32; 16];
         let mut plane = [0u32; 16];
         if ioctl(fd, 0x2801, video.as_mut_ptr() as usize) < 0
@@ -60,6 +66,9 @@ pub(crate) unsafe fn snapshot(frame: &mut [u8; FRAME_SIZE]) -> bool {
             used += n as usize;
         }
         true
-    })();
-    platform::fs_close(fd) == 0 && ok
+    }
+
+    pub(crate) unsafe fn close(self) -> bool {
+        platform::fs_close(self.0) == 0
+    }
 }

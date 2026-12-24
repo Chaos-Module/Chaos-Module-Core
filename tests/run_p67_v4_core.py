@@ -16,6 +16,7 @@ REGISTRATION = b"/data/chaos/core-registration.state"
 TRACE = b"/data/chaos/settings.trace"
 SETTINGS = b"/data/chaos/settings.cfg"
 LAUNCHER = b"/data/chaos/launcher.cfg"
+CONSENT = b"/data/chaos/agreement.cfg"
 STATE = b"/data/chaos/settings.state"
 PAGES = {0: "main", 1: "settings", 2: "about", 3: "tools", 5: "connect",
          6: "connect_approval", 7: "cube_management", 8: "motion_gallery"}
@@ -68,7 +69,7 @@ class Runtime(Firmware):
         assert self.pending is None
         self.opens.append(name)
         if flags == 1:
-            assert name in (b"/data/chaos/disable-touch-palm.cfg", SETTINGS, LAUNCHER), name
+            assert name in (b"/data/chaos/disable-touch-palm.cfg", SETTINGS, LAUNCHER, CONSENT), name
             if name not in self.files:
                 return -2
             self.pending, self.offset = name, 0
@@ -79,7 +80,7 @@ class Runtime(Firmware):
         return 9
 
     def read_file(self, fd, out, count, _):
-        assert fd == 9 and self.pending in (SETTINGS, LAUNCHER) and count
+        assert fd == 9 and self.pending in (SETTINGS, LAUNCHER, CONSENT) and count
         if self.read_error and self.offset:
             return -5
         # A short read does not imply EOF.

@@ -106,9 +106,12 @@ def main():
                 lib=out/(module+(".lib" if os.name=="nt" else ".a"))
                 run(["rustc","--edition=2021","--crate-type=staticlib","-C","panic=abort",
                      "-C","opt-level=2",source,"-o",lib])
-                # Mach-O otherwise retains the unused unwinding personality
-                # from libcore even for our panic=abort, no_std model.
-                extra=[lib] + (["-Wl,-dead_strip"] if sys.platform == "darwin" else [])
+                # Discard unused libcore unwinding sections in panic=abort models.
+                extra = [lib]
+                if sys.platform == "darwin":
+                    extra.append("-Wl,-dead_strip")
+                elif sys.platform.startswith("linux"):
+                    extra.append("-Wl,--gc-sections")
             run(["clang","-Wall","-Wextra","-Werror","-I","sdk/include",
                  "modules/Chaos-Module-"+module+"/tests.c",*extra,"-o",binary])
             run([binary])
@@ -128,6 +131,8 @@ def main():
             run([binary])
         tests = [
             ("motion_runtime", "tests/motion_runtime.rs", ["chaos_ui"]),
+            ("dot_overlay", "tests/dot_overlay.rs", ["chaos_ui"]),
+            ("capture_worker", "tests/capture_worker.rs", ["chaos_ui"]),
             ("page_settling", "core/src/page_transition/settling.rs", ["chaos_ui"]),
             ("page_transition", "tests/page_transition.rs", ["chaos_ui"]),
             ("navigation_gesture", "tests/navigation_gesture.rs", ["chaos_ui"]),
@@ -150,6 +155,7 @@ def main():
             ("bluetooth_name","tests/bluetooth_name.rs",[]),
             ("device_identity","tests/device_identity.rs",[]),
             ("cube_dispatch", "core/src/cube_dispatch.rs", []),
+            ("cube_consent", "tests/cube_consent.rs", []),
             ("p67_discovery", "core/src/platform/p67_discovery.rs", []),
             ("cube_input","tests/cube_input.rs",["chaos_ui"]),
             ("plugin_files","core/src/plugin_files.rs",["chaos_sdk"]),

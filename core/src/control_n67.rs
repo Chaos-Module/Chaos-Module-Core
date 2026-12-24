@@ -28,6 +28,8 @@ extern "C" fn write(_file:*mut c_void,input:*const u8,length:u32)->i32 {
     if REGISTERING.swap(true,Ordering::AcqRel) {return -16;}
     // Device-node writes are synchronous. This command is sent only by the
     // watchface's Lua/UI callback after the staged NSH operation has returned.
+    #[cfg(all(feature="cube-intake", chaos_target_generated))]
+    crate::cube_intake::restore_agreement();
     let result=app::register();
     if result==0 {unsafe{crate::schedule_settings_entry();}
         crate::touch_palm::restore();

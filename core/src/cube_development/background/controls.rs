@@ -102,13 +102,21 @@ unsafe extern "C" fn scroll(timer: Obj) {
             selector::follow(now);
         }
     }
-    let Some(atlas) = super::material() else {
-        return;
-    };
     if !home::stable() {
         return;
     }
     let mut batch = Batch::default();
+    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+    if cfg.flags & 2 != 0 && super::LAYERS[1].texture != 0 {
+        // The battery can scroll even with button glass disabled.
+        let root = super::LAYERS[1].parent;
+        if super::visible(root) {
+            super::follow_battery(root);
+        }
+    }
+    let Some(atlas) = super::material() else {
+        return;
+    };
     for i in 0..ITEMS {
         let old = ROWS[i];
         let Some(shape) = old.sprite else {

@@ -38,6 +38,7 @@ pub(super) unsafe fn recent_input() -> bool {
 }
 
 unsafe fn can_start(object: *mut c_void) -> bool {
+    if !crate::agreement::accepted() { return false; }
     if DEPTH == 0 || (*ptr::addr_of!(PENDING)).is_some() || motion::reduced_motion() { return false; }
     if (&*ptr::addr_of!(TRANSITION)).as_ref().is_some_and(|route| !route.going_forward()) {
         return false;

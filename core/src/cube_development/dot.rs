@@ -37,6 +37,9 @@ const W: i32 = chaos_ui::THEME.screen_w;
 const H: i32 = chaos_ui::THEME.screen_h;
 const FLOAT: u32 = 1 << 18;
 const PRESS_LOCK: u32 = 1 << 13;
+const ADV_HITTEST: u32 = 1 << 16;
+// P65 does not have the rotary event. P67 v4 uses the platform event map.
+const HIT_TEST: u32 = if cfg!(chaos_p65) { 18 } else { 19 };
 struct Dot {
     owner: u32,
     choose: Choose,
@@ -127,6 +130,9 @@ impl Dot {
         rc
     }
     unsafe fn hide_menu(&mut self) {
+        if !self.panel.is_null() {
+            display::home::invalidate(self.panel as u32);
+        }
         self.hide_band();
         self.open = false;
         self.close = false;
@@ -142,7 +148,11 @@ impl Dot {
         }
         self.panel = parent;
         self.active_since = ms;
-        platform::lvx_object_add_flag(parent, FLOAT | platform::LV_OBJ_FLAG_CLICKABLE);
+        if !platform::subscribe(parent, fan::hit_test as *const () as _, HIT_TEST, null_mut()) {
+            self.hide_menu();
+            return;
+        }
+        platform::lvx_object_add_flag(parent, FLOAT | ADV_HITTEST | platform::LV_OBJ_FLAG_CLICKABLE);
         platform::lv_obj_set_style_bg_opa(parent, 0, 0);
         align(parent, 0, 0);
         if self.fan.model.is_some() {
@@ -197,7 +207,12 @@ impl Dot {
     }
     unsafe fn update(&mut self, ms: u32) -> Option<(u32, Choose, usize)> {
         let visible = display::power() == 2;
-        if visible != self.visible {
+        // Hold the chosen visibility across power changes until the worker
+        // has consumed the frame (including cover-to-capture).
+        if self.fan.shot.is_some() {
+            self.shot_tick(ms, visible);
+        }
+        if self.fan.shot.is_none() && visible != self.visible {
             self.visible = visible;
             if visible {
                 platform::lv_obj_clear_flag(self.ring.root, platform::LV_OBJ_FLAG_HIDDEN);
@@ -218,8 +233,7 @@ impl Dot {
         }) {
             self.release_timeout();
         }
-        self.shot_tick(ms, visible);
-        if !visible {
+        if !visible || self.fan.shot.is_some() {
             self.fan.pending = None;
             return None;
         }
@@ -247,6 +261,12 @@ impl Dot {
             self.last_battery = ms;
         }
         if self.close || (!self.panel.is_null() && ms.wrapping_sub(self.active_since) > 6000) {
+            self.close = true;
+            // A still must never sample an intermediate arc pose.
+            let screenshot = self.selection.is_some_and(|i| self.actions[i] == 2);
+            if !screenshot && self.retract(ms) {
+                return None;
+            }
             self.hide_menu();
         } else if self.open {
             self.menu(ms);
@@ -272,7 +292,7 @@ unsafe extern "C" fn ring_event(event: Obj) {
     let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
         return;
     };
-    if !d.panel.is_null() {
+    if !d.panel.is_null() || d.fan.shot.is_some() {
         return;
     }
     match platform::lv_event_get_code(event) {
@@ -409,6 +429,7 @@ pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> 
             }
             if let Some(mut d) = state.take() {
                 platform::lv_timer_del(d.timer);
+                d.stop_observing();
                 d.hide_menu();
                 delete(d.toast);
                 delete(d.ring.root);
@@ -435,7 +456,12 @@ pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> 
                 delete(ring.root);
                 return -12;
             }
-            platform::lvx_object_add_flag(ring.root, FLOAT | PRESS_LOCK);
+            if !platform::subscribe(ring.root, fan::hit_test as *const () as _, HIT_TEST, null_mut()) {
+                platform::lv_timer_del(timer);
+                delete(ring.root);
+                return -12;
+            }
+            platform::lvx_object_add_flag(ring.root, FLOAT | PRESS_LOCK | ADV_HITTEST);
             for code in [1, 2, 3, 7, 8] {
                 listen(ring.root, ring_event, code);
             }
@@ -479,6 +505,23 @@ pub extern "C" fn overlay(o: u32, size: u32, alpha: u32, cb: Option<Choose>) -> 
         0
     }
 }
+pub(super) unsafe fn prepare_still(notify: bool) -> Result<bool, i32> {
+    let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() else {
+        return Ok(false);
+    };
+    if !cube_runtime::live_owner(d.owner) || d.fan.shot.is_some() {
+        return Err(-16);
+    }
+    d.start_shot(notify)?;
+    Ok(true)
+}
+
+pub(super) unsafe fn cancel_still() {
+    if let Some(d) = (&mut *ptr::addr_of_mut!(DOT)).as_mut() {
+        d.finish_shot(false);
+    }
+}
+
 pub extern "C" fn shortcut(o: u32, action: u32) -> i32 {
     unsafe {
         if !cube_runtime::is_ui_owner() || DISPATCH != Some((o, action)) {
@@ -509,16 +552,7 @@ pub extern "C" fn shortcut(o: u32, action: u32) -> i32 {
                     brightness::set(if current < 600 { 1200 } else { 400 })
                 }
             }
-            2 => {
-                if capture::busy() || d.fan.shot.is_some() {
-                    -16
-                } else {
-                    delete(core::mem::replace(&mut d.toast, null_mut()));
-                    platform::lvx_object_add_flag(d.ring.root, platform::LV_OBJ_FLAG_HIDDEN);
-                    d.fan.shot = Some((now(), false));
-                    0
-                }
-            }
+            2 => capture::shortcut(false),
             3 => d.set_timeout(0),
             4 => display::return_home(),
             5 => display::toggle_mute(),

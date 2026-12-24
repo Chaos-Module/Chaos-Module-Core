@@ -2,11 +2,11 @@
 //! its last callback returns. Never read the framebuffer on the LVGL timer.
 use crate::{
     cube_runtime,
-    platform::{self, native_modules as tasks, framebuffer as display},
+    platform::{self, framebuffer as display, native_modules as tasks},
 };
 use core::{
     ptr,
-    sync::atomic::{AtomicU32, Ordering::*},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::*},
 };
 type Sink = unsafe extern "C" fn(*const u8, u32, u32) -> i32;
 pub(crate) type Encoder = unsafe extern "C" fn(u32, *const u8, u32, Sink) -> i32;
@@ -17,6 +17,16 @@ const STILL: u32 = 4;
 const FINISH: u32 = 8;
 const LIMIT: u32 = 16 * 1024 * 1024;
 static STATE: AtomicU32 = AtomicU32::new(IDLE);
+// The UI alone inspects LVGL and the dot. The worker only consumes the
+// completion signal, never a pointer to a widget or to a Cube callback.
+static FRAME_READY: AtomicBool = AtomicBool::new(true);
+pub(super) fn frame_ready() {
+    FRAME_READY.store(true, Release);
+}
+// Both the media page and the overlay can observe the same failure.
+// A page refresh acknowledges its notification without erasing the result.
+const FAILED: u32 = 1;
+const ACKNOWLEDGED: u32 = 2;
 static RESULT: AtomicU32 = AtomicU32::new(0);
 static CHANGED: AtomicU32 = AtomicU32::new(0);
 static mut PROVIDER: u32 = 0;
@@ -42,7 +52,7 @@ pub(super) fn shortcut(movie: bool) -> i32 {
             (value >> 2) & 1,
         )
     } else {
-        run(5, value & 1, (value >> 1) & 1)
+        start_job(5, value & 1, (value >> 1) & 1, true)
     }
 }
 pub(super) fn busy() -> bool {
@@ -59,13 +69,13 @@ static mut OUTPUT: Output = Output {
     fd: -1,
     length: 0,
     used: 0,
-    bytes: [0; 4096],
+    bytes: [0; 16384],
 };
 struct Output {
     fd: i32,
     length: u32,
     used: usize,
-    bytes: [u8; 4096],
+    bytes: [u8; 16384],
 }
 impl Output {
     unsafe fn flush(&mut self) -> bool {
@@ -83,13 +93,24 @@ unsafe extern "C" fn sink(data: *const u8, n: u32, offset: u32) -> i32 {
     }
     let bytes = core::slice::from_raw_parts(data, n as usize);
     if offset != u32::MAX {
-        if offset.checked_add(n).is_none_or(|end| end > out.length)
-            || !out.flush()
-            || !display::seek(out.fd, offset)
-            || !crate::io::fs_write_all(out.fd, bytes)
-            || !display::seek(out.fd, out.length)
-        {
+        if offset.checked_add(n).is_none_or(|end| end > out.length) {
             return -5;
+        }
+        // A GIF delay typically points into the pending block. Patching it
+        // in place avoids a flush and two seeks on every small delta frame.
+        let base = out.length - out.used as u32;
+        if offset >= base {
+            let start = (offset - base) as usize;
+            out.bytes[start..start + bytes.len()].copy_from_slice(bytes);
+        } else {
+            let disk = bytes.len().min((base - offset) as usize);
+            if !display::seek(out.fd, offset)
+                || !crate::io::fs_write_all(out.fd, &bytes[..disk])
+                || !display::seek(out.fd, base)
+            {
+                return -5;
+            }
+            out.bytes[..bytes.len() - disk].copy_from_slice(&bytes[disk..]);
         }
     } else {
         if out.length > LIMIT - n {
@@ -133,7 +154,11 @@ pub extern "C" fn media_state(o: u32) -> i32 {
         return -13;
     }
     let s = STATE.load(Acquire);
-    if s == IDLE && RESULT.swap(0, AcqRel) != 0 {
+    if s == IDLE
+        && RESULT
+            .compare_exchange(FAILED, ACKNOWLEDGED, AcqRel, Acquire)
+            .is_ok()
+    {
         return -5;
     }
     s as i32
@@ -154,6 +179,9 @@ pub(super) fn recording() -> bool {
     STATE.load(Acquire) == RECORD
 }
 pub(super) fn run(op: u32, path: u32, format: u32) -> i32 {
+    start_job(op, path, format, false)
+}
+fn start_job(op: u32, path: u32, format: u32, notify_dot: bool) -> i32 {
     if path > 1 || format > 1 {
         return -22;
     }
@@ -181,12 +209,24 @@ pub(super) fn run(op: u32, path: u32, format: u32) -> i32 {
         if PROVIDER == 0 {
             return -19;
         }
+        let wait = if start == RECORD {
+            false
+        } else {
+            match super::dot::prepare_still(notify_dot) {
+                Ok(wait) => wait,
+                Err(e) => return e,
+            }
+        };
+        FRAME_READY.store(!wait, Release);
         JOB = (path, format);
         RESULT.store(0, Relaxed);
         STATE.store(start, Release);
         let rc = tasks::spawn(b"chaos_media\0", worker);
         if rc < 0 {
             STATE.store(IDLE, Release);
+            if wait {
+                super::dot::cancel_still();
+            }
             return rc;
         }
     }
@@ -204,7 +244,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             process(mode)
         }
     };
-    RESULT.store((!result) as u32, Release);
+    RESULT.store(if result { 0 } else { FAILED }, Release);
     CHANGED.store(unsafe { PROVIDER }, Release);
     STATE.store(IDLE, Release);
     0
@@ -216,8 +256,24 @@ unsafe fn process(mode: u32) -> bool {
     let (path, format) = JOB;
     let movie = mode == RECORD;
     let started = now();
+    let mut was_on = mode == ARMED && display::power() == 2;
+    if !movie {
+        // Bound the wait even if the display stops drawing or the timer
+        // source goes away. A timeout must never save a stale frame.
+        for _ in 0..150 {
+            if STATE.load(Acquire) == FINISH {
+                return true;
+            }
+            if FRAME_READY.load(Acquire) {
+                break;
+            }
+            tasks::delay(10000);
+        }
+        if !FRAME_READY.load(Acquire) {
+            return false;
+        }
+    }
     if mode == ARMED {
-        let mut was_on = false;
         loop {
             if STATE.load(Acquire) != ARMED {
                 return true;
@@ -255,7 +311,12 @@ unsafe fn process(mode: u32) -> bool {
     OUTPUT.fd = fd;
     OUTPUT.used = 0;
     OUTPUT.length = 0;
-    let ok = stream(encode, kind, movie) && (&mut *ptr::addr_of_mut!(OUTPUT)).flush();
+    let ok = if let Some(fb) = display::Framebuffer::open() {
+        let encoded = stream(&fb, encode, kind, movie);
+        fb.close() && encoded && (&mut *ptr::addr_of_mut!(OUTPUT)).flush()
+    } else {
+        false
+    };
     OUTPUT.fd = -1;
     let closed = platform::fs_close(fd) == 0;
     if ok && closed && tasks::rename_path(&temp, &name) {
@@ -314,12 +375,13 @@ unsafe fn create(dir: &[u8], kind: u32) -> Option<(i32, [u8; 64], [u8; 64])> {
     }
     None
 }
-unsafe fn stream(encode: Encoder, kind: u32, movie: bool) -> bool {
+unsafe fn stream(fb: &display::Framebuffer, encode: Encoder, kind: u32, movie: bool) -> bool {
     if encode(kind, ptr::null(), 0, sink) != 0 {
         return false;
     }
     let start = now();
     let mut last = start;
+    let mut deadline = start;
     let mut frames = 0;
     // GIF can emit a 12-bit LZW code per pixel plus sub-block headers.
     let bound = if kind == 3 {
@@ -339,9 +401,10 @@ unsafe fn stream(encode: Encoder, kind: u32, movie: bool) -> bool {
         if movie && display::power() != 2 {
             tasks::delay(120000);
             last = now();
+            deadline = last;
             continue;
         }
-        if !display::snapshot(&mut *ptr::addr_of_mut!(BUFFER)) {
+        if !fb.snapshot(&mut *ptr::addr_of_mut!(BUFFER)) {
             return false;
         }
         let delay = if frames == 0 {
@@ -357,8 +420,15 @@ unsafe fn stream(encode: Encoder, kind: u32, movie: bool) -> bool {
         if !movie {
             break;
         }
-        let wait = 67u32.saturating_sub(now().wrapping_sub(t));
-        tasks::delay(wait.max(2) * 1000);
+        // Account for scheduler jitter without turning an encoder overrun
+        // into a burst of catch-up frames. Always yield to the UI task.
+        deadline = deadline.wrapping_add(67);
+        let current = now();
+        let wait = deadline.wrapping_sub(current) as i32;
+        if wait < 2 {
+            deadline = current.wrapping_add(2);
+        }
+        tasks::delay(wait.clamp(2, 67) as u32 * 1000);
     }
     frames != 0 && encode(5, ptr::null(), 0, sink) == 0
 }

@@ -17,6 +17,7 @@ struct Fs {
     interrupt_on: Option<Vec<u8>>,
     short: bool,
     fail_sync: bool,
+    fail_reads: usize,
 }
 thread_local! {static FS:RefCell<Fs>=RefCell::default();}
 fn fs<T>(f: impl FnOnce(&mut Fs) -> T) -> T {
@@ -111,6 +112,10 @@ mod platform {
     }
     pub unsafe fn fs_read(fd: i32, out: *mut c_void, len: u32) -> i32 {
         fs(|s| {
+            if s.fail_reads > 0 {
+                s.fail_reads -= 1;
+                return -5;
+            }
             let (path, off) = s.handles.get_mut(&fd).unwrap();
             let bytes = &s.files[path][*off..];
             let n = bytes.len().min(len as usize).min(

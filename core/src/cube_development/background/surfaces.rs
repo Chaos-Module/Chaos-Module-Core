@@ -97,6 +97,10 @@ impl Scan {
                         }
                     }
                 }
+            } else if self.region >= 3 && home::notice_container(node) {
+                // Clear only the scroller. Keep the native message cards,
+                // labels, icons and hit targets in their original order.
+                self.apply(node, home::style(node, BG), 0, false);
             } else if home::object(node) {
                 #[cfg(chaos_p65)]
                 if self.region == 1 && direct && !self.transparent {
@@ -143,10 +147,13 @@ impl Scan {
             let item = ITEMS[i];
             if item.node == node {
                 ITEMS[i].seen = true;
-                if old != item.applied {
-                    // The system restyled the card. Leave it alone until
-                    // this binding is retired and never restore a stale value.
-                    return;
+                // Recycled notification rows can reinstall their stock
+                // opacity. Never overwrite an unrelated third-party style.
+                if self.region >= 3 && self.region == item.region && !image && !item.image
+                    && old == item.original && value == item.applied && old != value
+                {
+                    home::set(node, BG, value);
+                    self.dirty |= 1 << self.region;
                 }
                 return;
             }

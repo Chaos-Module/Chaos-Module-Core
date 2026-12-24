@@ -6,6 +6,7 @@ use chaos_ui::motion::{Spring, ONE};
 #[path = "../core/src/navigation/touch_back.rs"]
 mod touch_back;
 
+mod agreement { pub fn accepted() -> bool { true } }
 mod cube_management { pub const PAGE_ID: u16 = 2; }
 mod core_pages { pub const TOOLS_ID: u16 = 1; }
 mod cube_pages { pub fn can_drag_to_parent() -> bool { true } }

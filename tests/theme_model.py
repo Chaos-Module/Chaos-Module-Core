@@ -180,10 +180,19 @@ class Theme:
         record = m.words(faces[0] + 36)[0]
         base = m.words(record)[0]
         m.cpu.mem_write(faces[0], bytes(m.cpu.mem_read(base, 28)))
-        m.milliseconds += 500
-        m.tick(150)
+        m.cpu.mem_write(self.symbols["power_state"], bytes([2]))
+        m.milliseconds += 16
+        m.tick(16)
         assert redraws == [root, root]
         assert m.words(faces[0] + 24)[0] == m.words(self.base + 24)[0]
+        # A wrapper may appear before the quick app publishes its root.
+        self.word(page + 0x30, 0)
+        m.cpu.mem_write(faces[0], bytes(m.cpu.mem_read(base, 28)))
+        m.tick(150)
+        assert redraws == [root, root]
+        self.word(page + 0x30, root)
+        m.tick(16)
+        assert redraws == [root, root, root]
         self.word(0x2013EDE4, 0)
         print("ARM: late MiSans wrappers trigger one deferred foreground repaint.")
 

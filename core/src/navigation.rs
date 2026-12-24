@@ -66,6 +66,7 @@ enum Request {
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut STACK: [Page; STACK_CAPACITY] = [Page::EMPTY; STACK_CAPACITY];
 static mut DEPTH: usize = 0;
+static mut PAUSED: bool = false;
 #[cfg(not(chaos_lvgl8))]
 pub(crate) unsafe fn pointer_page()->u32 { STACK[DEPTH].layer.canvas as u32 }
 static mut PENDING: Option<Request> = None;
@@ -97,6 +98,7 @@ pub(crate) unsafe fn create(root: *mut c_void) -> *mut c_void {
     if root.is_null() { return root; }
     let Some(layer) = PageLayer::create(root) else { return root; };
     let home = layer.canvas;
+    PAUSED = false;
     ROOT = root;
     STACK[0] = Page { layer, ..Page::EMPTY };
     bind_back_gesture(home);
@@ -112,6 +114,8 @@ pub(crate) unsafe fn open_module(index: usize) -> bool {
 }
 
 unsafe fn open_route(id: u16, module: Option<usize>) -> bool {
+    // Consume shortcuts before consent, including firmware fallback routes.
+    if !crate::agreement::accepted() { return true; }
     if ROOT.is_null() { return false; }
     let Some(page) = app::internal_page(id) else { return false; };
     touch_back::cancel();
@@ -147,6 +151,7 @@ unsafe fn schedule_open(page: *mut app::FirmwarePageDescriptor, module: Option<u
 }
 
 pub(crate) unsafe fn back() -> bool {
+    if DEPTH > 0 && !crate::agreement::accepted() { return true; }
     if ROOT.is_null() { return false; }
     if matches!(PENDING, Some(Request::Open(..))) {
         cancel();
@@ -257,6 +262,7 @@ unsafe extern "C" fn dispatch(timer: *mut c_void) {
     let request = ptr::replace(ptr::addr_of_mut!(PENDING), None);
     cancel();
     if ROOT.is_null() { return; }
+    if !crate::agreement::accepted() { return; }
     if matches!(request, Some(Request::Swipe)) {
         back_by_swipe();
         return;
@@ -424,13 +430,34 @@ unsafe fn finish_transition() {
     if !forward { pop(true); }
 }
 
+// Only reset a live internal stack. The launcher may cache the root after
+// Back, so replace the old home and its shortcuts before requesting exit.
+pub(crate) unsafe fn check_consent(exit: bool) -> bool {
+    if PAUSED || DEPTH == 0 || ROOT.is_null() { return false; }
+    if !crate::agreement::required() {
+        crate::agreement::refresh_review();
+        return false;
+    }
+    let root = ROOT;
+    let home = STACK[0].layer;
+    destroy();
+    homepage::unmount();
+    home.delete();
+    homepage::mount(create(root));
+    if exit { platform::activity_page_back(); }
+    true
+}
+
 pub(crate) unsafe fn resume() -> bool {
+    PAUSED = false;
+    if check_consent(false) { return true; }
     if DEPTH == 0 { return false; }
     STACK[DEPTH].resume();
     true
 }
 
 pub(crate) unsafe fn pause() -> bool {
+    PAUSED = true;
     touch_back::cancel();
     cancel();
     FOLLOW_UP = None;

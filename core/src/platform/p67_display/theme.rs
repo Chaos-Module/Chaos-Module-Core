@@ -373,14 +373,14 @@ pub(crate) unsafe extern "C" fn command(
 ) -> i32 {
     handle(owner, op, kind, value, out).unwrap_or_else(|e| e)
 }
-unsafe fn advance(k: usize, slot: u8, now: u32) -> Result<bool, i32> {
+unsafe fn advance(k: usize, slot: u8) -> Result<bool, i32> {
     if !STATE[k].starting {
         if Catalog::load(k)?.names[slot as usize - 1][0] == 0 {
             return Err(-2);
         }
         select(k, slot)?;
     }
-    if k == 0 && !font::tick(now)? {
+    if k == 0 && !font::tick()? {
         return Ok(false);
     }
     if PREF.slots[k] != slot {
@@ -400,7 +400,7 @@ pub(crate) unsafe fn tick() {
             continue;
         }
         if let Some(slot) = s.job {
-            match advance(k, slot, now) {
+            match advance(k, slot) {
                 Ok(false) | Err(-11) if s.retries < 80 => {
                     STATE[k].retries += 1;
                     continue;
@@ -420,7 +420,7 @@ pub(crate) unsafe fn tick() {
             STATE[k].starting = false;
             cube_pages::refresh_owner(s.owner);
         } else if k == 0 && s.selected != 0 {
-            let _ = font::tick(now);
+            let _ = font::tick();
         }
     }
 }

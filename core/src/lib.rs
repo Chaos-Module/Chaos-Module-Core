@@ -18,6 +18,8 @@ pub mod app;
 mod brightness;
 pub mod components;
 pub mod core_pages;
+#[cfg(all(feature="cube-intake", chaos_target_generated))]
+mod agreement;
 #[cfg(feature = "cube-intake")]
 mod cube_abi;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
@@ -246,6 +248,8 @@ fn schedule_registration() -> i32 {
         REGISTRATION_STARTED.store(false, Ordering::Release);
         return -5;
     }
+    #[cfg(all(feature = "cube-intake", chaos_target_generated))]
+    cube_intake::restore_agreement();
     unsafe {
         // The 043 installer already awaits the UI receipt. Ask for the next
         // display turn without registering from the loader task itself.
