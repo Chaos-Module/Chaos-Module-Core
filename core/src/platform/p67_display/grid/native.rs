@@ -130,6 +130,16 @@ pub(super) unsafe fn visible(grid: u32) -> bool {
     top > -HEIGHT && top < HEIGHT && super::super::power() == 2
 }
 
+pub(super) unsafe fn entry_top(grid: u32) -> i32 {
+    let root = parent(grid);
+    #[cfg(chaos_p65)]
+    if root != super::super::home::launcher_view() {
+        // A parked grid has no launcher page to own the auxiliary control.
+        return HEIGHT;
+    }
+    word(root, 0x20) as i32
+}
+
 /// Detect native entry/rebuild writes without repainting a stationary cloud.
 /// Every pointer comes from the current child table; none is cached for reuse.
 pub(super) unsafe fn revision(grid: u32) -> u32 {
@@ -138,6 +148,9 @@ pub(super) unsafe fn revision(grid: u32) -> u32 {
         return 0;
     }
     let mut h = word(grid, geometry::SCROLL).wrapping_add(word(parent(grid), 0x20));
+    // The RW6 parking container and launcher can both sit at y=0.
+    #[cfg(chaos_p65)]
+    { h ^= parent(grid); }
     if BUTTON != 0 && obj_is_child_of(parent(grid), BUTTON) {
         h = h.wrapping_mul(16777619) ^ word(BUTTON, 0x2c);
     }
@@ -519,7 +532,18 @@ pub(super) unsafe fn begin_transition(grid: u32, event: u32, live: bool) -> bool
 // The native grid commit assumes every child has an icon geometry block.
 // Keep the passive key alongside it, with a delete observer on the grid.
 static mut KEY: Option<chaos_ui::LauncherKey> = None;
-unsafe extern "C" fn key_marker(_: u32) {}
+// DELETE is translated by every target. An inert 0x7fff subscription is
+// rejected on RW6 and v4, and cannot track destruction of the page sibling.
+const DELETE: u32 = 36;
+unsafe extern "C" fn key_deleting(event: u32) {
+    let root = current_target(event);
+    let slot = &mut *core::ptr::addr_of_mut!(KEY);
+    if slot.as_ref().is_some_and(|key| key.root as u32 == root) {
+        *slot = None;
+        super::RENDER_PENDING = true;
+    }
+    crate::motion::forget_tree(root as _);
+}
 unsafe extern "C" fn grid_deleting(event: u32) {
     let grid = current_target(event);
     if grid == OWNER {
@@ -530,7 +554,7 @@ unsafe fn owns_key(grid: u32, root: u32) -> bool {
     if !obj_is_child_of(parent(grid), root) {
         return false;
     }
-    let d = descriptor(root, key_marker as *const () as u32);
+    let d = descriptor(root, key_deleting as *const () as u32);
     d != 0 && word(d, 4) == grid
 }
 unsafe fn drop_key(grid: u32) {
@@ -550,7 +574,7 @@ pub(super) unsafe fn key_frame(grid: u32, frame: Frame) -> bool {
     }
     if slot.is_none() && frame.visible != 0 {
         let cb = grid_deleting as *const () as u32;
-        if descriptor(grid, cb) == 0 && obj_add_event(grid, cb, 36, 0) == 0 {
+        if descriptor(grid, cb) == 0 && obj_add_event(grid, cb, DELETE, 0) == 0 {
             return false;
         }
         let Some(key) =
@@ -560,8 +584,8 @@ pub(super) unsafe fn key_frame(grid: u32, frame: Frame) -> bool {
         };
         if obj_add_event(
             key.root as u32,
-            key_marker as *const () as u32,
-            0x7fff,
+            key_deleting as *const () as u32,
+            DELETE,
             grid,
         ) == 0
         {

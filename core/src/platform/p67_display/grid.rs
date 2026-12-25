@@ -427,8 +427,7 @@ unsafe fn draw() {
             }
         }
         let mut key = Frame::default();
-        let (_, top, _, _) = super::home::rect(fw::parent(owner));
-        send(17, n, top, 0, &mut key);
+        send(17, n, fw::entry_top(owner), 0, &mut key);
         if !key.valid() || !fw::key_frame(owner, key) {
             DRAWING = false;
             FAULT_PENDING = true;
