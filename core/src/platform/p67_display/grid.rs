@@ -70,10 +70,17 @@ unsafe fn moving() -> bool {
 unsafe fn now() -> u32 {
     platform::motion_milliseconds().unwrap_or(0)
 }
-unsafe fn view_frame(index: usize) -> Frame {
+unsafe fn view_frame(index: usize, count: usize) -> Frame {
     let mut f = Frame::default();
-    send(9, index, 0, 0, &mut f);
+    send(9, index, count as i32, 0, &mut f);
     f
+}
+// A cancelled drag may have left a transient offset on screen. Legacy
+// providers acknowledge cancellation with 1 and keep their last geometry.
+unsafe fn cancel_input() {
+    if send(4, 0, 0, 0, ptr::null_mut()) == 2 {
+        RENDER_PENDING = true;
+    }
 }
 unsafe fn advance() -> bool {
     let changed = send(6, COUNT, 0, 0, ptr::null_mut()) != 0;
@@ -89,7 +96,7 @@ unsafe fn finish_return() {
 // Camera op 0 also discards the user's pitch and zoom. Only reset the
 // model when starting a new session, not when the native grid is rebuilt.
 unsafe fn stop_motion() {
-    control(4);
+    cancel_input();
     control(12);
 }
 /// Absolute last painted edge, including visible title children. Only
@@ -383,7 +390,7 @@ unsafe fn draw() {
     }
     fw::begin_frame(owner, &icons[..n]);
     for (i, &icon) in icons[..n].iter().enumerate() {
-        if !fw::place(icon, view_frame(i)) {
+        if !fw::place(icon, view_frame(i, n)) {
             DRAWING = false;
             FAULT_PENDING = true;
             return;
@@ -391,7 +398,7 @@ unsafe fn draw() {
     }
     fw::present(owner);
     for (i, &icon) in icons[..n].iter().enumerate() {
-        if !fw::geometry_matches(icon, view_frame(i)) {
+        if !fw::geometry_matches(icon, view_frame(i, n)) {
             DRAWING = false;
             FAULT_PENDING = true;
             return;
@@ -420,7 +427,7 @@ unsafe extern "C" fn layout_event(object: u32, _data: u32) {
             RENDER_PENDING = true;
         }
         for (i, &icon) in icons[..n].iter().enumerate() {
-            if !fw::layout_rect(icon, view_frame(i)) {
+            if !fw::layout_rect(icon, view_frame(i, n)) {
                 FAULT_PENDING = true;
                 break;
             }
@@ -478,7 +485,7 @@ unsafe fn prepare(grid: u32) -> bool {
     let returning = EDIT_GRID == grid && fw::visible(grid);
     if returning {
         for (i, &icon) in icons[..n].iter().enumerate() {
-            let mut f = fw::current_frame(icon).unwrap_or_else(|| view_frame(i));
+            let mut f = fw::current_frame(icon).unwrap_or_else(|| view_frame(i, n));
             send(10, i, 0, 0, &mut f);
         }
         fw::stop_return_animations(grid, &icons[..n]);
@@ -490,7 +497,7 @@ unsafe fn prepare(grid: u32) -> bool {
         return false;
     }
     if returning {
-        control(4); // A press caught during reflow cannot launch later.
+        cancel_input(); // A press caught during reflow cannot launch later.
         send(11, now() as usize, n as i32, 0, ptr::null_mut());
     }
     EDIT_GRID = 0;
@@ -537,7 +544,7 @@ unsafe fn tick() {
     // Attach and prepare while off-screen, before the native entry animation
     // exposes its first frame. The motion observer synchronizes native resets.
     if !fw::visible(grid) {
-        control(4);
+        cancel_input();
         finish_return();
     } else if !fast {
         changed |= advance();
@@ -586,7 +593,7 @@ unsafe extern "C" fn entry_event(event: u32) {
     }
     let grid = fw::launcher();
     if grid != 0 && fw::entry_source(grid, event) && prepare(grid) {
-        control(4);
+        cancel_input();
         finish_return();
         // This observer runs after the native position callback and before
         // drawing. No timer-sized interval showing the stock geometry.
@@ -612,7 +619,7 @@ unsafe fn before_scroll(event: u32) -> u32 {
     if grid == 0 || !fw::entry_source(grid, event) || !prepare(grid) {
         return 0;
     }
-    control(4);
+    cancel_input();
     finish_return();
     if code != 9 {
         if RENDER_PENDING || fw::revision(grid) != REVISION {
@@ -705,7 +712,8 @@ unsafe extern "C" fn class_event(_class: u32, event: u32) {
             fw::frame_timer_active(true);
         }
         3 | 20 => {
-            control(4);
+            cancel_input();
+            fw::frame_timer_active(RENDER_PENDING);
         } // PRESS_LOST / INDEV_RESET
         8 => {
             control(3);
