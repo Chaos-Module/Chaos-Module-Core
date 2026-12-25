@@ -624,6 +624,19 @@ pub fn registered() -> bool {
     REGISTERED.load(Ordering::Acquire)
 }
 
+/// True when this registration also published the Chaos launcher row.
+/// Keeping this separate from `registered` lets callers distinguish a valid
+/// app record from an intentionally disabled launcher shortcut.
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+pub fn launcher_published() -> bool {
+    LAUNCHER_PUBLISHED.load(Ordering::Acquire)
+}
+
+#[cfg(not(all(feature = "cube-intake", any(chaos_application_service, chaos_p65))))]
+pub fn launcher_published() -> bool {
+    false
+}
+
 /// Only our own installed launcher record may be changed. Suppression is
 /// UI-thread local to this registration and can always be released without
 /// an active provider. The loader's original settings switch is independent.

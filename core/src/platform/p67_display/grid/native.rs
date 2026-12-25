@@ -13,7 +13,9 @@ use core::{
 #[path = "watch_native.rs"]
 mod watch;
 #[cfg(chaos_p65)]
-pub(super) use watch::{begin_frame, curves_ready, launcher, place, refresh_native, stop_return_animations};
+pub(super) use watch::{
+    begin_frame, curves_ready, launcher, place, refresh_native, stop_return_animations,
+};
 
 const HEIGHT: i32 = crate::ui::SCREEN_H;
 const LV_OBJ_FLAG_CLICKABLE: u32 = 2;
@@ -150,7 +152,9 @@ pub(super) unsafe fn revision(grid: u32) -> u32 {
     let mut h = word(grid, geometry::SCROLL).wrapping_add(word(parent(grid), 0x20));
     // The RW6 parking container and launcher can both sit at y=0.
     #[cfg(chaos_p65)]
-    { h ^= parent(grid); }
+    {
+        h ^= parent(grid);
+    }
     if BUTTON != 0 && obj_is_child_of(parent(grid), BUTTON) {
         h = h.wrapping_mul(16777619) ^ word(BUTTON, 0x2c);
     }
@@ -318,8 +322,11 @@ unsafe fn position_callback(obj: u32) -> bool {
 // grid-wide pending counter reaches zero. Do not mix two curve sets.
 #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
 pub(super) unsafe fn curves_ready(grid: u32) -> bool {
-    if grid == 0 || !matches_grid(grid) || !supported(grid)
-        || word(grid, geometry::PENDING) != 0 || !super::super::home::launcher_still()
+    if grid == 0
+        || !matches_grid(grid)
+        || !supported(grid)
+        || word(grid, geometry::PENDING) != 0
+        || !super::super::home::launcher_still()
     {
         return false;
     }
@@ -332,7 +339,9 @@ pub(super) unsafe fn curves_ready(grid: u32) -> bool {
         if !super::super::data_range(icon as usize, 48) || parent(icon) != grid {
             return false;
         }
-        if word(icon, 0x2c) & 0x40000 != 0 { continue; }
+        if word(icon, 0x2c) & 0x40000 != 0 {
+            continue;
+        }
         let data = word(icon, 0x18);
         if !safe_ptr(data) || ((data + 0x13) as *const u8).read_volatile() != 0 {
             return false;
@@ -627,7 +636,8 @@ unsafe fn caption_visibility(icon: u32, restore: bool) -> bool {
         return true;
     }
     let image = obj_get_child(icon, 1);
-    if !safe_ptr(image) || parent(image) != icon || word(image, 0) != SYMBOLS.home_img_class as u32 {
+    if !safe_ptr(image) || parent(image) != icon || word(image, 0) != SYMBOLS.home_img_class as u32
+    {
         return true;
     }
     let marker = caption_marker as *const () as u32;
@@ -647,8 +657,12 @@ unsafe fn caption_visibility(icon: u32, restore: bool) -> bool {
         return true;
     }
     let source = obj_get_child(icon, 0);
-    if !safe_ptr(source) || parent(source) != icon || word(source, 0x2c) & 1 == 0
-        || !(0x1c..=0x28).step_by(4).all(|off| word(source, off) == word(image, off))
+    if !safe_ptr(source)
+        || parent(source) != icon
+        || word(source, 0x2c) & 1 == 0
+        || !(0x1c..=0x28)
+            .step_by(4)
+            .all(|off| word(source, off) == word(image, off))
     {
         return true;
     }

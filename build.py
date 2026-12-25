@@ -782,6 +782,7 @@ def cube_resident_names(target_id: str, identifiers) -> dict[str, str]:
 
 def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                         bundled: bool = False, catalog_only: bool = False,
+                        full_installer: bool = False,
                         official_hashes: dict[str, str] | None = None
                         ) -> tuple[Path, dict, list[tuple[str, bytes]]]:
     from toolchain.cube_package import prepare_device_package
@@ -934,8 +935,12 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
     initial = ", ".join(str(home_slots[key]) for key in default_tools)
     routes = detached[0]["home_pages"] if detached else []
     record = detached[0]["settings_directory"] + "/local.bin" if detached else ""
+    # Both Full and Little can have a Cube catalog. Full gets bundled archives;
+    # Little gets the same startup page only when a delivered Cube is present.
+    startup_progress = bool(entries)
     specs.write_text("const APPROVED_PACKAGES: [ApprovedPackage; "
                      f"{len(entries)}] = [\n" + "".join(entries) + "];\n"
+                     + f"const STARTUP_PROGRESS: bool = {str(startup_progress).lower()};\n"
                      + f"const CATALOG: &[u8] = b{json.dumps(catalog)};\n"
                      + update_spec
                      + f'#[cfg(any(chaos_application_service, chaos_p65))] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
@@ -945,7 +950,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                    "catalog": "/data/chaos/cube.catalog", "status": "/data/chaos/cube.status",
                    "status_request": "/data/chaos/cube.status.request",
                    "status_reply": "/data/chaos/cube.status.reply",
-                   "packages": packages, "detached": detached, "initial_home_tools": default_tools}, bundle_assets
+                   "packages": packages, "detached": detached, "initial_home_tools": default_tools,
+                   "startup_progress": startup_progress}, bundle_assets
 
 
 def cube_resource_plan(data_directory: str, entries: list[dict]) -> str:
@@ -1085,7 +1091,8 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     else:
         cube_approvals, cube_report, bundle_assets = prepare_cube_intake(
             fw_profile, dist_target, approved_cubes or [], bundled=bundle_cubes,
-            catalog_only=catalog_only, official_hashes=official_hashes
+            catalog_only=catalog_only, official_hashes=official_hashes,
+            full_installer=output_dir is not None and bundle_cubes and not catalog_only,
         )
     ui_abi = fw_profile["ui_abi"]
     if cube_report and cube_report["detached"]:

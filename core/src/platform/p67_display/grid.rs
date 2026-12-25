@@ -174,16 +174,23 @@ unsafe fn update_curves(grid: u32) {
         // Avoid a tree walk on steady-state polls. Only a new request, a
         // recreated grid or a stock table reset needs a geometry transaction.
         let pending = (&*ptr::addr_of!(PENDING_CURVES)).is_some();
-        if !pending && !REFRESH && grid != 0 && grid == APPLIED_GRID
+        if !pending
+            && !REFRESH
+            && grid != 0
+            && grid == APPLIED_GRID
             && fw::mode(grid) == APPLIED_MODE
         {
-            if let (Some((_, base)), Some(active)) = (curve_base(grid), (&*ptr::addr_of!(CURVES)).as_ref()) {
+            if let (Some((_, base)), Some(active)) =
+                (curve_base(grid), (&*ptr::addr_of!(CURVES)).as_ref())
+            {
                 if (0..WORDS).all(|i| ptr::read_volatile(base.add(i)) == active[i]) {
                     return;
                 }
             }
         }
-        if !fw::curves_ready(grid) { return; }
+        if !fw::curves_ready(grid) {
+            return;
+        }
         if let Some(request) = (&mut *ptr::addr_of_mut!(PENDING_CURVES)).take() {
             restore_curves();
             CURVES = request;
@@ -223,8 +230,15 @@ unsafe fn update_curves(grid: u32) {
     }
 }
 #[cfg(chaos_p65)]
-pub(crate) unsafe extern "C" fn planes(owner: u32, columns: u32, count: u32, curves: *const f32) -> i32 {
-    if columns != 4 || count != WORDS as u32 || curves.is_null()
+pub(crate) unsafe extern "C" fn planes(
+    owner: u32,
+    columns: u32,
+    count: u32,
+    curves: *const f32,
+) -> i32 {
+    if columns != 4
+        || count != WORDS as u32
+        || curves.is_null()
         || !super::data_range(curves as usize, WORDS * 4)
     {
         return -22;
@@ -245,11 +259,7 @@ pub(crate) unsafe extern "C" fn register(
     configure(owner, curves, model)
 }
 
-unsafe fn configure(
-    owner: u32,
-    curves: *const f32,
-    model: Option<Model>,
-) -> i32 {
+unsafe fn configure(owner: u32, curves: *const f32, model: Option<Model>) -> i32 {
     if !cube_runtime::service_owner(owner) {
         return -13;
     }
@@ -294,7 +304,9 @@ unsafe fn configure(
     let request = send(0, 0, 1, 0, ptr::null_mut());
     CONTEXT = request == 3;
     #[cfg(not(chaos_p65))]
-    { ICON_ONLY = matches!(request, 2 | 3); }
+    {
+        ICON_ONLY = matches!(request, 2 | 3);
+    }
     if !curves.is_null() {
         CURVES = Some((curves as *const [u32; WORDS]).read());
     }
@@ -303,7 +315,9 @@ unsafe fn configure(
 }
 unsafe fn release() {
     #[cfg(not(chaos_p67_v4))]
-    { PENDING_CURVES = None; }
+    {
+        PENDING_CURVES = None;
+    }
     fw::frame_timer_active(false);
     if OWNER != 0 && OWNER == fw::launcher() {
         restore()
@@ -315,7 +329,9 @@ unsafe fn release() {
     restore_curves();
     CURVES = None;
     #[cfg(not(chaos_p65))]
-    { ICON_ONLY = false; }
+    {
+        ICON_ONLY = false;
+    }
     CONTEXT = false;
     FOREGROUND = 0;
     APP_IDS = [0; MAX_ICONS];
