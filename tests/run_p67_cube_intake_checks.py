@@ -321,7 +321,7 @@ class CubeUiProbe(CubeProbe):
     def create_timer(self, callback, period, context):
         # The 043 init task now requests registration at 16ms. Only
         # registration may create this timer from outside the UI phase.
-        if (period == 16 and not self.ui_phase) or period not in (1, 8, 15, 16, 250, 1000):
+        if (period == 16 and not self.ui_phase) or period not in (1, 8, 15, 16, 50, 250, 1000):
             return super().create_timer(callback, period, context)
         assert self.ui_phase and context == 0
         handle = self.alloc(4)
