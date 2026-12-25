@@ -214,10 +214,10 @@ def check(ap, build, identifier="system_appearance"):
         return
     tap("系统美化")
     tap("应用列表设置")
-    cloud, vertical = "蜂窝视图", "OS26蜂窝"
+    cloud, vertical, dynamic = "蜂窝视图", "OS26蜂窝", "OS27蜂窝"
     scale, spacing, inset = "缩放同RW6", "排距同RW6", "内缩同RW6"
     assert not texts().intersection({"纯图标", "图标文字", "列表"})
-    for i, title in enumerate((cloud, vertical, scale, spacing, inset)):
+    for i, title in enumerate((cloud, vertical, dynamic, scale, spacing, inset)):
         c = card(title)
         assert m.nodes[c]["size"] == (324, 106)
         assert m.nodes[c]["style"][8] == 88 + i * 114, m.nodes[c]
@@ -233,6 +233,12 @@ def check(ap, build, identifier="system_appearance"):
 
     tap(vertical)
     assert mask() == 9
+    tap(dynamic)
+    assert mask() == 10
+    tap(dynamic)
+    assert mask() == 7
+    tap(dynamic)
+    assert mask() == 10
     tap(cloud)
     assert mask() == 8
     tap(vertical)
@@ -293,7 +299,7 @@ def check(ap, build, identifier="system_appearance"):
     } <= texts(), texts()
     back()
     print(
-        "ARM P67: five switch cards and placement, mutual exclusion, persistent config and all appearance pages passed."
+        "ARM P67: six switch cards and placement, mutual exclusion, persistent config and all appearance pages passed."
     )
 
     # Execute the actual P67 curve writer against the known stock grid.
