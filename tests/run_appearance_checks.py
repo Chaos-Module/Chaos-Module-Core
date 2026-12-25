@@ -214,9 +214,10 @@ def check(ap, build, identifier="system_appearance"):
         return
     tap("系统美化")
     tap("应用列表设置")
-    labels = ["蜂窝视图", "缩放同RW6", "排距同RW6", "内缩同RW6"]
+    cloud, vertical = "蜂窝视图", "OS26蜂窝"
+    scale, spacing, inset = "缩放同RW6", "排距同RW6", "内缩同RW6"
     assert not texts().intersection({"纯图标", "图标文字", "列表"})
-    for i, title in enumerate(labels):
+    for i, title in enumerate((cloud, vertical, scale, spacing, inset)):
         c = card(title)
         assert m.nodes[c]["size"] == (324, 106)
         assert m.nodes[c]["style"][8] == 88 + i * 114, m.nodes[c]
@@ -230,13 +231,21 @@ def check(ap, build, identifier="system_appearance"):
     def mask():
         return struct.unpack_from("<H", m.files[config], 24)[0]
 
-    tap(labels[0])
+    tap(vertical)
+    assert mask() == 9
+    tap(cloud)
     assert mask() == 8
-    tap(labels[1])
+    tap(vertical)
+    assert mask() == 9
+    tap(vertical)
+    assert mask() == 7
+    tap(cloud)
+    assert mask() == 8
+    tap(scale)
     assert mask() == 1
-    tap(labels[2])
+    tap(spacing)
     assert mask() == 3
-    tap(labels[3])
+    tap(inset)
     assert mask() == 7
     back()
     tap("控制按钮样式")
@@ -284,7 +293,7 @@ def check(ap, build, identifier="system_appearance"):
     } <= texts(), texts()
     back()
     print(
-        "ARM P67: four switch cards and placement, mutual exclusion, persistent config and all appearance pages passed."
+        "ARM P67: five switch cards and placement, mutual exclusion, persistent config and all appearance pages passed."
     )
 
     # Execute the actual P67 curve writer against the known stock grid.
@@ -492,7 +501,7 @@ def check(ap, build, identifier="system_appearance"):
     word(data + 16, 1 << 24)
     before = table()
     word(grid + 0x8B4, 1)
-    tap(labels[3])
+    tap(inset)
     assert table() == before and refresh == [grid]
     word(grid + 0x8B4, 0)
     m.tick(150)
@@ -502,14 +511,14 @@ def check(ap, build, identifier="system_appearance"):
     assert refresh == [grid, grid]
     del m.nodes[icon]
     assert curve()[1] == 54 and curve()[43] == 3
-    tap(labels[2])
+    tap(spacing)
     assert curve()[43] == -46 and curve()[85] != 256
-    tap(labels[1])
+    tap(scale)
     assert table() == planes
     # Reject another owner's geometry. Reapply only after a stock reset.
     word(grid + 0x84, 0x7FC00000)
     altered = table()
-    tap(labels[1])
+    tap(scale)
     assert table() == altered
     m.cpu.mem_write(grid + 0x80, planes)
     m.tick(150)
