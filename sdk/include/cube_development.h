@@ -94,6 +94,7 @@ enum cube_grid_op {
     CUBE_GRID_RETURN_TICK
 };
 /* op, index/count or timestamp, x/dx or count, y/dy, optional borrowed frame.
+ * RESET returns 2 to request icon-only presentation on labelled grids.
  * FRAME uses index and x = current icon count (0 on older hosts).
  * CANCEL returns 2 to request repaint after dropping transient geometry.
  * DRAG and TICK report changes. ROUTE returns 0 local, 1 horizontal, 2 vertical. */

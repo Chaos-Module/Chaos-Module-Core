@@ -42,6 +42,8 @@ impl Frame {
 pub(crate) type Model = unsafe extern "C" fn(u32, u32, i32, i32, *mut Frame) -> u32;
 static mut PROVIDER: u32 = 0;
 static mut MODEL: Option<Model> = None;
+#[cfg(not(chaos_p65))]
+static mut ICON_ONLY: bool = false;
 static mut CURVES: Option<[u32; WORDS]> = None;
 // Pending changes own a copy. No Cube memory is borrowed across UI ticks.
 #[cfg(not(chaos_p67_v4))]
@@ -285,6 +287,9 @@ unsafe fn configure(
     }
     PROVIDER = owner;
     MODEL = model;
+    #[cfg(not(chaos_p65))]
+    { ICON_ONLY = send(0, 0, 0, 0, ptr::null_mut()) == 2; }
+    #[cfg(chaos_p65)]
     control(0);
     if !curves.is_null() {
         CURVES = Some((curves as *const [u32; WORDS]).read());
@@ -305,6 +310,8 @@ unsafe fn release() {
     fw::stop_watch();
     restore_curves();
     CURVES = None;
+    #[cfg(not(chaos_p65))]
+    { ICON_ONLY = false; }
     MODEL = None;
     PROVIDER = 0;
     EDIT_GRID = 0;

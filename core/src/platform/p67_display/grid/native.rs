@@ -522,6 +522,50 @@ unsafe fn hide_button() {
     }
 }
 
+// Mode 2 has a hidden text source and a visible image of the same caption.
+// Mark only the native image we hid. The marker follows its lifetime through
+// reordering and destruction without retaining a child pointer in the host.
+#[cfg(not(chaos_p65))]
+unsafe extern "C" fn caption_marker(_event: u32) {}
+
+#[cfg(not(chaos_p65))]
+unsafe fn caption_visibility(icon: u32, restore: bool) -> bool {
+    if !super::ICON_ONLY || obj_child_count(icon) != 2 {
+        return true;
+    }
+    let image = obj_get_child(icon, 1);
+    if !safe_ptr(image) || parent(image) != icon || word(image, 0) != SYMBOLS.home_img_class as u32 {
+        return true;
+    }
+    let marker = caption_marker as *const () as u32;
+    if restore {
+        let d = descriptor(image, marker);
+        if d != 0 && word(d, 4) == icon {
+            let remove: unsafe extern "C" fn(u32, u32) -> u32 =
+                transmute(SYMBOLS.obj_remove_event_callback);
+            remove(image, marker);
+            if word(image, 0x2c) & 1 != 0 {
+                obj_clear_flag(image, 1);
+            }
+        }
+        return true;
+    }
+    if mode(OWNER) != 2 || word(image, 0x2c) & 1 != 0 {
+        return true;
+    }
+    let source = obj_get_child(icon, 0);
+    if !safe_ptr(source) || parent(source) != icon || word(source, 0x2c) & 1 == 0
+        || !(0x1c..=0x28).step_by(4).all(|off| word(source, off) == word(image, off))
+    {
+        return true;
+    }
+    if descriptor(image, marker) == 0 && obj_add_event(image, marker, 0x7fff, icon) == 0 {
+        return false;
+    }
+    obj_add_flag(image, 1);
+    word(image, 0x2c) & 1 != 0
+}
+
 pub(super) unsafe fn hook_icons(icons: &[u32]) -> bool {
     hide_button();
     let cb = super::click_event as *const () as u32;
@@ -542,6 +586,10 @@ pub(super) unsafe fn hook_icons(icons: &[u32]) -> bool {
             return false;
         }
         write(d, 8, 0x7fff);
+        #[cfg(not(chaos_p65))]
+        if !caption_visibility(icon, false) {
+            return false;
+        }
     }
     true
 }
@@ -573,6 +621,8 @@ unsafe fn release(grid: u32, icons: &[u32], refresh: bool) {
     #[cfg(not(chaos_p65))]
     stop_watch();
     let restore_icon = |icon: u32| {
+        #[cfg(not(chaos_p65))]
+        caption_visibility(icon, true);
         let d = descriptor(icon, SYMBOLS.launcher_icon_click as u32);
         if d != 0 && word(d, 8) == 0x7fff {
             write(d, 8, 4);
