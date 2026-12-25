@@ -44,6 +44,10 @@ static mut PROVIDER: u32 = 0;
 static mut MODEL: Option<Model> = None;
 #[cfg(not(chaos_p65))]
 static mut ICON_ONLY: bool = false;
+// Extended callbacks are opt-in. Only retain value identities, never native objects.
+static mut CONTEXT: bool = false;
+static mut APP_IDS: [u16; MAX_ICONS] = [0; MAX_ICONS];
+static mut FOREGROUND: u32 = 0;
 static mut CURVES: Option<[u32; WORDS]> = None;
 // Pending changes own a copy. No Cube memory is borrowed across UI ticks.
 #[cfg(not(chaos_p67_v4))]
@@ -287,10 +291,10 @@ unsafe fn configure(
     }
     PROVIDER = owner;
     MODEL = model;
+    let request = send(0, 0, 1, 0, ptr::null_mut());
+    CONTEXT = request == 3;
     #[cfg(not(chaos_p65))]
-    { ICON_ONLY = send(0, 0, 0, 0, ptr::null_mut()) == 2; }
-    #[cfg(chaos_p65)]
-    control(0);
+    { ICON_ONLY = matches!(request, 2 | 3); }
     if !curves.is_null() {
         CURVES = Some((curves as *const [u32; WORDS]).read());
     }
@@ -312,6 +316,9 @@ unsafe fn release() {
     CURVES = None;
     #[cfg(not(chaos_p65))]
     { ICON_ONLY = false; }
+    CONTEXT = false;
+    FOREGROUND = 0;
+    APP_IDS = [0; MAX_ICONS];
     MODEL = None;
     PROVIDER = 0;
     EDIT_GRID = 0;
@@ -339,6 +346,20 @@ pub(crate) unsafe fn poll() {
             update_curves(fw::launcher());
         }
     } else {
+        if CONTEXT {
+            // Observe successful foreground changes, including non-launcher
+            // routes. Never send unrelated page IDs to the model.
+            let id = platform::p67_transitions::top_id();
+            if id != FOREGROUND {
+                FOREGROUND = id;
+                if !matches!(id, 0 | 16 | 0xffff)
+                    && (&*ptr::addr_of!(APP_IDS)).contains(&(id as u16))
+                    && send(16, id as usize, 0, 0, ptr::null_mut()) != 0
+                {
+                    RENDER_PENDING = true;
+                }
+            }
+        }
         tick();
     }
 }
@@ -384,6 +405,7 @@ unsafe fn draw() {
     for &icon in &icons[..n] {
         hooks = hooks.wrapping_mul(16777619) ^ icon;
     }
+    let previous_hooks = HOOK_REVISION;
     if hooks != HOOK_REVISION {
         if HOOK_REVISION != 0 {
             control(12);
@@ -394,6 +416,24 @@ unsafe fn draw() {
             return;
         }
         HOOK_REVISION = hooks;
+    }
+    if CONTEXT {
+        if HOOK_REVISION != previous_hooks {
+            APP_IDS = [0; MAX_ICONS];
+            for (i, &icon) in icons[..n].iter().enumerate() {
+                let id = fw::app_id(icon) as u16;
+                APP_IDS[i] = id;
+                send(15, i, id as i32, n as i32, ptr::null_mut());
+            }
+        }
+        let mut key = Frame::default();
+        let (_, top, _, _) = super::home::rect(fw::parent(owner));
+        send(17, n, top, 0, &mut key);
+        if !key.valid() || !fw::key_frame(owner, key) {
+            DRAWING = false;
+            FAULT_PENDING = true;
+            return;
+        }
     }
     fw::begin_frame(owner, &icons[..n]);
     for (i, &icon) in icons[..n].iter().enumerate() {

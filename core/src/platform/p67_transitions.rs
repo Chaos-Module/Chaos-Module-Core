@@ -21,7 +21,8 @@ pub(crate) use foreground::activity_instance;
 #[cfg(not(chaos_p65))]
 pub(crate) use foreground::cursor_page;
 pub(crate) use foreground::foreground_resource_root;
-use foreground::{page_view, top_id, top_page};
+pub(crate) use foreground::top_id;
+use foreground::{page_view, top_page};
 use memory::{half, put, ram, readable, word};
 use navigation::{record, CREATE, DESTROY, FOREGROUND, HIDE, OFFSETS, PAGE_BYTES};
 #[cfg(chaos_p65)]

@@ -105,7 +105,7 @@ pub(crate) unsafe fn foreground_resource_root() -> u32 {
         0
     }
 }
-pub(super) unsafe fn top_id() -> u32 {
+pub(crate) unsafe fn top_id() -> u32 {
     let page = top_page();
     if page == 0 {
         0xffff

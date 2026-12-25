@@ -516,6 +516,75 @@ pub(super) unsafe fn begin_transition(grid: u32, event: u32, live: bool) -> bool
     true
 }
 
+// The native grid commit assumes every child has an icon geometry block.
+// Keep the passive key alongside it, with a delete observer on the grid.
+static mut KEY: Option<chaos_ui::LauncherKey> = None;
+unsafe extern "C" fn key_marker(_: u32) {}
+unsafe extern "C" fn grid_deleting(event: u32) {
+    let grid = current_target(event);
+    if grid == OWNER {
+        drop_key(grid);
+    }
+}
+unsafe fn owns_key(grid: u32, root: u32) -> bool {
+    if !obj_is_child_of(parent(grid), root) {
+        return false;
+    }
+    let d = descriptor(root, key_marker as *const () as u32);
+    d != 0 && word(d, 4) == grid
+}
+unsafe fn drop_key(grid: u32) {
+    if let Some(key) = (&mut *core::ptr::addr_of_mut!(KEY)).take() {
+        if owns_key(grid, key.root as u32) {
+            platform::lvx_object_delete(key.root);
+        }
+    }
+}
+pub(super) unsafe fn key_frame(grid: u32, frame: Frame) -> bool {
+    let b = crate::components::backend();
+    let slot = &mut *core::ptr::addr_of_mut!(KEY);
+    if let Some(key) = slot.as_ref() {
+        if !owns_key(grid, key.root as u32) {
+            *slot = None;
+        }
+    }
+    if slot.is_none() && frame.visible != 0 {
+        let cb = grid_deleting as *const () as u32;
+        if descriptor(grid, cb) == 0 && obj_add_event(grid, cb, 36, 0) == 0 {
+            return false;
+        }
+        let Some(key) =
+            chaos_ui::LauncherKey::create(&b, parent(grid) as _, platform::lvx_object_delete)
+        else {
+            return false;
+        };
+        if obj_add_event(
+            key.root as u32,
+            key_marker as *const () as u32,
+            0x7fff,
+            grid,
+        ) == 0
+        {
+            platform::lvx_object_delete(key.root);
+            return false;
+        }
+        *slot = Some(key);
+    }
+    if let Some(key) = slot.as_mut() {
+        key.place(
+            &b,
+            frame.x,
+            frame.y,
+            if frame.visible == 0 {
+                0
+            } else {
+                frame.diameter
+            },
+        );
+    }
+    true
+}
+
 unsafe fn hide_button() {
     if BUTTON != 0 && obj_is_child_of(parent(OWNER), BUTTON) && word(BUTTON, 0x2c) & 1 == 0 {
         obj_add_flag(BUTTON, 1);
@@ -620,6 +689,8 @@ unsafe fn release(grid: u32, icons: &[u32], refresh: bool) {
         transmute(SYMBOLS.obj_remove_event_callback);
     #[cfg(not(chaos_p65))]
     stop_watch();
+    drop_key(grid);
+    remove(grid, grid_deleting as *const () as u32);
     let restore_icon = |icon: u32| {
         #[cfg(not(chaos_p65))]
         caption_visibility(icon, true);
