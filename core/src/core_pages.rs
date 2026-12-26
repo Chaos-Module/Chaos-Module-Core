@@ -143,6 +143,8 @@ pub(crate) unsafe fn body(root:*mut c_void)->*mut c_void {
     let b=components::backend();
     let object=chaos_ui::page_content(&b,root);
     if object.is_null() { return object; }
+    #[cfg(all(feature = "cube-intake", chaos_n67_scoped_files))]
+    crate::cube_runtime::n67::background(object);
     platform::lv_obj_set_scroll_dir(object,platform::LV_DIR_VER);
     platform::lv_obj_set_scrollbar_mode(object,platform::LV_SCROLLBAR_MODE_OFF);
     #[cfg(all(feature = "cube-intake", chaos_target_generated))]

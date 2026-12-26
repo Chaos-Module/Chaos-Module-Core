@@ -402,11 +402,12 @@ def verify(ap,build):
                 raise KeyError(fd)
         m.handles=Handles(m.handles)
     def capture_worker(a,b,c,d):
-        if n67:
-            word(a,93);terminal_worker.append((c,d));return 0
         assert string(a)=='chaos.terminal' and c==0
+        if n67:
+            assert m.words(d+symbols['terminal_stack_offset'])[0]==16384
+            assert not shell_entry and not terminal_worker
         terminal_worker.append((b,0));return 93
-    stub('nuttx_pthread_create' if n67 else 'nuttx_task_spawn',capture_worker)
+    if not n67:stub('nuttx_task_spawn',capture_worker)
     def task_spawn(name,entry,actions,attr):
         assert string(name)=='chaos.nsh'
         if report['target_id']=='p67-4.103.053':
@@ -421,8 +422,7 @@ def verify(ap,build):
         assert bytes(m.cpu.mem_read(m.cpu.reg_read(UC_ARM_REG_SP),8))==bytes(8)
         shell_entry.append(entry);return 42
     # P67 shares the symbol for worker and task_spawn: dispatch by name.
-    if n67:stub('terminal_task_spawn',task_spawn)
-    else:stub('terminal_task_spawn',lambda a,b,c,d:capture_worker(a,b,c,d) if string(a)=='chaos.terminal' else task_spawn(a,b,c,d))
+    stub('terminal_task_spawn',lambda a,b,c,d:capture_worker(a,b,c,d) if string(a)=='chaos.terminal' else task_spawn(a,b,c,d))
     stub('terminal_attr_init',lambda p,*_:m.cpu.mem_write(p,bytes(28 if report['target_id']=='p67-4.103.053' else 20)))
     opened=open_extra
     def terminal_open(path,flags,mode=0,*_):

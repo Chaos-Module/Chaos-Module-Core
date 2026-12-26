@@ -19,7 +19,7 @@ RUST_TARGET = "thumbv8m.main-none-eabi"
 
 
 def compile_sources(source: Path, output: Path, rust_model: Path | None = None, *,
-                    display: tuple[int, int] = (336, 480)) -> list[Path]:
+                    display: tuple[int, int] = (336, 480), n67: bool = False) -> list[Path]:
     """Compile business code only. No target entry point, constructor or packaging."""
     if display not in ((336, 480), (432, 514)):
         raise ValueError(f"Unsupported Cube display {display}")
@@ -33,6 +33,7 @@ def compile_sources(source: Path, output: Path, rust_model: Path | None = None, 
         subprocess.run([
             "clang",f"--target={RUST_TARGET}","-mcpu=cortex-m33","-mthumb","-mfloat-abi=soft",
             "-Oz","-ffreestanding","-fno-builtin","-ffunction-sections","-fdata-sections",
+            *(["-DCHAOS_N67_3_1_190"] if n67 else []),
             f"-DCHAOS_DISPLAY_WIDTH={width}", f"-DCHAOS_DISPLAY_HEIGHT={height}",
             "-I",str(ROOT/"sdk/include"),"-c",str(source),"-o",str(library),
         ],cwd=ROOT,check=True)
@@ -68,7 +69,8 @@ def native_archive(source: Path, output: Path, firmware: dict, symbols: list[dic
         raise ValueError("Cube native ABI is not enabled for this firmware")
     device = ROOT / "devices" / firmware["device_id"] / "device.toml"
     display = tomllib.loads(device.read_text(encoding="utf-8"))["display"]
-    inputs = compile_sources(source, output, rust_model, display=(display["width"], display["height"]))
+    inputs = compile_sources(source, output, rust_model, display=(display["width"], display["height"]),
+                             n67=firmware.get("target_id") == "n67-3.1.190")
     return link_native(inputs, output, firmware, symbols)
 
 

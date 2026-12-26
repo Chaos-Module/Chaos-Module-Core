@@ -510,6 +510,12 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         source = before + (ROOT / "loader/watchface/p67_v4.lua").read_text("utf-8") + after
     else:
         source = before + after
+    start, end = "-- @CHAOS_N67_FILES_BEGIN@", "-- @CHAOS_N67_FILES_END@"
+    if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
+        raise ValueError("invalid N67 file adapter markers")
+    before, block = source.split(start)
+    adapter, after = block.split(end)
+    source = before + (adapter if (device_id, firmware_version) == ("n67", "3.1.190") else "") + after
     source = render_presentation(source, core_version, device_id, firmware_version)
     purge = "local purge_installation = nil"
     if (device_id, firmware_version) == ("p67", "3.101.043"):
@@ -984,17 +990,14 @@ def loader_resources(device_id: str) -> list[str]:
             if device_id == "p67" or name != "loader_autostart.bin"]
 
 
-def loader_boot_inject(device_id: str) -> str:
-    """Return the boot-loading mechanism recorded in the Core build report."""
-    return "loader-watchface" if device_id == "n67" else "none"
-
-
 def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
                           *, dist: Path | None = None, legacy_home: bool = False,
                           preview: bool = False,
                           bundled: tuple[tuple[str, bytes], ...] = ()) -> Path:
     if ui_abi not in ("lvgl8", "lvgl9"):
         raise ValueError("unsupported UI ABI")
+    if (device_id == "n67") != (ui_abi == "lvgl8"):
+        raise ValueError("N67 requires LVGL8 assets and other devices require LVGL9")
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
     output.mkdir(parents=True, exist_ok=True)
     from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
@@ -1023,6 +1026,10 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
                 rgba, width, height = without_autostart_row(rgba, width, height)
             if composite_header:
                 rgba = transparent_home_header(rgba, width, height)
+            if device_id == "n67" and name in LOADER_RESOURCES:
+                expected_height = 433 if trim_settings else display["height"]
+                if (width, height) != (display["width"], expected_height):
+                    raise ValueError(f"N67 installer page {name} has unexpected size {width}x{height}")
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
             assert decode_for_verify(raw) == (rgba, width, height)
         if wide:
@@ -1138,8 +1145,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     report = {
         "core_asset_directory": runtime_dir,
         "autostart_registration": "rc.d" if dev_profile["device_id"] == "p67" else "unsupported",
-        # N67 replaces the unavailable rc.d hook with an opt-in loader-watchface boot injection.
-        "loader_boot_inject": loader_boot_inject(dev_profile["device_id"]),
+        "loader_boot_inject": "none",
         "persistent_autoload_verified": fw_profile["loader"]["persistent_autoload"],
         "core_version":tomllib.loads((ROOT/"core/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
         "target_id": target_id,

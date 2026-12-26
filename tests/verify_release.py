@@ -45,7 +45,7 @@ def verify(target):
         assert report["cube_intake"]["startup_progress"] == bool(manifest["modules"])
         if target == "n67-3.1.190":
             assert report["autostart_registration"] == "unsupported"
-            assert report["loader_boot_inject"] == "loader-watchface"
+            assert report["loader_boot_inject"] == "none"
         assert {p["id"]: p["package_sha256"] for p in report["cube_intake"]["packages"]} == {
             m["id"]: m["sha256"] for m in manifest["modules"]}
         contents = parse_container(data)

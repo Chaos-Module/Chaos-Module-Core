@@ -17,6 +17,8 @@ use core::{
 mod local;
 #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 mod scoped;
+#[cfg(chaos_n67_scoped_files)]
+pub(crate) mod n67;
 #[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) use local::installation_tag;
 
@@ -140,6 +142,14 @@ struct HostV1 {
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
     scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
+    #[cfg(chaos_n67_scoped_files)]
+    _grid_reserved: usize,
+    #[cfg(chaos_n67_scoped_files)]
+    n67_tag: u32,
+    #[cfg(chaos_n67_scoped_files)]
+    n67_effect: unsafe extern "C" fn(u32, u32) -> i32,
+    #[cfg(chaos_n67_scoped_files)]
+    n67_catalog: unsafe extern "C" fn(u32, u32, u32, *mut chaos_sdk::DirectoryEntry) -> i32,
 }
 
 #[cfg(feature = "signed-updates")]
@@ -205,7 +215,8 @@ const _: () = {
     assert!(
         mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
-            && mem::size_of::<HostV1>() == 260
+            && mem::offset_of!(HostV1, n67_tag) == 264
+            && mem::size_of::<HostV1>() == 276
     );
 };
 
@@ -332,6 +343,14 @@ impl HostV1 {
             _n67_reserved_tail: [0; 17],
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
             log_mask: n67_log_mask,
+            #[cfg(chaos_n67_scoped_files)]
+            _grid_reserved: 0,
+            #[cfg(chaos_n67_scoped_files)]
+            n67_tag: 0x4e363701,
+            #[cfg(chaos_n67_scoped_files)]
+            n67_effect: n67::effect,
+            #[cfg(chaos_n67_scoped_files)]
+            n67_catalog: n67::catalog,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
             scoped_files: scoped::call,
         }
@@ -809,6 +828,8 @@ extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
 }
 
 unsafe fn release_system(owner: u32) {
+    #[cfg(chaos_n67_scoped_files)]
+    n67::release(owner);
     #[cfg(any(chaos_application_service, chaos_p65))]
     platform::p67_apps::release_reader(owner);
     let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
@@ -1034,6 +1055,8 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     }
     cube_pages::repaint();
     crate::homepage::repaint();
+    #[cfg(chaos_n67_scoped_files)]
+    crate::navigation::refresh_dot();
 }
 
 unsafe fn transition(index: usize, action: Action) -> Outcome {

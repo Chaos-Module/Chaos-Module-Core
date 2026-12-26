@@ -37,6 +37,8 @@ impl PageLayer {
             platform::lvx_object_delete(clip);
             return None;
         }
+        #[cfg(chaos_n67_scoped_files)]
+        crate::cube_runtime::n67::background(canvas);
         Some(Self { clip, canvas })
     }
 
@@ -117,7 +119,10 @@ impl PageTransition {
             #[cfg(chaos_application_service)]
             cadence,
             last_ms, painted: None };
-        transition.retarget(forward, Preset::Navigation);
+        let preset = Preset::Navigation;
+        #[cfg(chaos_n67_scoped_files)]
+        let preset = if crate::cube_runtime::n67::fast(forward) { Preset::Release } else { preset };
+        transition.retarget(forward, preset);
         // Mounting a page can already occupy the display interval. Sample the
         // same spring on this first paint, crediting at most one frame. Never
         // jump ahead on a drag, a reversal, or a discontinuous device clock.

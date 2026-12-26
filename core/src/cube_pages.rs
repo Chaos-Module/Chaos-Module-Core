@@ -1405,7 +1405,21 @@ unsafe extern "C" fn read_at(owner:u32,path:*const u8,length:u32,offset:u32,outp
 }
 
 unsafe extern "C" fn show_image(owner:u32,path:*const u8,length:u32)->i32 {
-    let Ok(path)=file_path(owner,path,length) else {return -22;};
+    let path = match file_path(owner,path,length) {
+        Ok(path) => path,
+        #[cfg(chaos_n67_scoped_files)]
+        Err(_) => {
+            if path.is_null() || !(1..=DATA_RELATIVE_PATH_BYTES as u32).contains(&length)
+                || !(&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|f| f.owner == owner)
+                || cube_runtime::owner_index(owner).and_then(crate::cube_intake::module_id)
+                    != Some(b"screen_capture\0".as_slice()) {return -13;}
+            let bytes = slice::from_raw_parts(path,length as usize);
+            if !cube_runtime::n67::media_path(bytes) {return -13;}
+            bytes
+        }
+        #[cfg(not(chaos_n67_scoped_files))]
+        Err(_) => return -22,
+    };
     if matches!(IMAGE,Some(_)) {return -16;}
     let image=match platform::file_image::Image::read(path) {Ok(image)=>image,Err(error)=>return error};
     let frame=(&mut *ptr::addr_of_mut!(RENDER)).as_mut().unwrap();

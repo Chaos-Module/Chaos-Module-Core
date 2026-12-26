@@ -7,6 +7,10 @@ use core::{ffi::c_void, ptr};
 #[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) mod retire;
 mod touch_back;
+#[cfg(chaos_n67_scoped_files)]
+mod n67;
+#[cfg(chaos_n67_scoped_files)]
+pub(crate) use n67::refresh_dot;
 pub(crate) use touch_back::pointer_event;
 
 const STACK_CAPACITY: usize = 8;
@@ -457,6 +461,8 @@ pub(crate) unsafe fn resume() -> bool {
 }
 
 pub(crate) unsafe fn pause() -> bool {
+    #[cfg(chaos_n67_scoped_files)]
+    n67::clear();
     PAUSED = true;
     touch_back::cancel();
     cancel();
@@ -470,6 +476,8 @@ pub(crate) unsafe fn pause() -> bool {
 }
 
 pub(crate) unsafe fn destroy() {
+    #[cfg(chaos_n67_scoped_files)]
+    n67::clear();
     #[cfg(any(chaos_application_service, chaos_p65))]
     retire::drain();
     touch_back::cancel();

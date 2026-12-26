@@ -56,6 +56,8 @@ unsafe fn can_start(object: *mut c_void) -> bool {
 }
 
 pub(crate) unsafe fn pointer_event(event: *mut c_void) -> bool {
+    #[cfg(chaos_n67_scoped_files)]
+    super::n67::touch(event);
     let object = platform::motion_event_object(event);
     let code = platform::lv_event_get_code(event);
     match code {

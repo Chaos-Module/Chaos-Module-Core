@@ -541,6 +541,11 @@ if native then
     local s=scenario{foreign=true};s.click(324);s.click(402)
     assert(s.visible('loader_settings'))
     for _,node in ipairs(s.tree.nodes) do
+      if node.kind=='image' and node.props.src==package_root..'loader_settings.bin' then
+        for _,obj in ipairs({node,node.parent}) do
+          assert(obj.flags[16384] and not obj.flags[16], 'compact settings must bubble gestures without scrolling')
+        end
+      end
       if node.kind=='image' then assert(not node.props.src:find('loader_autostart',1,true)) end
       if node.on_clicked and node.props.align then
         assert(node.props.align.y_ofs~=205 and node.props.align.y_ofs~=319,'N67 retained autostart actions')

@@ -28,3 +28,20 @@ run_settings_cube_checks executes actual new worker, task actions/attrs, shell
 adapter, partial IO, Ctrl-C ownership, console exit and EOF cleanup with explicit
 OS leaves modeled. Physical PTY/task scheduling and long-running commands remain
 unverified on device; these probes do not claim hardware acceptance.
+
+## N67 terminal isolation
+
+In the field dump at 04:13:37, UI task 35 asserted at posix-poll.c:308.
+Pthread 843 belonged to group 35 and its trace included 0x0c4db90e in
+task_spawn. The difference between the two worker entry addresses (0x6bb8)
+matches terminal::worker and cube_intake::worker in the affected build.
+The dump does not identify a specific invalid descriptor. Later allocation
+failures belong to separate boots.
+
+Start now creates a single 16 KiB chaos.terminal task without file actions.
+That task owns the PTY and creates the 32 KiB shell in a separate group.
+Other Core workers keep their original launch path. After a release build,
+run python tests/run_n67_terminal_arm.py for ARM transport regression tests
+with modeled system calls. Hardware verification still requires the full
+installer, a fresh boot and a manual Core load. Check repeated Start, input,
+exit, restart and UI response while the session is open.

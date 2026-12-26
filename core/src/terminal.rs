@@ -83,7 +83,14 @@ pub fn start(owner: u32) -> i32 {
         DROPPED.store(false, Ordering::Release);
     }
     if !WORKER.swap(true, Ordering::AcqRel) {
-        if unsafe { platform::native_modules::spawn(b"chaos.terminal\0", worker) } <= 0 {
+        #[cfg(chaos_lvgl8)]
+        let pid = unsafe { platform::terminal::spawn_worker(worker) };
+        #[cfg(not(chaos_lvgl8))]
+        let pid = unsafe { platform::native_modules::spawn(b"chaos.terminal\0", worker) };
+        if pid <= 0 {
+            if current == 0 {
+                OWNER.store(0, Ordering::Release);
+            }
             WORKER.store(false, Ordering::Release);
             STATE.store(0, Ordering::Release);
             return -5;
@@ -152,8 +159,23 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                     STATE.store(2, Ordering::Release);
                     output(b"[NSH started]\n");
                 }
-                Err(_) => {
-                    output(b"[NSH start failed]\n");
+                Err(code) => {
+                    let mut message = [0u8; 48];
+                    let mut cursor = message.len();
+                    for byte in b"]\n".iter().rev() {
+                        cursor -= 1;
+                        message[cursor] = *byte;
+                    }
+                    let mut number = code.unsigned_abs();
+                    loop {
+                        cursor -= 1;
+                        message[cursor] = b'0' + (number % 10) as u8;
+                        number /= 10;
+                        if number == 0 { break; }
+                    }
+                    let prefix = b"[NSH start failed, errno=";
+                    message[cursor-prefix.len()..cursor].copy_from_slice(prefix);
+                    output(&message[cursor-prefix.len()..]);
                     STATE.store(0, Ordering::Release);
                 }
             }

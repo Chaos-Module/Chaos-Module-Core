@@ -56,7 +56,7 @@ end
 
 -- 满屏层默认带 SCROLLABLE，会吞掉手势 —— 表现是长按表盘进不了表盘选择页。
 -- 只清 SCROLLABLE 不够，还要让触摸事件冒泡回固件的表盘容器。
-local function make_page(root, image_name, offset_y)
+local function make_page(root, image_name, offset_y, scrollable)
   local o = lvgl.Object(root, {
     w = SCREEN_W, h = SCREEN_H,
     outline_width = 0, border_width = 0, pad_all = 0,
@@ -64,7 +64,7 @@ local function make_page(root, image_name, offset_y)
     bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
     align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = offset_y or 3000 },
   })
-  o:clear_flag(lvgl.FLAG.SCROLLABLE)
+  if not scrollable then o:clear_flag(lvgl.FLAG.SCROLLABLE) end
   o:add_flag(lvgl.FLAG.CLICKABLE)
   o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
   local ok, img = pcall(function()
@@ -240,29 +240,10 @@ local function build_ui()
     show_page(state.manual_only and "log" or "settings")
   end)
 
-  -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
+  -- N67 的紧凑设置图高 433px，保留表盘长按手势。带自启动行的页面高 517px。
   local settings, apply_settings_switch, apply_launcher_switch
   if not state.manual_only then
-    settings = lvgl.Object(root, {
-      w = SCREEN_W, h = SCREEN_H,
-      outline_width = 0, border_width = 0, pad_all = 0,
-      bg_opa = lvgl.OPA(100), bg_color = V_DEEP,
-      align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = OFF_Y },
-    })
-    settings:add_flag(lvgl.FLAG.CLICKABLE)
-    settings:add_flag(lvgl.FLAG.EVENT_BUBBLE)
-    local ok_img, settings_img = pcall(function()
-      return lvgl.Image(settings, {
-        x = 0, y = 0,
-        src = SCRIPT_PATH .. "loader_settings.bin",
-        zoom = lvgl.IMG_ZOOM_NONE,
-        outline_width = 0, border_width = 0, pad_all = 0,
-        shadow_width = 0, shadow_opa = 0,
-      })
-    end)
-    if ok_img and settings_img then
-      settings_img:add_flag(lvgl.FLAG.CLICKABLE)
-    end
+    settings = make_page(root, "loader_settings.bin", OFF_Y, AUTOSTART_SUPPORTED)
     views.settings = settings
     CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, clock)
 

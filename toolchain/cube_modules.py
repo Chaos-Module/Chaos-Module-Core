@@ -46,7 +46,7 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
             skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
             continue
         recipe = tomllib.loads((repository / "cube/build.toml").read_text(encoding="utf-8"))
-        if set(recipe) - {"schema", "source", "rust_model", "targets", "icon", "licenses", "resources", "blocked"}:
+        if set(recipe) - {"schema", "source", "rust_model", "targets", "icon", "licenses", "resources", "blocked", "n67"}:
             raise ValueError(f"Unsupported fields in Cube build recipe: {relative}")
         if (repository / "cube/resources").exists():
             raise ValueError(f"Cube resources need an explicit packaging recipe: {relative}")
@@ -96,6 +96,17 @@ def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
             skipped.append({"repository": relative, "id": identifier, "reason": reason,
                             "supported_targets": supported})
             continue
+        # LVGL8 modules have separate, explicitly labelled local features.
+        # Select only after both exact-target declarations pass.
+        if target == "n67-3.1.190" and "n67" in recipe:
+            variant = recipe["n67"]
+            if (not isinstance(variant, dict) or set(variant) != {"source", "name"}
+                    or not isinstance(variant["name"], str) or not variant["name"].strip()
+                    or module.get("n67", {}).get("host_min_size") != 276):
+                raise ValueError(f"Invalid N67 Cube variant: {relative}")
+            recipe = {"source": variant["source"], "icon": recipe["icon"]}
+            metadata = dict(metadata, name=variant["name"])
+            resources = []
         source = source_file(repository, recipe["source"])
         model = source_file(repository, recipe["rust_model"]) if "rust_model" in recipe else None
         if model and (model.suffix != ".rs" or source.suffix != ".c"):

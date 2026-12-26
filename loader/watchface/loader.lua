@@ -34,10 +34,6 @@ local SETTINGS_CFG = CHAOS_DIR .. "/loader.cfg"
 -- 系统设置页那一行由 Core 的 settings_entry 注入，这个文件是它的开关。
 local SETTINGS_ENTRY_CFG = CHAOS_DIR .. "/settings.cfg"
 local LAUNCHER_CFG = CHAOS_DIR .. "/launcher.cfg"
--- N67 has no rc.d/insmod boot hook. Its boot-resident loader watchface reads
--- this opt-in written from the same "register to launcher" switch and injects
--- the already deployed Core once after boot.
-local BOOT_INJECT_CFG = CHAOS_DIR .. "/boot-inject.cfg"
 local SETTINGS_STATE = CHAOS_DIR .. "/settings.state"
 
 -- Core 写回设置注入的结果：0 成功 / 1 版本不符 / 2 页面重建中 / 3 未注册 / 9 其他
@@ -539,6 +535,7 @@ local function deploy_resource(name, dest)
     if TARGET_DEVICE ~= "n67" then
       return false, "io直读通道不可用(" .. tostring(_G._p67_io_recover_result) .. ")"
     end
+    -- @CHAOS_N67_FILES_BEGIN@
     -- N67 3.1.190 没有 p67-v4 的控制 io.open 通道；保留原有 NSH cp/mv
     -- 暂存路径，并在 mv 提交前用清单的 size 与 Adler-32 校验暂存文件。
     local failures = {}
@@ -564,6 +561,7 @@ local function deploy_resource(name, dest)
     end
     append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
     return false, "cp部署失败: " .. name
+    -- @CHAOS_N67_FILES_END@
   end
   local sources = {}
   if read_source_prefix then sources[#sources + 1] = read_source_prefix .. name end
@@ -773,9 +771,7 @@ local function deployment_steps()
         local function save_launcher()
           if not fresh and not launcher_dirty then return true end
           local value = string.char(state.inject_launcher and 1 or 0)
-          local ok, err = write_file(LAUNCHER_CFG, value)
-          if not ok or not NATIVE_LOADER then return ok, err end
-          return write_file(BOOT_INJECT_CFG, value)
+          return write_file(LAUNCHER_CFG, value)
         end
         -- Enable the destination before removing the previous entry.
         if state.inject_launcher then
@@ -1009,26 +1005,6 @@ end
 local ok, err = pcall(build_ui)
 if not ok then
   print("[chaos-loader] UI 构建失败: " .. tostring(err))
-end
-
--- N67 boot path: the loader is the resident watchface, so it is already
--- running when the device finishes booting. After one explicit deployment has
--- written boot-inject.cfg, schedule one automatic injection per boot.
-if ok and NATIVE_LOADER and state.compatible and state.inject_launcher
-    and not state.loaded and not state.load_pending then
-  local boot_timer = optional_timer {
-    period = 1200, repeat_count = -1, paused = true,
-    cb = function(timer)
-      timer:delete()
-      boot_timer = nil
-      if runner or state.manual_only or not state.compatible or state.loaded or state.load_pending then return end
-      if not state.inject_launcher or read_all(BOOT_INJECT_CFG) ~= string.char(1) then return end
-      append_log("[BOOT] 开机自动注入 Chaos")
-      refresh_log_label()
-      install_core()
-    end,
-  }
-  if boot_timer then boot_timer:resume() end
 end
 
 return {
