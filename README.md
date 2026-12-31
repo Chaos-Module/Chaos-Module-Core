@@ -56,9 +56,13 @@ python3 build.py --all --approve-cube all
 |---|---|---|
 | Xiaomi Smart Band 10 Pro / P67 | `p67-3.101.043` | 主机、静态检查通过；此前入口修复有实机反馈 |
 | Xiaomi Smart Band 9 Pro / N67 | `n67-3.1.190` | 主机、静态检查通过；分阶段加载器为内部实验，真机未测 |
-| Redmi Watch 6 / P65 | `p65-3.100.031` | 手动加载单页 Core，已通过原厂 AP 的 ARM 模拟和包内 Lua 检查，整机待测 |
+| Redmi Watch 6 / P65 | `p65-3.100.031` | Full / Little 已通过发布校验和 Connect ARM 模拟，整机待测 |
 
-### Redmi Watch 6 手动注入
+### 使用 AstroBox V5 连接
+
+上表三个精确目标的 Full 和 Little 均内置 [ChaosConnect 插件支持](plugin-docs/astrobox-v5.md)。在设备端更新 Core 并启用 ChaosConnect，在 AstroBox 中连接设备后打开 Chaos Connect 插件（1.1.0 或更新版本）。单设备自动握手，首次在设备「插件权限」中核对八位标识并按需授权。重启后需重新开启 Connect。实际蓝牙连接待真机验证。
+
+### Redmi Watch 6 手动注入（早期单页版）
 
 使用完整 OTA 构建，复核时传入同一 OTA 解出的 AP。主机需要 Rust 的
 `thumbv8m.main-none-eabi` 目标、ld.lld、Python 的 pyelftools、Capstone、Unicorn 和 Lua。
