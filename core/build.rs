@@ -35,6 +35,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(chaos_manual_entry)");
     println!("cargo:rustc-check-cfg=cfg(chaos_target_generated)");
     println!("cargo:rustc-check-cfg=cfg(chaos_application_service)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_connect_plugin)");
     println!("cargo:rustc-check-cfg=cfg(chaos_scoped_files)");
     println!("cargo:rustc-check-cfg=cfg(chaos_n67_scoped_files)");
     println!("cargo:rustc-check-cfg=cfg(chaos_log_mask)");
@@ -55,6 +56,12 @@ fn main() {
             .expect("read generated target bindings");
         let n67 = symbols.lines().any(|l|
             l == r#"pub const TARGET_ID: &str = "n67-3.1.190";"#);
+        // SAR and durable storage are independent of the P67 application services.
+        if n67 || symbols.lines().any(|l| matches!(l,
+            r#"pub const TARGET_ID: &str = "p67-3.101.043";"# |
+            r#"pub const TARGET_ID: &str = "p65-3.100.031";"#)) {
+            println!("cargo:rustc-cfg=chaos_connect_plugin");
+        }
         // The optional scene/Cube host tail depends on the exact launcher
         // and display ABI, independently of the LVGL major version.
         if symbols.lines().any(|l| matches!(l,

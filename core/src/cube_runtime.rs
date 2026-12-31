@@ -889,7 +889,7 @@ unsafe impl Sync for Mailbox {}
 impl Mailbox {
     fn finish(&self, _index: usize) {
         self.state.store(FINISHED, Ordering::Release);
-        #[cfg(chaos_application_service)]
+        #[cfg(chaos_connect_plugin)]
         crate::cube_intake::ui_finished(_index);
     }
 
@@ -995,10 +995,10 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     {
         #[cfg(chaos_application_service)]
         crate::screen_timeout::transfer::tick();
-        #[cfg(chaos_application_service)]
-        crate::connect::plugin::settings::tick();
         local::tick();
     }
+    #[cfg(chaos_connect_plugin)]
+    crate::connect::plugin::settings::tick();
     #[cfg(any(chaos_application_service, chaos_p65))]
     platform::p67_apps::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]

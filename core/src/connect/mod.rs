@@ -12,8 +12,12 @@ mod delivery;
 pub(crate) mod n67;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67;
-#[cfg(all(feature="cube-intake", chaos_application_service))]
+#[cfg(all(feature = "cube-intake", chaos_connect_plugin))]
 pub(crate) mod plugin;
+#[cfg(all(feature = "cube-intake", chaos_connect_plugin, chaos_lvgl8))]
+pub(crate) use n67 as transport;
+#[cfg(all(feature = "cube-intake", chaos_connect_plugin, not(chaos_lvgl8)))]
+pub(crate) use p67 as transport;
 pub(crate) mod serial;
 mod wire;
 

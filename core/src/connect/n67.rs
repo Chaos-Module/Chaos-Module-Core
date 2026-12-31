@@ -1,10 +1,7 @@
 //! N67 carrier: one authenticated CCN1 session over the system L2 transport.
 //!
-//! The phone binds to the firmware's own service, so this carrier never opens an
-//! SPP socket (ADR-015). It replaces each connection's SAR receive callback,
-//! decrypts the frames addressed to the ChaosConnect namespace, and answers on
-//! the Bluetooth owner. Everything above the transport — approval, file work,
-//! the CCN1 wire format — is the same code the P67 carrier runs.
+//! The shared SAR receiver routes only legacy operations to this worker.
+//! AstroBox has a separate session, authorization policy and response buffer.
 use super::{
     device::DeviceMailboxes,
     wire::MAX_PACKET,
@@ -13,12 +10,11 @@ use super::{
 use crate::{
     cube_intake::connect_module,
     platform::{
-        l2::{self, Hooks, RxArgs},
+        l2,
         native_modules::{delay, monotonic_ms, spawn},
     },
 };
 use core::{
-    ffi::c_void,
     ptr,
     sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering},
 };
@@ -26,9 +22,6 @@ use core::{
 const IDLE_POLL_US: u32 = 100_000;
 const STREAM_POLL_US: u32 = 5_000;
 const RETRY_US: u32 = 500_000;
-/// Re-walk the connection list this often while idle: connections appear and
-/// disappear with the phone, and the list is cheap to read.
-const REFRESH_TICKS: u32 = 100;
 const MAX_EPOCH: u32 = u32::MAX >> 8;
 /// Two frames of pipelining; the peer is bounded by the CCN1 window anyway.
 const QUEUE: usize = 2;
@@ -95,13 +88,10 @@ impl Frame {
 }
 
 static mut QUEUE_SLOTS: [Frame; QUEUE] = [Frame::EMPTY; QUEUE];
-static mut QUEUE_HEAD: usize = 0;
-static mut QUEUE_TAIL: usize = 0;
-/// Decrypted scratch for the probe, so an unrelated frame stays untouched.
-static mut SCRATCH: [u8; MAX_PACKET] = [0; MAX_PACKET];
+static QUEUE_HEAD: AtomicU8 = AtomicU8::new(0);
+static QUEUE_TAIL: AtomicU8 = AtomicU8::new(0);
 /// Reply buffer. The transport owns the bytes until the `sent` callback runs.
 static mut TX: [u8; MAX_PACKET] = [0; MAX_PACKET];
-static mut HOOKS: Hooks = Hooks::new();
 // The session carries the mailbox snapshot, so it cannot live on the worker's
 // stack; it is constructed in place exactly like the P67 carrier.
 static mut SESSION: Session<'static, DeviceMailboxes> =
@@ -120,19 +110,7 @@ pub(crate) fn status() -> Status {
 }
 
 pub(crate) fn supported() -> bool {
-    use crate::generated_identity::{
-        BOOT_BUILD_ADDRESS, BOOT_VERSION_ADDRESS, FIRMWARE_BUILD, FIRMWARE_VERSION,
-    };
-    [
-        (BOOT_VERSION_ADDRESS, FIRMWARE_VERSION),
-        (BOOT_BUILD_ADDRESS, FIRMWARE_BUILD),
-    ]
-    .iter()
-    .all(|&(address, expected)| {
-        expected.iter().enumerate().all(|(index, byte)| unsafe {
-            ((address + index) as *const u8).read_volatile() == *byte
-        })
-    })
+    crate::platform::identity::exact_boot_target_matches()
 }
 
 pub(crate) fn set_enabled(enabled: bool) -> bool {
@@ -219,10 +197,10 @@ pub(crate) fn resolved(epoch: u32) -> Option<Permission> {
     }
 }
 
-unsafe fn push(handle: u16, bytes: &[u8]) {
-    let head = QUEUE_HEAD;
+pub(super) unsafe fn push(handle: u16, bytes: &[u8]) {
+    let head = QUEUE_HEAD.load(Ordering::Relaxed) as usize;
     let next = (head + 1) % QUEUE;
-    if next == QUEUE_TAIL {
+    if next == QUEUE_TAIL.load(Ordering::Acquire) as usize {
         // Peer is bounded by the CCN1 window; dropping is the honest failure.
         return;
     }
@@ -231,20 +209,21 @@ unsafe fn push(handle: u16, bytes: &[u8]) {
     frame.handle = handle;
     frame.len = bytes.len();
     frame.data[..bytes.len()].copy_from_slice(bytes);
-    QUEUE_HEAD = next;
+    QUEUE_HEAD.store(next as u8, Ordering::Release);
 }
 
 unsafe fn pop() -> Option<Frame> {
-    if QUEUE_HEAD == QUEUE_TAIL {
+    let tail = QUEUE_TAIL.load(Ordering::Relaxed) as usize;
+    if QUEUE_HEAD.load(Ordering::Acquire) as usize == tail {
         return None;
     }
-    let tail = QUEUE_TAIL;
-    QUEUE_TAIL = (tail + 1) % QUEUE;
     let slot = ptr::addr_of!(QUEUE_SLOTS) as *const Frame;
-    Some(ptr::read(slot.add(tail)))
+    let frame = ptr::read(slot.add(tail));
+    QUEUE_TAIL.store(((tail + 1) % QUEUE) as u8, Ordering::Release);
+    Some(frame)
 }
 
-extern "C" fn sent(_: *mut c_void) {
+extern "C" fn sent(_: u16, _: i32, _: usize) {
     TX_BUSY.store(false, Ordering::Release);
 }
 
@@ -272,7 +251,7 @@ unsafe fn transmit(handle: u16, bytes: &[u8]) -> bool {
         tx.cast(),
         bytes.len() as u16,
         0,
-        sent as usize,
+        sent as *const () as usize,
         0,
     ) {
         true
@@ -282,50 +261,14 @@ unsafe fn transmit(handle: u16, bytes: &[u8]) -> bool {
     }
 }
 
-/// SAR receive callback. Only frames that decrypt into this namespace are taken;
-/// everything else is handed back to the firmware callback untouched.
-extern "C" fn receive(handle: u16, channel: u8, opcode: u8, payload: *mut c_void, len: u16) {
-    let args = RxArgs {
-        channel,
-        opcode,
-        payload,
-        len,
-    };
-    let hooks = unsafe { &*(ptr::addr_of!(HOOKS)) };
-    let ours = channel as usize == crate::generated_symbols::connect::L2_CHANNEL
-        && opcode as usize == crate::generated_symbols::connect::L2_OPCODE
-        && !payload.is_null()
-        && usize::from(len) <= MAX_PACKET
-        && ENABLED.load(Ordering::Acquire);
-    if ours {
-        let session = unsafe { l2::session(handle) };
-        let scratch = unsafe { ptr::addr_of_mut!(SCRATCH) as *mut u8 };
-        let ciphertext = payload.cast::<u8>();
-        // Decyption runs on a copy: the session cipher must not advance for a
-        // frame that turns out to be somebody else's.
-        if !session.is_null()
-            && unsafe { l2::crypto(session, true, ciphertext, scratch, len) }
-            && super::wire::Request::decode(unsafe { core::slice::from_raw_parts(scratch, usize::from(len)) })
-                .is_some()
-        {
-            unsafe { push(handle, core::slice::from_raw_parts(scratch, usize::from(len))) };
-            return;
-        }
-    }
-    unsafe { l2::forward(hooks, handle, args) };
-}
-
 extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let mut handle = 0u16;
     let mut epoch = 0u32;
-    let mut ticks = 0u32;
     let session = unsafe { &mut *ptr::addr_of_mut!(SESSION) };
     loop {
-        if !ENABLED.load(Ordering::Acquire) || STOP_REQUESTED.swap(false, Ordering::AcqRel) {
-            unsafe {
-                let hooks = &mut *ptr::addr_of_mut!(HOOKS);
-                l2::remove(hooks, receive as usize);
-            }
+        if STOP_REQUESTED.swap(false, Ordering::AcqRel) || !ENABLED.load(Ordering::Acquire) {
+            session.disconnect();
+            QUEUE_TAIL.store(QUEUE_HEAD.load(Ordering::Acquire), Ordering::Release);
             PENDING.store(0, Ordering::Release);
             DECISION.store(0, Ordering::Release);
             GRANT_DECISION.store(0, Ordering::Release);
@@ -336,16 +279,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             delay(RETRY_US);
             continue;
         }
-        ticks = ticks.wrapping_add(1);
         let now = monotonic_ms().unwrap_or(0);
-        if handle == 0 || ticks % REFRESH_TICKS == 0 {
-            unsafe {
-                let hooks = &mut *ptr::addr_of_mut!(HOOKS);
-                if l2::install(hooks, receive as usize) > 0 {
-                    STATUS.store(Status::Listening as u8, Ordering::Release);
-                }
-            }
-        }
         let mut active = false;
         while let Some(frame) = unsafe { pop() } {
             if frame.handle != handle {

@@ -151,7 +151,7 @@ pub fn tick() {
         };
         CODE.store(rc, Release);
     }
-    let now = platform::p67_proxy::monotonic_ms().unwrap_or(0) as u32;
+    let now = platform::l2::monotonic_ms().unwrap_or(0) as u32;
     if !apply && SAMPLE.load(Relaxed) != 0 && now.wrapping_sub(SAMPLE.load(Relaxed)) < 1000 {
         return;
     }

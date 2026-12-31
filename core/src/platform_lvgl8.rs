@@ -9,6 +9,8 @@ use crate::generated_symbols::*;
 #[path="platform/directory.rs"] pub(crate) mod directory;
 #[cfg(feature="cube-intake")]
 #[path="platform/n67_l2.rs"] pub(crate) mod l2;
+#[cfg(all(feature="cube-intake", chaos_connect_plugin))]
+#[path="platform/p67_storage.rs"] pub(crate) mod p67_storage;
 #[cfg(all(feature="cube-intake", chaos_n67_scoped_files))]
 #[path="platform/log_mask.rs"] pub(crate) mod log_mask;
 #[cfg(all(feature="cube-intake", chaos_n67_scoped_files))]

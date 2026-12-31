@@ -6,9 +6,13 @@ pub(crate) mod protocol;
 pub(crate) mod settings;
 use super::{wire::Request, Error};
 use crate::{cube_intake as cube, generated_identity as identity};
-pub(crate) use carrier::start;
 use core::sync::atomic::Ordering::*;
 use protocol::*;
+pub(crate) use carrier::start;
+
+pub(crate) fn online() -> bool {
+    super::transport::enabled() && access::ONLINE.load(Acquire) != 0
+}
 
 pub(crate) struct Output<'a> {
     data: &'a mut [u8],

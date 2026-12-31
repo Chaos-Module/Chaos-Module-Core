@@ -27,7 +27,7 @@ pub(crate) mod p67_storage;
 #[cfg(all(feature="cube-intake", any(chaos_application_service, chaos_p65)))]
 pub(crate) mod p67_apps;
 pub mod identity;
-#[cfg(all(feature="cube-intake", chaos_application_service))]
+#[cfg(all(feature="cube-intake", chaos_connect_plugin))]
 #[path = "platform/n67_l2.rs"]
 pub(crate) mod l2;
 #[cfg(chaos_p65)]

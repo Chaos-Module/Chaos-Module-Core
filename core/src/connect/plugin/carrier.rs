@@ -4,14 +4,13 @@
 use super::{access, Service};
 use crate::{
     connect::{
-        p67,
+        transport,
         wire::{Request, MAX_PACKET, MAX_RECORD},
     },
     generated_symbols::connect as abi,
     platform::{
-        l2,
-        native_modules::{delay, spawn_with_stack},
-        p67_proxy::monotonic_ms,
+        l2::{self, monotonic_ms},
+        native_modules::{delay, spawn},
     },
 };
 use core::{
@@ -33,23 +32,23 @@ static mut RX: [u8; MAX_PACKET] = [0; MAX_PACKET];
 static mut TX: [u8; MAX_RECORD] = [0; MAX_RECORD];
 static mut PAYLOAD: [u8; 512] = [0; 512];
 pub(crate) fn start() -> bool {
-    if !p67::supported() {
+    if !transport::supported() {
         return false;
     }
     if !STARTED.swap(true, AcqRel)
-        && unsafe { spawn_with_stack(b"chaos.plugin\0", worker, 8192) } <= 0
+        && unsafe { spawn(b"chaos.plugin\0", worker) } <= 0
     {
         STARTED.store(false, Release);
         return false;
     }
     true
 }
-extern "C" fn sent(_: *mut c_void) {
+extern "C" fn sent(_: u16, _: i32, _: usize) {
     SENDING.store(false, Release)
 }
 extern "C" fn receive(handle: u16, channel: u8, opcode: u8, payload: *mut c_void, len: u16) {
     unsafe {
-        if p67::enabled()
+        if transport::enabled()
             && channel as usize == abi::L2_CHANNEL
             && opcode as usize == abi::L2_OPCODE
             && !payload.is_null()
@@ -62,6 +61,12 @@ extern "C" fn receive(handle: u16, channel: u8, opcode: u8, payload: *mut c_void
                 if let Some(q) = Request::decode(packet) {
                     if q.op >= 127 {
                         route(handle, session, packet, q);
+                        return;
+                    }
+                    // N67 also carries the original Android protocol on SAR.
+                    #[cfg(chaos_lvgl8)]
+                    {
+                        transport::push(handle, packet);
                         return;
                     }
                 }
@@ -159,12 +164,11 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             service.transfer.reset();
             super::settings::cancel();
         }
-        let enabled = p67::enabled() && time.is_some() && crate::cube_intake::modules_allowed();
+        let enabled = transport::enabled() && time.is_some() && crate::cube_intake::modules_allowed();
         if enabled != attached || enabled && now >= next {
-            unsafe {
-                l2::plugin_receiver(receive as *const () as usize, enabled);
+            if unsafe { l2::plugin_receiver(receive as *const () as usize, enabled) } {
+                attached = enabled;
             }
-            attached = enabled;
             next = now + 1000;
         }
         if !enabled

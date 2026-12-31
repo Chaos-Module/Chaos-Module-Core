@@ -1,13 +1,13 @@
 //! Stage reviewed Cube packages and their native images in the Core worker.
 //! Bundles are pinned by hash. Only a designated external slot accepts signed updates.
 
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 #[path = "cube_dispatch.rs"]
 mod dispatch;
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 #[path = "cube_plugin.rs"]
 mod plugin;
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 pub(crate) use plugin::{plugin_accept, plugin_catalog, plugin_revision, plugin_state};
 #[path = "cube_resources.rs"]
 mod resources;
@@ -278,12 +278,12 @@ pub(crate) fn connect_mailbox(mailbox: crate::connect::Mailbox) -> Option<&'stat
     }
 }
 
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 static NOTICES: dispatch::Notices<COUNT> = dispatch::Notices::new();
 
 /// A notification only schedules a check. process_package still validates
 /// the request, digest, lifecycle state and owner as for a regular scan.
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 pub(crate) fn connect_published(destination: crate::connect::Mailbox) {
     use crate::connect::Mailbox::*;
     match destination {
@@ -293,14 +293,17 @@ pub(crate) fn connect_published(destination: crate::connect::Mailbox) {
     }
 }
 
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 pub(crate) fn ui_finished(index: usize) {
     NOTICES.post(Some(index));
 }
 
-#[cfg(chaos_application_service)]
+#[cfg(chaos_connect_plugin)]
 fn activity() -> dispatch::Activity {
-    use crate::connect::p67::{status, Status};
+    use crate::connect::transport::{status, Status};
+    if crate::connect::plugin::online() {
+        return dispatch::Activity::Connected;
+    }
     match status() {
         Status::Connected => dispatch::Activity::Connected,
         Status::Starting | Status::Listening => dispatch::Activity::Listening,
@@ -450,7 +453,7 @@ fn update_watch(index: usize, change: impl Fn(u8) -> Option<u8>) -> bool {
     let changed = state
         .try_update(Ordering::AcqRel, Ordering::Acquire, change)
         .is_ok();
-    #[cfg(chaos_application_service)]
+    #[cfg(chaos_connect_plugin)]
     if changed {
         NOTICES.post(Some(index));
     }
@@ -605,7 +608,7 @@ pub fn start() {
 
 #[cfg(chaos_target_generated)]
 pub(crate) fn agreement_changed() {
-    #[cfg(chaos_application_service)]
+    #[cfg(chaos_connect_plugin)]
     NOTICES.post(None);
 }
 
@@ -686,7 +689,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     let mut published = None;
     #[cfg(chaos_target_generated)]
     let mut first_consent = STARTUP_PROGRESS && !modules_allowed();
-    #[cfg(chaos_application_service)]
+    #[cfg(chaos_connect_plugin)]
     let mut targeted_rounds = 0u8;
     loop {
         #[cfg(chaos_target_generated)]
@@ -709,7 +712,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                 || unlink_if_present(CONSENT),
             );
             // A consent change affects every slot, even on a targeted wakeup.
-            #[cfg(chaos_application_service)]
+            #[cfg(chaos_connect_plugin)]
             {
                 targeted_rounds = 0;
             }
@@ -724,14 +727,14 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         let stopping = false;
         let mut stopped = true;
         for (index, (package, slot)) in APPROVED_PACKAGES.iter().zip(&mut slots).enumerate() {
-            #[cfg(chaos_application_service)]
+            #[cfg(chaos_connect_plugin)]
             if !NOTICES.take(index) && targeted_rounds != 0 {
                 continue;
             }
             if !slot.storage_ready {
                 slot.prepare();
             }
-            #[cfg(chaos_application_service)]
+            #[cfg(chaos_connect_plugin)]
             if !stopping { plugin::process(index, package, slot); }
             if stopping {
                 stopped &= consent::suspend(index, slot, driver_ready);
@@ -765,7 +768,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             } else {
                 state
             };
-            #[cfg(chaos_application_service)]
+            #[cfg(chaos_connect_plugin)]
             plugin::publish(index, slot.deployed);
             let finished = core::mem::take(&mut slot.finished);
             let _ = WATCH_STATES[index].try_update(Ordering::Release, Ordering::Relaxed, |old| {
@@ -793,7 +796,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         // Module switches apply on the UI owner; their preference file is
         // written here so no UI callback ever opens a file.
         crate::touch_palm::flush();
-        #[cfg(chaos_application_service)]
+        #[cfg(chaos_connect_plugin)]
         {
             // Give an unannounced local request a full scan even under a
             // sustained stream of phone traffic. Never sleep with open files.
@@ -817,7 +820,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             }
             targeted_rounds = 0;
         }
-        #[cfg(not(chaos_application_service))]
+        #[cfg(not(chaos_connect_plugin))]
         delay(if stopping && !stopped {
             150_000
         } else {
@@ -836,7 +839,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                 if crate::agreement::pending() {
                     break;
                 }
-                #[cfg(chaos_application_service)]
+                #[cfg(chaos_connect_plugin)]
                 if NOTICES.posted() || !matches!(activity(), dispatch::Activity::Off) {
                     break;
                 }

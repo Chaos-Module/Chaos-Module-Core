@@ -1,8 +1,9 @@
-//! SAR layer-2 transport for N67 and the P67 043 plugin carrier.
-//! Each target supplies its own verified profile, offsets and bindings.
-//! N67 uses this for ChaosConnect. P67 keeps Android SPP separate.
-//! This module only speaks the transport. Decoding, approval and file work stay
-//! in `connect::`.
+//! Shared firmware SAR bindings. The BT owner dispatches both CCN1 clients
+//! on N67. P65 and P67 have a separate Android SPP service.
+#[cfg(chaos_lvgl8)]
+pub(crate) use super::native_modules::monotonic_ms;
+#[cfg(not(chaos_lvgl8))]
+pub(crate) use super::p67_proxy::monotonic_ms;
 use crate::generated_symbols::{connect as abi, SYMBOLS};
 use core::{
     ffi::c_void,
@@ -11,10 +12,8 @@ use core::{
 
 /// Bounded walk: the firmware list is short, and a corrupt link must not spin.
 const MAX_NODES: usize = 64;
-/// Hook records are bounded by the number of live BT connections.
-pub(crate) const MAX_HOOKS: usize = 16;
-/// Node layout: `next` at +0, the connection object at +12.
-const NODE_NEXT: usize = 0;
+// All three firmware list walkers follow the previous link from head.prev.
+const NODE_PREV: usize = 4;
 const NODE_CONN: usize = 12;
 /// Connection layout: handle at +6, receive callback at +12 (+ `abi` value).
 const CONN_HANDLE: usize = 6;
@@ -34,70 +33,13 @@ pub(crate) struct Packet {
     pub sent_cookie: usize,
 }
 
-const _: () = assert!(core::mem::size_of::<Packet>() == 0x1C);
-
-/// One connection whose receive callback slot we own.
-#[derive(Clone, Copy)]
-pub(crate) struct Hook {
-    conn: usize,
-    handle: u16,
-    previous: usize,
-}
-
-impl Hook {
-    const EMPTY: Self = Self {
-        conn: 0,
-        handle: 0,
-        previous: 0,
-    };
-}
-
-/// The set of installed hooks. Kept by the carrier for the session lifetime.
-pub(crate) struct Hooks {
-    slots: [Hook; MAX_HOOKS],
-    /// Connections a later hook chained onto: unloading them would strand it.
-    chained: usize,
-}
-
-impl Hooks {
-    pub(crate) const fn new() -> Self {
-        Self {
-            slots: [Hook::EMPTY; MAX_HOOKS],
-            chained: 0,
-        }
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.slots.iter().filter(|slot| slot.conn != 0).count()
-    }
-
-    pub(crate) fn handle_at(&self, index: usize) -> Option<u16> {
-        let slot = self.slots.get(index)?;
-        (slot.conn != 0).then_some(slot.handle)
-    }
-
-    pub(crate) fn chained(&self) -> usize {
-        self.chained
-    }
-
-    /// The firmware callback we displaced for `handle`, for chained forwarding.
-    pub(crate) fn previous(&self, handle: u16) -> Option<usize> {
-        self.slots
-            .iter()
-            .find(|slot| slot.conn != 0 && slot.handle == handle)
-            .map(|slot| slot.previous)
-    }
-}
+const _: () = assert!(core::mem::size_of::<Packet>() == abi::PACKET_SIZE);
 
 /// True for a word-aligned pointer into this SoC's RAM windows.
 fn ram(value: usize) -> bool {
     value & 3 == 0
         && ((0x2000_0000..=0x2400_ffff).contains(&value)
             || (0x3000_0000..=0x3fff_ffff).contains(&value))
-}
-
-fn thumb(value: usize) -> bool {
-    value & 1 == 1
 }
 
 unsafe fn read(addr: usize) -> usize {
@@ -108,16 +50,16 @@ unsafe fn write(addr: usize, value: usize) {
     ptr::write_volatile(addr as *mut usize, value);
 }
 
-/// Walk the live connection list. `node + 0` links the next node, `node + 12`
+/// Walk the live connection list. `node + 4` links the previous node, `node + 12`
 /// points at the connection, which carries the handle and receive callback.
 unsafe fn each_connection(mut visit: impl FnMut(usize, u16, usize)) {
     let head = abi::CONNECTIONS;
-    let mut node = read(head + 4);
+    let mut node = read(head + NODE_PREV);
     for _ in 0..MAX_NODES {
         if !ram(node) || node == head {
             return;
         }
-        let link = read(node + if cfg!(chaos_application_service) { 4 } else { NODE_NEXT });
+        let link = read(node + NODE_PREV);
         let conn = read(node + NODE_CONN);
         if ram(conn) {
             let handle = ptr::read_volatile((conn + CONN_HANDLE) as *const u16);
@@ -129,67 +71,6 @@ unsafe fn each_connection(mut visit: impl FnMut(usize, u16, usize)) {
         }
         node = link;
     }
-}
-
-/// Replace the receive callback of every live connection. `ours` must be a
-/// Thumb pointer; the previous value is kept so unrelated traffic can be handed
-/// back unchanged. Returns the number of connections taken over.
-pub(crate) unsafe fn install(hooks: &mut Hooks, ours: usize) -> usize {
-    hooks.slots = [Hook::EMPTY; MAX_HOOKS];
-    hooks.chained = 0;
-    each_connection(|conn, handle, callback| {
-        // Only take over a slot that still points at firmware code, and never
-        // hook the same connection twice (the carrier refreshes periodically).
-        if !thumb(callback) || callback == ours || !ram(conn) {
-            return;
-        }
-        if hooks.slots.iter().any(|slot| slot.conn == conn) {
-            return;
-        }
-        let Some(free) = hooks.slots.iter_mut().find(|slot| slot.conn == 0) else {
-            return;
-        };
-        *free = Hook {
-            conn,
-            handle,
-            previous: callback,
-        };
-        write(conn + abi::RX_CALLBACK_OFFSET, ours);
-    });
-    hooks.len()
-}
-
-/// Put the previous callbacks back. Returns false when a later hook chained onto
-/// ours: the hooks then stay installed instead of abandoning that chain.
-pub(crate) unsafe fn remove(hooks: &mut Hooks, ours: usize) -> bool {
-    hooks.chained = 0;
-    for index in 0..MAX_HOOKS {
-        let slot = hooks.slots[index];
-        if slot.conn == 0 {
-            continue;
-        }
-        let current = read(slot.conn + abi::RX_CALLBACK_OFFSET);
-        if current == ours {
-            write(slot.conn + abi::RX_CALLBACK_OFFSET, slot.previous);
-            hooks.slots[index] = Hook::EMPTY;
-        } else if current == slot.previous {
-            // Already restored by somebody else; the record is stale.
-            hooks.slots[index] = Hook::EMPTY;
-        } else {
-            hooks.chained += 1;
-        }
-    }
-    hooks.chained == 0
-}
-
-/// Forward an unrelated frame to the callback we displaced for this handle.
-pub(crate) unsafe fn forward(hooks: &Hooks, handle: u16, args: RxArgs) {
-    let Some(callback) = hooks.previous(handle) else {
-        return;
-    };
-    let handler: unsafe extern "C" fn(u16, u8, u8, *mut c_void, u16) =
-        core::mem::transmute(callback);
-    handler(handle, args.channel, args.opcode, args.payload, args.len);
 }
 
 /// Arguments of the SAR receive callback on this firmware (five, unbuffered).
@@ -260,50 +141,27 @@ pub(crate) unsafe fn send(
     f(session, &packet) == 0
 }
 
-/// Largest chunk the SAR submit accepts for a connection (`len + 1 < mtu`).
-pub(crate) fn chunk_for(mtu: u16, cap: u16) -> u16 {
-    if mtu <= 128 {
-        return 0;
-    }
-    let room = mtu - 128;
-    if room > cap {
-        cap
-    } else {
-        room
-    }
-}
-
-/// On 043, only the stock receiver may be substituted. Resolve live slots
-/// afresh while scheduling is locked. Never keep a discarded connection pointer.
-#[cfg(chaos_application_service)]
+/// Only substitute the original receiver. Revisit the live list on refresh
+/// and shutdown, so no pointer survives the firmware freeing a connection.
 pub(crate) unsafe fn plugin_receiver(ours: usize, enabled: bool) -> bool {
-    let lock: unsafe extern "C" fn() -> i32 = core::mem::transmute(SYMBOLS.nuttx_sched_lock);
-    let unlock: unsafe extern "C" fn() -> i32 = core::mem::transmute(SYMBOLS.nuttx_sched_unlock);
+    #[cfg(chaos_lvgl8)]
+    let pair = (SYMBOLS.terminal_sched_lock, SYMBOLS.terminal_sched_unlock);
+    #[cfg(not(chaos_lvgl8))]
+    let pair = (SYMBOLS.nuttx_sched_lock, SYMBOLS.nuttx_sched_unlock);
+    let lock: unsafe extern "C" fn() -> i32 = core::mem::transmute(pair.0);
+    let unlock: unsafe extern "C" fn() -> i32 = core::mem::transmute(pair.1);
     if lock() != 0 { return false; }
-    let mut live = false;
     let stock = SYMBOLS.l2_rx;
-    // SAR walks backwards from head.prev. It links new nodes at the front.
-    let head = abi::CONNECTIONS;
-    let mut node = read(head + 4);
-    for _ in 0..MAX_NODES {
-        if node == head || !ram(node) { break; }
-        let conn = read(node + NODE_CONN);
-        if ram(conn) {
-            let field = conn + abi::RX_CALLBACK_OFFSET;
-            let old = read(field);
-            if old == stock || old == ours {
-                let new = if enabled { ours } else { stock };
-                if old != new { write(field, new); }
-                live |= enabled;
-            }
+    let (from, to) = if enabled { (stock, ours) } else { (ours, stock) };
+    each_connection(|conn, _, callback| {
+        if callback == from {
+            write(conn + abi::RX_CALLBACK_OFFSET, to);
         }
-        node = read(node + 4);
-    }
+    });
     unlock();
-    live
+    true
 }
 
-#[cfg(chaos_application_service)]
 pub(crate) unsafe fn default_receive(handle: u16, args: RxArgs) {
     let rx: unsafe extern "C" fn(u16, u8, u8, *mut c_void, u16) = core::mem::transmute(SYMBOLS.l2_rx);
     rx(handle, args.channel, args.opcode, args.payload, args.len);

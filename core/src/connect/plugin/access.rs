@@ -29,7 +29,7 @@ pub fn mask(slot: usize) -> Option<u16> {
 }
 pub fn allowed(slot: usize, need: u16) -> bool {
     !busy()
-        && super::super::p67::enabled()
+        && super::super::transport::enabled()
         && ONLINE.load(Acquire) as usize == slot + 1
         && mask(slot).is_some_and(|v| check(v, need).is_ok())
 }
