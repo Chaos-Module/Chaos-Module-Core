@@ -64,13 +64,6 @@ unsafe fn replace_gate() {
         platform::lvx_object_delete(BODY_ROOT);
     }
     BODY_ROOT = chaos_ui::page_surface(&components::backend(), ROOT);
-    // The gate path in mount() draws titled_header on BODY_ROOT, not the home
-    // header on ROOT.  After accepting the agreement, replace_gate previously
-    // only rebuilt BODY_ROOT, leaving the home without its "Chaos" header and
-    // back hit target.  Restore the same header used by the non-gated path.
-    if !ROOT.is_null() {
-        CLOCK = components::home_header(ROOT).clock;
-    }
 }
 
 #[cfg(chaos_target_generated)]
