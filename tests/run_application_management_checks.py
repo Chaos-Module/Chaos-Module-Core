@@ -41,6 +41,13 @@ def apps(data):
 class Watch(ToolsProbe):
     """All storage and launch operations are local to this in-memory fixture."""
 
+    extent_reads = 0
+
+    def gui(self, name, a, b, c, d):
+        if name == "lv_obj_get_scroll_bottom":
+            self.extent_reads += 1
+        return super().gui(name, a, b, c, d)
+
     def put(self, ptr, *values):
         self.cpu.mem_write(ptr, struct.pack("<" + "I"*len(values), *values))
 
@@ -113,6 +120,12 @@ class Watch(ToolsProbe):
         self.event(self.card("应用管理"), 7)
         self.frame()
         self.settle()
+
+    def settle(self):
+        super().settle()
+        # Navigation mounts offscreen status cards one per display tick.
+        for _ in range(4):
+            self.frame()
 
     def relink(self):
         chain = [self.head, *self.native.values(), self.head]
@@ -299,8 +312,10 @@ def verify(ap, build):
             assert outgoing <= m.nodes.keys()
             assert any(entry[1] == 8 for entry in m.timers.values())
     m.frame(4000)
-    for _ in range(3):
+    for _ in range(16):
         m.settle()
+        if "正在计算" not in m.texts():
+            break
     assert m.catalog_reads > 0 and m.detail_opens > 0
     assert {"应用详情", "1.5 KB", "2.1"}.issubset(m.texts()), m.texts()
     m.press("打开应用")
@@ -332,9 +347,30 @@ def verify(ap, build):
     oversized = m.files[VISIBLE]
     m.press("刷新列表")
     assert "仅显示前64个应用" in m.texts(), m.texts()
-    m.press("下一页")
-    assert "Item7" in m.texts() and m.files[VISIBLE] == oversized
-    m.press("上一页")
+    assert "下一页" not in m.texts() and "上一页" not in m.texts()
+    viewport = m.nodes[m.card("Item3")]["parent"]
+    reads = m.catalog_reads
+
+    def move(start, forward):
+        shared = m.card(f"Item{start if forward else start+3}")
+        m.nodes[viewport].update(scroll_y=1750 if forward else 0,
+                                 scroll_bottom=30 if forward else 1400)
+        before = m.extent_reads
+        m.event(viewport, 12)
+        # Overlay and prefetch share a sample; recheck only on a later timer.
+        assert m.extent_reads == before + 1
+        assert shared in m.nodes
+        m.frame()
+        assert m.card(f"Item{start if forward else start+3}") == shared
+        assert {t for t in m.texts() if t.startswith("Item")} == {
+            f"Item{i}" for i in range(start, min(start + 8, 64))}, m.texts()
+        assert m.catalog_reads == reads and m.files[VISIBLE] == oversized
+
+    for start in range(3, 58, 3):
+        move(start, True)
+    for start in range(54, -1, -3):
+        move(start, False)
+    print("ARM continuous list: 64 apps, 38 refills, one extent read/event, retained shared cards, no catalog rereads.")
     m.files[VISIBLE] = original
     for bad in (b"", b'{"InstalledApps":['):
         m.files[HIDDEN] = bad

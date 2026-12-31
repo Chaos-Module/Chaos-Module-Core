@@ -55,6 +55,7 @@ static mut ROOT: *mut c_void = ptr::null_mut();
 static mut SURFACE: *mut c_void = ptr::null_mut();
 #[cfg(chaos_target_generated)]
 static mut PAGE_LAYER: Option<transition::Body> = None;
+static CLOCK_PAINT: ui::ClockPaint = ui::ClockPaint::new();
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
@@ -246,6 +247,7 @@ struct FileUiV1 {
     styled_pair: unsafe extern "C" fn(u32,*const u8,u32,*const u8,u32,u32)->i32,
     edition: unsafe extern "C" fn(u32,*const u8,*const u8)->i32,
     masked_keypad: unsafe extern "C" fn(u32,u32,u32)->i32,
+    status_window: unsafe extern "C" fn(u32,u32,u32)->i32,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -262,7 +264,8 @@ const _: () = {
     assert!(mem::offset_of!(FileUiV1, list_window) == 88);
     assert!(mem::offset_of!(FileUiV1, status_card) == 92);
     assert!(mem::offset_of!(FileUiV1, masked_keypad) == 104);
-    assert!(mem::size_of::<FileUiV1>() == 108);
+    assert!(mem::offset_of!(FileUiV1, status_window) == 108);
+    assert!(mem::size_of::<FileUiV1>() == 112);
     assert!(mem::size_of::<DirectoryEntry>() == 98);
 };
 
@@ -281,13 +284,20 @@ fn file_ui(owner: u32, content: *mut c_void) -> FileUiV1 {
         read_at,show_image,confirm_delete,remove_file,navigate,configure_page,keyboard,chinese_keyboard,input_preview,text_panel,action_pair,
         identify_list, list_navigation: configure_list_navigation, candidate_page, preference, list_window,
         status_card: cards::status_card, styled_pair: cards::styled_pair, edition: cards::edition,
-        masked_keypad: cards::masked_keypad,
+        masked_keypad: cards::masked_keypad, status_window,
     }
+}
+
+unsafe extern "C" fn status_window(owner: u32, before: u32, after: u32) -> i32 {
+    #[cfg(chaos_target_generated)]
+    { scrolling::register(owner, before, after, true) }
+    #[cfg(not(chaos_target_generated))]
+    { let _ = (owner, before, after); -38 }
 }
 
 unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
     #[cfg(chaos_target_generated)]
-    { scrolling::register(owner, before, after) }
+    { scrolling::register(owner, before, after, false) }
     #[cfg(not(chaos_target_generated))]
     { let _ = (owner, before, after); -38 }
 }
@@ -490,11 +500,7 @@ pub(crate) unsafe fn mark_changed(index: usize) {
 pub(crate) unsafe fn clock() {
     #[cfg(chaos_target_generated)]
     extension::refresh();
-    if !CLOCK.is_null() {
-        let mut text = *b"--:--\0";
-        ui::format_clock(&mut text);
-        platform::lvx_label_set_text(CLOCK, text.as_ptr());
-    }
+    CLOCK_PAINT.refresh(CLOCK);
 }
 
 pub(crate) unsafe fn repaint() {
@@ -646,6 +652,7 @@ pub(crate) unsafe fn repaint() {
     if route.input && crate::cube_input::editor() != chaos_ui::KeyboardEditor::Dialog {
         INPUT_SUBMIT = header.action;
     }
+    CLOCK_PAINT.reset();
     CLOCK = header.clock;
     clock();
     let top = ui::HEADER_H;
@@ -1724,7 +1731,14 @@ unsafe fn draw_keyboard(owner:u32,mode:u32,candidates:&[&[u8]],flags:u32)->i32 {
     };
     if root.is_null() { return -12; }
     #[cfg(chaos_target_generated)]
-    keyboard_motion::attach(SURFACE, root, frame.content, frame.composer, viewport_height, DIALOG_COLLAPSED);
+    {
+        // Keep native gestures and overscroll inside the keyboard subtree.
+        // The editor and title bar are siblings and still handle Back.
+        const GESTURE_BUBBLE: u32 = 0x8000;
+        const SCROLL_CHAIN_HOR: u32 = 1 << 8;
+        platform::lv_obj_clear_flag(root, GESTURE_BUBBLE | SCROLL_CHAIN_HOR);
+        keyboard_motion::attach(SURFACE, root, frame.content, frame.composer, viewport_height, DIALOG_COLLAPSED);
+    }
     0
 }
 

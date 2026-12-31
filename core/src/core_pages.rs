@@ -18,10 +18,11 @@ const PURCHASE_QR: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/purchase_qr.bin\0"
 const LOGO:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes();
 
 struct State {
+    paint: ui::ClockPaint,
     root:AtomicPtr<c_void>, clock:AtomicPtr<c_void>, timer:AtomicPtr<c_void>, built:AtomicBool,
 }
 impl State {
-    const fn new()->Self { Self { root:AtomicPtr::new(ptr::null_mut()),clock:AtomicPtr::new(ptr::null_mut()),
+    const fn new()->Self { Self { paint:ui::ClockPaint::new(),root:AtomicPtr::new(ptr::null_mut()),clock:AtomicPtr::new(ptr::null_mut()),
         timer:AtomicPtr::new(ptr::null_mut()),built:AtomicBool::new(false) } }
 }
 static SETTINGS:State=State::new();
@@ -107,10 +108,7 @@ pub(crate) unsafe fn back() {
 
 fn clock(state:&State) {
     let label=state.clock.load(Ordering::Acquire);
-    if label.is_null() { return; }
-    let mut text=*b"--:--\0";
-    ui::format_clock(&mut text);
-    unsafe { platform::lvx_label_set_text(label,text.as_ptr()); }
+    unsafe { state.paint.refresh(label); }
 }
 unsafe extern "C" fn support_tick(timer: *mut c_void) {
     for page in [&GROUPS, &PURCHASE, &AGREEMENT] {
@@ -171,6 +169,7 @@ unsafe fn mount(state:&State,id:u16) {
     let title=match id { SETTINGS_ID|TOOLS_ID=>"更多\0",GROUPS_ID=>GROUPS_TITLE,PURCHASE_ID=>"购买扩展包\0",AGREEMENT_ID=>"用户协议\0",_=>"关于\0" };
     let content = scrolling_body(root);
     let header = components::titled_header(root, title.as_bytes(), ui::back_clicked);
+    state.paint.reset();
     state.clock.store(header.clock,Ordering::Release);
     if content.is_null() { return; }
     #[cfg(all(feature="cube-intake", chaos_target_generated))]

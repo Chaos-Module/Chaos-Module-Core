@@ -24,7 +24,11 @@ def check(ap, build, identifier="system_appearance"):
     if theme:
         identifier = "system_appearance"
     pkg = next(p for p in packages if p["id"] == identifier)
-    m = MultiCubeProbe(ap, packages)
+    if identifier == "fps_meter":
+        from run_fps_checks import FpsProbe, exercise
+        m = FpsProbe(ap, packages)
+    else:
+        m = MultiCubeProbe(ap, packages)
     symbols = {
         s["name"]: s["address"]
         for path in (ROOT / "firmwares" / report["target_id"] / "symbols").glob(
@@ -80,12 +84,12 @@ def check(ap, build, identifier="system_appearance"):
     stub("nuttx_mkdir", mkdir)
     stub("nuttx_rename", rename)
 
-    def request(action, status):
-        m.files[pkg[action].encode()] = b"1"
+    def request(action, status, package=pkg):
+        m.files[package[action].encode()] = b"1"
         assert m.advance() == 1_000_000
         m.tick(150)
         assert m.advance() == 1_000_000
-        assert m.files[pkg["load_result"].encode()] == status
+        assert m.files[package["load_result"].encode()] == status
 
     if theme:
         from theme_model import Theme
@@ -146,6 +150,8 @@ def check(ap, build, identifier="system_appearance"):
         ]
         click(button)
 
+    if identifier == "fps_meter":
+        return exercise(m, stub, symbols, tap, request, config, build, pkg)
     if identifier == "gyro_pointer":
         tap("触控点")
         fields = ["启用", "移动灵敏度", "点击确认时间", "点击位移灵敏度", "切页暂停时间"]
@@ -175,6 +181,36 @@ def check(ap, build, identifier="system_appearance"):
         tap("管理截屏")
         assert "other.png" in texts() and "clip.gif" not in texts(), texts()
         assert "other.png.part" not in texts()
+        albums = [b"/data/offlinelog/", b"/data/chaos/media/"]
+        names = [f"img{i:02}.png" for i in range(43)]
+        for i, name in enumerate(names):
+            m.files[albums[int(i >= 18)] + name.encode()] = b"image"
+        names.insert(18, "other.png")
+        tap("刷新")
+        viewport = m.nodes[card(names[0])]["parent"]
+        assert "下一页" not in texts() and "上一页" not in texts()
+
+        def edge(first, forward):
+            shared = names[first if forward else first + 4]
+            anchor = card(shared)
+            m.nodes[viewport].update(scroll_y=1800 if forward else 0,
+                                     scroll_bottom=40 if forward else 1500)
+            m.event(viewport, 12)
+            m.frame()
+            assert card(shared) == anchor
+            assert set(names) & texts() == set(names[first:first+16]), texts()
+            assert not m.directory_records
+
+        for first in range(4, 29, 4):
+            edge(first, True)
+        for first in range(24, 11, -4):
+            edge(first, False)
+        # This row has been retained while its relative action changed.
+        tap("img19.png")
+        assert {"img19.png", "/data/chaos/media"} <= texts(), texts()
+        back()
+        assert "img19.png" in texts()
+        print("ARM media: 44 images across both albums, reverse scroll and retained row tap passed.")
         back()
         tap("管理录屏")
         assert "other.png" not in texts() and "clip.gif" in texts(), texts()

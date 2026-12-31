@@ -130,6 +130,10 @@ struct HostV1 {
     _reserved_log_mask: usize,
     #[cfg(chaos_scoped_files)]
     scoped_files: unsafe extern "C" fn(u32, u32, *mut scoped::Request) -> i32,
+    #[cfg(chaos_application_service)]
+    _reserved_grid_planes: usize,
+    #[cfg(chaos_application_service)]
+    frame_meter: extern "C" fn(u32, Option<crate::fps::Sample>) -> i32,
     #[cfg(chaos_p65)]
     grid_planes: unsafe extern "C" fn(u32, u32, u32, *const f32) -> i32,
     // N67 exposes the verified syslog mask at 252 and scoped files at 256.
@@ -177,7 +181,8 @@ const _: () = {
             && mem::offset_of!(HostV1, local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
-            && mem::size_of::<HostV1>() == 260
+            && mem::offset_of!(HostV1, frame_meter) == 264
+            && mem::size_of::<HostV1>() == 268
     );
     #[cfg(chaos_p65)]
     assert!(
@@ -326,6 +331,10 @@ impl HostV1 {
             _reserved_log_mask: 0,
             #[cfg(chaos_scoped_files)]
             scoped_files: scoped::call,
+            #[cfg(chaos_application_service)]
+            _reserved_grid_planes: 0,
+            #[cfg(chaos_application_service)]
+            frame_meter: crate::fps::configure,
             #[cfg(chaos_p65)]
             grid_planes: platform::watch_display::grid::planes,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
@@ -809,6 +818,8 @@ extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
 }
 
 unsafe fn release_system(owner: u32) {
+    #[cfg(chaos_application_service)]
+    crate::fps::release(owner);
     #[cfg(any(chaos_application_service, chaos_p65))]
     platform::p67_apps::release_reader(owner);
     let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
@@ -956,17 +967,28 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     }
     #[cfg(any(chaos_surface_services, chaos_p65))]
     crate::cube_development::capture::refresh();
+    #[cfg(chaos_application_service)]
+    crate::fps::maintain();
     // Input retirement must run even during a page transition.
     #[cfg(any(chaos_surface_services, chaos_p65))]
     crate::cube_development::maintain_pointer();
     #[cfg(any(chaos_surface_services, chaos_p65))]
     {
         if !crate::page_transition::animating() {
-            platform::watch_display::grid::poll();
-            crate::cube_development::background::tick();
+            // These are launcher decorations, not input or owner lifetimes.
+            // Yield to foreground scrolling, but give long flings a bounded
+            // maintenance pass every fourth poll. Theme jobs keep their deadlines.
+            static mut SKIPPED: u8 = 0;
+            if crate::scroll_indicator::moving() && SKIPPED < 3 {
+                SKIPPED += 1;
+            } else {
+                SKIPPED = 0;
+                platform::watch_display::grid::poll();
+                crate::cube_development::background::tick();
+                #[cfg(chaos_application_service)]
+                platform::p67_display::control::tick();
+            }
             platform::watch_display::theme::tick();
-            #[cfg(chaos_application_service)]
-            platform::p67_display::control::tick();
         }
     }
     #[cfg(any(chaos_application_service, chaos_p65))]

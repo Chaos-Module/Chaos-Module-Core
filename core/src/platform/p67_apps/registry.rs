@@ -276,7 +276,7 @@ pub(super) unsafe fn system(book: &Book, offset: u32, entries: &mut [Entry]) -> 
         if book.find(&pkg).is_some() {
             return;
         }
-        if total >= offset && count < entries.len().min(7) {
+        if total >= offset && count < entries.len() {
             let e = &mut entries[count];
             *e = Entry::EMPTY;
             e.flags = NATIVE | LOCKED;

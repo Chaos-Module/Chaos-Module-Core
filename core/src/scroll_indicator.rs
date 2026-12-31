@@ -57,6 +57,16 @@ unsafe fn find(object: *mut c_void) -> Option<usize> {
     (0..MAX_LISTS).find(|&index| LISTS[index].object == object)
 }
 
+pub(crate) unsafe fn observes(object: *mut c_void) -> bool {
+    find(object).is_some()
+}
+
+/// Follow native drag, fling and recoil. Do not count the visual hold/fade
+/// as interaction; the existing timer ages this without another clock read.
+pub(crate) unsafe fn moving() -> bool {
+    matches!(ACTIVE, Some(_)) && AGE < 96
+}
+
 unsafe fn detach(index: usize) {
     LISTS[index] = List::EMPTY;
     if ACTIVE == Some(index) { stop(); }
@@ -90,8 +100,12 @@ unsafe extern "C" fn event(event: *mut c_void) {
         LISTS[index].attempted = true;
         LISTS[index].visual = ScrollIndicator::create(&backend, LISTS[index].parent, platform::LV_OBJ_FLAG_FLOATING);
     }
-    let Some(visual) = LISTS[index].visual else { return; };
-    if !visual.layout(&backend, viewport, position, remaining) { return; }
+    // Do not borrow LISTS across native layout calls (they can emit events).
+    let Some(mut visual) = LISTS[index].visual else { return; };
+    if !visual.update(&backend, viewport, position, remaining) || LISTS[index].object != object {
+        return;
+    }
+    LISTS[index].visual = Some(visual);
     if ACTIVE != Some(index) { hide(); }
     if TIMER.is_null() { TIMER = platform::lv_timer_create(tick, FRAME_MS, ptr::null_mut()); }
     if TIMER.is_null() { return; }

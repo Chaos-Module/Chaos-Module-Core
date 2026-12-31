@@ -18,6 +18,7 @@ struct Item {
 
 #[derive(Clone, Copy)]
 pub(super) struct Window {
+    status: bool,
     first: u32,
     len: usize,
     top: i32,
@@ -38,7 +39,7 @@ pub(super) unsafe fn refilling() -> bool {
     matches!(REFILL, Some(_))
 }
 
-pub(super) unsafe fn register(owner: u32, before: u32, after: u32) -> i32 {
+pub(super) unsafe fn register(owner: u32, before: u32, after: u32, status: bool) -> i32 {
     if !cube_runtime::is_ui_owner() {
         return -13;
     }
@@ -60,20 +61,25 @@ pub(super) unsafe fn register(owner: u32, before: u32, after: u32) -> i32 {
         return -22;
     }
     let spacer = if let Some(old) = REFILL {
+        if old.status != status { return -22; }
         frame.y = old.top;
         old.spacer
     } else {
-        // Data delivery must also work if all optional indicator slots are busy.
-        platform::lv_obj_add_event_cb(
-            frame.content,
-            observe as *const () as *const c_void,
-            platform::LIST_INDICATOR_EVENTS.0,
-            ptr::null_mut(),
-        );
+        // Reuse the indicator's scroll sample. Keep an independent listener
+        // only when the optional overlay table was full at list creation.
+        if !crate::scroll_indicator::observes(frame.content) {
+            platform::lv_obj_add_event_cb(
+                frame.content,
+                observe as *const () as *const c_void,
+                platform::LIST_INDICATOR_EVENTS.0,
+                ptr::null_mut(),
+            );
+        }
         ITEMS = [None; CAPACITY];
         ptr::null_mut()
     };
     frame.window = Some(Window {
+        status,
         first: list.offset,
         len: 0,
         top: frame.y,
@@ -99,26 +105,57 @@ impl Window {
         value: &[u8],
         action: Option<u16>,
     ) -> u32 {
-        if self.len >= CAPACITY {
-            return 0;
-        }
+        let key = Self::hash(u32::from(action.is_some()), &[title, value]);
+        self.place(y, key, [action], |button, top| {
+            let spec = chaos_ui::InfoCardSpec { title, value, y: top };
+            chaos_ui::wrapping_info_card(&components::backend(), content, spec,
+                action.map(|_| CLICK[button])).map(|(c, h)| (c.surface, h))
+        })
+    }
+
+    fn hash(seed: u32, parts: &[&[u8]]) -> u32 {
+        parts.iter().flat_map(|s| s.iter()).fold(seed, |h, &byte| {
+            h.wrapping_mul(16777619) ^ u32::from(byte)
+        })
+    }
+
+    pub(super) unsafe fn status_card(
+        &mut self, content: *mut c_void, y: &mut i32, labels: [&[u8]; 4],
+        flags: u32, ids: [u32; 3],
+    ) -> i32 {
+        let actions = ids.map(|id| (id != 0).then_some(id as u16));
+        let seed = ids.iter().fold(flags, |v, &id| v.rotate_left(7) ^ id);
+        let [title, value, left, right] = labels;
+        let surface = self.place(y, Self::hash(seed, &labels), actions, |button, top| {
+            let [open, a, b] = core::array::from_fn(|i| actions[i].map(|_| CLICK[button+i]));
+            let spec = chaos_ui::StatusCard {
+                info: chaos_ui::InfoCardSpec { title, value, y: top },
+                captions: [left, right],
+                active: [flags & 1 != 0, flags & 2 != 0],
+                selected: flags & 4 != 0, open, actions: [a, b],
+            };
+            chaos_ui::status_card(&components::backend(), content, spec)
+        });
+        if surface == 0 { -12 } else { 0 }
+    }
+
+    // Keep a card and its action slots together as the window moves.
+    unsafe fn place<const N: usize>(
+        &mut self, y: &mut i32, key: u32, actions: [Option<u16>; N],
+        draw: impl FnOnce(usize, i32) -> Option<(*mut c_void, i32)>,
+    ) -> u32 {
+        let capacity = CAPACITY / N;
+        if self.status != (N == 3) || self.len >= capacity { return 0; }
         let index = self.first + self.len as u32;
-        let slot = index as usize % CAPACITY;
-        let button = PREFIX + slot;
-        let b = components::backend();
-        let key = title
-            .iter()
-            .chain(value)
-            .fold(u32::from(action.is_some()), |h, &byte| {
-                h.wrapping_mul(16777619) ^ u32::from(byte)
-            });
+        let slot = index as usize % capacity;
+        let button = PREFIX + slot * N;
         self.len += 1;
-        ACTIONS[button] = action;
+        for (i, id) in actions.into_iter().enumerate() { ACTIONS[button+i] = id; }
         if let Some(old) = ITEMS[slot].take() {
             if old.index == index && old.key == key {
                 self.correction.get_or_insert(*y - old.y);
                 if old.y != *y {
-                    (b.object_align)(
+                    (components::backend().object_align)(
                         old.surface,
                         chaos_ui::ALIGN_TOP_LEFT,
                         chaos_ui::THEME.card_x,
@@ -131,29 +168,18 @@ impl Window {
             }
             platform::lvx_object_delete(old.surface);
         }
-        let spec = chaos_ui::InfoCardSpec {
-            title,
-            value,
-            y: *y,
-        };
-        let Some((card, height)) =
-            chaos_ui::wrapping_info_card(&b, content, spec, action.map(|_| CLICK[button]))
-        else {
-            return 0;
-        };
-        if card.surface.is_null() {
-            return 0;
-        }
+        let Some((surface, height)) = draw(button, *y) else { return 0; };
+        if surface.is_null() { return 0; }
         let height = height + 8;
         ITEMS[slot] = Some(Item {
             index,
-            surface: card.surface,
+            surface,
             y: *y,
             height,
             key,
         });
         *y += height;
-        card.surface as u32
+        surface as u32
     }
 
     fn direction(self, y: i32, bottom: i32) -> Option<u16> {
@@ -179,6 +205,7 @@ pub(crate) unsafe fn indicator(object: *mut c_void, y: i32, bottom: i32) -> (i32
     else {
         return (y, bottom);
     };
+    schedule(window, y, bottom);
     let remaining = if window.after != 0 {
         bottom.max(PREFETCH + (CAPACITY as i32 / 3) * (chaos_ui::info_card_height(1) + 8))
     } else {
@@ -195,12 +222,15 @@ unsafe extern "C" fn observe(event: *mut c_void) {
         return;
     };
     let object = platform::motion_event_object(event);
-    if view.content != object || view.window.is_none() {
-        return;
+    if view.content == object {
+        if let Some(window) = view.window {
+            schedule(window, platform::list_scroll_y(object), platform::list_scroll_bottom(object));
+        }
     }
-    let y = platform::list_scroll_y(object);
-    let bottom = platform::list_scroll_bottom(object);
-    if view.window.and_then(|w| w.direction(y, bottom)).is_none() {
+}
+
+unsafe fn schedule(window: Window, y: i32, bottom: i32) {
+    if !VISIBLE || DIRTY || !TIMER.is_null() || refilling() || window.direction(y, bottom).is_none() {
         return;
     }
     TIMER = platform::lv_timer_create(refill, 16, ptr::null_mut());
@@ -282,7 +312,8 @@ unsafe extern "C" fn refill(timer: *mut c_void) {
             if row.index < window.first || row.index >= window.first + window.len as u32 {
                 platform::lvx_object_delete(row.surface);
                 ITEMS[i] = None;
-                ACTIONS[PREFIX + i] = None;
+                let stride = if window.status { 3 } else { 1 };
+                for j in 0..stride { ACTIONS[PREFIX + i * stride + j] = None; }
             }
         }
     }

@@ -21,7 +21,18 @@ static STATE: Mutex<State> = Mutex::new(State {
     colors: Vec::new(), filters: Vec::new(),
 });
 
+#[cfg(feature = "cube-intake")]
+mod navigation {
+    pub static mut SWIPES: usize = 0;
+    pub unsafe fn defer_swipe() { SWIPES += 1; }
+    pub unsafe fn pointer_event(_: *mut super::c_void) -> bool { false }
+}
+#[cfg(feature = "cube-intake")]
+mod scroll_indicator { pub fn forget_object(_: *mut super::c_void) {} }
+
 mod platform {
+    pub static mut X: i32 = 0;
+    pub unsafe fn touch_point(_: *mut super::c_void) -> Option<(i32,i32)> { Some((X, 350)) }
     use super::*;
     pub unsafe fn motion_event_object(event: *mut c_void) -> *mut c_void {
         (*(event.cast::<Event>())).object as *mut c_void
@@ -166,5 +177,26 @@ fn feedback_reverses_cancels_and_cleans_up_through_the_production_owner() {
             motion::forget_tree(11 as _);
             motion::forget_tree(12 as _);
         }
+    }
+
+    // Run serially with the existing global motion owner.
+    #[cfg(feature = "cube-intake")]
+    unsafe {
+        for (object, is_key) in [(501usize, true), (502, false)] {
+            motion::register(object as _, 500 as _);
+            motion::background(object as _, 0x262626);
+            motion::bind_press(object as _);
+            if is_key { motion::bind_key_press(object as _, 503 as _); }
+            for dx in [85, -85, 2] {
+                platform::X = 120;
+                event(object, 1);
+                platform::X += dx;
+                event(object, 8);
+                let mut click = Event { object, code: 7 };
+                assert_eq!(motion::accepts_tap(core::ptr::addr_of_mut!(click).cast()), dx == 2);
+                assert_eq!({ navigation::SWIPES }, usize::from(!is_key), "key={is_key}, dx={dx}");
+            }
+        }
+        motion::forget_tree(500 as _);
     }
 }

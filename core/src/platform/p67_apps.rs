@@ -436,7 +436,8 @@ pub(crate) unsafe extern "C" fn command(owner: u32, op: u32, out: *mut Catalog, 
 pub(crate) unsafe fn tick() {
     access::tick();
     let moving =
-        cube_pages::pending_redraw() || cube_pages::transitioning() || crate::navigation::pending();
+        cube_pages::pending_redraw() || cube_pages::transitioning() || crate::navigation::pending()
+        || crate::scroll_indicator::moving();
     let reader = &mut *ptr::addr_of_mut!(READER);
     if reader.owner != 0 {
         if !reader.detail || !cube_pages::visible_owner(reader.owner) {

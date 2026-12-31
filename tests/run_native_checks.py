@@ -183,6 +183,8 @@ def main():
         for name, source, dependencies in tests:
             print(f"[native] {name}", flush=True)
             command = ["rustc", "--edition=2021", "--test", source, "-L", f"dependency={out}", "-o", out / name]
+            if name == "motion_runtime":
+                command += ["--cfg", 'feature="cube-intake"']
             if name == "p65_health":
                 command += ["--cfg", "chaos_p65"]
             if name == "health_views_v3":
