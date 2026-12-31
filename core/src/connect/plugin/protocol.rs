@@ -83,6 +83,7 @@ fn mac(key: &[u8], domain: &[u8], id: u32, op: u8, status: u8, data: &[u8]) -> H
 #[derive(Default)]
 pub struct Session {
     key: [u8; 32],
+    last_hello: [u8; 16],
     peer: u16,
     slot: usize,
     last: u64,
@@ -121,12 +122,21 @@ impl Session {
         mac(key, b"pair", id, HELLO, 0, &body[..18])
             .verify_slice(&body[18..])
             .map_err(|_| Error::Access)?;
+        if let Some(active) = self.current(now) {
+            if active != slot || self.peer != peer {
+                return Err(Error::Busy);
+            }
+            if self.last_hello == body[2..18] {
+                return Err(Error::Sequence);
+            }
+        }
         if nonce == [0; 16] {
             return Err(Error::Io);
         }
         let mut k = mac(key, b"session", id, HELLO, 0, &body[..18]);
         k.update(&nonce);
         self.key = k.finalize().into_bytes().into();
+        self.last_hello.copy_from_slice(&body[2..18]);
         self.peer = peer;
         self.slot = slot;
         self.open = true;

@@ -26,6 +26,23 @@ fn isolation_expiry_and_replay() {
     assert!(session
         .hello(5, 0, 1, &hello, &keys, [4; 16], &mut out)
         .is_ok());
+    assert_eq!(
+        session.hello(5, 1, 1, &hello, &keys, [6; 16], &mut out),
+        Err(Error::Sequence)
+    );
+    assert_eq!(
+        session.hello(6, 1, 1, &hello, &keys, [6; 16], &mut out),
+        Err(Error::Busy)
+    );
+    let mut second = p;
+    second[1] = 1;
+    keys[1] = [8; 16];
+    let other = sign(&keys[1], b"pair", HELLO, &second);
+    assert_eq!(
+        session.hello(5, 1, 1, &other, &keys, [6; 16], &mut out),
+        Err(Error::Busy)
+    );
+    keys[1] = [0; 16];
     let k = sign(&keys[0], b"session", HELLO, &[&p[..], &[4; 16]].concat());
     let cmd = sign(&k[34..], b"request", REMOVE, &1u32.to_le_bytes());
     assert_eq!(session.verify(4, 1, 1, REMOVE, &cmd), Err(Error::Access));
