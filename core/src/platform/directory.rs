@@ -365,6 +365,11 @@ pub(crate) fn open_data_file(path: &[u8], flags: i32) -> Result<File, i32> {
 
 pub(crate) fn open_data_directory_status(path: &[u8], distinguish_missing: bool)
     -> Result<(i32, [u8; DATA_RELATIVE_PATH_BYTES + 7], usize), i32> {
+    // Pairing material is never part of a file browser or remote file grant.
+    if path.eq_ignore_ascii_case(b"chaos/connect")
+        || path.get(..14).is_some_and(|p| p.eq_ignore_ascii_case(b"chaos/connect/")) {
+        return Err(-13);
+    }
     let mut absolute = [0; DATA_RELATIVE_PATH_BYTES + 7];
     absolute[..DATA_ROOT.len()].copy_from_slice(DATA_ROOT);
     let mut end = DATA_ROOT.len();
