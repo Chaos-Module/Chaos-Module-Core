@@ -38,3 +38,8 @@ required-features = ["cube-intake"]
 name = "cube_signature"
 path = "../tests/cube_signature.rs"
 required-features = ["signed-updates"]
+
+[[test]]
+name = "plugin_session"
+path = "../tests/plugin_session.rs"
+required-features = ["cube-intake"]

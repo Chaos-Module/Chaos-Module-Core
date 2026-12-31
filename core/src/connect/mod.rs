@@ -61,20 +61,8 @@ const ASK: u8 = 2;
 const APPROVAL_MS: u64 = 60_000;
 const IDLE_MS: u64 = 15_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub(crate) enum Error {
-    Bad = 1,
-    NotFound = 2,
-    Access = 3,
-    Exists = 4,
-    Busy = 8,
-    Io = 9,
-    Crc = 10,
-    Sequence = 11,
-    Unsupported = 12,
-    TooLarge = 13,
-}
+mod error;
+pub(crate) use error::Error;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mailbox {
