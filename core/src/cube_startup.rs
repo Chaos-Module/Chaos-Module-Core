@@ -1,6 +1,6 @@
 //! Full startup batches. The worker publishes the exact batch before the UI
 //! reports completion. The UI never opens a package file.
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::*};
+use core::sync::atomic::{AtomicU8, Ordering::*};
 
 const SKIP: u8 = 0;
 const WAITING: u8 = 1;
@@ -16,17 +16,19 @@ pub(crate) struct Progress {
     pub next: Option<usize>,
 }
 
+const IDLE: u8 = 0;
+const SCANNING: u8 = 1;
+const LOADING: u8 = 2;
+
 pub(crate) struct Batch<const N: usize> {
-    armed: AtomicBool,
-    visible: AtomicBool,
+    state: AtomicU8,
     slots: [AtomicU8; N],
 }
 
 impl<const N: usize> Batch<N> {
     pub const fn new() -> Self {
         Self {
-            armed: AtomicBool::new(false),
-            visible: AtomicBool::new(false),
+            state: AtomicU8::new(IDLE),
             slots: [const { AtomicU8::new(SKIP) }; N],
         }
     }
@@ -35,7 +37,7 @@ impl<const N: usize> Batch<N> {
     /// re-injection from briefly showing the normal home before the worker has
     /// finished selecting the exact startup batch.
     pub fn arm(&self) {
-        self.armed.store(true, Release);
+        self.state.store(SCANNING, Release);
     }
 
     pub fn begin(&self, include: impl Fn(usize) -> bool) -> bool {
@@ -45,19 +47,20 @@ impl<const N: usize> Batch<N> {
             any |= selected;
             phase.store(if selected { WAITING } else { SKIP }, Relaxed);
         }
-        self.armed.store(false, Release);
-        self.visible.store(any, Release);
+        // Publish the entire selection at once. The UI must never see a
+        // false idle frame between finishing the scan and starting the batch.
+        self.state.store(if any { LOADING } else { IDLE }, Release);
         any
     }
 
     pub fn visible(&self) -> bool {
-        self.visible.load(Acquire)
+        self.state.load(Acquire) == LOADING
     }
     pub fn expected(&self) -> bool {
-        self.armed.load(Acquire) || self.visible()
+        self.state.load(Acquire) != IDLE
     }
     pub fn pending(&self, total: u8) -> Option<Progress> {
-        if self.armed.load(Acquire) && !self.visible() {
+        if self.state.load(Acquire) == SCANNING {
             Some(Progress {
                 total,
                 ready: 0,
@@ -69,8 +72,7 @@ impl<const N: usize> Batch<N> {
         }
     }
     pub fn dismiss(&self) {
-        self.armed.store(false, Release);
-        self.visible.store(false, Release);
+        self.state.store(IDLE, Release);
     }
 
     // Called after process_package, never during the pre-consent storage scan.
@@ -114,5 +116,31 @@ impl<const N: usize> Batch<N> {
             p.total += 1;
         }
         Some(p)
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    #[test]
+    fn early_mount_publication_and_empty_scan() {
+        let b = Batch::<3>::new();
+        assert!(!b.expected());
+        b.arm();
+        assert!(b.expected() && !b.visible());
+        assert_eq!(b.pending(3).unwrap().ready, 0);
+        assert!(b.begin(|i| i == 2));
+        assert!(b.expected() && b.visible() && b.pending(3).is_none());
+        let p = b.progress(|_| false).unwrap();
+        assert_eq!((p.total, p.next), (1, Some(2)));
+        b.observe(2, false, Some(true));
+        assert_eq!(b.progress(|_| false).unwrap().ready, 1);
+        b.dismiss();
+        b.arm();
+        assert!(!b.begin(|_| false));
+        assert!(!b.expected() && b.pending(3).is_none());
+        b.arm();
+        b.dismiss();
+        assert!(!b.expected());
     }
 }

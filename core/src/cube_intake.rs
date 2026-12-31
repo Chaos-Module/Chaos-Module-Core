@@ -119,8 +119,8 @@ pub(crate) fn initialization_progress(active: impl Fn(usize) -> bool) -> Option<
         return None;
     }
     FIRST_RUN
-        .progress(active)
-        .or_else(|| FIRST_RUN.pending(COUNT.min(u8::MAX as usize) as u8))
+        .pending(COUNT.min(u8::MAX as usize) as u8)
+        .or_else(|| FIRST_RUN.progress(active))
 }
 
 #[cfg(chaos_target_generated)]
@@ -143,9 +143,9 @@ pub(crate) fn finish_initialization() {
 fn begin_initialization(slots: &[WorkerSlot]) {
     // prepare() has already resolved storage, deployment and preferences.
     // An approved archive alone does not mean this slot will auto-start.
-    let any = FIRST_RUN.begin(|i| slots[i].auto);
+    let _selected = FIRST_RUN.begin(|i| slots[i].auto);
     #[cfg(chaos_application_service)]
-    if any {
+    if _selected {
         crate::screen_timeout::transfer::begin_initialization();
     } else {
         crate::screen_timeout::transfer::finish_initialization();
@@ -576,6 +576,10 @@ impl WorkerSlot<'_> {
 }
 
 pub fn start() {
+    // On N67 the app can mount before the worker's first storage scan.
+    // Arm here on the UI owner, only after consent has been restored.
+    #[cfg(all(chaos_target_generated, chaos_n67_scoped_files))]
+    arm_initialization();
     // This callback runs once on the UI owner. File IO stays on the worker.
     unsafe {
         let timer = cube_runtime::start();
@@ -592,6 +596,8 @@ pub fn start() {
         if !timer.is_null() {
             platform::lv_timer_del(timer);
         }
+        #[cfg(chaos_target_generated)]
+        finish_initialization();
         for state in &WATCH_STATES {
             state.store(ModuleState::Unavailable as u8, Ordering::Release);
         }

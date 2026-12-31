@@ -229,32 +229,33 @@ def verify(ap,build):
                 style = m.nodes[handle]['style']
                 assert (style[7],style[8]) == (row*32 + col*64,row*55)
     check_letters(False)
-    if not n67:
-        m.frame(4_000)
-        assert not keyboard_panel()['flags'] & (0x8000 | 0x100)
-        # Model an LVGL horizontal scroll followed by a spurious CLICKED.
-        # Let Core handle the actual press/move/release and queued navigation.
-        for start,dx,ch in [(0,85,'w'),(176,85,'t'),(176,-85,'u'),(311,-85,'o')]:
-            target = key_target(ch)
-            keys = viewport((330,170))
-            m.nodes[keys]['scroll_x'] = start
-            before = labels(root)
-            x = 6 + m.nodes[target]['style'][7] + 30 - start
-            m.pointer = (x,327)
-            m.event(target,1)
-            m.pointer = (x+dx,329)
-            m.event(target,2)
-            end = max(0,min(311,start-dx))
-            m.nodes[keys]['scroll_x'] = end
-            m.event(keys,12)
-            m.event(target,8)
-            m.click(target)
-            m.frame();m.tick(150);m.frame(4_000)
-            assert visible(target) and labels(root)==before, (start,dx,ch,labels(root))
-            assert_scroll((330,170),end)
-        m.pointer = (-1,-1)
-        m.nodes[viewport((330,170))]['scroll_x']=176
-        print('P67: left/right key drags in middle and both end stops passed')
+    indev = m.motion_event_address + 0x100 if n67 else 0
+    m.frame(4_000)
+    assert not keyboard_panel()['flags'] & (0x8000 | 0x100)
+    # Model an LVGL horizontal scroll followed by a spurious CLICKED.
+    # Let Core handle the actual press/move/release and queued navigation.
+    for start,dx,ch in [(0,85,'w'),(176,85,'t'),(176,-85,'u'),(311,-85,'o')]:
+        target = key_target(ch)
+        keys = viewport((330,170))
+        m.nodes[keys]['scroll_x'] = start
+        before = labels(root)
+        x = 6 + m.nodes[target]['style'][7] + 30 - start
+        m.pointer = (x,327)
+        m.event(target,1,indev)
+        m.pointer = (x+dx,329)
+        m.event(target,2,indev)
+        end = max(0,min(311,start-dx))
+        m.nodes[keys]['scroll_x'] = end
+        m.event(keys,11 if n67 else 12)
+        m.event(target,8,indev)
+        if n67: m.event(target,7,indev)
+        else: m.click(target)
+        m.frame();m.tick(150);m.frame(4_000)
+        assert visible(target) and labels(root)==before, (start,dx,ch,labels(root))
+        assert_scroll((330,170),end)
+    m.pointer = (-1,-1)
+    m.nodes[viewport((330,170))]['scroll_x']=176
+    print(report['target_id']+': left/right key drags in middle and both end stops passed')
     for letter in 'qw':raw_key(letter)
     m.tick(150);assert_scroll((330,170),176)
     assert 'qw' in labels(root)
@@ -295,21 +296,21 @@ def verify(ap,build):
     back=header_button(6)
     m.click(back);m.tick(150);m.frame(4_000)
     assert {'混合输入测试','qwE “XY'} <= labels(root) and 'qwE “XYr' not in labels(root)
-    if not n67:
-        # Outside the key panel, the Tools canvas must still accept right-swipe.
-        tap(visible_row('混合输入测试'));m.frame(4_000)
-        assert keyboard_panel()['style'][8] == 231
-        m.pointer = (195,152)
-        consumed = m.consumed_swipes
-        m.swipe_direction = 2
-        m.event(root,13)
-        m.swipe_direction = 0
-        m.pointer = (-1,-1)
-        m.frame();m.frame(4_000)
-        assert m.consumed_swipes == consumed + 1
-        assert visible_row('混合输入测试') and 'qwE “XY' in labels(root)
-        assert not any(visible(h) and n.get('size')==(336,249) for h,n in m.nodes.items())
-        print('P67: right-swipe above keyboard returns once and preserves committed text')
+    # Outside the key panel, the Tools canvas must still accept right-swipe.
+    tap(visible_row('混合输入测试'));m.frame(4_000)
+    assert keyboard_panel()['style'][8] == 231
+    m.pointer = (195,152)
+    consumed = m.consumed_swipes
+    m.swipe_direction = 2
+    if n67: m.cpu.mem_write(indev + 0x40, bytes([2 << 4]))
+    m.event(root,12 if n67 else 13,indev)
+    m.swipe_direction = 0
+    m.pointer = (-1,-1)
+    m.frame();m.frame(4_000)
+    assert m.consumed_swipes == consumed + 1
+    assert visible_row('混合输入测试') and 'qwE “XY' in labels(root)
+    assert not any(visible(h) and n.get('size')==(336,249) for h,n in m.nodes.items())
+    print(report['target_id']+': right-swipe above keyboard returns once and preserves committed text')
     tap(visible_row('数字测试'))
     numeric, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,271))
     numeric_editor, = (h for h,n in m.nodes.items() if n['parent']==m.nodes[numeric]['parent']
