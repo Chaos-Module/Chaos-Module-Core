@@ -84,7 +84,6 @@ class Band(MultiCubeProbe):
         self.select("插件权限")
         self.unmount(5, root)
         self.mount(6)
-        self.choose("AstroBox 1")
 
     def choose(self, label):
         parent = self.label(label)["parent"]
@@ -160,7 +159,7 @@ class Band(MultiCubeProbe):
             cpu.reg_write(UC_ARM_REG_R0, 0)
         end = self.symbols["nuttx_usleep"] & ~1
         self.in_plugin = True
-        cpu.emu_start(pc | 1, RETURN, count=3000000)
+        cpu.emu_start(pc | 1, RETURN, count=60000000)
         assert not self.in_plugin and cpu.reg_read(UC_ARM_REG_SP) >= SCRATCH + 0x5000, (
             hex(cpu.reg_read(UC_ARM_REG_PC)),
             hex(cpu.reg_read(UC_ARM_REG_SP)),
@@ -207,10 +206,7 @@ def verify(ap, build, plugin):
     import model, wire
 
     band = Band(ap, build)
-    assert band.visible("生成配对密钥")
-    band.choose("生成配对密钥")
-    assert STORE in band.files, {n["text"] for n in band.nodes.values()}
-    key = band.files[STORE][4:20].hex()
+    assert band.visible("等待插件连接")
     host = SimpleNamespace(
         transport=band,
         device=SimpleNamespace(
@@ -220,7 +216,14 @@ def verify(ap, build, plugin):
     c = model.Controller()
     with tempfile.TemporaryDirectory() as tmp:
         model.credential = lambda addr: tmp + "/fixture.key"
-        c.connect(host, ADDR, key)
+        c.connect(host, None)
+        assert STORE not in band.files
+        band.tick(250)
+        band.choose("AstroBox 1")
+        assert band.visible(c.view["fingerprint"])
+        assert not band.visible("生成配对密钥")
+        key = model.saved(ADDR)
+        assert key and key.hex() not in str(c.view)
         assert c.view["mask"] == 0 and len(c.view["rights"]) == 10
 
         def denied(op, body=b"", expected=3):
@@ -303,14 +306,19 @@ def verify(ap, build, plugin):
         c.connect(host, ADDR)
         assert c.view["mask"] == old
         band.tick(250)
+        band.choose("AstroBox 1")
         band.choose("解除配对")
         band.choose("确认解除")
         try:
-            c.connect(host, ADDR)
+            wire.Link(ADDR).connect(host, key[0], key[1:])
         except wire.Failure as e:
             assert e.code == 3
         else:
             raise AssertionError("revoked pairing accepted")
+        c.clear()
+        c.connect(host, None)
+        assert c.view["mask"] == 0 and model.saved(ADDR) != key
+        denied(wire.INFO)
         print(
             "ARM + V5: pairing, grants, validation, settings, upload, enable, disable, remove, reconnect, persistence and revoke passed"
         )

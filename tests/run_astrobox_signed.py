@@ -11,7 +11,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from run_astrobox_v5 import Band, STORE, ROOT, ADDR
+from run_astrobox_v5 import Band, ROOT, ADDR
 import build
 from toolchain.cube_authoring import package
 from toolchain.signed_cube import create_key, sign
@@ -100,15 +100,15 @@ def check(root, ap, source, plugin):
 
     band = DisabledBand(ap, out)
     band.worker_instruction_budget = 180_000_000
-    band.choose("生成配对密钥")
     host = SimpleNamespace(
         transport=band,
         device=SimpleNamespace(get_connected_device_list=lambda: [{"addr": ADDR}]),
     )
     model.credential = lambda addr: str(root / "pair.key")
     c = model.Controller()
-    c.connect(host, ADDR, band.files[STORE][4:20].hex())
+    c.connect(host, None)
     band.tick(250)
+    band.choose("AstroBox 1")
     for r in c.view["rights"][:5]:
         band.choose(r["name"])
         if r["sensitive"]:
