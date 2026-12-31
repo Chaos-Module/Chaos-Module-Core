@@ -154,7 +154,11 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
     loop {
         let time = monotonic_ms();
         let now = time.unwrap_or(0);
-        let revoked = service.policy.tick(now);
+        let revoked = service.policy.tick(now).unwrap_or(0);
+        if revoked != 0 {
+            service.transfer.reset();
+            super::settings::cancel();
+        }
         let enabled = p67::enabled() && time.is_some() && crate::cube_intake::modules_allowed();
         if enabled != attached || enabled && now >= next {
             unsafe {
@@ -164,7 +168,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             next = now + 1000;
         }
         if !enabled
-            || revoked
+            || revoked == u16::MAX
             || service.session.current(now).is_none() && access::ONLINE.load(Acquire) != 0
         {
             service.reset();
@@ -183,7 +187,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
         delay(if !enabled {
             200_000
         } else if service.session.current(now).is_some() {
-            5_000
+            15_000
         } else {
             50_000
         });

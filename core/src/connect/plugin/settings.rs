@@ -109,6 +109,7 @@ const ITEMS: &[Setting] = &[
 ];
 pub const COUNT: usize = ITEMS.len();
 static VALUES: [AtomicI32; COUNT] = [const { AtomicI32::new(-19) }; COUNT];
+static GENERATION: AtomicU32 = AtomicU32::new(1);
 static JOB: AtomicU32 = AtomicU32::new(0);
 static VALUE: AtomicU32 = AtomicU32::new(0);
 static CODE: AtomicI32 = AtomicI32::new(0);
@@ -139,7 +140,8 @@ pub fn tick() {
     if apply {
         let s = &ITEMS[(job & 255) as usize];
         let v = VALUE.load(Acquire);
-        let rc = if access::allowed(slot as usize, READ | s.right)
+        let owner = ((job >> 8) & 3) as usize;
+        let rc = if access::allowed(owner, READ | s.right)
             && JOB.load(Acquire) == job | RUN
             && (s.min..=s.max).contains(&v)
         {
@@ -203,7 +205,15 @@ pub fn handle(op: u8, body: &[u8], grants: u16, out: &mut Output) -> Result<(), 
                 return Err(Error::Busy);
             }
             VALUE.store(v, Release);
-            JOB.store(256 + i as u32, Release);
+            let generation = GENERATION.fetch_add(1, Relaxed) & 0x7ffff;
+            let owner = access::ONLINE
+                .load(Acquire)
+                .checked_sub(1)
+                .ok_or(Error::Access)?;
+            JOB.store(
+                (generation << 10) | ((owner as u32) << 8) | i as u32 | (1 << 29),
+                Release,
+            );
             Ok(())
         }
         _ => Err(Error::Bad),

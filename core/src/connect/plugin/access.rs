@@ -4,7 +4,7 @@ use crate::{
     connect::Error,
     platform::{self, native_modules as fs, p67_storage as disk},
 };
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::*};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 const ROOT: &[u8] = b"/data/chaos/connect\0";
@@ -14,6 +14,7 @@ const LEN: usize = 4 + 18 * SLOTS;
 const PRESENT: u32 = 1 << 16;
 const GENERATE: u32 = 1 << 17;
 static RECORDS: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+static LOADED: AtomicBool = AtomicBool::new(false);
 static REQUEST: AtomicU32 = AtomicU32::new(0);
 static CODE: [AtomicU8; 16] = [const { AtomicU8::new(0) }; 16];
 static SHOW: AtomicU8 = AtomicU8::new(0);
@@ -21,7 +22,7 @@ pub static ONLINE: AtomicU8 = AtomicU8::new(0);
 pub static FAILED: AtomicU8 = AtomicU8::new(0);
 pub static REV: AtomicU32 = AtomicU32::new(0);
 pub fn busy() -> bool {
-    REQUEST.load(Acquire) != 0
+    !LOADED.load(Acquire) || REQUEST.load(Acquire) != 0
 }
 pub fn mask(slot: usize) -> Option<u16> {
     let r = RECORDS.get(slot)?.load(Acquire);
@@ -137,20 +138,21 @@ impl Policy {
         }
         REV.fetch_add(1, Release);
     }
-    pub fn tick(&mut self, now: u64) -> bool {
+    pub fn tick(&mut self, now: u64) -> Option<u16> {
         if !self.loaded {
             self.loaded = true;
             if self.load().is_err() {
                 FAILED.store(2, Release);
             }
             self.publish();
+            LOADED.store(true, Release);
         }
         if SHOW.load(Acquire) != 0 && now >= self.expires {
             hide()
         }
         let req = REQUEST.load(Acquire);
         if req == 0 {
-            return false;
+            return None;
         }
         let slot = ((req >> 24) - 1) as usize;
         let new = req & GENERATE != 0;
@@ -188,6 +190,14 @@ impl Policy {
         old.zeroize();
         self.publish();
         REQUEST.store(0, Release);
-        result.is_ok() && req & PRESENT == 0 && ONLINE.load(Acquire) as usize == slot + 1
+        if result.is_ok() && ONLINE.load(Acquire) as usize == slot + 1 {
+            Some(if req & PRESENT == 0 {
+                u16::MAX
+            } else {
+                previous & !self.masks[slot]
+            })
+        } else {
+            None
+        }
     }
 }
