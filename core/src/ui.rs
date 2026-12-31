@@ -104,6 +104,31 @@ pub fn style_title() -> usize {
 /// the offset is a constant until a settings module owns it in a later phase.
 const TZ_OFFSET_SECS: i64 = 8 * 3600;
 
+/// One cache per header, reset on every remount, even if LVGL reused a
+/// label address. Only the UI owner paints; timer cadence stays unchanged.
+pub(crate) struct ClockPaint(core::sync::atomic::AtomicU32);
+impl ClockPaint {
+    pub(crate) const fn new() -> Self {
+        Self(core::sync::atomic::AtomicU32::new(0))
+    }
+
+    pub(crate) fn reset(&self) {
+        self.0.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) unsafe fn refresh(&self, label: *mut c_void) {
+        use core::sync::atomic::Ordering::Relaxed;
+        if label.is_null() { return; }
+        let mut text = *b"--:--\0";
+        format_clock(&mut text);
+        let digits = u32::from_le_bytes([text[0], text[1], text[3], text[4]]);
+        if self.0.load(Relaxed) != digits {
+            self.0.store(digits, Relaxed);
+            platform::lvx_label_set_text(label, text.as_ptr());
+        }
+    }
+}
+
 /// Write "HH:MM\0" into `out` (needs 6 bytes). Returns false when the clock is
 /// unavailable, leaving the buffer untouched.
 pub fn format_clock(out: &mut [u8; 6]) -> bool {

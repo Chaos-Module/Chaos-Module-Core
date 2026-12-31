@@ -72,6 +72,44 @@ class CubeProbe(CoreProbe):
         self.fail_activate = False
         self.fail_deactivate = False
         services = {0x0C1AFF60: self.register_driver, 0x0C1D05E8: self.mkdir, 0x0C1D1648: self.rmdir}
+        # The UI timer can request a keep-on session while Cubes load. The
+        # probe has no OS display manager; validate its lifecycle here. The
+        # native service itself is covered by run_screen_timeout_firmware_checks.
+        if self.target == "p67-3.101.043":
+            import tomllib
+            table = Path(__file__).resolve().parents[1] / "firmwares" / self.target / "symbols/screen_timeout.toml"
+            symbols = {sym["name"]: sym["address"] & ~1 for sym in tomllib.loads(table.read_text("utf8"))["symbol"]}
+            self.keep_session = None
+            self.keep_state = None
+
+            def create(name):
+                assert self.ui_phase and self.keep_session is None
+                assert self.name(name) == b"ChaosConnect.Cube"
+                self.keep_session = self.alloc(32)
+                self.keep_state = "created"
+                return self.keep_session
+
+            def keep(handle, mode):
+                assert self.ui_phase and self.keep_session == handle and self.keep_state == "created"
+                assert mode == 1
+                self.keep_state = "configured"
+                return 0
+
+            def start(handle, wake):
+                assert self.ui_phase and self.keep_session == handle and self.keep_state == "configured"
+                assert wake == 0
+                self.keep_state = "started"
+                return 0
+
+            def destroy(handle):
+                assert self.ui_phase and self.keep_session == handle and self.keep_state == "started"
+                self.keep_session = self.keep_state = None
+                return self.free(handle)
+
+            services.update({symbols["screen_session_create"]: create,
+                             symbols["screen_session_set_keepon"]: keep,
+                             symbols["screen_session_start"]: start,
+                             symbols["screen_session_destroy"]: destroy})
         self.services.update(services)
         for address in services:
             self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
@@ -188,7 +226,7 @@ class CubeProbe(CoreProbe):
         assert self.ui_phase
         host = cpu.reg_read(UC_ARM_REG_R0)
         size, abi, owner, open_page, redraw = struct.unpack("<5I", cpu.mem_read(host, 20))
-        expected_size = getattr(self, "expected_host_size", 260)
+        expected_size = getattr(self, "expected_host_size", 268)
         assert (size, abi) == (expected_size, 1) and owner > 0 and open_page & redraw & 1
         assert struct.unpack("<I", cpu.mem_read(host + 144, 4))[0] & 1  # request_styled_input, Thumb function pointer
         self.lifecycle.append(("activate", host, owner))
@@ -314,7 +352,9 @@ class CubeUiProbe(CubeProbe):
         self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=0x0C201FE0, end=0x0C201FE0)
 
     def clock_gettime(self, clock_id, out):
-        assert self.ui_phase
+        # The .043 startup worker and UI both time the screen lease with
+        # CLOCK_MONOTONIC. Realtime rendering remains UI-only.
+        assert (self.target == "p67-3.101.043" and clock_id == 1) or (self.ui_phase)
         self.cpu.mem_write(out, struct.pack("<qi", 91680, 0))
         return 0
 

@@ -48,10 +48,7 @@ unsafe fn finish(f: &mut Render, ids: &[u32], height: i32) -> i32 {
 }
 
 pub(super) unsafe extern "C" fn status_card(owner: u32, data: *const Status) -> i32 {
-    let frame = match reserve(owner, 3) {
-        Ok(f) => f,
-        Err(e) => return e,
-    };
+    if !cube_runtime::is_ui_owner() { return -13; }
     if data.is_null() || !data.is_aligned() {
         return -22;
     }
@@ -67,6 +64,16 @@ pub(super) unsafe extern "C" fn status_card(owner: u32, data: *const Status) -> 
         text(spec.right, 32),
     ) else {
         return -22;
+    };
+    #[cfg(chaos_target_generated)]
+    if let Some(frame) = (&mut *ptr::addr_of_mut!(RENDER)).as_mut().filter(|f| f.owner == owner) {
+        if let Some(window) = &mut frame.window {
+            return window.status_card(frame.content, &mut frame.y, [title, value, left, right], spec.flags, ids);
+        }
+    }
+    let frame = match reserve(owner, 3) {
+        Ok(f) => f,
+        Err(e) => return e,
     };
     #[cfg(any(chaos_application_service, chaos_p65))]
     if let Some(h) = status_rows::defer(frame, spec.flags, [title, value, left, right]) {
@@ -100,6 +107,11 @@ pub(super) unsafe extern "C" fn styled_pair(
     b: u32,
     active: u32,
 ) -> i32 {
+    // Refill retains the original batch controls and their action slots.
+    #[cfg(chaos_target_generated)]
+    if scrolling::refilling() && cube_runtime::is_ui_owner()
+        && (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|f| f.owner == owner && f.window.is_none())
+    { return 0; }
     let f = match reserve(owner, 2) {
         Ok(f) => f,
         Err(e) => return e,

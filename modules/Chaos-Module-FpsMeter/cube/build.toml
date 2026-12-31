@@ -1,0 +1,6 @@
+schema = 1
+source = "cube/main.c"
+targets = ["p67-3.101.043"]
+
+[icon]
+shared = "chaos"

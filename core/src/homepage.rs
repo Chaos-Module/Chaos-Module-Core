@@ -11,6 +11,7 @@ static mut LOADING: Option<initializing::Page> = None;
 static mut ROOT: *mut c_void = ptr::null_mut();
 static mut BODY_ROOT: *mut c_void = ptr::null_mut();
 static mut CONTENT: *mut c_void = ptr::null_mut();
+static CLOCK_PAINT: ui::ClockPaint = ui::ClockPaint::new();
 static mut CLOCK: *mut c_void = ptr::null_mut();
 static mut TIMER: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
@@ -129,6 +130,12 @@ unsafe fn rebuild() {
     DIRTY = false;
 }
 pub(crate) unsafe fn repaint() {
+    paint(true);
+}
+
+// A timer refresh samples after painting, so it must not also sample in
+// rebuild. A standalone owner repaint still populates new cards immediately.
+unsafe fn paint(sample_new: bool) {
     if !VISIBLE {
         return;
     }
@@ -143,6 +150,7 @@ pub(crate) unsafe fn repaint() {
         }
         replace_gate();
         GATED = false;
+        CLOCK_PAINT.reset();
         CLOCK = components::home_header(ROOT).clock;
     }
     #[cfg(chaos_target_generated)]
@@ -151,28 +159,32 @@ pub(crate) unsafe fn repaint() {
     }
     if DIRTY {
         rebuild();
-        cube_readouts::refresh();
+        if sample_new { cube_readouts::refresh(); }
     }
 }
 unsafe extern "C" fn tick(timer: *mut c_void) {
     if timer.is_null() || timer != TIMER || !VISIBLE {
         return;
     }
+    // /proc sampling competes with motion on the UI thread. Defer only
+    // periodic readouts, never initial paint, consent or startup progress.
+    #[cfg(chaos_target_generated)]
+    if !DIRTY && !GATED && crate::scroll_indicator::moving() {
+        CLOCK_PAINT.refresh(CLOCK);
+        return;
+    }
     refresh();
 }
 unsafe fn refresh() {
-    repaint();
-    if !CLOCK.is_null() {
-        let mut text = *b"--:--\0";
-        ui::format_clock(&mut text);
-        platform::lvx_label_set_text(CLOCK, text.as_ptr());
-    }
+    paint(false);
+    CLOCK_PAINT.refresh(CLOCK);
     cube_readouts::refresh();
 }
 pub unsafe fn mount(root: *mut c_void) {
     if root.is_null() {
         return;
     }
+    CLOCK_PAINT.reset();
     ROOT = root;
     CONTENT = ptr::null_mut();
     DIRTY = true;
