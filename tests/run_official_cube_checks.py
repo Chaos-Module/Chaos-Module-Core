@@ -29,6 +29,12 @@ class MultiCubeProbe(MotionProbe):
         self.managed.update((CATALOG+b'.stage',SNAPSHOT+b'.stage',STATUS_REPLY+b'.stage',
                              b'/data/chaos/disable-touch-palm.cfg.tmp',
                              b'/data/chaos/core-registration.state'))
+    def clock_gettime(self,clock_id,out):
+        if clock_id == 1:  # Cube initialization and transfer lease use monotonic time.
+            seconds,ms=divmod(self.milliseconds,1000)
+            self.cpu.mem_write(out,struct.pack('<qi',seconds,ms*1_000_000))
+            return 0
+        return super().clock_gettime(clock_id,out)
     def open(self,pointer,flags):
         path=self.name(pointer)
         if flags==0x1c01:
@@ -131,6 +137,12 @@ def main():
                       '/proc/fs/usage':b'littlefs 128M 48M 80M /data\n'}.items():put(path,body)
     m.mount(0)
     assert 'CPU占用' not in names()
+    # This fixture starts with no bundled files, then delivers all approved
+    # archives below. Follow the actual partial-startup UI before delivery.
+    if '部分模块未能加载' in names():
+        m.select('进入首页')
+        m.tick(150)
+        assert '部分模块未能加载' not in names()
     for item in packages:
         assert item['id'].encode() in m.files[key('/data/chaos/cube.catalog')]
         put(item['inbox'],archives[item['id']])
