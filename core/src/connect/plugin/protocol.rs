@@ -1,4 +1,4 @@
-//! Authenticated CCN1 extension. A key is provisioned on the watch, never by a packet.
+//! Authenticated CCN1 extension. Only the local watch UI can grant rights to a new identity.
 use crate::connect::Error;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -21,9 +21,44 @@ pub const SETTINGS: u8 = 0x8c;
 pub const SET: u8 = 0x8d;
 pub const RESULT: u8 = 0x8e;
 pub const PROGRESS: u8 = 0x8f;
+pub const INTRO: u8 = 0x90;
 pub const TAG: usize = 32;
 pub const SLOTS: usize = 3;
 pub const IDLE: u64 = 30_000;
+
+/// X25519 on the system link. The public keys and assigned index are bound to
+/// the secret used by the existing HELLO proof. No grants are assigned here.
+pub fn introduce(
+    scalar: [u8; 32],
+    request: &[u8],
+    slot: u8,
+) -> Result<([u8; 32], [u8; 16]), Error> {
+    use curve25519_dalek::montgomery::MontgomeryPoint;
+    use sha2::Digest;
+    if request.len() != 33 || slot as usize >= SLOTS {
+        return Err(Error::Bad);
+    }
+    if request[0] != VERSION {
+        return Err(Error::Unsupported);
+    }
+    let peer = MontgomeryPoint(request[1..].try_into().unwrap());
+    let mut shared = peer.mul_clamped(scalar).to_bytes();
+    if shared == [0; 32] {
+        return Err(Error::Access);
+    }
+    let public = MontgomeryPoint::mul_base_clamped(scalar).to_bytes();
+    let mut digest = Sha256::new()
+        .chain_update(b"CCN1-intro")
+        .chain_update(request)
+        .chain_update([slot])
+        .chain_update(public)
+        .chain_update(shared)
+        .finalize();
+    shared.zeroize();
+    let key = digest[..16].try_into().unwrap();
+    digest.as_mut_slice().zeroize();
+    Ok((public, key))
+}
 
 pub struct Right {
     pub bit: u16,

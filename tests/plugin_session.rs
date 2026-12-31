@@ -84,3 +84,18 @@ fn rights_fail_closed() {
     assert!(required(0x50).is_err());
     assert!(check(0xffff, 0x8000).is_err());
 }
+
+#[test]
+fn introduction_rejects_bad_versions_and_requires_a_contributory_peer() {
+    let mut request = [0; 33];
+    assert_eq!(introduce([3; 32], &request, 0), Err(Error::Unsupported));
+    request[0] = VERSION;
+    assert_eq!(introduce([3; 32], &request, 0), Err(Error::Access));
+    request[1] = 9;
+    let (public, key) = introduce([3; 32], &request, 0).unwrap();
+    assert_ne!(key, [0; 16]);
+    assert_ne!(public, [0; 32]);
+    assert_ne!(key, introduce([3; 32], &request, 1).unwrap().1);
+    assert_eq!(introduce([3; 32], &request, 3), Err(Error::Bad));
+    assert!(required(INTRO).is_err());
+}

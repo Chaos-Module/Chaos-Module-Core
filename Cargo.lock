@@ -39,6 +39,7 @@ dependencies = [
  "chaos-module-resource-monitor",
  "chaos-sdk",
  "chaos-ui",
+ "curve25519-dalek",
  "ed25519-dalek",
  "hmac",
  "pbkdf2",

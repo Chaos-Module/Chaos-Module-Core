@@ -11,9 +11,10 @@ crate-type = ["staticlib"]
 display-432x514 = ["chaos-ui/display-432x514"]
 p2-probe = ["dep:sha2", "dep:chaos-module-resource-monitor"]
 signed-updates = ["cube-intake", "dep:ed25519-dalek"]
-cube-intake = ["dep:sha2", "dep:hmac", "dep:pbkdf2", "dep:zeroize"]
+cube-intake = ["dep:sha2", "dep:hmac", "dep:pbkdf2", "dep:zeroize", "dep:curve25519-dalek"]
 
 [dependencies]
+curve25519-dalek = { version = "=4.1.3", default-features = false, optional = true }
 chaos-sdk = { path = "../sdk" }
 chaos-module-resource-monitor = { path = "../modules/Chaos-Module-ResourceMonitor", optional = true }
 chaos-ui = { path = "../modules/Chaos-UI-Components" }
