@@ -29,7 +29,7 @@ isa = "thumb"
 calling_convention = "arm-aapcs"
 prototype = "void *(uint16_t handle)"
 status = "static_recovered"
-evidence = "Exact AP entry 07494b68... (32 bytes match). Walks the connection list at 0x200AEF40 and returns the session for a connection handle."
+evidence = "Exact AP entry 07494b68... (32 bytes match). Walks the separate session list at 0x200AEF64 and returns the session for a connection handle."
 
 [[symbol]]
 name = "l2_crypto"
