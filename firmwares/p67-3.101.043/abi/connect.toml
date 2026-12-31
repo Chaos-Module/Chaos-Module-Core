@@ -1,0 +1,11 @@
+schema = 1
+target_id = "p67-3.101.043"
+status = "static_recovered"
+device_status = "NOT_PROBED"
+# 7D5954/7D59F4, node+12, handle+6. 7D63F0 checks length+1 < mtu.
+connections = 0x200E16B8
+rx_callback_offset = 12
+mtu_offset = 0x52
+l2_channel = 1
+l2_opcode = 2
+packet_size = 28

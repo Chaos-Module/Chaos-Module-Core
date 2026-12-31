@@ -1,0 +1,38 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "l2_rx"
+address = 0x0C7D6E6D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t, uint8_t, uint8_t, void *, uint16_t)"
+status = "static_recovered"
+evidence = "043 AP 7D737A loads 7D73E0 into r2, 7D67FC and 7D689C install at +12. 7D6E6C saves channel, opcode and data and reads length from caller SP."
+
+[[symbol]]
+name = "l2_send"
+address = 0x0C7D719D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *, const struct l2_packet *)"
+status = "static_recovered"
+evidence = "043 AP 7D719C loads handle +14, packet +0/+1/+8/+4 and 7D7224..34 forwards +24/+20/+16/+12 to SAR. Encrypted send modifies the caller buffer."
+
+[[symbol]]
+name = "l2_session"
+address = 0x0C7D7E95
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint16_t)"
+status = "static_recovered"
+evidence = "043 AP 7D6E7C calls 7D7E94, compares handle at +14 and returns session or null."
+
+[[symbol]]
+name = "l2_crypto"
+address = 0x0C7D46A5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *, int, uint16_t, const void *, void *)"
+status = "static_recovered"
+evidence = "043 AP 7D6EF2..7D6F02 and 7D7290..9E call the native session service with the fifth buffer argument at SP, nonzero on error."
