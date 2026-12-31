@@ -1,0 +1,12 @@
+schema = 1
+target_id = "p65-3.100.031"
+status = "static_recovered"
+device_status = "NOT_PROBED"
+# CA9B518 and CA9BF78 follow +4 links, then node+12 and handle+6.
+# CA9C462 stores the callbacks at +8/+12. CA9BFA2 compares len+1 to MTU.
+connections = 0x3C3CFBE0
+rx_callback_offset = 12
+mtu_offset = 0x52
+l2_channel = 1
+l2_opcode = 2
+packet_size = 28

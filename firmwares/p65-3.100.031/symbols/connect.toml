@@ -1,0 +1,38 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "l2_rx"
+address = 0x0CA9CA01
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t, uint8_t, uint8_t, void *, uint16_t)"
+status = "static_recovered"
+evidence = "031 AP CA9CEEE passes the CA9CF54 literal as r2 to CA9C3BC. CA9C462 stores the receiver at connection+12. CA9CA0C reads the fifth argument as u16."
+
+[[symbol]]
+name = "l2_send"
+address = 0x0CA9CD0D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *, const struct l2_packet *)"
+status = "static_recovered"
+evidence = "CA9CD18 reads session+14. CA9CD60..CDA4 loads opcode, channel, length and payload and forwards packet +24/+20/+16/+12 to CA9BF54. CA9CE44 copies encrypted bytes back into caller storage."
+
+[[symbol]]
+name = "l2_session"
+address = 0x0CA9DA1D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(uint16_t)"
+status = "static_recovered"
+evidence = "CA9CA10 calls CA9DA1C. The session list at 3C3CFC04 uses +4 links and a u16 handle at +14. Miss returns null."
+
+[[symbol]]
+name = "l2_crypto"
+address = 0x0CA9A251
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *, int, uint16_t, const void *, void *)"
+status = "static_recovered"
+evidence = "Stock receive CA9CA9E..CA9CAAE and transmit CA9CDFE..CA9CE0C pass session, direction, size, source and a destination at SP to the system frame service. Zero means success."
