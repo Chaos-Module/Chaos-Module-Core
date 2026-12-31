@@ -12,12 +12,11 @@ const STORE: &[u8] = b"/data/chaos/connect/plugins.bin\0";
 const TEMP: &[u8] = b"/data/chaos/connect/plugins.new\0";
 const LEN: usize = 4 + 18 * SLOTS;
 const PRESENT: u32 = 1 << 16;
-const GENERATE: u32 = 1 << 17;
+static IDENTITY: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+static EXPECTED: AtomicU32 = AtomicU32::new(0);
 static RECORDS: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
 static LOADED: AtomicBool = AtomicBool::new(false);
 static REQUEST: AtomicU32 = AtomicU32::new(0);
-static CODE: [AtomicU8; 16] = [const { AtomicU8::new(0) }; 16];
-static SHOW: AtomicU8 = AtomicU8::new(0);
 pub static ONLINE: AtomicU8 = AtomicU8::new(0);
 pub static FAILED: AtomicU8 = AtomicU8::new(0);
 pub static REV: AtomicU32 = AtomicU32::new(0);
@@ -34,7 +33,7 @@ pub fn allowed(slot: usize, need: u16) -> bool {
         && ONLINE.load(Acquire) as usize == slot + 1
         && mask(slot).is_some_and(|v| check(v, need).is_ok())
 }
-pub fn change(slot: usize, value: Option<u16>) {
+pub fn change(slot: usize, revision: u32, value: Option<u16>) {
     if slot >= SLOTS || busy() {
         return;
     }
@@ -43,32 +42,16 @@ pub fn change(slot: usize, value: Option<u16>) {
         None => 0,
         _ => return,
     };
-    let action = if bits != 0 && mask(slot).is_none() {
-        GENERATE | PRESENT
-    } else {
-        bits
-    };
-    REQUEST.store(((slot as u32 + 1) << 24) | action, Release);
+    EXPECTED.store(revision, Relaxed);
+    REQUEST.store(((slot as u32 + 1) << 24) | bits, Release);
 }
-pub fn hide() {
-    SHOW.store(0, Release);
-    for b in &CODE {
-        b.store(0, Relaxed)
+pub fn fingerprint(slot: usize) -> [u8; 9] {
+    let number = IDENTITY[slot].load(Acquire);
+    let mut text = [0; 9];
+    for (n, b) in text[..8].iter_mut().enumerate() {
+        *b = b"0123456789abcdef"[((number >> (28 - 4 * n)) & 15) as usize];
     }
-    REV.fetch_add(1, Release);
-}
-pub fn display(slot: usize) -> Option<[u8; 33]> {
-    if SHOW.load(Acquire) as usize != slot + 1 {
-        return None;
-    }
-    let mut text = [0; 33];
-    let digits = b"0123456789abcdef";
-    for (n, b) in CODE.iter().enumerate() {
-        let v = b.load(Relaxed) as usize;
-        text[n * 2] = digits[v >> 4];
-        text[n * 2 + 1] = digits[v & 15];
-    }
-    (SHOW.load(Acquire) as usize == slot + 1).then_some(text)
+    text
 }
 pub fn random() -> Result<[u8; 16], Error> {
     let mut key = [0; 16];
@@ -84,10 +67,68 @@ pub fn random() -> Result<[u8; 16], Error> {
 pub struct Policy {
     pub keys: [[u8; 16]; SLOTS],
     masks: [u16; SLOTS],
-    expires: u64,
+    // A new key stays in memory until the user actually grants a right.
+    guest: Option<usize>,
+    pending: Option<(usize, u16, u64)>,
     loaded: bool,
 }
 impl Policy {
+    pub fn discard_guest(&mut self) {
+        if let Some(slot) = self.guest.take() {
+            self.keys[slot].zeroize();
+            if self.pending.take().is_none() {
+                self.publish();
+            }
+        }
+    }
+    pub fn begin(
+        &mut self,
+        peer: u16,
+        now: u64,
+        request: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        if busy() {
+            return Err(Error::Busy);
+        }
+        if FAILED.load(Acquire) == 2 {
+            return Err(Error::Io);
+        }
+        self.discard_guest();
+        let slot = self
+            .keys
+            .iter()
+            .position(|key| *key == [0; 16])
+            .ok_or(Error::Exists)?;
+        let mut secret = zeroize::Zeroizing::new([0; 32]);
+        secret[..16].copy_from_slice(&random()?);
+        secret[16..].copy_from_slice(&random()?);
+        let (public, key) = introduce(*secret, request, slot as u8)?;
+        self.keys[slot] = key;
+        self.masks[slot] = 0;
+        self.guest = Some(slot);
+        self.pending = Some((slot, peer, now + IDLE));
+        out[0] = slot as u8;
+        out[1..33].copy_from_slice(&public);
+        Ok(33)
+    }
+    pub fn check_peer(&self, peer: u16, payload: &[u8]) -> Result<(), Error> {
+        if let Some((slot, owner, _)) = self.pending {
+            if payload.get(1) == Some(&(slot as u8)) && peer != owner {
+                return Err(Error::Access);
+            }
+        }
+        Ok(())
+    }
+    pub fn authenticated(&mut self, slot: usize) {
+        if self.guest == Some(slot) {
+            if self.pending.take().is_some() {
+                self.publish();
+            }
+        } else {
+            self.discard_guest();
+        }
+    }
     fn load(&mut self) -> Result<(), i32> {
         if !platform::directory::ensure_directory(ROOT) {
             return Err(-5);
@@ -114,6 +155,9 @@ impl Policy {
         let mut data = zeroize::Zeroizing::new([0u8; LEN + 32]);
         data[..4].copy_from_slice(b"CAP1");
         for (i, row) in data[4..LEN].chunks_exact_mut(18).enumerate() {
+            if self.guest == Some(i) && self.masks[i] == 0 {
+                continue;
+            }
             row[..16].copy_from_slice(&self.keys[i]);
             row[16..].copy_from_slice(&self.masks[i].to_le_bytes());
         }
@@ -127,8 +171,10 @@ impl Policy {
     }
     fn publish(&self) {
         for i in 0..SLOTS {
+            let digest = Sha256::digest(self.keys[i]);
+            IDENTITY[i].store(u32::from_be_bytes(digest[..4].try_into().unwrap()), Release);
             RECORDS[i].store(
-                if self.keys[i] == [0; 16] {
+                if self.keys[i] == [0; 16] || self.pending.is_some_and(|(n, _, _)| n == i) {
                     0
                 } else {
                     PRESENT | self.masks[i] as u32
@@ -147,38 +193,34 @@ impl Policy {
             self.publish();
             LOADED.store(true, Release);
         }
-        if SHOW.load(Acquire) != 0 && now >= self.expires {
-            hide()
+        if self.pending.is_some_and(|(_, _, until)| now >= until) {
+            self.discard_guest()
         }
         let req = REQUEST.load(Acquire);
         if req == 0 {
             return None;
         }
         let slot = ((req >> 24) - 1) as usize;
-        let new = req & GENERATE != 0;
+        if EXPECTED.load(Relaxed) != REV.load(Acquire) || mask(slot).is_none() {
+            REQUEST.store(0, Release);
+            return None;
+        }
         let mut old = self.keys[slot];
         let previous = self.masks[slot];
         let result = (|| {
             if FAILED.load(Acquire) == 2 {
                 return Err(-5);
             }
-            if new {
-                self.keys[slot] = random().map_err(|_| -5)?;
-            } else if req & PRESENT == 0 {
+            if req & PRESENT == 0 {
                 self.keys[slot].zeroize()
             }
             self.masks[slot] = req as u16;
             self.save()
         })();
         if result.is_ok() {
-            hide();
             FAILED.store(0, Release);
-            if new {
-                for (b, v) in CODE.iter().zip(self.keys[slot]) {
-                    b.store(v, Relaxed)
-                }
-                self.expires = now + 120_000;
-                SHOW.store(slot as u8 + 1, Release);
+            if self.guest == Some(slot) {
+                self.guest = None;
             }
         } else {
             self.keys[slot] = old;

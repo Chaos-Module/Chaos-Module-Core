@@ -48,6 +48,7 @@ struct Service {
 impl Service {
     fn reset(&mut self) {
         self.session.close();
+        self.policy.discard_guest();
         access::ONLINE.store(0, Release);
         self.transfer.reset();
         settings::cancel();
@@ -62,7 +63,14 @@ impl Service {
     ) -> Result<(u8, usize), Error> {
         let id = q.id;
         let op = q.op;
+        if op == INTRO {
+            if self.session.current(now).is_some() {
+                return Err(Error::Busy);
+            }
+            return self.policy.begin(peer, now, q.payload, out).map(|n| (0, n));
+        }
         if op == HELLO {
+            self.policy.check_peer(peer, q.payload)?;
             let n = self.session.hello(
                 peer,
                 now,
@@ -76,7 +84,7 @@ impl Service {
             settings::cancel();
             let slot = self.session.current(now).ok_or(Error::Access)?;
             access::ONLINE.store(slot as u8 + 1, Release);
-            access::hide();
+            self.policy.authenticated(slot);
             return Ok((0, n));
         }
         let (slot, data) = self.session.verify(peer, now, id, op, q.payload)?;

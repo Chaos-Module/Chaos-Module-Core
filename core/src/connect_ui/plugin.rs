@@ -28,6 +28,7 @@ pub(super) struct Editor {
     revision: u32,
     online: u8,
     busy: bool,
+    dirty: bool,
     offset: i32,
 }
 impl Editor {
@@ -38,6 +39,7 @@ impl Editor {
             revision: u32::MAX,
             online: 0,
             busy: false,
+            dirty: true,
             offset: 0,
         }
     }
@@ -57,7 +59,7 @@ unsafe fn action(event: *mut c_void, change: impl FnOnce(&mut Editor)) {
         platform::list_scroll_y(page.body)
     };
     change(edit);
-    edit.revision = u32::MAX;
+    edit.dirty = true;
 }
 unsafe extern "C" fn choose<const I: usize>(event: *mut c_void) {
     action(event, |e| {
@@ -66,19 +68,7 @@ unsafe extern "C" fn choose<const I: usize>(event: *mut c_void) {
     })
 }
 unsafe extern "C" fn list(event: *mut c_void) {
-    action(event, |e| {
-        access::hide();
-        *e = Editor::new()
-    })
-}
-unsafe extern "C" fn pair(event: *mut c_void) {
-    action(event, |e| {
-        if let Some(i) = e.slot {
-            if access::mask(i).is_none() {
-                access::change(i, Some(0))
-            }
-        }
-    })
+    action(event, |e| *e = Editor::new())
 }
 unsafe extern "C" fn toggle<const I: usize>(event: *mut c_void) {
     action(event, |e| {
@@ -92,7 +82,7 @@ unsafe extern "C" fn toggle<const I: usize>(event: *mut c_void) {
         if r.sensitive && mask & r.bit == 0 {
             e.confirm = Some(I)
         } else {
-            access::change(i, Some(mask ^ r.bit))
+            access::change(i, e.revision, Some(mask ^ r.bit))
         }
     })
 }
@@ -102,7 +92,7 @@ unsafe extern "C" fn agree(event: *mut c_void) {
             return;
         };
         if let Some(mask) = access::mask(i) {
-            access::change(i, RIGHTS.get(n).map(|r| mask | r.bit));
+            access::change(i, e.revision, RIGHTS.get(n).map(|r| mask | r.bit));
         }
     })
 }
@@ -114,11 +104,11 @@ pub(super) unsafe fn refresh(page: &mut Page) {
     let rev = access::REV.load(Acquire);
     let online = access::ONLINE.load(Acquire);
     let busy = access::busy();
-    if (e.revision, e.online, e.busy) == (rev, online, busy) && !page.body.is_null() {
+    if !e.dirty && (e.revision, e.online, e.busy) == (rev, online, busy) && !page.body.is_null() {
         return;
     }
     if !page.body.is_null() {
-        if e.revision != u32::MAX && e.confirm.is_none() {
+        if !e.dirty && e.confirm.is_none() {
             e.offset = platform::list_scroll_y(page.body)
         }
         platform::lvx_object_delete(page.body);
@@ -131,6 +121,10 @@ pub(super) unsafe fn refresh(page: &mut Page) {
     if parent.is_null() {
         return;
     }
+    if e.revision != rev {
+        e.confirm = None;
+    }
+    e.dirty = false;
     e.revision = rev;
     e.online = online;
     e.busy = busy;
@@ -165,7 +159,7 @@ pub(super) unsafe fn refresh(page: &mut Page) {
         }
     }
     let state = |i: usize| match access::mask(i) {
-        None => "未配对\0",
+        None => "等待插件连接\0",
         Some(0) if online as usize == i + 1 => "已连接 · 未授权\0",
         Some(0) => "离线 · 未授权\0",
         Some(_) if online as usize == i + 1 => "已连接\0",
@@ -174,7 +168,17 @@ pub(super) unsafe fn refresh(page: &mut Page) {
     let Some(i) = e.slot else {
         let clicks: [Click; SLOTS] = [choose::<0>, choose::<1>, choose::<2>];
         for n in 0..SLOTS {
-            y += info(y, NAMES[n], state(n).as_bytes(), Some(clicks[n]));
+            if access::mask(n).is_some() {
+                y += info(y, NAMES[n], state(n).as_bytes(), Some(clicks[n]));
+            }
+        }
+        if y == ui::HEADER_H + 6 {
+            info(
+                y,
+                "等待插件连接\0",
+                "在 AstroBox 连接手环后打开 Chaos Connect，插件会自动出现在这里\0".as_bytes(),
+                None,
+            );
         }
         return;
     };
@@ -198,15 +202,12 @@ pub(super) unsafe fn refresh(page: &mut Page) {
     }
     y += info(y, NAMES[i], state(i).as_bytes(), Some(list));
     if let Some(mask) = access::mask(i) {
-        if let Some(code) = access::display(i) {
-            y += info(y, "配对密钥\0", &code, None);
-            y += info(
-                y,
-                "请勿分享\0",
-                "仅显示两分钟。输入插件后再授权\0".as_bytes(),
-                None,
-            );
-        }
+        y += info(
+            y,
+            "插件标识 · 授权前请核对\0",
+            &access::fingerprint(i),
+            None,
+        );
         let clicks: [Click; 10] = [
             toggle::<0>,
             toggle::<1>,
@@ -247,19 +248,15 @@ pub(super) unsafe fn refresh(page: &mut Page) {
     } else {
         y += info(
             y,
-            "首次授权\0",
-            "密钥仅交给可信插件。配对后逐项授权\0".as_bytes(),
+            "等待插件连接\0",
+            "打开 AstroBox 中的 Chaos Connect 即可自动连接\0".as_bytes(),
             None,
         );
-        button(y, "生成配对密钥\0", pair);
     }
     button(y + 100, "返回插件列表\0", list);
     if e.offset > 0 {
         platform::list_scroll_to_y(parent, e.offset)
     }
-}
-pub(super) fn pause() {
-    access::hide()
 }
 pub(super) fn start() -> bool {
     service::start()

@@ -83,8 +83,6 @@ impl Page {
     unsafe fn pause(&mut self) {
         #[cfg(chaos_target_generated)]
         crate::motion::settle();
-        #[cfg(chaos_application_service)]
-        if self.plugin { plugin::pause(); }
         self.visible = false;
         if !self.timer.is_null() {
             platform::lv_timer_del(self.timer);
