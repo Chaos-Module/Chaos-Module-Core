@@ -435,7 +435,8 @@ impl<'a, F: Mailboxes> Session<'a, F> {
             (reply, state.closed)
         };
         if let Some(size) = reply {
-            send(&self.response[..size]);
+            // A SAR frame already has a length. Only the serial carrier uses the u32 prefix.
+            send(&self.response[4..size]);
         }
         if closed {
             self.disconnect();
