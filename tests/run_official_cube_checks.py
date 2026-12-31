@@ -69,6 +69,21 @@ class MultiCubeProbe(MotionProbe):
         return super().on_activate(cpu,address,size,data)
 
 
+def n67_ui_probe(ap, packages, build, *, first_run=False):
+    m = N67MotionProbe(ap, packages[0]['module_path'])
+    if first_run:
+        del m.files["/data/chaos/agreement.cfg"]
+    # Firmware occupies four of the eight physical regions before Core.
+    # The previous {7} fixture hid exhaustion after the third Cube.
+    m.regions = {0, 1, 2, 3}
+    m.cpu.mem_write(0x200B5CA0, b'\x01\x01\x01')  # firmware default: palm on
+    assert m.stage({'n67-stage1.bin':(build/'assets/n67-stage1.bin').read_bytes()},
+                   (build/'assets/chaos_core.n67b').read_bytes())[0]==0
+    m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
+    assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
+    return m
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ap',type=Path);parser.add_argument('build',type=Path)
@@ -93,15 +108,7 @@ def main():
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']
     n67=report['device_id']=='n67'
     if n67:
-        m=N67MotionProbe(ap,packages[0]['module_path'])
-        # Firmware occupies four of the eight physical regions before Core.
-        # The previous {7} fixture hid exhaustion after the third Cube.
-        m.regions = {0, 1, 2, 3}
-        m.cpu.mem_write(0x200B5CA0, b'\x01\x01\x01')  # firmware default: palm on
-        assert m.stage({'n67-stage1.bin':(args.build/'assets/n67-stage1.bin').read_bytes()},
-                       (args.build/'assets/chaos_core.n67b').read_bytes())[0]==0
-        m.phase='ui';m.owner(True);m.cpu.mem_write(0x20003000,b'R')
-        assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
+        m=n67_ui_probe(ap,packages,args.build)
         assert m.advance()==1_000_000
     else:
         verify_connect_pages(ap,packages[0],args.build)
