@@ -6,6 +6,8 @@ P67 的字体、桌面图标、Chaos 应用图标和重启开关见[字体与图
 
 默认内置键盘、模块管理专属测试入口与公共输入接口见[键盘 Cube](keyboard.md)。
 
+[AstroBox V5](astrobox-v5.md) 记录 P67 043 的连接、权限、设置与 Cube 传输。
+
 标准 Core 的管理入口、全量安装与默认启用见 [Cube 插件管理](cube-management.md)。
 文件管理0.5.0的图片/文本/HEX查看、删除确认与可选SDK尾表见 [文件查看与删除](file-tools.md)。
 
