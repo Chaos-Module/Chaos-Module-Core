@@ -123,7 +123,7 @@ unsafe fn each_connection(mut visit: impl FnMut(usize, u16, usize)) {
         if !ram(node) || node == head {
             return;
         }
-        let link = read(node + NODE_NEXT);
+        let link = read(node + if cfg!(chaos_application_service) { 4 } else { NODE_NEXT });
         let conn = read(node + NODE_CONN);
         if ram(conn) {
             let handle = ptr::read_volatile((conn + CONN_HANDLE) as *const u16);
@@ -277,4 +277,40 @@ pub(crate) fn chunk_for(mtu: u16, cap: u16) -> u16 {
     } else {
         room
     }
+}
+
+/// On 043, only the stock receiver may be substituted. Resolve live slots
+/// afresh while scheduling is locked. Never keep a discarded connection pointer.
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn plugin_receiver(ours: usize, enabled: bool) -> bool {
+    let lock: unsafe extern "C" fn() -> i32 = core::mem::transmute(SYMBOLS.nuttx_sched_lock);
+    let unlock: unsafe extern "C" fn() -> i32 = core::mem::transmute(SYMBOLS.nuttx_sched_unlock);
+    if lock() != 0 { return false; }
+    let mut live = false;
+    let stock = SYMBOLS.l2_rx;
+    // SAR walks backwards from head.prev. It links new nodes at the front.
+    let head = abi::CONNECTIONS;
+    let mut node = read(head + 4);
+    for _ in 0..MAX_NODES {
+        if node == head || !ram(node) { break; }
+        let conn = read(node + NODE_CONN);
+        if ram(conn) {
+            let field = conn + abi::RX_CALLBACK_OFFSET;
+            let old = read(field);
+            if old == stock || old == ours {
+                let new = if enabled { ours } else { stock };
+                if old != new { write(field, new); }
+                live |= enabled;
+            }
+        }
+        node = read(node + 4);
+    }
+    unlock();
+    live
+}
+
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn default_receive(handle: u16, args: RxArgs) {
+    let rx: unsafe extern "C" fn(u16, u8, u8, *mut c_void, u16) = core::mem::transmute(SYMBOLS.l2_rx);
+    rx(handle, args.channel, args.opcode, args.payload, args.len);
 }

@@ -12,6 +12,8 @@ mod delivery;
 pub(crate) mod n67;
 #[cfg(all(feature = "cube-intake", not(chaos_lvgl8), chaos_target_generated))]
 pub(crate) mod p67;
+#[cfg(all(feature="cube-intake", chaos_application_service))]
+pub(crate) mod plugin;
 pub(crate) mod serial;
 mod wire;
 
