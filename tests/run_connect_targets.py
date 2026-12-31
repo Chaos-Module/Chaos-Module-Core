@@ -36,6 +36,7 @@ STOP, DATA, SESSION = 0x20100000, 0x20101000, 0x20102000
 DIR = b"/data/chaos/connect"
 STORE = DIR + b"/plugins.bin"
 TEMP = DIR + b"/plugins.new"
+INCOMING = DIR + b"/incoming.cube"
 ADDR = "connected-device"
 
 
@@ -111,6 +112,8 @@ class Watch:
             "nuttx_write",
             "nuttx_fsync",
             "nuttx_rename",
+            "nuttx_unlink",
+            "nuttx_errno_location",
             "capture_lseek",
             "l2_crypto",
             "l2_send",
@@ -170,7 +173,8 @@ class Watch:
             return bytes(cpu.mem_read(p, 80)).split(b"\0")[0]
 
         if name == "nuttx_usleep":
-            assert not self.locked and not self.handles
+            assert not self.locked
+            assert all(f == INCOMING for f, _ in self.handles.values())
             self.slept = True
             cpu.emu_stop()
         elif name == "brightness_apply":
@@ -197,23 +201,31 @@ class Watch:
             if file == b"/dev/urandom":
                 self.files[file] = os.urandom(16)
             if b & 2:
-                assert file == TEMP and c == 0o600
+                assert file in (TEMP, INCOMING) and c == 0o600
                 self.files[file] = b""
             if file not in self.files:
                 assert file == STORE
                 value = -2
             else:
-                value = 5
+                value = 6 if file == INCOMING else 5
                 assert value not in self.handles
                 self.handles[value] = [file, 0]
         elif name == "nuttx_close":
             del self.handles[a]
         elif name == "nuttx_write":
-            assert self.handles[a][0] == TEMP
-            self.files[TEMP] += bytes(cpu.mem_read(b, c))
+            file = self.handles[a][0]
+            assert file in (TEMP, INCOMING)
+            self.files[file] += bytes(cpu.mem_read(b, c))
             value = c
         elif name == "nuttx_fsync":
-            assert self.handles[a][0] == TEMP
+            assert self.handles[a][0] in (TEMP, INCOMING)
+        elif name == "nuttx_unlink":
+            assert path(a) == INCOMING and 6 not in self.handles
+            if self.files.pop(INCOMING, None) is None:
+                value = -1
+        elif name == "nuttx_errno_location":
+            value = SESSION + 256
+            self.put(value, 2)  # ENOENT
         elif name == "nuttx_rename":
             assert (path(a), path(b)) == (TEMP, STORE)
             self.files[STORE] = self.files.pop(TEMP)
@@ -358,7 +370,14 @@ def verify(ap, build, plugin):
         c.step(host)
         assert c.view["settings"][0]["value"] == 321
         assert [m["id"] for m in c.view["modules"]] == watch.catalog
-        c.preview((build / "brightness.cube").read_bytes())
+        package = (build / "brightness.cube").read_bytes()
+        c.preview(package)
+        c.begin(host, c.view["preview"]["sha256"])
+        while c.job == "transfer":
+            c.step(host)
+        assert c.job == "verify" and not watch.handles
+        assert watch.files[INCOMING] == package
+        # Leave the job unclaimed so revocation must discard the staged file.
         legacy = wire.packet(9, 1, b"CCA1")
         watch.receive(legacy)
         if watch.n67:
@@ -368,6 +387,7 @@ def verify(ap, build, plugin):
         else:
             assert watch.forwarded[-1] == (7, 1, 2, legacy)
         watch.grant(0)
+        assert INCOMING not in watch.files and not watch.handles
         c.sync(host)
         assert c.view["mask"] == 0 and "info" not in c.view
         c.disconnect(host)
@@ -380,7 +400,7 @@ def verify(ap, build, plugin):
         print(
             info["target"],
             "ARM Connect: shared routing, V5 enrollment, grants, catalog, "
-            "UI settings, Cube preview, reconnect and callback restoration passed",
+            "UI settings, Cube upload and cleanup, reconnect and callback restoration passed",
         )
 
 
