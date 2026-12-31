@@ -446,7 +446,7 @@ unsafe extern "C" fn toggle_connection(event: *mut c_void) {
     if page.visible && core_pages::clicked(event) {
         page.failed = !p67::set_enabled(!p67::enabled());
         #[cfg(chaos_application_service)]
-        if p67::enabled() { plugin::start(); }
+        if p67::enabled() && !plugin::start() { page.failed = true; }
     }
 }
 

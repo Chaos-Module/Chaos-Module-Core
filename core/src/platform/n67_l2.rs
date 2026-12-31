@@ -1,12 +1,6 @@
-//! N67 SAR layer-2 transport facts for ChaosConnect.
-//!
-//! The watch never gets its own SPP socket on this firmware: the phone session
-//! is owned by the binding service, so private app traffic has to ride the
-//! system transport the way the Canopus and timetable ports do. Every address
-//! and offset below comes from `firmwares/n67-3.1.190/{symbols,abi}`, whose
-//! entries were matched byte-for-byte against the exact AP; nothing here is a
-//! guess (see ADR-015).
-//!
+//! SAR layer-2 transport for N67 and the P67 043 plugin carrier.
+//! Each target supplies its own verified profile, offsets and bindings.
+//! N67 uses this for ChaosConnect. P67 keeps Android SPP separate.
 //! This module only speaks the transport. Decoding, approval and file work stay
 //! in `connect::`.
 use crate::generated_symbols::{connect as abi, SYMBOLS};
