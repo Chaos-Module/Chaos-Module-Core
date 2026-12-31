@@ -33,6 +33,11 @@ pub(crate) fn plugin_catalog(i: usize, out: &mut Output) -> Result<(), Error> {
     out.byte(DEPLOYED[i].load(Ordering::Acquire))?;
     out.u32(p.archive.size as u32)?;
     out.bytes(&p.archive.digest)?;
+    #[cfg(feature = "signed-updates")]
+    if p.detached() {
+        out.u32(UPDATE_POLICY.baseline)?;
+        out.u32(cube_runtime::HOST_SIZE as u32)?;
+    }
     out.text(p.id)?;
     out.text(p.name)?;
     out.text(p.version)?;
