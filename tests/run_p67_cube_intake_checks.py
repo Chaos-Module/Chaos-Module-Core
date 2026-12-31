@@ -348,33 +348,9 @@ class CubeUiProbe(CubeProbe):
     def __init__(self, ap, package):
         super().__init__(ap, package)
         Gallery.install_gui_model(self)
-        # The UI dispatch timer also services the initialization keep-awake lease.
-        self.lease = None
-        for address, service in ((0x0CA72A54, self.create_lease), (0x0CA72D64, self.keep_on),
-                                 (0x0CA72B6C, self.start_lease), (0x0CA72ACC, self.destroy_lease)):
-            self.services[address] = service
-            self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=address, end=address)
+        # CubeProbe already models the four keep-awake calls on 043.
         self.services[0x0C201FE0] = self.clock_gettime
         self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=0x0C201FE0, end=0x0C201FE0)
-
-    def create_lease(self, name):
-        assert self.ui_phase and self.lease is None and self.name(name) == b"ChaosConnect.Cube"
-        self.lease = self.alloc(32)
-        return self.lease
-
-    def keep_on(self, handle, mode):
-        assert self.ui_phase and handle == self.lease and mode == 1
-        return 0
-
-    def start_lease(self, handle, wake):
-        assert self.ui_phase and handle == self.lease and wake == 0
-        return 0
-
-    def destroy_lease(self, handle):
-        assert self.ui_phase and handle == self.lease
-        self.free(handle)
-        self.lease = None
-        return 0
 
     def clock_gettime(self, clock_id, out):
         # The .043 startup worker and UI both time the screen lease with
