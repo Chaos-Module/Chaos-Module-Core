@@ -12,6 +12,9 @@ use crate::{
 use chaos_ui::InfoCardSpec;
 use core::{ffi::c_void, ptr};
 
+#[cfg(chaos_application_service)]
+mod plugin;
+
 pub(crate) const CONNECT_ID: u16 = 5;
 pub(crate) const APPROVAL_ID: u16 = 6;
 const UPDATE_MS: u32 = 250;
@@ -37,6 +40,10 @@ enum View {
 }
 
 struct Page {
+    #[cfg(chaos_application_service)]
+    plugin: bool,
+    #[cfg(chaos_application_service)]
+    editor: plugin::Editor,
     root: *mut c_void,
     body_root: *mut c_void,
     body: *mut c_void,
@@ -54,6 +61,10 @@ struct Page {
 impl Page {
     const fn new() -> Self {
         Self {
+            #[cfg(chaos_application_service)]
+            plugin: false,
+            #[cfg(chaos_application_service)]
+            editor: plugin::Editor::new(),
             root: ptr::null_mut(),
             body_root: ptr::null_mut(),
             body: ptr::null_mut(),
@@ -72,6 +83,8 @@ impl Page {
     unsafe fn pause(&mut self) {
         #[cfg(chaos_target_generated)]
         crate::motion::settle();
+        #[cfg(chaos_application_service)]
+        if self.plugin { plugin::pause(); }
         self.visible = false;
         if !self.timer.is_null() {
             platform::lv_timer_del(self.timer);
@@ -107,6 +120,11 @@ pub extern "C" fn on_create(page: *mut c_void, root: *mut c_void, _: *mut c_void
             *page = Page::new();
             page.root = root;
             page.supported = p67::supported();
+            #[cfg(chaos_application_service)]
+            if approval && plugin::take() {
+                page.plugin = true;
+                page.failed = !plugin::start();
+            }
             if approval {
                 page.epoch = p67::pending().or_else(p67::authorized_epoch);
                 page.selected = crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
@@ -117,6 +135,8 @@ pub extern "C" fn on_create(page: *mut c_void, root: *mut c_void, _: *mut c_void
                 } else {
                     "Connect\0"
                 };
+                #[cfg(chaos_application_service)]
+                let title = if page.plugin { "插件权限\0" } else { title };
                 page.body_root = chaos_ui::page_surface(&components::backend(), root);
                 let header = components::titled_header(root, title.as_bytes(), ui::back_clicked);
                 page.clock = header.clock;
@@ -180,6 +200,8 @@ unsafe extern "C" fn connect_tick(timer: *mut c_void) {
         if let Some(epoch) = p67::pending() {
             if state.epoch != Some(epoch) {
                 state.epoch = Some(epoch);
+                #[cfg(chaos_application_service)]
+                plugin::android();
                 core_pages::open(APPROVAL_ID);
                 return;
             }
@@ -191,6 +213,8 @@ unsafe extern "C" fn connect_tick(timer: *mut c_void) {
 unsafe extern "C" fn approval_tick(timer: *mut c_void) {
     let state = &mut *ptr::addr_of_mut!(APPROVAL);
     if state.visible && state.timer == timer {
+        #[cfg(chaos_application_service)]
+        if state.plugin { refresh(state, true); return; }
         // A replacement phone must never inherit the actions already on screen.
         // A blank permissions page may pick up its first request only.
         if state.epoch.is_none() {
@@ -210,6 +234,8 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
         ui::format_clock(&mut clock);
         platform::lvx_label_set_text(page.clock, clock.as_ptr());
     }
+    #[cfg(chaos_application_service)]
+    if page.plugin { plugin::refresh(page); return; }
     let view = if approval {
         View::Approval(match page.epoch {
             None => Approval::Missing,
@@ -316,6 +342,8 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                     label.as_bytes(),
                     Some(toggle_discovery),
                 );
+                chaos_ui::action_card_with_height(&b, page.body, top + 404, 70,
+                    "插件权限\0".as_bytes(), Some(plugin::open));
                 page.view = Some(view);
                 return;
             }
@@ -333,6 +361,9 @@ unsafe fn refresh(page: &mut Page, approval: bool) {
                 title.as_bytes(),
                 Some(open_approval),
             );
+            #[cfg(chaos_application_service)]
+            chaos_ui::action_card_with_height(&b, page.body, top + 404, 70,
+                "插件权限\0".as_bytes(), Some(plugin::open));
         }
         View::Approval(approval, selected) => {
             let value = match approval {
@@ -414,6 +445,8 @@ unsafe extern "C" fn toggle_connection(event: *mut c_void) {
     let page = &mut *ptr::addr_of_mut!(CONNECT);
     if page.visible && core_pages::clicked(event) {
         page.failed = !p67::set_enabled(!p67::enabled());
+        #[cfg(chaos_application_service)]
+        if p67::enabled() { plugin::start(); }
     }
 }
 
@@ -426,6 +459,8 @@ unsafe extern "C" fn toggle_discovery(event: *mut c_void) {
 
 unsafe extern "C" fn open_approval(event: *mut c_void) {
     if core_pages::clicked(event) && (*ptr::addr_of!(CONNECT)).visible {
+        #[cfg(chaos_application_service)]
+        plugin::android();
         (*ptr::addr_of_mut!(CONNECT)).epoch = p67::pending();
         (*ptr::addr_of_mut!(APPROVAL)).selected =
             crate::connect::grants::CUBES | crate::connect::grants::CAPTURES;
