@@ -66,7 +66,7 @@ def load(cpu, elf):
         return {
             name.removeprefix("chaos_core::"): int(addr, 16)
             for line in table.splitlines()
-            if " chaos_core::" in line
+            if " chaos_core::" in line or " chaos_ui::page_surface" in line
             for addr, _, name in [line.split(maxsplit=2)]
         }
 
@@ -100,12 +100,17 @@ class Watch:
             for s in tomllib.loads(f.read_text()).get("symbol", [])
         }
         lock = "terminal_sched_" if self.n67 else "nuttx_sched_"
+        attr = "nuttx_pthread_attr_" if self.n67 else "nuttx_spawnattr_"
         for name in (
+            attr + "init",
+            attr + "setstacksize",
             "brightness_apply",
             "calendar_localtime",
             *([] if self.n67 else ["display_get_default"]),
             "nuttx_clock_gettime",
             "nuttx_usleep",
+            "nuttx_pthread_create" if self.n67 else "nuttx_task_spawn",
+            "lv_timer_create",
             "nuttx_open",
             "nuttx_read",
             "nuttx_close",
@@ -123,6 +128,14 @@ class Watch:
         ):
             pc = fw[name] & ~1
             cpu.hook_add(UC_HOOK_CODE, self.service, name, begin=pc, end=pc)
+        for name in (
+            "components::titled_header",
+            "chaos_ui::page_surface",
+            "core_pages::clicked",
+        ):
+            pc = self.core[name]
+            cpu.hook_add(UC_HOOK_CODE, self.service, name, begin=pc, end=pc)
+        self.tasks = []
         self.brightness = fw["brightness_state"] + 16
         self.put(self.brightness, 100)
         self.stock = fw["l2_rx"]
@@ -177,6 +190,32 @@ class Watch:
             assert all(f == INCOMING for f, _ in self.handles.values())
             self.slept = True
             cpu.emu_stop()
+        elif name.endswith("attr_init"):
+            self.attr = a
+        elif name.endswith("attr_setstacksize"):
+            assert a == self.attr and b == (16384 if self.n67 else 8192)
+        elif name == "nuttx_task_spawn":
+            assert d == self.attr
+            task = path(a)
+            assert task in (b"chaos.connect", b"chaos.plugin") and not c and not fifth
+            self.tasks.append(b)
+            value = len(self.tasks)
+        elif name == "nuttx_pthread_create":
+            assert (
+                b == self.attr
+                and c == self.core["platform::native_modules::worker"] | 1
+            )
+            self.tasks.append(d)
+            self.put(a, len(self.tasks))
+        elif name == "lv_timer_create":
+            assert b == 250 and not c
+            value = SESSION + 512
+        elif name == "core_pages::clicked":
+            value = int(a == SESSION + 768)
+        elif name == "components::titled_header":
+            self.put(a, 0, 0, 0, 0)  # PageHeader without live widgets
+        elif name == "chaos_ui::page_surface":
+            value = 0
         elif name == "brightness_apply":
             assert a == 321
             self.put(self.brightness, a)
@@ -326,7 +365,21 @@ def verify(ap, build, plugin):
     import wire
 
     watch = Watch(ap, build)
-    watch.cpu.mem_write(watch.enabled, b"\1")
+    page = watch.core["app::CONNECT_DESC"]
+    toggle = watch.core["connect_ui::toggle_connection"]
+    click = SESSION + 768
+    watch.run(watch.core["connect_ui::on_create"], page, SESSION + 1024, 0)
+    watch.run(watch.core["connect_ui::on_resume"], page)
+    build_addr = watch.profile["boot_identity"]["build_address"]
+    original = bytes(watch.cpu.mem_read(build_addr, 1))
+    watch.cpu.mem_write(build_addr, b"?")
+    watch.run(toggle, click)
+    assert not watch.tasks and not watch.cpu.mem_read(watch.enabled, 1)[0]
+    watch.cpu.mem_write(build_addr, original)
+    watch.run(toggle, click)
+    android = "connect::" + ("n67" if watch.n67 else "p67") + "::worker"
+    assert watch.tasks == [watch.plugin | 1, watch.core[android] | 1], watch.tasks
+    assert watch.cpu.mem_read(watch.enabled, 1)[0]
     watch.turn()
     rx = watch.core["connect::plugin::carrier::receive"] | 1
     assert list(map(watch.word, watch.slots)) == [rx, rx, STOP | 1]
@@ -394,7 +447,8 @@ def verify(ap, build, plugin):
         c.connect(host, None)
         assert c.view["online"] and c.view["mask"] == 0
         watch.put(watch.slots[1], STOP | 1)  # a different receiver took ownership
-        watch.cpu.mem_write(watch.enabled, b"\0")
+        watch.run(toggle, click)
+        assert not watch.cpu.mem_read(watch.enabled, 1)[0]
         watch.turn()
         assert list(map(watch.word, watch.slots)) == [watch.stock, STOP | 1, STOP | 1]
         print(
