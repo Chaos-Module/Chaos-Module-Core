@@ -352,7 +352,9 @@ class CubeUiProbe(CubeProbe):
         self.cpu.hook_add(UC_HOOK_CODE, self.run_service, begin=0x0C201FE0, end=0x0C201FE0)
 
     def clock_gettime(self, clock_id, out):
-        assert self.ui_phase
+        # The .043 startup worker and UI both time the screen lease with
+        # CLOCK_MONOTONIC. Realtime rendering remains UI-only.
+        assert (self.target == "p67-3.101.043" and clock_id == 1) or (self.ui_phase)
         self.cpu.mem_write(out, struct.pack("<qi", 91680, 0))
         return 0
 

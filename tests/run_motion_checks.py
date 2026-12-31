@@ -53,7 +53,9 @@ class MotionProbe(CubeUiProbe):
         return super().gui(name, a, b, c, d)
 
     def clock_gettime(self, clock_id, out):
-        assert self.ui_phase and clock_id == 0
+        # The .043 startup worker and UI both time the screen lease with
+        # CLOCK_MONOTONIC. Realtime rendering remains UI-only.
+        assert (self.target == "p67-3.101.043" and clock_id == 1) or (self.ui_phase and clock_id == 0)
         seconds, milliseconds = divmod(self.milliseconds, 1_000)
         self.cpu.mem_write(out, struct.pack('<qi', seconds, milliseconds * 1_000_000))
         return 0
