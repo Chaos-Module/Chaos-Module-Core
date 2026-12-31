@@ -31,7 +31,8 @@ static int32_t catalog(uint32_t o,uint32_t source,uint32_t off,cube_directory_en
     pages++;
     for(int i=0;i<9;i++) {
         out[i].kind=CUBE_DIRECTORY_FILE;
-        strcpy((char*)out[i].name,i==0?"chaos-a.png":"other.png");
+        const char *name=i==0?"chaos-a.png":"other.png";
+        memcpy(out[i].name,name,strlen(name)+1);
     }
     return off?1:9;
 }

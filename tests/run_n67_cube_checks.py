@@ -242,7 +242,7 @@ class IntakeMachine(ModuleMachine):
         self.cpu.hook_del(self.firmware_hook)
         for address in self.functions:
             self.cpu.hook_add(UC_HOOK_CODE, self.hook, begin=address, end=address)
-        self.page_count = 6
+        self.page_count = 8  # Includes ChaosConnect and its approval page.
         self.task_slot = next(s["address"] for s in self.bindings if s["name"] == "nuttx_running_task")
         self.directories = {"/data", "/data/photos"}
         self.files["/data/photos/note.txt"] = SAMPLE

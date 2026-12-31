@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 
 from toolchain.cube_authoring import native_archive, package
-from toolchain.cube_package import PACKAGE_ID, inspect_package
+from toolchain.cube_package import PACKAGE_ID, inspect_package, prepare_device_package
 from toolchain.imagegen import decode_for_verify
 
 
@@ -200,7 +200,15 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
                 verify_fps(repository)
             else:
                 pinned(repository, module["revision"])
-            output.write_bytes(staged.read_bytes())
+            if target == "n67-3.1.190":
+                # N67 delivery adds a derived image. Pin the actual distributed
+                # bytes, after checking the original against the build digest.
+                # Intake must still reject any modified or caller-supplied file.
+                report, archive = prepare_device_package(
+                    staged, firmware, expected_sha256=report["package_sha256"])
+                output.write_bytes(archive)
+            else:
+                output.write_bytes(staged.read_bytes())
             if approved_hashes is not None:
                 approved_hashes[identifier] = report["package_sha256"]
         report.update(supported_targets=module["supported_targets"], source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
