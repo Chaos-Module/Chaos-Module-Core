@@ -539,6 +539,7 @@ local function deploy_resource(name, dest)
     if TARGET_DEVICE ~= "n67" then
       return false, "io直读通道不可用(" .. tostring(_G._p67_io_recover_result) .. ")"
     end
+    -- @CHAOS_N67_COPY_BEGIN@
     -- N67 3.1.190 没有 p67-v4 的控制 io.open 通道；保留原有 NSH cp/mv
     -- 暂存路径，并在 mv 提交前用清单的 size 与 Adler-32 校验暂存文件。
     local failures = {}
@@ -564,6 +565,7 @@ local function deploy_resource(name, dest)
     end
     append_log("[调试] 全部候选源失败: " .. table.concat(failures, " | "))
     return false, "cp部署失败: " .. name
+    -- @CHAOS_N67_COPY_END@
   end
   local sources = {}
   if read_source_prefix then sources[#sources + 1] = read_source_prefix .. name end

@@ -501,6 +501,13 @@ def direct_asset_directory(device_id: str, firmware_version: str) -> str | None:
 def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = (), resource_bytes: list[tuple[str, bytes]] | None = None) -> str:
     if source.count("false -- @CHAOS_READ_TARGET@") != 1:
         raise ValueError("missing or duplicate loader identity check")
+    # The N67-only fallback must never ship in either P67 image.
+    start, end = "-- @CHAOS_N67_COPY_BEGIN@", "-- @CHAOS_N67_COPY_END@"
+    if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
+        raise ValueError("invalid N67 copy markers")
+    before, block = source.split(start)
+    fallback, after = block.split(end)
+    source = before + (fallback if device_id == "n67" else "") + after
     # Only v4 uses the restricted watchface environment. Keep its compatibility
     # code out of the 3.101.043 and N67 installer binaries.
     start, end = "-- @CHAOS_P67_V4_BEGIN@", "-- @CHAOS_P67_V4_END@"
