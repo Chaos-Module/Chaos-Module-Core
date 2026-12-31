@@ -92,7 +92,7 @@ class Watch:
             cpu.mem_map(base, (len(ap) + 4095) & ~4095)
             cpu.mem_write(base, ap)
         cpu.mem_map(0x20000000, 0x200000)
-        cpu.mem_map(0x3C000000, 0x400000)
+        cpu.mem_map(0x3C000000, 0x600000)
         fw = {
             s["name"]: s["address"]
             for f in (folder / "symbols").glob("*.toml")
@@ -100,6 +100,9 @@ class Watch:
         }
         lock = "terminal_sched_" if self.n67 else "nuttx_sched_"
         for name in (
+            "brightness_apply",
+            "calendar_localtime",
+            *([] if self.n67 else ["display_get_default"]),
             "nuttx_clock_gettime",
             "nuttx_usleep",
             "nuttx_open",
@@ -117,6 +120,8 @@ class Watch:
         ):
             pc = fw[name] & ~1
             cpu.hook_add(UC_HOOK_CODE, self.service, name, begin=pc, end=pc)
+        self.brightness = fw["brightness_state"] + 16
+        self.put(self.brightness, 100)
         self.stock = fw["l2_rx"]
         self.contexts = {}
         self.files = {DIR: b""}
@@ -168,8 +173,16 @@ class Watch:
             assert not self.locked and not self.handles
             self.slept = True
             cpu.emu_stop()
+        elif name == "brightness_apply":
+            assert a == 321
+            self.put(self.brightness, a)
+        elif name == "calendar_localtime":
+            self.put(b, 0, 30, 11, 8, 5, 126)
+            value = b
+        elif name == "display_get_default":
+            value = 0
         elif name == "nuttx_clock_gettime":
-            assert a == 1
+            assert a in (0, 1)
             cpu.mem_write(
                 b, struct.pack("<qi", *divmod(self.clock * 1000000, 1000000000))
             )
@@ -325,7 +338,10 @@ def verify(ap, build, plugin):
             assert exc.code == 3
         else:
             raise AssertionError("unapproved device read")
-        watch.grant(model.DEVICE | model.LIST | model.LIVE | model.INSTALL | model.READ)
+        watch.grant(
+            model.DEVICE | model.LIST | model.LIVE | model.INSTALL | model.READ | 256
+        )
+        watch.run(watch.core["cube_runtime::dispatch_ui"], 0)
         c.sync(host)
         info = c.view["info"]
         for field, key in [
@@ -335,7 +351,12 @@ def verify(ap, build, plugin):
             ("firmware", "firmware_version"),
         ]:
             assert info[field] == watch.profile[key], info
-        assert len(c.view["settings"]) == 9
+        assert len(c.view["settings"]) == 9 and c.view["settings"][0]["value"] == 100
+        c.command(host, "setting", {"index": 0, "value": 321})
+        assert watch.word(watch.brightness) == 100
+        watch.run(watch.core["cube_runtime::dispatch_ui"], 0)
+        c.step(host)
+        assert c.view["settings"][0]["value"] == 321
         assert [m["id"] for m in c.view["modules"]] == watch.catalog
         c.preview((build / "brightness.cube").read_bytes())
         legacy = wire.packet(9, 1, b"CCA1")
@@ -359,7 +380,7 @@ def verify(ap, build, plugin):
         print(
             info["target"],
             "ARM Connect: shared routing, V5 enrollment, grants, catalog, "
-            "settings schema, Cube preview, reconnect and callback restoration passed",
+            "UI settings, Cube preview, reconnect and callback restoration passed",
         )
 
 
