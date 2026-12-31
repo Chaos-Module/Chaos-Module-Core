@@ -1,0 +1,20 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "nuttx_fsync"
+address = 0x0C37FE21
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int fd)"
+status = "static_recovered"
+evidence = "190 AP C37FE28 resolves the descriptor via C37C0D0, C37FE50..54 calls mount sync (+32), C37FE5C maps negative results to errno and -1."
+
+[[symbol]]
+name = "capture_lseek"
+address = 0x0C37E1F5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int64_t(int fd, int64_t offset, uint32_t whence)"
+status = "static_recovered"
+evidence = "190 AP C37E1FE preserves r2/r3, C37E202 resolves fd, C37E21E..26 passes caller stack whence to C37A50C and checks the high return word. Used for storage readback."

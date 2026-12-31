@@ -8,8 +8,8 @@ target_id = "n67-3.1.190"
 status = "static_recovered"
 device_status = "NOT_PROBED"
 
-# Connection list head: node+0 is the next link, node+12 points at the
-# connection object, connection+12 holds the RX callback we replace.
+# Connection list head: C54B390 and C54BD8C walk +4 links. Node+12 points at the
+# connection. C54C1B6 stores RX at +12. C54BDB6 reads MTU at +0x4A.
 connections = 0x200AEF40
 rx_callback_offset = 12
 mtu_offset = 0x4A
