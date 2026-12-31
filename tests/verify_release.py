@@ -42,6 +42,7 @@ def verify(target):
         report_path = ROOT / "build" / target / "release" / ("core" if variant == "little" else "full")
         report = json.loads((report_path / "build-report.json").read_text(encoding="utf-8"))
         assert report["edition"] == variant.title() and report["installer"]["sha256"] == manifest["installers"][path.name]
+        assert report["cube_intake"]["startup_progress"] == bool(manifest["modules"])
         if target == "n67-3.1.190":
             assert report["autostart_registration"] == "unsupported"
             assert report["loader_boot_inject"] == "loader-watchface"

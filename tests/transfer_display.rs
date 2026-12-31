@@ -46,5 +46,18 @@ fn lease_renews_on_writes_and_cannot_outlast_stalls_or_lost_clock() {
         publish(None); tick();
         publish(Some(0)); tick(); NOW=None; tick();
         assert_eq!(ACTIONS, [1,2,3,4,1,2,3,4,1,2,3,4]);
+        use transfer::{begin_initialization, finish_initialization};
+        ACTIONS.clear();
+        NOW = Some(1000);
+        begin_initialization();
+        tick();
+        assert_eq!(ACTIONS, [1, 2, 3]);
+        finish_initialization();
+        NOW = Some(1000 + 14_999);
+        tick();
+        assert_eq!(ACTIONS, [1, 2, 3]);
+        NOW = Some(1000 + 15_000);
+        tick();
+        assert_eq!(ACTIONS, [1, 2, 3, 4]);
     }
 }

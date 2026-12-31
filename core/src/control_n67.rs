@@ -35,6 +35,8 @@ extern "C" fn write(_file:*mut c_void,input:*const u8,length:u32)->i32 {
         crate::touch_palm::restore();
         #[cfg(feature="p2-probe")] unsafe{crate::p2_probe::start();}
         #[cfg(feature="cube-intake")] crate::cube_intake::start();
+        #[cfg(all(feature="cube-intake", chaos_target_generated))]
+        crate::enter_chaos_if_published();
     }
     RESULT.store(result,Ordering::Release);
     REGISTERING.store(false,Ordering::Release);
