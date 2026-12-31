@@ -57,7 +57,7 @@ pub fn required(op: u8) -> Result<u16, Error> {
         INFO => DEVICE,
         CATALOG => LIST,
         STATES => LIVE,
-        BEGIN | WRITE | COMMIT | PROGRESS => LIST | LIVE,
+        BEGIN | WRITE | COMMIT | PROGRESS => DEVICE | LIST | LIVE,
         REMOVE => LIST | LIVE | DELETE,
         SWITCH => LIST | LIVE | CONTROL,
         SETTINGS | RESULT => READ,

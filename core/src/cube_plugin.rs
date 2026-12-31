@@ -5,6 +5,20 @@ use crate::connect::{
     Error,
 };
 
+// Track the worker's actual deployment flag. Starting, storage failures and
+// pending lifecycle requests cannot be mapped to a deployment from UI state.
+static DEPLOYED: [AtomicU8; COUNT] = [const { AtomicU8::new(0) }; COUNT];
+static REVISION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(super) fn publish(index: usize, deployed: bool) {
+    if DEPLOYED[index].swap(deployed as u8, Ordering::AcqRel) != deployed as u8 {
+        REVISION.fetch_add(1, Ordering::Release);
+    }
+}
+pub(crate) fn plugin_revision() -> u32 {
+    REVISION
+        .load(Ordering::Acquire)
+        .wrapping_add(update_revision())
+}
 pub(crate) fn plugin_state(i: usize) -> Result<u8, Error> {
     let (_, state) = watch_module(i).ok_or(Error::NotFound)?;
     Ok(if update_waiting(i) {
@@ -16,7 +30,7 @@ pub(crate) fn plugin_state(i: usize) -> Result<u8, Error> {
 pub(crate) fn plugin_catalog(i: usize, out: &mut Output) -> Result<(), Error> {
     let p = APPROVED_PACKAGES.get(i).ok_or(Error::NotFound)?;
     out.byte(u8::from(p.detached() && cfg!(feature = "signed-updates")))?;
-    out.byte(u8::from(deployed_module(i)))?;
+    out.byte(DEPLOYED[i].load(Ordering::Acquire))?;
     out.u32(p.archive.size as u32)?;
     out.bytes(&p.archive.digest)?;
     out.text(p.id)?;

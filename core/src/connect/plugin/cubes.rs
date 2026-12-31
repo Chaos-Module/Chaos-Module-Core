@@ -170,7 +170,7 @@ pub fn run(index: usize, deliver: impl FnOnce(i32, bool) -> u8) {
     }
     let need = (ticket >> 12) as u16;
     let slot = ((ticket >> 8) & 15) as usize;
-    let code = if !access::allowed(slot, need | LIST | LIVE) || !cube::modules_allowed() {
+    let code = if !access::allowed(slot, need | DEVICE | LIST | LIVE) || !cube::modules_allowed() {
         3
     } else if let Ok(f) = File::open(FILE, platform::O_RDONLY) {
         let fd = f.0;

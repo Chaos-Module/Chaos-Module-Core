@@ -8,7 +8,7 @@ mod dispatch;
 #[path = "cube_plugin.rs"]
 mod plugin;
 #[cfg(chaos_application_service)]
-pub(crate) use plugin::{plugin_accept, plugin_catalog, plugin_state};
+pub(crate) use plugin::{plugin_accept, plugin_catalog, plugin_revision, plugin_state};
 #[path = "cube_resources.rs"]
 mod resources;
 #[cfg(feature = "signed-updates")]
@@ -735,7 +735,7 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
                 slot.prepare();
             }
             #[cfg(chaos_application_service)]
-            plugin::process(index, package, slot);
+            if !stopping { plugin::process(index, package, slot); }
             if stopping {
                 stopped &= consent::suspend(index, slot, driver_ready);
             } else if slot.storage_ready && modules_allowed() {
@@ -768,6 +768,8 @@ extern "C" fn worker(_: i32, _: *mut *mut u8) -> i32 {
             } else {
                 state
             };
+            #[cfg(chaos_application_service)]
+            plugin::publish(index, slot.deployed);
             let finished = core::mem::take(&mut slot.finished);
             let _ = WATCH_STATES[index].try_update(Ordering::Release, Ordering::Relaxed, |old| {
                 Some(view as u8 | (old & WATCH_BITS & !finished))

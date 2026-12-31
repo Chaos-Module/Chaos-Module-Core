@@ -100,8 +100,16 @@ impl Service {
                     w.byte(slot as u8)?;
                     w.byte(RIGHTS.len() as u8)?;
                     w.byte(settings::COUNT as u8)?;
-                    w.u32(settings::revision())?;
-                    w.u32(cube::update_revision())
+                    w.u32(if grants & READ != 0 {
+                        settings::revision()
+                    } else {
+                        0
+                    })?;
+                    w.u32(if grants & LIST != 0 {
+                        cube::plugin_revision()
+                    } else {
+                        0
+                    })
                 }
                 (STATUS, [i]) => {
                     let r = RIGHTS.get(*i as usize).ok_or(Error::Bad)?;
