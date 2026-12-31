@@ -1,6 +1,8 @@
 """Check target isolation and exercise each N67-specific module entry."""
 from pathlib import Path
 import subprocess
+import os
+import shutil
 import tempfile
 import unittest
 
@@ -15,7 +17,7 @@ class N67Variants(unittest.TestCase):
     def test_host_lifecycle(self):
         with tempfile.TemporaryDirectory() as temp:
             sdk = Path(temp) / "libchaos_sdk.rlib"
-            binary = Path(temp) / "host"
+            binary = Path(temp) / ("host.exe" if os.name == "nt" else "host")
             subprocess.run(["rustc", "--edition=2021", "--crate-name=chaos_sdk",
                             "--crate-type=rlib", "sdk/src/lib.rs", "-o", sdk], cwd=ROOT, check=True)
             subprocess.run(["rustc", "--edition=2021", "--test", "tests/n67_local_host.rs",
@@ -34,10 +36,11 @@ class N67Variants(unittest.TestCase):
 
     def test_module_callbacks(self):
         with tempfile.TemporaryDirectory() as temp:
-            binary = Path(temp) / "run"
+            binary = Path(temp) / ("run.exe" if os.name == "nt" else "run")
+            compiler = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or "gcc"
             for entry in (ROOT / "modules").glob("Chaos-Module-*/src/n67.c"):
                 with self.subTest(module=entry.parents[1].name):
-                    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                                     "-I", ROOT / "sdk/include", ROOT / "tests/n67_variants.c",
                                     entry, "-o", binary], check=True)
                     subprocess.run([binary], check=True, cwd=temp)
