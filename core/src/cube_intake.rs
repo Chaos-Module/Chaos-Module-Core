@@ -146,12 +146,9 @@ pub(crate) fn finish_initialization() {
 
 #[cfg(chaos_target_generated)]
 fn begin_initialization(slots: &[WorkerSlot]) {
-    let any = FIRST_RUN.begin(|i| {
-        slots.get(i).is_some_and(|slot| {
-            slot.enabled != Some(false)
-                && (slot.package.bundled.is_some() || slot.auto || slot.deployed)
-        })
-    });
+    // prepare() has already resolved storage, deployment and preferences.
+    // An approved archive alone does not mean this slot will auto-start.
+    let any = FIRST_RUN.begin(|i| slots[i].auto);
     #[cfg(chaos_application_service)]
     if any {
         crate::screen_timeout::transfer::begin_initialization();

@@ -1,0 +1,10 @@
+schema = 1
+id = "fps_meter"
+name = "帧率悬浮球"
+version = "0.1.0"
+license = "Apache-2.0"
+entry = "cube_plugin"
+sdk_abi = 1
+host_min_size = 268
+targets = ["p67-3.101.043"]
+capabilities = ["ui.cube.page_layout", "overlay.frame_meter"]

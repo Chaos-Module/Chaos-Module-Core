@@ -90,7 +90,11 @@ pub(crate) unsafe fn accepts_tap(event: *mut c_void) -> bool {
         cancel_tap();
         // Some touch paths report a click when a drag ends on the row.
         // Route the missed horizontal gesture once, through the app owner.
-        if dx >= 48 && dx > dy * 2 { crate::navigation::defer_swipe(); }
+        // A horizontal key drag belongs to the scrolling keyboard, including
+        // at its end stops. Cancel the tap but never synthesize Back.
+        if dx >= 48 && dx > dy * 2 && !matches!(NODES[index].paint, Paint::KeyPress(_)) {
+            crate::navigation::defer_swipe();
+        }
     }
     !moved
 }

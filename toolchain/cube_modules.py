@@ -1,4 +1,5 @@
 """Build pinned official Cube submodules without external SDK/tool repositories."""
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -32,15 +33,35 @@ def source_file(repository: Path, name: str) -> Path:
     return path
 
 
+# The first-party FPS Cube ships in this tree until it has its own remote.
+# Pin all inputs explicitly; never grant a service role by package name alone.
+FPS_REPO = "modules/Chaos-Module-FpsMeter"
+FPS_REVISION = "e0c430861a5a273cbd08d31dd0ca78aa91c247b7c50456b2d8676fe73e7c444d"
+
+def verify_fps(repository: Path) -> None:
+    digest = hashlib.sha256()
+    for name in ("cube/build.toml", "cube/main.c", "cube/manifest.json", "module.toml"):
+        raw = source_file(repository, name).read_bytes().replace(b"\r\n", b"\n")
+        digest.update(name.encode() + b"\0" + raw + b"\0")
+    if digest.hexdigest() != FPS_REVISION:
+        raise ValueError("Unexpected in-tree FPS Cube source revision")
+
+
 def discover(root: Path, target: str) -> tuple[list[dict], list[dict]]:
     selected, skipped, identifiers = [], [], set()
-    for entry in git(root, "ls-files", "--stage", "--", "modules/").splitlines():
+    entries = git(root, "ls-files", "--stage", "--", "modules/").splitlines()
+    if target == "p67-3.101.043" and (root / FPS_REPO).is_dir():
+        entries.append(f"in-tree {FPS_REVISION} 0\t{FPS_REPO}")
+    for entry in entries:
         fields, relative = entry.split("\t", 1)
         mode, revision, stage = fields.split()
-        if mode != "160000" or stage != "0":
-            continue
         repository = root / relative
-        pinned(repository, revision)
+        if mode == "in-tree" and relative == FPS_REPO:
+            verify_fps(repository)
+        elif mode == "160000" and stage == "0":
+            pinned(repository, revision)
+        else:
+            continue
         manifest = repository / "cube/manifest.json"
         if not manifest.is_file():
             skipped.append({"repository": relative, "reason": "shared dependency compiled with Core; no standalone Cube package"})
@@ -164,12 +185,17 @@ def build_all(root: Path, build: Path, dist: Path, firmware: dict, symbols: list
             if resources:package(staged, metadata, firmware, native, icon,resources=resources)
             else:package(staged, metadata, firmware, native, icon)
             report = inspect_package(staged, firmware)
-            pinned(repository, module["revision"])
+            if module["relative"] == FPS_REPO:
+                verify_fps(repository)
+            else:
+                pinned(repository, module["revision"])
             output.write_bytes(staged.read_bytes())
             if approved_hashes is not None:
                 approved_hashes[identifier] = report["package_sha256"]
         report.update(supported_targets=module["supported_targets"], source_commit=module["revision"], source_gitlink=module["revision"], source_dirty=False,
                       source_repository=module["relative"], artifact=output.relative_to(dist / target).as_posix())
+        if module["relative"] == FPS_REPO:
+            report.update(source_commit=None, source_gitlink=None, source_sha256=FPS_REVISION)
         (output.parent / "build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
         outputs.append(output)
         reports.append(report)

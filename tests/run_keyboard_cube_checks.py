@@ -24,7 +24,14 @@ def verify(ap,build):
         assert m.call(m.words(m.driver+12)[0],0,0x20003000,1)==1
         assert m.advance()==1_000_000
     else:
-        m=MultiCubeProbe(ap,packages);m.boot((build/'chaos_core.ko').read_bytes())
+        class KeyboardProbe(MultiCubeProbe):
+            def node(self, kind, parent=0):
+                handle = super().node(kind, parent)
+                # Exercise actual flag clearing rather than assuming zero defaults.
+                if kind == 'lv_obj_create':
+                    self.nodes[handle]['flags'] |= 0x8000 | 0x100
+                return handle
+        m=KeyboardProbe(ap,packages);m.boot((build/'chaos_core.ko').read_bytes())
     m.worker_instruction_budget=300_000_000
     key=(lambda x:x) if n67 else (lambda x:x.encode())
     m.files[key(item['inbox'])]=(build/item['artifact']).read_bytes()
@@ -212,13 +219,50 @@ def verify(ap,build):
             candidates=[h for h in candidates if m.nodes[m.nodes[h]['parent']].get('size') in [(641,170),(833,170)]]
         assert len(candidates)==1,(x,y,candidates)
         m.click(candidates[0]);m.tick(150)
-    for letter in 'QW':raw_key(letter)
+    def check_letters(upper):
+        keys = viewport((330,170))
+        rows = ['QWERTYUIOP','ASDFGHJKL','ZXCVBNM']
+        for row, letters in enumerate(rows):
+            for col, ch in enumerate(letters if upper else letters.lower()):
+                handle = key_target(ch)
+                assert under(handle, keys)
+                style = m.nodes[handle]['style']
+                assert (style[7],style[8]) == (row*32 + col*64,row*55)
+    check_letters(False)
+    if not n67:
+        m.frame(4_000)
+        assert not keyboard_panel()['flags'] & (0x8000 | 0x100)
+        # Model an LVGL horizontal scroll followed by a spurious CLICKED.
+        # Let Core handle the actual press/move/release and queued navigation.
+        for start,dx,ch in [(0,85,'w'),(176,85,'t'),(176,-85,'u'),(311,-85,'o')]:
+            target = key_target(ch)
+            keys = viewport((330,170))
+            m.nodes[keys]['scroll_x'] = start
+            before = labels(root)
+            x = 6 + m.nodes[target]['style'][7] + 30 - start
+            m.pointer = (x,327)
+            m.event(target,1)
+            m.pointer = (x+dx,329)
+            m.event(target,2)
+            end = max(0,min(311,start-dx))
+            m.nodes[keys]['scroll_x'] = end
+            m.event(keys,12)
+            m.event(target,8)
+            m.click(target)
+            m.frame();m.tick(150);m.frame(4_000)
+            assert visible(target) and labels(root)==before, (start,dx,ch,labels(root))
+            assert_scroll((330,170),end)
+        m.pointer = (-1,-1)
+        m.nodes[viewport((330,170))]['scroll_x']=176
+        print('P67: left/right key drags in middle and both end stops passed')
+    for letter in 'qw':raw_key(letter)
     m.tick(150);assert_scroll((330,170),176)
     assert 'qw' in labels(root)
     # Caps, space, Unicode symbols and whole-codepoint backspace.
     shift,=[h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(92,60) and n['style'].get(7)==72]
-    m.click(shift);m.tick(150);assert_scroll((330,170),176);m.select('E');assert_scroll((330,170),176)
+    m.click(shift);m.tick(150);assert_scroll((330,170),176);check_letters(True);m.select('E');assert_scroll((330,170),176)
     assert 'qwE' in labels(root)
+    print('26 lowercase + 26 uppercase legends and Shift input qwE passed')
     keycap(512,110,True)
     assert 'qwE ' in labels(root)
     m.select('123');m.nodes[viewport((330,170))]['scroll_x']=240
@@ -246,11 +290,26 @@ def verify(ap,build):
     m.frame(4_000)
     assert {'混合输入测试','qwE “XY'} <= labels(root),labels(root)
     m.select('混合输入测试');m.tick(150)
-    m.select('中');m.select('R')
+    m.select('中');m.select('r')
     # Header back cancels edits and restores prior accepted test value.
     back=header_button(6)
     m.click(back);m.tick(150);m.frame(4_000)
     assert {'混合输入测试','qwE “XY'} <= labels(root) and 'qwE “XYr' not in labels(root)
+    if not n67:
+        # Outside the key panel, the Tools canvas must still accept right-swipe.
+        tap(visible_row('混合输入测试'));m.frame(4_000)
+        assert keyboard_panel()['style'][8] == 231
+        m.pointer = (195,152)
+        consumed = m.consumed_swipes
+        m.swipe_direction = 2
+        m.event(root,13)
+        m.swipe_direction = 0
+        m.pointer = (-1,-1)
+        m.frame();m.frame(4_000)
+        assert m.consumed_swipes == consumed + 1
+        assert visible_row('混合输入测试') and 'qwE “XY' in labels(root)
+        assert not any(visible(h) and n.get('size')==(336,249) for h,n in m.nodes.items())
+        print('P67: right-swipe above keyboard returns once and preserves committed text')
     tap(visible_row('数字测试'))
     numeric, = (h for h,n in m.nodes.items() if under(h,root) and n.get('size')==(336,271))
     numeric_editor, = (h for h,n in m.nodes.items() if n['parent']==m.nodes[numeric]['parent']
@@ -281,7 +340,7 @@ def verify(ap,build):
     assert {'切换语言','取消输入'} <= labels(root),labels(root)
     tap(visible_row('切换语言'));m.frame(4_000)
     assert '123' in labels(root) and '取消输入' not in labels(root)
-    raw_key('A');m.frame(4_000)
+    raw_key('a');m.frame(4_000)
     assert 'a' in labels(root)
     def composer():
         return next(n for h,n in m.nodes.items() if visible(h) and n.get('size')==(336,60))
@@ -298,12 +357,12 @@ def verify(ap,build):
     assert composer()['style'][8] == 166
     tap(header_button(6));m.frame(4_000)
     assert composer()['style'][8] == 406 and 'a' in labels(root)
-    assert not any(visible(h) and n['text']=='Q' for h,n in m.nodes.items())
+    assert not any(visible(h) and n['text'] in ('q','Q') for h,n in m.nodes.items())
     reopen();m.frame(4_000)
-    assert 'Q' in labels(root) and 'a' in labels(root)
+    assert 'q' in labels(root) and 'a' in labels(root)
     send, = (h for h,n in m.nodes.items() if visible(h) and n['events']
              and n.get('size')==(60,60) and n['style'][7]==270 and n['style'][8]==0 and m.nodes[n['parent']]['size']==(336,60))
-    raw_key('B')
+    raw_key('b')
     tap(send);m.frame(4_000)
     assert {'对话测试','ab','128','qwE “XY'} <= labels(root),labels(root)
     tap(visible_row('对话测试'));m.frame(4_000)

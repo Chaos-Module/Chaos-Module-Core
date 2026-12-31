@@ -6,3 +6,5 @@ system_about = 5
 application_management = 6
 log_level = 7
 cache_management = 8
+# Exclusive owner of the system frame meter.
+fps_meter = 9

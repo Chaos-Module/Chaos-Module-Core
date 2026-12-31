@@ -34,6 +34,8 @@ mod page_transition;
 mod screen_timeout;
 #[cfg(all(feature = "cube-intake", chaos_target_generated))]
 mod scroll_indicator;
+#[cfg(all(feature = "cube-intake", chaos_application_service))]
+mod fps;
 #[cfg(feature = "cube-intake")]
 mod terminal;
 // The carrier owns the session. P67 enables it from the watch settings page.
