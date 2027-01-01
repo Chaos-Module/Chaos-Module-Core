@@ -96,7 +96,10 @@ unsafe fn free(p: *mut u8) {
 // Keep independent validated images in aligned slices of owned allocations,
 // rather than spending a hardware region on every Cube. Never map intervening
 // heap memory, and never return published code to the allocator before reboot.
-const ARENA_BYTES: u32 = 64 * 1024;
+// .190 Full with the separate signed slot requires 3 small 64 KiB
+// allocations in addition to the dictionary. Reserve a single bounded
+// small-image arena so that the last verified update can still load.
+const ARENA_BYTES: u32 = 160 * 1024;
 #[derive(Clone, Copy)]
 struct Arena { base: *mut u8, capacity: u32, used: u32 }
 const EMPTY_ARENA: Arena = Arena { base: ptr::null_mut(), capacity: 0, used: 0 };
