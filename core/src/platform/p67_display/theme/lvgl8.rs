@@ -29,31 +29,9 @@ pub(super) unsafe fn release(p: u32) {
         drop(Allocation(p))
     }
 }
-fn decode(data: &[u8], out: &mut [u8]) -> Result<(), i32> {
-    let (mut src, mut dst) = (0, 0);
-    while src < data.len() {
-        let code = data[src];
-        src += 1;
-        let n = (code & 127) as usize;
-        if n == 0 {
-            return Err(-22);
-        }
-        let row = out.get_mut(dst..dst + n).ok_or(-22)?;
-        dst += n;
-        if code & 128 == 0 {
-            row.fill(*data.get(src).ok_or(-22)?);
-            src += 1
-        } else {
-            row.copy_from_slice(data.get(src..src + n).ok_or(-22)?);
-            src += n
-        }
-    }
-    if dst == out.len() {
-        Ok(())
-    } else {
-        Err(-22)
-    }
-}
+#[path = "lvgl8_pixels.rs"]
+mod pixels;
+pub(super) use pixels::rule;
 pub(super) unsafe fn convert(path: &[u8]) -> Result<u32, i32> {
     let f = File::open(path)?;
     let mut h = [0; 12];
@@ -77,7 +55,8 @@ pub(super) unsafe fn convert(path: &[u8]) -> Result<u32, i32> {
     let bytes = pal + pitch * height;
     let size = pal + w * height * if bpp == 3 { 4 } else { bpp };
     let output = allocate(64 + bytes.max(size))?;
-    let buf = core::slice::from_raw_parts_mut((output.0 + 64) as *mut u8, bytes);
+    let data_out = core::slice::from_raw_parts_mut((output.0 + 64) as *mut u8, bytes.max(size));
+    let buf = &mut data_out[..bytes];
     match h[2..4] {
         [0, 0] if f.len()? == bytes + 12 => f.read(12, buf)?,
         [8, 0] if cf == 10 => {
@@ -88,23 +67,11 @@ pub(super) unsafe fn convert(path: &[u8]) -> Result<u32, i32> {
             let src = allocate(n - 24)?;
             let data = core::slice::from_raw_parts_mut(src.0 as *mut u8, n - 24);
             f.read(24, data)?;
-            decode(data, buf)?
+            pixels::decode(data, buf)?
         }
         _ => return Err(-22),
     }
-    let line = w * bpp;
-    if pitch != line {
-        for y in 1..height {
-            buf.copy_within(pal + y * pitch..pal + y * pitch + line, pal + y * line)
-        }
-    }
-    if bpp == 3 {
-        let expanded = core::slice::from_raw_parts_mut((output.0 + 64) as *mut u8, size);
-        for i in (0..w * height).rev() {
-            expanded.copy_within(i * 3..i * 3 + 3, i * 4);
-            expanded[i * 4 + 3] = 255;
-        }
-    }
+    pixels::pack(data_out, w, height, bpp, pitch, pal);
     let d = output.0 as *mut [u32; 3];
     ptr::write(
         d,
@@ -118,23 +85,4 @@ pub(super) unsafe fn convert(path: &[u8]) -> Result<u32, i32> {
     let p = output.0;
     core::mem::forget(output);
     Ok(p)
-}
-
-// Match both the resource group and the exact file stem, never just a basename.
-pub(super) fn rule(name: &[u8], rules: &[(&[u8], &[u8])]) -> Option<usize> {
-    let path = name.strip_prefix(b"S:/system/image/")?;
-    let (group, stem) = path.split_at(path.iter().position(|&b| b == b'/')?);
-    let stem = stem
-        .strip_suffix(b".rle")
-        .or_else(|| stem.strip_suffix(b".bin"))?;
-    rules.iter().position(|&(key, _)| {
-        let Some(rest) = key
-            .strip_prefix(b"/resource/app/")
-            .and_then(|s| s.strip_prefix(group))
-            .and_then(|s| s.strip_suffix(b".bin"))
-        else {
-            return false;
-        };
-        rest == stem || rest.strip_prefix(b"/icon") == Some(stem)
-    })
 }
