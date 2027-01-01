@@ -1,0 +1,13 @@
+{
+  "id": "feature_pack",
+  "name": "功能扩展包",
+  "target_id": "n67-3.1.190",
+  "ap_sha256": "3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f",
+  "home_pages": [
+    3,
+    7,
+    8
+  ],
+  "version_code": 0,
+  "update_public_key": "7cf4f38c24acaf639a9dd49c831d810f7c016bdd8fac7edd76ba43020e4a2944"
+}

@@ -31,6 +31,7 @@ pub struct Identity {
 pub struct Release {
     pub identity: Identity,
     pub size: usize,
+    pub module_offset: usize,
     pub module_size: usize,
     pub module_hash: [u8; 32],
     pub version: [u8; 16],
@@ -96,6 +97,11 @@ pub fn inspect(
     use Error::*;
     let mut manifest = [0u8; MANIFEST + 256];
     let mut native = [0u8; NATIVE];
+    let staged = policy.target == b"band9pro-3.1.190";
+    const PLAN: usize = 30 + b"module.n67b".len();
+    let mut plan = [0u8; PLAN];
+    let mut plan_hash = Sha256::new();
+    let mut module_offset = MODULE_OFFSET;
     let mut buf = [0u8; TAIL + 512];
     let mut hash = Sha256::new();
     let mut size = 0;
@@ -114,6 +120,27 @@ pub fn inspect(
         let input = &buf[held..held + n];
         capture(&mut manifest, 0, input, size);
         capture(&mut native, MODULE_OFFSET - NATIVE, input, size);
+        if staged && size + n >= MODULE_OFFSET {
+            // Validate bounds before using lengths from either local header.
+            let elf_size = word(&native, 18) as usize;
+            if !(52..=MAX_BYTES).contains(&elf_size) {
+                return Err(Invalid);
+            }
+            let header = MODULE_OFFSET + elf_size;
+            capture(&mut plan, header, input, size);
+            module_offset = header + PLAN;
+            if size + n >= module_offset {
+                let length = word(&plan, 18) as usize;
+                if !(80..=MAX_BYTES).contains(&length) {
+                    return Err(Invalid);
+                }
+                let start = size.max(module_offset);
+                let stop = (size + n).min(module_offset + length);
+                if stop > start {
+                    plan_hash.update(&input[start - size..stop - size]);
+                }
+            }
+        }
         size += n;
         held += n;
         if held > TAIL {
@@ -134,17 +161,26 @@ pub fn inspect(
     let code = word(cbm, 8);
     let pages: [u8; 16] = msg[32..48].try_into().unwrap();
     let count = pages.iter().position(|&x| x == 0).unwrap_or(16);
-    if !end.starts_with(b"PK\x05\x06\0\0\0\0\x04\0\x04\0")
+    let entries = if staged { 5u16 } else { 4u16 };
+    let elf_size = if staged {
+        word(&native, 18) as usize
+    } else {
+        module_size
+    };
+    if !end.starts_with(b"PK\x05\x06\0\0\0\0")
+        || end[8..10] != entries.to_le_bytes()
+        || end[10..12] != entries.to_le_bytes()
+        || (staged && !local(&plan, b"module.n67b", module_size))
         || end[20..] != (COMMENT as u16).to_le_bytes()
         || directory.checked_add(word(end, 12) as usize) != Some(size - TAIL)
         || !msg.starts_with(b"Chaos/Cube/Ed/v1")
         || word(msg, 16) as usize != size
-        || word(msg, 24) as usize != MODULE_OFFSET
+        || word(msg, 24) as usize != module_offset
         || module_size < 52
-        || MODULE_OFFSET
+        || module_offset
             .checked_add(module_size)
             .is_none_or(|limit| limit >= directory)
-        || !local(&native, b"module.ko", module_size)
+        || !local(&native, b"module.ko", elf_size)
         || !cbm.starts_with(b"CBM1\x01\0\x01\0")
         || word(cbm, 12) != 1
         || code <= policy.baseline
@@ -179,8 +215,13 @@ pub fn inspect(
             hash: hash.finalize().into(),
         },
         size,
+        module_offset,
         module_size,
-        module_hash: cbm[192..224].try_into().unwrap(),
+        module_hash: if staged {
+            plan_hash.finalize().into()
+        } else {
+            cbm[192..224].try_into().unwrap()
+        },
         version: cbm[144..160].try_into().unwrap(),
         pages,
     })

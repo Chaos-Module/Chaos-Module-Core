@@ -845,7 +845,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         base = f"/data/chaos/cube-{identifier}"
         module_data = f"/data/cube/{identifier}"
         deployment = metadata.get("deployment")
-        suffix = ".n67b" if deployment else ".ko"
+        suffix = ".n67b" if firmware.get("loader", {}).get("type") == "n67-staged-owned-buffer" else ".ko"
         signed_only = contents is None and metadata["version_code"] == 0
         if deployment is None and not signed_only:
             deployment = {"offset": metadata["module_offset"], "size_bytes": metadata["module_bytes"],
@@ -929,7 +929,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
             # These fixed paths and the release key authorize future deliveries.
             updates = {key: module_data + "/" + name for key, name in (
                 ("journal", "update.bin"), ("journal_stage", "update.stage"),
-                ("a_cube", "a.cube"), ("a_image", "a.ko"), ("b_cube", "b.cube"), ("b_image", "b.ko"))}
+                ("a_cube", "a.cube"), ("a_image", "a" + suffix), ("b_cube", "b.cube"), ("b_image", "b" + suffix))}
             fields = ", ".join(f'{key}: b"{value}\\0"' for key, value in updates.items())
             update_spec = (
                 "const UPDATE_POLICY: signature::Policy = signature::Policy { "

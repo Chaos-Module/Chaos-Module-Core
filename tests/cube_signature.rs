@@ -212,3 +212,43 @@ fn signed_only_first_install_has_no_legacy_fallback() {
     assert_eq!(installed.live, Bank::A);
     assert!(installed.removed().offer(base).is_none());
 }
+
+#[test]
+fn staged_image_has_its_own_authenticated_extent() {
+    let (mut policy, mut data) = fixture();
+    policy.target = b"band9pro-3.1.190";
+    data[202..202 + policy.target.len()].copy_from_slice(policy.target);
+    data.splice(MODULE_OFFSET + 80..MODULE_OFFSET + 80, [0; 131]);
+    let header = MODULE_OFFSET + 80;
+    let offset = header + 41;
+    let len = 90;
+    data[header..header + 4].copy_from_slice(b"PK\x03\x04");
+    data[header + 18] = len;
+    data[header + 22] = len;
+    data[header + 26] = 11;
+    data[header + 30..offset].copy_from_slice(b"module.n67b");
+    data[offset..offset + len as usize].fill(0x3c);
+    let end = data.len() - 166;
+    let size = data.len() as u32;
+    data[end + 16..end + 20].copy_from_slice(&((end - 226) as u32).to_le_bytes());
+    data[end + 38..end + 42].copy_from_slice(&size.to_le_bytes());
+    data[end + 8] = 5;
+    data[end + 10] = 5;
+    data[end + 46..end + 50].copy_from_slice(&(offset as u32).to_le_bytes());
+    data[end + 50] = len;
+    resign(&mut data);
+    for chunk in [1, 13, 41, 512] {
+        let release = read(&policy, &data, chunk, 252).unwrap();
+        assert_eq!(release.module_offset, offset);
+        assert_eq!(release.module_size, 90);
+        assert_eq!(release.module_hash[..], Sha256::digest([0x3c; 90])[..]);
+    }
+    for i in [header + 18, header + 30, end + 46, end + 50, end + 8] {
+        let mut bad = data.clone();
+        bad[i] ^= 1;
+        resign(&mut bad);
+        assert!(matches!(read(&policy, &bad, 23, 252), Err(Error::Invalid)));
+    }
+    data[offset] ^= 1;
+    assert!(matches!(read(&policy, &data, 512, 252), Err(Error::Invalid)));
+}

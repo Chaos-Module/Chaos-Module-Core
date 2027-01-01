@@ -7,6 +7,8 @@ byte, including the EOCD with its final comment length. Ordinary Cube ZIPs
 continue to require a zero-length comment.
 """
 from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile, ZipInfo
 import os
 from pathlib import Path
 import re
@@ -15,7 +17,7 @@ import struct
 import subprocess
 import tempfile
 
-from toolchain.cube_package import MAX_PACKAGE, _inspect_contents
+from toolchain.cube_package import MAX_PACKAGE, N67_PLAN, _inspect_contents
 
 DOMAIN = b"Chaos/Cube/Ed/v1"
 MESSAGE = struct.Struct("<16sIIII16s32s")
@@ -64,7 +66,16 @@ def _message(data, firmware, policy, host_min_size, pages):
     if not 22 <= len(data) <= MAX_PACKAGE - COMMENT or data[-2:] != b"\0\0":
         raise ValueError("Invalid detached Cube size or ZIP comment")
     report, plan = _inspect_contents(data, firmware)
-    if (plan is not None or report["resources"] or report["module_offset"] != MODULE_OFFSET
+    offset, length = MODULE_OFFSET, report["module_bytes"]
+    if plan is not None:
+        # The same ELF and derived image are both authenticated. The device
+        # extracts only the bounded, target-validated image after the ELF.
+        deployed = report.get("deployment")
+        if (not deployed or deployed["offset"] != MODULE_OFFSET + length + 30 + len(N67_PLAN)
+                or data[-14:-10] != b"\x05\0\x05\0"):
+            raise ValueError("Invalid detached N67 image layout")
+        offset, length = deployed["offset"], deployed["size_bytes"]
+    if (report["resources"] or report["module_offset"] != MODULE_OFFSET
             or data[30:42] != b"manifest.cbm" or data[42:46] != b"CBM1"
             or data[MODULE_OFFSET - 9:MODULE_OFFSET] != b"module.ko"
             or report["core_target"] != policy["target_id"] or report["ap_sha256"] != policy["ap_sha256"]
@@ -77,14 +88,25 @@ def _message(data, firmware, policy, host_min_size, pages):
             or any(type(p) is not int or not 1 <= p <= 255 for p in pages) or len(set(pages)) != len(pages)):
         raise ValueError("Invalid detached Cube host size or home pages")
     prefix = data[:-2] + struct.pack("<H", COMMENT)
-    message = MESSAGE.pack(DOMAIN, len(prefix) + COMMENT, host_min_size, MODULE_OFFSET,
-                           report["module_bytes"], bytes(pages), sha256(prefix).digest())
+    message = MESSAGE.pack(DOMAIN, len(prefix) + COMMENT, host_min_size, offset,
+                           length, bytes(pages), sha256(prefix).digest())
     return report, prefix, message
 
 
 def sign(data, firmware, policy, key: Path, *, host_min_size, pages):
     if public_key(key) != policy["update_public_key"]:
         raise ValueError("Signing key does not match this target's update policy")
+    if firmware.get("loader", {}).get("type") == "n67-staged-owned-buffer":
+        report, plan = _inspect_contents(data, firmware)
+        if plan is None or "deployment" in report or report["resources"]:
+            raise ValueError("Expected a resource-free N67 source archive")
+        output = BytesIO()
+        with ZipFile(BytesIO(data)) as source, ZipFile(output, "w") as dest:
+            for entry in source.infolist():
+                dest.writestr(ZipInfo(entry.filename), source.read(entry))
+                if entry.filename == "module.ko":
+                    dest.writestr(ZipInfo(N67_PLAN), plan)
+        data = output.getvalue()
     _, prefix, message = _message(data, firmware, policy, host_min_size, pages)
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "message"

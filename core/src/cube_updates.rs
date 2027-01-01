@@ -158,8 +158,8 @@ fn unpack(p: &ApprovedPackage, r: Release, bank: Bank) -> Result<(), IntakeError
     let staged = File(create_stage(p.module_stage)?);
     let span = CopySpan {
         fd: staged.0,
-        start: signature::MODULE_OFFSET,
-        end: signature::MODULE_OFFSET + r.module_size,
+        start: r.module_offset,
+        end: r.module_offset + r.module_size,
     };
     // Re-read the staged archive, not the sender's descriptor, then re-read
     // the native file after sync. Neither path is live before the journal swap.
@@ -383,7 +383,16 @@ impl Update {
             }
         }
         if matches!(registration, Registration::NotLoaded) {
-            *registration = load_verified(module, p.load_name, p.id);
+            #[cfg(not(chaos_lvgl8))]
+            { *registration = load_verified(module, p.load_name, p.id); }
+            #[cfg(chaos_lvgl8)]
+            {
+                let selected = self.cached.filter(|release| release.identity == id)
+                    .ok_or(b"delivery_required\n".as_slice())?;
+                *registration = platform::native_modules::load_cube(
+                    module, p.id, selected.module_size, &selected.module_hash,
+                );
+            }
             if !matches!(registration, Registration::NotLoaded) {
                 self.resident = Some(id);
             }

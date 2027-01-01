@@ -67,7 +67,10 @@ unsafe extern "C" fn worker(context: *mut c_void) -> *mut c_void {
     entry(0, ptr::null_mut());
     ptr::null_mut()
 }
-pub(crate) unsafe fn spawn(_: &'static [u8], entry: Entry) -> i32 {
+pub(crate) unsafe fn spawn(name: &'static [u8], entry: Entry) -> i32 {
+    spawn_with_stack(name, entry, 16384)
+}
+pub(crate) unsafe fn spawn_with_stack(_: &'static [u8], entry: Entry, stack_bytes: u32) -> i32 {
     let init: unsafe extern "C" fn(*mut u32) -> i32 = mem::transmute(SYMBOLS.nuttx_pthread_attr_init);
     let stack: unsafe extern "C" fn(*mut u32, u32) -> i32 = mem::transmute(SYMBOLS.nuttx_pthread_attr_setstacksize);
     let create: unsafe extern "C" fn(*mut u32, *const u32,
@@ -75,7 +78,7 @@ pub(crate) unsafe fn spawn(_: &'static [u8], entry: Entry) -> i32 {
         mem::transmute(SYMBOLS.nuttx_pthread_create);
     let mut attr = [0; 3];
     let mut thread = 0;
-    if init(attr.as_mut_ptr()) != 0 || stack(attr.as_mut_ptr(), 16384) != 0 { return -1; }
+    if init(attr.as_mut_ptr()) != 0 || stack(attr.as_mut_ptr(), stack_bytes) != 0 { return -1; }
     let result = create(&mut thread, attr.as_ptr(), worker, entry as *mut c_void);
     if result == 0 { 1 } else { -result.abs() }
 }

@@ -14,7 +14,8 @@ def approval(directory, firmware):
     if not path.is_file():
         return None
     pin = json.loads(path.read_text())
-    targets = {"p65-3.100.031": ("p65", "redmiwatch6-3.100.031"),
+    targets = {"n67-3.1.190": ("n67", "band9pro-3.1.190"),
+               "p65-3.100.031": ("p65", "redmiwatch6-3.100.031"),
                "p67-3.101.043": ("p67", "band10pro-3.101.043")}
     legacy = firmware["target_id"] == "p67-3.101.043"
     required = {"id", "name", "target_id", "ap_sha256", "home_pages", "version_code", "update_public_key"}

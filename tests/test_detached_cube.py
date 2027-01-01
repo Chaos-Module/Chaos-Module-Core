@@ -22,7 +22,7 @@ class DetachedApproval(unittest.TestCase):
             for target in ("p65-3.100.031", "p67-3.101.043", "p67-4.103.053", "n67-3.1.190"):
                 specs, report, assets = build.prepare_cube_intake(profile(target), Path(tmp), [], bundled=True)
                 self.assertFalse(assets or report["packages"] or list(Path(tmp).glob("*.cube")))
-                count = int(target in ("p65-3.100.031", "p67-3.101.043"))
+                count = int(target in ("p65-3.100.031", "p67-3.101.043", "n67-3.1.190"))
                 self.assertEqual(len(report["detached"]), count)
                 self.assertEqual(specs.read_text().count("role: 4,"), count)
                 self.assertEqual(specs.read_text().count("const UPDATE_POLICY:"), count)
@@ -31,7 +31,10 @@ class DetachedApproval(unittest.TestCase):
                     slot, = report["detached"]
                     self.assertNotIn("artifact", slot)
                     self.assertIn("feature_pack " + slot["catalog_sha256"], specs.read_text())
-                    if target == "p65-3.100.031":
+                    if target == "n67-3.1.190":
+                        self.assertTrue(slot["updates"]["a_image"].endswith("a.n67b"))
+                        self.assertTrue(slot["updates"]["b_image"].endswith("b.n67b"))
+                    if target in ("p65-3.100.031", "n67-3.1.190"):
                         self.assertNotIn("package_sha256", slot)
                         self.assertIn("baseline: 0", specs.read_text())
                         self.assertIn("archive: Artifact { size: 0,", specs.read_text())
