@@ -319,3 +319,34 @@ were preserved; the clean-submodule gate was not bypassed and the checked
 installer above was not replaced by the failed attempt. The isolated
 diagnostic VM was stopped after capture; the user's original device was not
 operated or updated.
+
+## 3.1.190 application, display and detached package checks (2026-12-15)
+
+- The application registry uses a 16-bit ID at +16. Quick applications start
+  at 82. Recheck the package, current entry and context before requesting an
+  operation. The selector and menu observe native LVGL8 deletion event 35.
+- On the 336 × 480 target, the launcher grid, its parent and the home panes
+  are borrowed on the UI task. Native draw event 22 supplies the clip. The
+  background sampler accepts only the validated BGR888 buffer and two
+  consecutive unobstructed home polls. Live drag uses screen coordinates.
+  Fully occluded watch faces retain the last visible frame. Background and
+  button filter periods are independent. Neither panel refresh nor an idle
+  display implies that a new watch-face image exists.
+- The battery uses a 64 × 36 inverse mask from common.res. The empty message
+  image uses a 96 × 96 indexed palette in notifications.res. Both resources
+  are read locally after checking index, dimensions, size and format. The
+  deployment contains neither firmware image. The font wrapper has its
+  descriptor at +16, record at +28 and link at +36.
+- Host table offsets 208, 228 and 232 are grid, split scene and theme. The
+  health view uses the v1 codec, a 24-byte header and a 16-byte extra prefix
+  in the 404-byte activity file. Offsets 40, 44 and 48 hold steps, energy
+  and counts. No HRV mapping was established. Unknown fields stay unchanged.
+- Authorize original Cube bytes before N67 conversion. Check the staged
+  digest separately. Detached signed packages use independent deployment
+  banks and an exact AP match. In an isolated Mirage copy the full catalog
+  and a separately staged signed package loaded after restart. Both app
+  lists, the three entry points, health menu, launcher half drag, OS27
+  navigation, three native layouts, notifications and controls were observed.
+  Host fixtures cover health mutations. Live health writes, destructive
+  actions, private unlock flows, on-watch Lua delivery, external theme hot
+  swaps, hardware power and suspend/resume remain unverified on this target.
