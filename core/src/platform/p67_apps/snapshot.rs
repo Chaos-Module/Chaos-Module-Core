@@ -231,10 +231,23 @@ impl Snapshot {
         }
         if !changed { return Self::load(); }
         let candidate = core::array::from_fn(|i| {
-            cleaned[i].as_ref().map_or_else(|| original[i].clone(), Clone::clone)
+            cleaned[i].take().unwrap_or_else(|| {
+                let raw = &original[i];
+                let mut copy = Bytes::zeroed(raw.len()).expect("catalog buffer");
+                copy.copy_from_slice(raw);
+                copy
+            })
         });
         Self::parse(candidate, false, 0)?;
-        let plan = core::array::from_fn(|i| cleaned[i].clone());
+        let plan = core::array::from_fn(|i| {
+            if i >= 2 || !changed { return None; }
+            let raw = &original[i];
+            let mut body = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+            while matches!(body.last(), Some(0 | b' ' | b'\r' | b'\n' | b'\t')) { body = &body[..body.len()-1]; }
+            let mut copy = Bytes::zeroed(body.len()).expect("catalog buffer");
+            copy.copy_from_slice(body);
+            Some(copy)
+        });
         journal::commit(&original, &plan)?;
         Self::load()
     }
