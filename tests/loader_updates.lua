@@ -1,10 +1,19 @@
 -- Execute the packaged production loader, including its real coroutine runner.
 -- lua tests/loader_updates.lua dist/p67-3.101.043
+-- lua tests/loader_updates.lua build/p65-3.100.031/release/full <P65 .031 AP>
 local root=assert(arg[1],"expected built target directory")
 local function disk(path)
   local f=assert(io.open(path,"rb"));local value=f:read("*a");f:close();return value
 end
 local script=disk(root.."/loader.lua")
+local watch=script:find('local TARGET_DEVICE = "p65"',1,true)~=nil
+local watch_props
+if watch then
+  local ap=assert(io.open(assert(arg[2],'expected P65 .031 AP'),'rb'))
+  assert(ap:seek('set',0x2fee6c))
+  watch_props=assert(ap:read(159))
+  ap:close()
+end
 local modern=script:find('local TARGET_FIRMWARE = "4.103.053"',1,true)~=nil
 local native=script:find('local NATIVE_LOADER = true',1,true)~=nil
 local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
@@ -24,7 +33,7 @@ local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
 local PRIOR_BACKUP='/data/chaos/.autorun-1.2.7-alpha.bak'
 -- Optional fixtures come from user's old packages. CI uses a synthetic script
 -- with a known digest, so no legacy implementation is checked in.
-local alpha=arg[2] and disk(arg[2]) or string.rep('a',419)..'\n'
+local alpha=not watch and arg[2] and disk(arg[2]) or string.rep('a',419)..'\n'
 local alpha_script=arg[2] and script or script:gsub(
   '%[420%] = "%x+"',
   '[420] = "8f34cd2709ad285c259cdb1c6887019cabd074083e0fe929107507327ac4262e"')
@@ -33,6 +42,8 @@ local cases=0
 local function scenario(options)
   options=options or {}
   local files={["/proc/modules"]=""}
+  local mounted=options.mounted or package_root
+  if watch then files['/etc/build.prop']=options.wrong_build and watch_props..' ' or watch_props end
   if modern then files['/etc/build.prop']=options.wrong_firmware
       and 'ro.build.version=4.103.054\nro.build.id=CONBINE_LTALM078_T4.103.054\n'
       or 'ro.build.version=4.103.053\nro.build.id=CONBINE_LTALM078_T4.103.053\n' end
@@ -45,7 +56,7 @@ local function scenario(options)
       memory[address+offset]=value
     end
   end
-  for path,body in pairs(payloads) do files[path]=body end
+  for path,body in pairs(payloads) do files[mounted..path:sub(#package_root+1)]=body end
   files['/data/chaos/settings.cfg']=options.settings or '\0'
   files['/data/chaos/launcher.cfg']=options.launcher
   files['/data/chaos/loader.cfg']='user-preference'
@@ -63,7 +74,7 @@ local function scenario(options)
   if options.backup then files[BACKUP]=options.backup end
   if options.prior_backup then files[PRIOR_BACKUP]=options.prior_backup end
   if options.corrupt then
-    local path=package_root..options.corrupt
+    local path=mounted..options.corrupt
     files[path]=options.same_size and string.char(255-files[path]:byte(1))..files[path]:sub(2)
         or files[path]..'damaged'
   end
@@ -121,7 +132,7 @@ local function scenario(options)
     }
   end
   local now=100000
-  local env=setmetatable({SCRIPT_PATH=options.script_path or package_root,require=function(n) assert(n=='lvgl');return mock end,
+  local env=setmetatable({SCRIPT_PATH=options.script_path or mounted,require=function(n) assert(n=='lvgl');return mock end,
     print=function()end,io={open=open},os={date=os.date,clock=options.clock,time=function()return now end},debug={upvalueid=function()return 'userdata: 0x3cf7e200' end}}, {__index=_G})
   env.os.execute=function(cmd)
     commands[#commands+1]=cmd
@@ -171,7 +182,8 @@ local function scenario(options)
     if from then return env.os.rename(from,to) and 0 or 1 end
     if cmd:match('^insmod ') then
       assert(not native,'N67 must never invoke insmod')
-      assert(cmd=='insmod '..(direct and package_root..'chaos_core.bin' or CORE)..' chaos_core'..(modern and '' or ' &'),'unexpected load command')
+      assert(cmd=='insmod '..(direct and mounted..'chaos_core.bin' or CORE)..' chaos_core'..((watch or modern) and '' or ' &'),'unexpected load command')
+      if options.exit_code then return nil,'exit',options.exit_code end
       if options.insmod_fail then return 1 end
       if not options.defer_load then
         files['/proc/modules']='chaos_core,0,0,0\n'
@@ -277,6 +289,70 @@ local function scenario(options)
   return {files=files,commands=commands,renames=renames,writes=writes,hit=hit,click=click,drain=drain,loads=loads,api=api,unchanged=unchanged,dirs=dirs,visible=visible,action_text=action_text,tree=mock.__tree,advance=function(seconds)now=now+seconds end}
 end
 local function test(name,body) body();cases=cases+1;print('PASS '..name) end
+
+if watch then
+  local slot='/data/chaos/installer.slot'
+  local legacy='/data/app/watchface/market/979820260926/_lua/_Lua/'
+  assert(package_root=='/data/app/watchface/market/990000000065/_lua/_Lua/')
+  local function log(s)
+    s.click(402);s.click(345)
+    for _,node in ipairs(s.tree.nodes) do
+      local text=node.kind=='label' and node.props.text
+      if text and text:find('设置入口：',1,true) then return (text:gsub('\n','')) end
+    end
+    error('no on-screen log')
+  end
+  for index,path in ipairs({package_root,legacy}) do
+    test('P65 direct load and on-screen log at '..path,function()
+      local s=scenario{mounted=path,empty_root=true}
+      s.click(324)
+      assert(s.api.status().last_result and s.loads()==1 and s.files[slot]==tostring(index-1))
+      assert(not s.files[CORE])
+      local text=log(s)
+      assert(text:match('^%[OK%]') and text:find(path:match('market/(%d+)'),1,true))
+      assert(text:find('核心校验通过',1,true) and text:find('应用已注册',1,true))
+    end)
+  end
+  test('P65 refuses an unexpected mount before writing any files',function()
+    local path='/data/app/watchface/market/111111111111/_lua/_Lua/'
+    local s=scenario{mounted=path}
+    s.click(324)
+    local text=log(s)
+    assert(s.loads()==0 and #s.writes==0 and text:find('安装器目录不匹配',1,true))
+    assert(text:find('实际 '..path,1,true) and text:find('预期 '..package_root,1,true))
+  end)
+  test('P65 wrong build and resident Core never overwrite the active slot',function()
+    for _,options in ipairs({{wrong_build=true},{loaded=true,mounted=legacy}}) do
+      local s=scenario(options)
+      s.files[slot]='0'
+      s.click(324)
+      assert(s.files[slot]=='0' and s.loads()==0)
+      if options.wrong_build then assert(s.api.status().read_only and #s.writes==0)
+      else assert(s.api.status().update_pending) end
+    end
+  end)
+  for _,case in ipairs({
+      {{corrupt='chaos_core.bin',same_size=true,mounted=legacy},0,'chaos_core.bin 校验失败'},
+      {{unreadable=package_root..names[1]},0,'资源不可读 '..names[1]},
+      {{short_write=slot..'.new'},0,'无法确认安装器目录选择'},
+      {{proc_missing=true},0,'无法确认 /proc/modules'},
+      {{insmod_fail=true},1,'insmod 失败 rc=1'},
+      {{exit_code=7},1,'insmod 失败 exit=7'},
+      {{registration_result='page_rejected\n'},1,'主页注册被拒绝'},
+      {{registration_result='waiting_ui\n'},1,'加载超时 等待界面线程'},
+      {{defer_load=true},1,'加载超时 无完整回执'},
+  }) do
+    test('P65 '..case[3],function()
+      local s=scenario(case[1])
+      s.click(324)
+      local text=log(s)
+      assert(s.api.status().last_result==false and s.loads()==case[2],text)
+      assert(text:find('[ERR] '..case[3],1,true),text)
+    end)
+  end
+  print('ALL '..cases..' P65 INSTALLER SCENARIOS PASSED')
+  return
+end
 
 test('entry switches persist independently across installs and resident updates',function()
   local s=scenario{}
