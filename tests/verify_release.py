@@ -65,6 +65,14 @@ def verify(target):
         records = [r for r in contents if Path(r["name"]).name.startswith("cube-")]
         assert len(records) == (len(files) if variant == "full" else 0)
         assert {r["name"]: r["payload"] for r in records} == (assets if variant == "full" else {})
+        if legacy := firmware["installer"].get("legacy_project_id"):
+            payload = {Path(r["name"]).name: r["payload"] for r in contents}
+            assert legacy != face
+            for identity in (face, legacy):
+                directory = f"/data/app/watchface/market/{identity}/_lua/_Lua".encode("ascii")
+                assert b'"' + directory + b'"' in payload["loader.lua"]
+                for name in ["nav_back.bin", "chaos_icon.bin", *(Path(r["name"]).name for r in records)]:
+                    assert directory + b"/" + name.encode("ascii") + b"\0" in payload["chaos_core.bin"], name
     print(f"{target}: both installers and {len(files)} standalone Cubes verified")
 
 
