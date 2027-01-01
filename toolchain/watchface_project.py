@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import tomllib
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -153,8 +154,8 @@ def build_project(
     pkg: str,
     device_type: str,
     version: str,
-    width: int,
-    height: int,
+    width: int | None = None,
+    height: int | None = None,
 ) -> dict:
     """Rebuild the whole editor project from one asset list.
 
@@ -167,6 +168,13 @@ def build_project(
         raise SystemExit("Error: entry script must be a .lua file")
     if resource_bin[0x28:0x35] != pkg.encode("ascii") + b"\0":
         raise ValueError("Editor project ID differs from the watchface header")
+    # Independent carriers supply the device ID without repeating its geometry.
+    if width is None or height is None:
+        if width is not None or height is not None or not device_type.isascii() or not device_type.isalnum():
+            raise ValueError("Expected a device ID or both editor dimensions")
+        profile = Path(__file__).resolve().parents[1] / "devices" / device_type.lower() / "device.toml"
+        display = tomllib.loads(profile.read_text(encoding="utf-8"))["display"]
+        width, height = display["width"], display["height"]
     title = escape(title, {'"': "&quot;"})
 
     root.mkdir(parents=True, exist_ok=True)

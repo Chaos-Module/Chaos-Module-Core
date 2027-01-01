@@ -4,9 +4,11 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 from installer.package import _header, build_installer_package
 from toolchain.preview import encode_preview
+from toolchain.watchface_project import build_project
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +16,21 @@ TARGET = "p67-3.101.043"
 
 
 class InstallerPackageTests(unittest.TestCase):
+    def test_editor_without_explicit_dimensions_uses_the_carrier_device(self):
+        for target, size in (("p65-3.100.031", "432x514"), (TARGET, "336x480")):
+            profile = tomllib.loads((ROOT / "firmwares" / target / "profile.toml").read_text())
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                options = dict(lua_name="loader.lua", assets=[], resource_bin=_header(profile, 0x198),
+                               preview_png=None, title="A & B", device_type=target.split("-")[0].upper(),
+                               version="2.0.0")
+                build_project(root, pkg=profile["installer"]["watchface_id"], **options)
+                description = ElementTree.parse(root / "description.xml")
+                self.assertEqual(description.findtext("size"), size)
+                self.assertEqual(description.findtext("name"), "A & B")
+                with self.assertRaisesRegex(ValueError, "project ID"):
+                    build_project(root, pkg="111111111111", **options)
+
     def test_watchface_id_accepts_only_twelve_digits_or_twelve_letters(self):
         profile = tomllib.loads((ROOT / "firmwares" / TARGET / "profile.toml").read_text())
         for value in ("012345678901", "ABCdefGHIjkl"):
