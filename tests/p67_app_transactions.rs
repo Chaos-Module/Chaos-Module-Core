@@ -774,3 +774,22 @@ fn interrupted_hide_publishes_destination_before_removing_source() {
     assert!(!Snapshot::load().unwrap().book().rows[0].entry.hidden());
     fs(|s| assert!(!s.files.contains_key(B)));
 }
+
+#[test]
+fn repair_framing_requires_two_valid_sources_and_keeps_unknown_fields() {
+    use snapshot::Snapshot;
+    let body = br#"{"InstalledApps":[{"package":"com.test","extras":{"flag":3}}]}"#;
+    let dirty = [b"\xef\xbb\xbf".as_slice(), body, b"\0\0\n"].concat();
+    put(A, &dirty);
+    put(B, b"{\0");
+    assert!(Snapshot::repair_framing().is_err());
+    fs(|s| assert_eq!(s.files[A], dirty));
+    put(B, b"{\"InstalledApps\":[]}\0");
+    fs(|s| s.fail_on = Some(B.to_vec()));
+    assert!(Snapshot::repair_framing().is_err());
+    fs(|s| assert_eq!(s.files[A], dirty));
+    assert_eq!(Snapshot::repair_framing().unwrap().book().count, 1);
+    fs(|s| assert_eq!(s.files[A], body));
+    put(A, b"{\"InstalledApps\":[]}\0garbage");
+    assert!(Snapshot::repair_framing().is_err());
+}

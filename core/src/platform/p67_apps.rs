@@ -145,6 +145,10 @@ unsafe fn read(state: &mut State, s: &Snapshot, c: &mut Catalog, system: bool) -
     c.selected = [0; 2];
     if s.issues != 0 {
         c.status |= READONLY | s.issues;
+        if !state.suspended && s.issues & (catalog::INVALID_ACTIVE | catalog::INVALID_HIDDEN) != 0 {
+            state.last = None;
+            state.delay = 0;
+        }
     } else if state.suspended {
         state.suspended = false;
         state.watching = true;
@@ -535,7 +539,13 @@ pub(crate) unsafe fn tick() {
     // The registry changed. Never retain the old rows if reading or
     // reconciling their replacement fails.
     if !visible { state.preview = None; }
-    let s = match Snapshot::load() {
+    let mut repaired = false;
+    let s = match Snapshot::load().or_else(|e| {
+        if e != BAD { return Err(e); }
+        let result = Snapshot::repair_framing()?;
+        repaired = true;
+        Ok(result)
+    }) {
         Ok(s) => s,
         Err(BAD | -75 | -117) => {
             // A damaged/oversized catalog needs a new registration or a
@@ -558,7 +568,7 @@ pub(crate) unsafe fn tick() {
     {
         pending |= registry::visibility(row, false).is_err();
     }
-    let changed = state.last.is_some() || migrate;
+    let changed = repaired || state.last.is_some() || migrate;
     // Firmware can install a node before its quick-app context becomes
     // available. Retry on the slow cadence without polling storage forever.
     if pending && state.retries < 3 {

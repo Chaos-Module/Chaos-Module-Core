@@ -210,6 +210,35 @@ impl Snapshot {
         drop(s);
         Self::load()
     }
+    // Only the idle owner may repair framing. Never infer missing rows or
+    // rewrite unknown fields. Validate both lists and preferences together.
+    pub fn repair_framing() -> Result<Self> {
+        let mut files = journal::snapshot()?;
+        let mut originals = [const { None }; COUNT];
+        for i in 0..2 {
+            let raw = &files[i][..];
+            let mut body = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+            if body.contains(&0) {
+                while matches!(body.last(), Some(0 | b' ' | b'\r' | b'\n' | b'\t')) {
+                    body = &body[..body.len() - 1];
+                }
+            }
+            if body.len() == raw.len() { continue; }
+            if body.is_empty() { return Err(BAD); }
+            let mut clean = Bytes::zeroed(body.len())?;
+            clean.copy_from_slice(body);
+            originals[i] = Some(core::mem::replace(&mut files[i], clean));
+        }
+        let mut checked = Self::parse(files, false, 0)?;
+        if originals.iter().all(Option::is_none) { return Ok(checked); }
+        for (file, saved) in checked.raw.iter_mut().zip(&mut originals) {
+            if let Some(old) = saved { core::mem::swap(file, old); }
+        }
+        journal::commit(&checked.raw, &originals)?;
+        drop(checked);
+        drop(originals);
+        Self::load()
+    }
     pub fn listing() -> Result<Self> {
         let (files, invalid) = journal::listing()?;
         Self::parse(files, true, invalid)
