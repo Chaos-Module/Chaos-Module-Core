@@ -66,7 +66,7 @@ mod cube_readouts;
 mod cube_runtime;
 #[cfg(not(chaos_target_generated))]
 pub mod generated_symbols;
-#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
 mod local_record;
 #[cfg(feature = "cube-intake")]
 mod motion_gallery;
@@ -168,7 +168,7 @@ extern "C" fn register_on_ui_thread(timer: *mut c_void) {
         _ => b"registration_rejected\n",
     });
     if result == 0 {
-        #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+        #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
         unsafe {
             platform::about::install_shortcut();
         }

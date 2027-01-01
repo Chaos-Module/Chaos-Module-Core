@@ -9,7 +9,8 @@ pub(super) fn ram(p: u32, n: u32) -> bool {
     within(p, n, 0x20096648, 0x200f0adc) || within(p, n, 0x3cf7e080, 0x3dff0000)
 }
 pub(super) fn readable(p: u32, n: u32) -> bool {
-    ram(p, n) || within(p, n, 0x0c080000, 0x0c080000 + AP_SIZE_BYTES)
+    ram(p, n)
+        || within(p, n, 0x0c080000, 0x0c080000 + AP_SIZE_BYTES)
         || within(p, n, 0x2c080000, 0x2c080000 + AP_SIZE_BYTES)
 }
 pub(super) unsafe fn word(p: u32, offset: u32) -> u32 {

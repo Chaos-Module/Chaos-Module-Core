@@ -20,7 +20,13 @@ impl Watch {
     }
     pub(super) unsafe fn drain(&self, initial: bool) -> bool {
         let check: unsafe extern "C" fn(i32, *mut u8) -> i32 = transmute(S.wear_check);
+        #[cfg(chaos_n67)]
+        let read: unsafe extern "C" fn(i32, *mut u8, u32) -> i32 = transmute(S.nuttx_read);
+        #[cfg(not(chaos_n67))]
         let read: unsafe extern "C" fn(i32, *mut u8, u32) -> i32 = transmute(S.wear_read);
+        #[cfg(chaos_n67)]
+        let state = || if (S.wear_cached as *const u8).read_volatile() == 1 { 2 } else { 0 };
+        #[cfg(not(chaos_n67))]
         let state: unsafe extern "C" fn() -> u32 = transmute(S.wear_current);
         // One normalized byte alone can miss two transitions in the same
         // notification batch. Require a complete first sample as well.
@@ -47,6 +53,9 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         unsafe {
+            #[cfg(chaos_n67)]
+            let close: unsafe extern "C" fn(i32) -> i32 = transmute(S.nuttx_close);
+            #[cfg(not(chaos_n67))]
             let close: unsafe extern "C" fn(i32) -> i32 = transmute(S.wear_close);
             close(self.0);
         }

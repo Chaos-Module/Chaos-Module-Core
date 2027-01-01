@@ -14,6 +14,7 @@ use crate::{
 };
 use core::{mem::transmute, ptr};
 
+const FIRST_QUICK_APP: u32 = if cfg!(chaos_n67) { 82 } else { 256 };
 const HIDDEN_OFFSET: u32 = if cfg!(chaos_n67) { 56 } else { 60 };
 const CONTEXT_BYTES: u32 = if cfg!(chaos_n67) { 0xa0 } else { 0xd0 };
 const PENDING: u32 = if cfg!(chaos_n67) { 54 } else { 58 };
@@ -70,7 +71,7 @@ pub(super) unsafe fn supplement(book: &mut Book) {
     if !valid_registry() || signature().is_err() { return; }
     let before = book.count;
     let result = walk(|node, key| {
-        if book.count == super::catalog::LIMIT || !(256..0xffff).contains(&node.id) {
+        if book.count == super::catalog::LIMIT || !(FIRST_QUICK_APP..0xffff).contains(&node.id) {
             return;
         }
         let Some(pkg) = copy_name(key) else { return };
@@ -215,7 +216,6 @@ pub(super) unsafe fn visibility(row: &Row, force: bool) -> Result<()> {
 }
 /// Only explicit admission or authenticated removal of the last protection
 /// can request a missing registration. Existing owners are left untouched.
-#[cfg(not(chaos_n67))]
 pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8], hide: bool) -> Result<bool> {
     if row.entry.locked() {
         return Err(-13);
@@ -323,13 +323,15 @@ pub(super) unsafe fn system(book: &Book, offset: u32, entries: &mut [Entry]) -> 
 /// Resolve only user quick apps. Never substitute a native app or pass
 /// firmware-owned names across the Cube boundary.
 pub(super) unsafe fn target(id: u32) -> Option<Package> {
-    if !(256..0xffff).contains(&id) || id == crate::app::app_id() as u32 {
+    if !(FIRST_QUICK_APP..0xffff).contains(&id) || id == crate::app::app_id() as u32 {
         return None;
     }
     let node = platform::app_lookup(id) as u32;
     if !data(node, HIDDEN_OFFSET + 4) || half(node, 16) != id || !valid_registry() {
         return None;
     }
+    #[cfg(chaos_n67)]
+    if word(node,28)!=S.quickapp_entry as u32 { return None; }
     let pkg = copy_name(word(node, 8))?;
     if !super::catalog::package_id(super::catalog::name(&pkg)) {
         return None;
@@ -342,14 +344,14 @@ pub(super) unsafe fn target(id: u32) -> Option<Package> {
     Some(pkg)
 }
 
-#[cfg(not(chaos_n67))]
 pub(super) unsafe fn presented(pkg: &Package, id: u32) -> bool {
     if target(id).as_ref() != Some(pkg) {
         return false;
     }
     let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
     let ctx = get(pkg.as_ptr());
-    data(ctx, CONTEXT_BYTES) && word(ctx, 0x30) != 0 && ptr::read_volatile((ctx + 0x3b) as *const u8) == 3
+    let page = if cfg!(chaos_n67) { 0x2c } else { 0x30 };
+    data(ctx, CONTEXT_BYTES) && word(ctx, page) != 0 && ptr::read_volatile((ctx + PENDING + 1) as *const u8) == 3
 }
 
 /// Apply only a live launcher override. The caller records whether the bit

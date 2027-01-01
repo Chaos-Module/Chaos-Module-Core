@@ -7,10 +7,10 @@ pub(crate) const PAGE_ID: u32 =
 static mut OWNER: Option<u32> = None;
 static mut VALUES: [[u8; 64]; 4] = [[0; 64]; 4];
 static mut INSTALLED: bool = false;
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 #[path = "about/shortcut.rs"]
 mod shortcut;
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) use shortcut::install as install_shortcut;
 // The P65 and v4 callbacks can return directly without setting a result register.
 #[cfg(any(chaos_p67_v4, chaos_p65))]
@@ -152,7 +152,7 @@ unsafe extern "C" fn create(
     if root.is_null() || !owns_callbacks() {
         return result;
     }
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     shortcut::attach();
     apply();
     #[cfg(chaos_lvgl8)]
@@ -230,7 +230,7 @@ pub unsafe fn remove(owner: u32) {
     }
     VALUES = [[0; 64]; 4];
     OWNER = None;
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     if shortcut::registered() {
         return;
     }

@@ -16,7 +16,7 @@ mod transition;
 #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 mod app_confirm;
 mod cards;
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) mod provider_route;
 #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 mod status_rows;
@@ -72,7 +72,7 @@ static mut ENTRY_PAGE:Option<(usize,u32)>=None;
 unsafe fn entry_page()->u32{
     ptr::replace(ptr::addr_of_mut!(ENTRY_PAGE),None).filter(|&(i,_)|Some(i)==SELECTED).map_or(0,|(_,p)|p)
 }
-#[cfg(any(chaos_surface_services, chaos_p65))]
+#[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
 pub(crate) unsafe fn open_app_icon(index:usize,page:u32) {
     if active_pages(index).is_some_and(|(pages,_)|pages.count>page) {
         ENTRY_PAGE=Some((index,page));
@@ -352,7 +352,7 @@ pub(crate) unsafe fn resume() {
         DIRTY = true;
     }
     VISIBLE = true;
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     if provider_route::recreated() {
         return;
     }
@@ -369,7 +369,7 @@ pub(crate) unsafe fn pause() {
     #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     if SELECTED.is_some_and(|i| crate::cube_intake::service_role(i) == 8) { DIRTY = true; }
     cards::cancel_masked();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     {
         DIRTY |= platform::p67_apps::access::suspend();
     }
@@ -407,10 +407,10 @@ pub(crate) unsafe fn destroy() {
         status_rows::clear();
         status_rows::forget_mounted();
     }
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     provider_route::destroy();
     cards::cancel_masked();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     platform::p67_apps::access::suspend();
     #[cfg(chaos_target_generated)]
     editor::reset();
@@ -686,7 +686,7 @@ pub(crate) unsafe fn repaint() {
         #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
         {
             platform::p67_apps::finish_render();
-            #[cfg(any(chaos_application_service, chaos_p65))]
+            #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
             if status == 0 {
                 provider_route::rendered();
             }
@@ -695,7 +695,7 @@ pub(crate) unsafe fn repaint() {
         DELETE_PERMIT = None;
         if let Some(mode) = NAVIGATE {
             if mode == 3 {
-                #[cfg(any(chaos_application_service, chaos_p65))]
+                #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
                 if provider_route::close() {
                     return;
                 }
@@ -840,7 +840,7 @@ pub(crate) unsafe fn can_drag_to_parent() -> bool {
     {
         return false;
     }
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     if provider_route::owns_back() {
         return false;
     }
@@ -897,7 +897,7 @@ pub(crate) unsafe fn back_within_tools() -> bool {
     #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::invalidate();
     cards::cancel_masked();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     if provider_route::restore() {
         return true;
     }

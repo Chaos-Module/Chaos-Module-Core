@@ -18,17 +18,17 @@ use crate::{
 };
 use core::{mem::transmute, ptr};
 
-const PREFIX: usize = 308; // the only pointer is the trailing names array
+const PREFIX: usize = if cfg!(chaos_n67) { 300 } else { 308 }; // the only pointer is the trailing names array
 const NAME: usize = 80;
 const MAX_NAMES: usize = 64;
 const TAG: usize = 32;
 const DIR: i32 = 0xc01;
-const PROXY_BYTES: u32 = if cfg!(chaos_p65) { 0x7c } else { 0x74 };
-const MUTEX_OFFSET: u32 = if cfg!(chaos_p65) { 0x58 } else { 0x4c };
+const PROXY_BYTES: u32 = if cfg!(chaos_n67) { 0x68 } else if cfg!(chaos_p65) { 0x7c } else { 0x74 };
+const MUTEX_OFFSET: u32 = if cfg!(chaos_n67) { 0x44 } else if cfg!(chaos_p65) { 0x58 } else { 0x4c };
 const BUSY_OFFSET: u32 = if cfg!(chaos_p65) { 0x38 } else { 0x2c };
-const ARRAY_START: u32 = if cfg!(chaos_p65) { 0x70 } else { 0x68 };
-const ARRAY_END: u32 = if cfg!(chaos_p65) { 0x74 } else { 0x6c };
-const ARRAY_CAP: u32 = if cfg!(chaos_p65) { 0x78 } else { 0x70 };
+const ARRAY_START: u32 = PROXY_BYTES - 12;
+const ARRAY_END: u32 = PROXY_BYTES - 8;
+const ARRAY_CAP: u32 = PROXY_BYTES - 4;
 
 fn manifest(row: &Row) -> Result<[u8; 32]> {
     let package = name(&row.entry.package);
@@ -37,16 +37,16 @@ fn manifest(row: &Row) -> Result<[u8; 32]> {
     }
     // Check both parents with O_NOFOLLOW as well as the leaf. Read a
     // fixed, installed manifest, not a path obtained from its contents.
-    #[cfg(chaos_p65)]
+    #[cfg(any(chaos_p65, chaos_n67))]
     let _quickapp = disk::File::open(b"/data/quickapp\0", DIR)?;
-    #[cfg(chaos_p65)]
+    #[cfg(any(chaos_p65, chaos_n67))]
     let _root = disk::File::open(b"/data/quickapp/app\0", DIR)?;
-    #[cfg(not(chaos_p65))]
+    #[cfg(not(any(chaos_p65, chaos_n67)))]
     let _root = disk::File::open(b"/data/app\0", DIR)?;
     let mut path = [0; 96];
-    #[cfg(chaos_p65)]
+    #[cfg(any(chaos_p65, chaos_n67))]
     let prefix = b"/data/quickapp/app/";
-    #[cfg(not(chaos_p65))]
+    #[cfg(not(any(chaos_p65, chaos_n67)))]
     let prefix = b"/data/app/";
     path[..prefix.len()].copy_from_slice(prefix);
     let end = prefix.len() + package.len();
@@ -81,6 +81,15 @@ unsafe fn proxy() -> Result<u32> {
     Ok(base)
 }
 
+// Require the complete transient PM work area to be idle on the .190
+// proxy. Its private task layout is not shared with later models.
+unsafe fn busy(p: u32) -> bool {
+    if cfg!(chaos_n67) {
+        (8..MUTEX_OFFSET).step_by(4).any(|off| word(p, off) != 0)
+    } else {
+        ptr::read_volatile((p + BUSY_OFFSET) as *const u8) == 2
+    }
+}
 struct Manager(u32);
 impl Manager {
     unsafe fn acquire() -> Result<Self> {
@@ -88,12 +97,12 @@ impl Manager {
         // P67 exposes a nonblocking manager lock. P65 only exports pthread's
         // timed lock, so first prove that its recursive-owner fields are idle
         // and pass an already-expired absolute deadline to avoid UI blocking.
-        #[cfg(not(chaos_p65))]
+        #[cfg(not(any(chaos_p65, chaos_n67)))]
         let locked = {
             let lock: unsafe extern "C" fn(u32) -> i32 = transmute(S.quickapp_mutex_trylock);
             lock(p + MUTEX_OFFSET)
         };
-        #[cfg(chaos_p65)]
+        #[cfg(any(chaos_p65, chaos_n67))]
         let locked = {
             let mutex = p + MUTEX_OFFSET;
             if ptr::read_volatile((mutex + 4) as *const i16) != 1
@@ -110,7 +119,7 @@ impl Manager {
             return Err(-16);
         }
         let guard = Self(p);
-        if proxy()? != p || ptr::read_volatile((p + BUSY_OFFSET) as *const u8) == 2 {
+        if proxy()? != p || busy(p) {
             return Err(-16);
         }
         Ok(guard)
@@ -154,7 +163,7 @@ fn check(row: &Row, value: &[u8]) -> Result<()> {
     }
     string(&value[128..192])?;
     string(&value[192..256])?;
-    let n = u32_at(value, 304);
+    let n = u32_at(value, PREFIX - 4);
     if !(1..=MAX_NAMES).contains(&n) || value.len() != PREFIX + n * NAME {
         return Err(BAD);
     }
@@ -176,10 +185,10 @@ unsafe fn copy_text(from: u32, dest: &mut [u8]) -> Result<()> {
 unsafe fn capture_value(row: &Row, value: &mut [u8]) -> Result<()> {
     let _guard = Manager::acquire()?;
     let p = registry::installed(row)?[8];
-    if !ram(p, 312) || word(p, 304) as usize != (value.len() - PREFIX) / NAME {
+    if !ram(p, PREFIX as u32 + 4) || word(p, PREFIX as u32 - 4) as usize != (value.len() - PREFIX) / NAME {
         return Err(STALE);
     }
-    let names = word(p, 308);
+    let names = word(p, PREFIX as u32);
     if !ram(names, (value.len() - PREFIX) as u32) {
         return Err(STALE);
     }
@@ -187,7 +196,7 @@ unsafe fn capture_value(row: &Row, value: &mut [u8]) -> Result<()> {
     copy_text(p + 128, &mut value[128..192])?;
     copy_text(p + 192, &mut value[192..256])?;
     // Skip the unused padding byte, including for third-party applications.
-    for range in [256..295, 296..308] {
+    for range in [256..295, 296..PREFIX] {
         for i in range {
             value[i] = ptr::read_volatile((p as *const u8).add(i));
         }
@@ -214,10 +223,10 @@ pub(super) unsafe fn capture(owner: u32, row: &Row) -> Result<Option<Bytes>> {
         let Ok(info) = registry::installed(row) else {
             return Ok(None);
         };
-        if !ram(info[8], 312) {
+        if !ram(info[8], PREFIX as u32 + 4) {
             return Ok(None);
         }
-        word(info[8], 304) as usize
+        word(info[8], PREFIX as u32 - 4) as usize
     };
     if !(1..=MAX_NAMES).contains(&count) {
         return Ok(None);
@@ -261,7 +270,7 @@ unsafe fn append(
     // Do not touch native records, even when another installer reused a name.
     for i in 0..size / 4 {
         let item = word(start, i * 4);
-        if item & 3 != 0 || !ram(item, 312) {
+        if item & 3 != 0 || !ram(item, PREFIX as u32 + 4) {
             return Err(BAD);
         }
         let mut same = true;
@@ -296,15 +305,19 @@ unsafe fn append(
     };
     // The original package lookup also runs without the writer mutex.
     // This single-core target must not switch tasks between pointer stores.
-    let lock: unsafe extern "C" fn() -> i32 = transmute(S.nuttx_sched_lock);
-    let unlock: unsafe extern "C" fn() -> i32 = transmute(S.nuttx_sched_unlock);
+    #[cfg(chaos_n67)]
+    let (lock_addr, unlock_addr) = (S.terminal_sched_lock, S.terminal_sched_unlock);
+    #[cfg(not(chaos_n67))]
+    let (lock_addr, unlock_addr) = (S.nuttx_sched_lock, S.nuttx_sched_unlock);
+    let lock: unsafe extern "C" fn() -> i32 = transmute(lock_addr);
+    let unlock: unsafe extern "C" fn() -> i32 = transmute(unlock_addr);
     if lock() != 0 {
         return Err(-16);
     }
     let unchanged = word(p, ARRAY_START) == start
         && word(p, ARRAY_END) == end
         && word(p, ARRAY_CAP) == cap
-        && ptr::read_volatile((p + BUSY_OFFSET) as *const u8) != 2;
+        && !busy(p);
     if unchanged {
         ((next + size) as *mut u32).write_volatile(rp);
         if next != start {
@@ -329,7 +342,7 @@ pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8]) -> Result<()>
     check(row, value)?;
     let hash = manifest(row)?;
     cube_runtime::installation_tag(owner, &hash, value, Some(tag))?;
-    let mut record = Bytes::zeroed(312)?;
+    let mut record = Bytes::zeroed(PREFIX + 4)?;
     let mut names = Bytes::zeroed(value.len() - PREFIX)?;
     let mut slots = Bytes::zeroed(super::catalog::LIMIT * 4)?;
     record[..PREFIX].copy_from_slice(&value[..PREFIX]);

@@ -99,6 +99,12 @@ pub(crate) unsafe fn catalog(out: &mut [u8]) -> Result<i32> {
     Err(BAD)
 }
 
+#[cfg(chaos_n67)]
+#[path="n67_picker.rs"] mod picker;
+pub(super) use picker::{poll, release};
+#[cfg(not(chaos_n67))]
+mod picker {
+use super::*;
 // The regular chooser mounts at most three tiles, initially the current
 // face and its neighbours. Never compact the native array: sorting rebinds
 // every page by its original index. Cover only the inner preview container
@@ -238,7 +244,7 @@ impl Picker {
         let Some(id) = eligible(word(page, NODE_OFFSET)).ok()? else {
             return Some(false);
         };
-        Some(super::access::face_query(&id))
+        Some(super::super::access::face_query(&id))
     }
 
     // P65 mounts preview, edit and delete actions in each native face tile.
@@ -378,7 +384,7 @@ unsafe extern "C" fn follow(_: *mut c_void) {
         stop();
     }
 }
-pub(super) unsafe fn poll() {
+pub(in crate::platform) unsafe fn poll() {
     // 150 ms service poll is normally one slot read. Only a matching
     // foreground picker with a live policy gets a short-lived frame timer.
     if TIMER.is_null() {
@@ -388,11 +394,12 @@ pub(super) unsafe fn poll() {
         }
     }
 }
-pub(super) unsafe fn release() {
+pub(in crate::platform) unsafe fn release() {
     if STATE.view != 0 {
         if let Some(picker) = Picker::live() {
             update(picker, true);
         }
     }
     stop();
+}
 }

@@ -13,11 +13,11 @@ use core::{
     sync::atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering},
 };
 
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 mod local;
 #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 mod scoped;
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) use local::installation_tag;
 
 const UI_POLL_MS: u32 = 150;
@@ -117,14 +117,14 @@ struct HostV1 {
     health_record: unsafe extern "C" fn(u32, u32, *mut platform::p67_health::Edit, u32) -> i32,
     #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     applications: unsafe extern "C" fn(u32, u32, *mut platform::p67_apps::Catalog, u32) -> i32,
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     local: unsafe extern "C" fn(u32, u32, *mut u8, u32) -> i32,
     // 053 has the scoped-file host without the application/log services.
     // Keep the published host-tail offsets so the scoped_files ABI stays at
     // 256; these reserved slots are never called and remain zero.
-    #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+    #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65, chaos_n67))))]
     _reserved_applications: usize,
-    #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+    #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65, chaos_n67))))]
     _reserved_local: usize,
     #[cfg(chaos_log_mask)]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
@@ -139,9 +139,6 @@ struct HostV1 {
     #[cfg(chaos_p65)]
     grid_planes: unsafe extern "C" fn(u32, u32, u32, *const f32) -> i32,
     // N67 exposes the verified syslog mask at 252 and scoped files at 256.
-    // Reserve the unpublished part of the tail before these two members.
-    #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
-    _n67_reserved_local: usize,
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
@@ -211,6 +208,7 @@ const _: () = {
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
     assert!(
         mem::offset_of!(HostV1, applications) == 244
+            && mem::offset_of!(HostV1, local) == 248
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::size_of::<HostV1>() == 260
@@ -324,11 +322,11 @@ impl HostV1 {
             health_record: platform::p67_health::record,
             #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
             applications: platform::p67_apps::command,
-            #[cfg(any(chaos_application_service, chaos_p65))]
+            #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
             local: local::command,
-            #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+            #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65, chaos_n67))))]
             _reserved_applications: 0,
-            #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65))))]
+            #[cfg(all(chaos_scoped_files, not(any(chaos_application_service, chaos_p65, chaos_n67))))]
             _reserved_local: 0,
             #[cfg(chaos_log_mask)]
             log_mask,
@@ -342,8 +340,6 @@ impl HostV1 {
             frame_meter: crate::fps::configure,
             #[cfg(chaos_p65)]
             grid_planes: platform::watch_display::grid::planes,
-            #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
-            _n67_reserved_local: 0,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
             log_mask: n67_log_mask,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
@@ -825,7 +821,7 @@ extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
 unsafe fn release_system(owner: u32) {
     #[cfg(chaos_application_service)]
     crate::fps::release(owner);
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     platform::p67_apps::release_reader(owner);
     let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
     if let Some((other, original)) = ROTATION_OWNER {
@@ -996,7 +992,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
             platform::watch_display::theme::tick();
         }
     }
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     {
         #[cfg(chaos_application_service)]
         crate::screen_timeout::transfer::tick();

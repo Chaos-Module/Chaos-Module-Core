@@ -502,7 +502,7 @@ unsafe fn owns_pages(installed: *mut c_void, id: u16, pages: &[*const c_void]) -
 // A settings row still needs a registered application and page zero. Only
 // publication of the launcher icon is optional. Missing or invalid legacy
 // preferences retain the default icon, including on first installation.
-#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
 static LAUNCHER_PUBLISHED: AtomicBool = AtomicBool::new(false);
 
 unsafe fn launcher_enabled() -> bool {
@@ -615,7 +615,7 @@ pub fn register() -> i32 {
         // built from it or the app never appears in the app list.
         if launcher_enabled() {
             platform::app_launcher_add(chosen);
-            #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+            #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
             LAUNCHER_PUBLISHED.store(true, Ordering::Release);
         }
         0
@@ -629,12 +629,12 @@ pub fn registered() -> bool {
 /// True when this registration also published the Chaos launcher row.
 /// Keeping this separate from `registered` lets callers distinguish a valid
 /// app record from an intentionally disabled launcher shortcut.
-#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
 pub fn launcher_published() -> bool {
     LAUNCHER_PUBLISHED.load(Ordering::Acquire)
 }
 
-#[cfg(not(all(feature = "cube-intake", any(chaos_application_service, chaos_p65))))]
+#[cfg(not(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67))))]
 pub fn launcher_published() -> bool {
     false
 }
@@ -642,7 +642,7 @@ pub fn launcher_published() -> bool {
 /// Only our own installed launcher record may be changed. Suppression is
 /// UI-thread local to this registration and can always be released without
 /// an active provider. The loader's original settings switch is independent.
-#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65)))]
+#[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
 pub(crate) unsafe fn suppress_entries(hide: bool) -> bool {
     static OWNED: AtomicBool = AtomicBool::new(false);
     let owned = OWNED.load(Ordering::Acquire);

@@ -1,0 +1,113 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "activity_manager"
+address = 0x200D120C
+isa = "data"
+prototype = "manager"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C44A5AE passes manager to C44A480. QA: groups/pages +0/+2, group size 48, tail +12, group child +20 and stamp +32."
+
+[[symbol]]
+name = "activity_lookup_page"
+address = 0x0C44A5AD
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(int)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C44A5AC delegates to C44A480 with signed page number first and manager second. -1 selects last page."
+
+[[symbol]]
+name = "transition_table_slot"
+address = 0x200A1D40
+isa = "data"
+prototype = "void **"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C44A8AA reads 200A1D3C +4, invokes show at +24 with ID, arguments and two request pointers."
+
+[[symbol]]
+name = "transition_stock"
+address = 0x2C7DC860
+isa = "data"
+prototype = "const uint32_t[15]"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. ROM initializer for 200A1D94. All 15 entries compared to the live .190 table in isolated Mirage."
+
+[[symbol]]
+name = "transition_show"
+address = 0x0C449BC5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint32_t,uint32_t,uint32_t,uint32_t)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C449BC4..C449C3C saves four arguments. C44A8BC dispatches through slot six and discards the result."
+
+[[symbol]]
+name = "quickapp_mutex_timedlock"
+address = 0x0C0BD705
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *,const void *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2C5AF2 uses proxy +68, C0F8BFA calls C0EB56E then C0BD704 pthread_mutextimedlock, owner +16."
+
+[[symbol]]
+name = "quickapp_mutex_unlock"
+address = 0x0C0BCC29
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2C5BF4 unlocks the same mutex on completion via pthread_mutexunlock."
+
+[[symbol]]
+name = "wear_open"
+address = 0x0C104B9D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(void *,int)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C176A7C subscribes through C104BAC which sets instance 0 for C104B9C."
+
+[[symbol]]
+name = "wear_check"
+address = 0x0C103401
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(int,uint8_t *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C16590C checks updated byte with C103400 (ioctl A91)."
+
+[[symbol]]
+name = "wear_topic"
+address = 0x2C6418A8
+isa = "data"
+prototype = "topic"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C165916 uses this 16-byte topic with C103440, which reads through nuttx_read. C2B0D3E consumes the on-body byte at +8."
+
+[[symbol]]
+name = "wear_cached"
+address = 0x200BA51A
+isa = "data"
+prototype = "uint8_t"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C165922..928 copies the on-body byte on successful topic update. Nonzero wrist state observed by C2B0D44."
+
+[[symbol]]
+name = "face_manager_slot"
+address = 0x200CACD0
+isa = "data"
+prototype = "void **"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C452D10 loads manager and walks +112 sentinel using next +4 and type +136. Confirmed on isolated Mirage."
+
+[[symbol]]
+name = "quickapp_entry"
+address = 0x0C2BE86D
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "identity only"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. Callback identity at +28 of the .190 quick-app registry node, ID 82, next ID 83 in isolated Mirage. Compared only, never invoked."

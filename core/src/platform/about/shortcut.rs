@@ -23,6 +23,9 @@ pub(crate) unsafe fn install() -> bool {
 
 unsafe fn labels() -> [*mut c_void; 2] {
     let value = super::SYMBOLS.native_about_name_slot;
+    #[cfg(chaos_n67)]
+    return [ptr::null_mut(), (value as *const *mut c_void).read_volatile()];
+    #[cfg(not(chaos_n67))]
     [value - 4, value].map(|slot| (slot as *const *mut c_void).read_volatile())
 }
 
@@ -63,7 +66,11 @@ unsafe extern "C" fn click(event: *mut c_void) {
     if origin.is_null() || !labels().contains(&origin) {
         return;
     }
-    let Some(now) = platform::p67_proxy::monotonic_ms() else {
+    #[cfg(chaos_n67)]
+    let now = platform::native_modules::monotonic_ms();
+    #[cfg(not(chaos_n67))]
+    let now = platform::p67_proxy::monotonic_ms();
+    let Some(now) = now else {
         TAPS = 0;
         app::suppress_entries(false);
         return;

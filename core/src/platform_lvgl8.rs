@@ -27,6 +27,15 @@ mod services {
 #[cfg(all(feature="cube-intake", chaos_n67))]
 pub(crate) use services::{p67_apps, p67_health};
 
+#[cfg(all(feature="cube-intake", chaos_n67))]
+#[path="platform/n67_view.rs"] pub(crate) mod n67_view;
+#[cfg(all(feature="cube-intake", chaos_n67))]
+#[path="platform/n67_activity.rs"] pub(crate) mod p67_transitions;
+#[cfg(all(feature="cube-intake", chaos_n67))]
+pub(crate) fn live_record(p: u32, len: u32) -> bool {
+    p & 3 == 0 && p67_memory::ram(p, len)
+}
+
 pub const LV_ALIGN_TOP_LEFT:u32=1;
 pub const LV_ALIGN_TOP_MID:u32=2;
 pub const LV_ALIGN_LEFT_MID:u32=7;
@@ -127,8 +136,11 @@ pub unsafe fn lvx_style_apply(object:*mut c_void,size:usize,opacity:u8,selector:
     style(object,87,*cached as u32,selector);style(object,86,opacity as u32,selector);0
 }
 pub unsafe fn lv_obj_add_event_cb(object:*mut c_void,callback:*const c_void,filter:u32,data:*mut c_void) {
+    let _=subscribe(object,callback,filter,data);
+}
+pub(crate) unsafe fn subscribe(object:*mut c_void,callback:*const c_void,filter:u32,data:*mut c_void)->bool {
     let f:unsafe extern "C" fn(*mut c_void,*const c_void,u32,*mut c_void)->*mut c_void=core::mem::transmute(SYMBOLS.lv_obj_add_event_cb);
-    let _=f(object,callback,filter,data);
+    !f(object,callback,filter,data).is_null()
 }
 pub unsafe fn lv_event_get_code(event:*mut c_void)->u32 {if event.is_null() {0}else{*event.cast::<u8>().add(8) as u32 & 0x7f}}
 
