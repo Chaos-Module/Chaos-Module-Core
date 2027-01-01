@@ -292,8 +292,8 @@ local function test(name,body) body();cases=cases+1;print('PASS '..name) end
 
 if watch then
   local slot='/data/chaos/installer.slot'
-  local legacy='/data/app/watchface/market/979820260926/_lua/_Lua/'
-  assert(package_root=='/data/app/watchface/market/990000000065/_lua/_Lua/')
+  local legacy='/data/app/watchface/market/990000000065/_lua/_Lua/'
+  assert(package_root=='/data/app/watchface/market/979820260926/_lua/_Lua/')
   local function log(s)
     s.click(402);s.click(345)
     for _,node in ipairs(s.tree.nodes) do
@@ -310,6 +310,7 @@ if watch then
       assert(not s.files[CORE])
       local text=log(s)
       assert(text:match('^%[OK%]') and text:find(path:match('market/(%d+)'),1,true))
+      assert((text:find('使用旧版工程目录',1,true)~=nil)==(path==legacy))
       assert(text:find('核心校验通过',1,true) and text:find('应用已注册',1,true))
     end)
   end

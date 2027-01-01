@@ -34,9 +34,12 @@ class P65Target(unittest.TestCase):
         self.assertEqual(profile["loader"]["constructor_discovery"], "elf_entry")
         self.assertEqual(device["device_id"], "p65")
         self.assertTrue(profile["boot_identity"]["match_build"])
+        self.assertEqual(profile["installer"]["watchface_id"], "979820260926")
         self.assertNotEqual(profile["installer"]["watchface_id"], profile["installer"]["preview"]["watchface_id"])
         self.assertIn("nuttx_insmod", {row["name"] for row in symbols})
         self.assertEqual(build.direct_asset_directory("p65", "3.100.031"),
+                         "/data/app/watchface/market/979820260926/_lua/_Lua")
+        self.assertEqual(build.direct_asset_directory("p65", "3.100.031", legacy=True),
                          "/data/app/watchface/market/990000000065/_lua/_Lua")
         self.assertIsNone(build.direct_asset_directory("p65", "3.100.032"))
 
