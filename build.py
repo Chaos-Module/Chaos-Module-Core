@@ -488,12 +488,14 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
     return source
 
 
-def direct_asset_directory(device_id: str, firmware_version: str) -> str | None:
+def direct_asset_directory(device_id: str, firmware_version: str, *, legacy=False) -> str | None:
     if (device_id, firmware_version) not in (("p67", "3.101.043"), ("p65", "3.100.031")):
         return None
     profile = tomllib.loads((FIRMWARES_DIR / f"{device_id}-{firmware_version}/profile.toml").read_text())
-    face = profile["installer"]["watchface_id"]
-    if not re.fullmatch(r"[a-zA-Z0-9]{12}", face):
+    face = profile["installer"].get("legacy_project_id") if legacy else profile["installer"]["watchface_id"]
+    if legacy and face is None:
+        return None
+    if not re.fullmatch(r"[a-zA-Z]{12}|[0-9]{12}", face):
         raise ValueError("invalid installer directory")
     return f"/data/app/watchface/market/{face}/_lua/_Lua"
 
@@ -532,6 +534,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
     if source.count(asset_marker) != 1 or not re.fullmatch(r"/data/chaos/assets/[0-9a-f]{64}", asset_dir):
         raise ValueError("invalid immutable asset directory or loader template")
     asset_dir = direct_asset_directory(device_id, firmware_version) or asset_dir
+    legacy_dir = direct_asset_directory(device_id, firmware_version, legacy=True)
     required = set(core_resources(legacy_home, bundled, device_id=device_id) + ["chaos_core.bin"])
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
@@ -588,6 +591,7 @@ local EMBEDDED_RESOURCES = setmetatable({}, {__index = function(t, k) return loa
     replacements = {
         'false -- @CHAOS_NATIVE_LOADER@': str(native_loader).lower(),
         asset_marker: json.dumps(asset_dir),
+        'false -- @CHAOS_LEGACY_PROJECT@': json.dumps(legacy_dir or False),
         'false -- @CHAOS_CORE_ASSETS@': '{' + ', '.join(map(json.dumps, assets)) + '}',
         'false -- @CHAOS_PAYLOADS@': "{\n" + "\n".join(rows) + "\n}\n" + "\n".join(native_checked),
         '-- @CHAOS_EMBEDDED_RESOURCES@': embedded_resources,
@@ -634,10 +638,11 @@ def verify_assets() -> list[str]:
 def build_core_object(rust_target: str, asset_dir: str, bindings_dir: Path, ui_abi: str,
                       probe_specs: Path | None = None, cube_approvals: Path | None = None,
                       *, display: tuple[int, int], native_layout: str = "standard",
-                      signed_updates: bool = False) -> Path:
+                      signed_updates: bool = False, legacy_dir: str | None = None) -> Path:
     kind = f"{cube_approvals.parent.name}-cargo" if cube_approvals else "probe-cargo"
     cargo_dir = bindings_dir.parent / kind
     environment = {**os.environ, "CHAOS_ASSET_DIR": asset_dir,
+                   "CHAOS_LEGACY_PROJECT": legacy_dir or "",
                    "CHAOS_BINDINGS_DIR": str(bindings_dir), "CHAOS_UI_ABI": ui_abi,
                    "CARGO_TARGET_DIR": str(cargo_dir), "CHAOS_NATIVE_LAYOUT": native_layout}
     features = []
@@ -892,7 +897,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         # `nul` renders the two characters `\0` into the generated literal, so
         # the approved path ends with a real terminator on the device.
         nul = "\\0"
-        bundle_field = (f'Some(concat!(env!("CHAOS_ASSET_DIR"), "/{bundled_asset}{nul}").as_bytes())'
+        bundle_field = (f'Some(|| crate::components::asset!("{bundled_asset}"))'
                         if bundled_asset else "None")
         legacy_names = migration.get(identifier, [])
         if isinstance(legacy_names, str):
@@ -1115,6 +1120,7 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     display = dev_profile["display"]
     runtime_dir = direct_asset_directory(dev_profile["device_id"], fw_profile["firmware_version"]) or asset_dir
     raw_obj = build_core_object(rust_target, runtime_dir, bindings_dir, ui_abi, probe_specs, cube_approvals,
+                                legacy_dir=direct_asset_directory(dev_profile["device_id"], fw_profile["firmware_version"], legacy=True),
                                 display=(display["width"], display["height"]),
                                 signed_updates=bool(cube_report and cube_report["detached"]),
                                 native_layout=fw_profile.get("native_layout", "standard"))

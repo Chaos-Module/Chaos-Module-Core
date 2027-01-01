@@ -58,6 +58,8 @@ container_version = 0x00020000
 container_flags = 0x00000800
 theme_word = 0x00400001
 watchface_id = "990000000065"
+# Some editor exports installed the RW6 payload under this older project ID.
+legacy_project_id = "979820260926"
 watchface_style = "样式1"
 watchface_title = "Chaos 安装器 RW6 3.100.031"
 

@@ -61,10 +61,10 @@ pub(crate) unsafe fn app_prompt(owner: u32, revision: &[u8; 32], bits: u64, name
         &components::backend(),
         &components::image_backend(),
         SURFACE,
-        concat!(env!("CHAOS_ASSET_DIR"), "/delete_confirm.bin\0")
+        crate::components::asset!("delete_confirm.bin")
             .as_ptr()
             .cast(),
-        concat!(env!("CHAOS_ASSET_DIR"), "/delete_symbol.bin\0")
+        crate::components::asset!("delete_symbol.bin")
             .as_ptr()
             .cast(),
         Some(CLICK[frame.count]),

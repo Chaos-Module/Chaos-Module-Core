@@ -83,7 +83,7 @@ pub(super) fn prepare(p: &ApprovedPackage, slot: &mut WorkerSlot) {
         request_state(p.published) == Some(true) && request_state(p.module_path) == Some(true);
     let bundled = p
         .bundled
-        .is_some_and(|asset| request_state(asset) == Some(true));
+        .is_some_and(|asset| request_state(asset()) == Some(true));
     // Little has no installer archive. A successful phone install records
     // enabled=1. Re-open its deployment through start_enable and the normal
     // digest/ABI checks. A missing switch never enables an unbundled Cube.

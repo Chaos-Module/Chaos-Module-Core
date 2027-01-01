@@ -913,12 +913,10 @@ unsafe fn render_confirm(b: &Backend, body: *mut c_void, name: &[u8], can_remove
         b,
         &components::image_backend(),
         body,
-        concat!(env!("CHAOS_ASSET_DIR"), "/delete_confirm.bin\0")
-            .as_bytes()
+        crate::components::asset!("delete_confirm.bin")
             .as_ptr()
             .cast(),
-        concat!(env!("CHAOS_ASSET_DIR"), "/delete_symbol.bin\0")
-            .as_bytes()
+        crate::components::asset!("delete_symbol.bin")
             .as_ptr()
             .cast(),
         can_remove.then_some(remove),

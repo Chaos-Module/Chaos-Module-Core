@@ -4,8 +4,21 @@ use crate::platform;
 #[cfg(not(any(chaos_lvgl8, chaos_p65)))]
 use crate::generated_symbols::SYMBOLS;
 
-const SCROLLING_HEADER: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/scrolling_header.bin\0").as_bytes();
-const BACK_ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes();
+// Only compile-time paths can be retained by native image widgets. The
+// installer selects a profile slot once, before the launcher is published.
+macro_rules! asset {
+    ($($part:literal),+) => {{
+        #[cfg(all(chaos_p65, feature = "cube-intake"))]
+        if $crate::platform::watch_display::legacy_project() {
+            concat!(env!("CHAOS_LEGACY_PROJECT"), "/", $($part,)+ "\0").as_bytes()
+        } else {
+            concat!(env!("CHAOS_ASSET_DIR"), "/", $($part,)+ "\0").as_bytes()
+        }
+        #[cfg(not(all(chaos_p65, feature = "cube-intake")))]
+        concat!(env!("CHAOS_ASSET_DIR"), "/", $($part,)+ "\0").as_bytes()
+    }};
+}
+pub(crate) use asset;
 
 /// Call after creating the body and before drawing the fixed header controls.
 pub(crate) unsafe fn header_backdrop(root: *mut c_void) {
@@ -19,7 +32,7 @@ pub(crate) unsafe fn header_backdrop(root: *mut c_void) {
     (b.object_align)(backdrop, chaos_ui::ALIGN_TOP_LEFT, 0, 0);
     platform::lv_obj_set_style_bg_opa(backdrop, 0, 0);
     if !chaos_ui::scrolling_header_fade(
-        &b, &image_backend(), backdrop, SCROLLING_HEADER.as_ptr().cast(),
+        &b, &image_backend(), backdrop, asset!("scrolling_header.bin").as_ptr().cast(),
     ) {
         platform::lvx_object_delete(backdrop);
     }
@@ -34,11 +47,11 @@ pub(crate) unsafe fn titled_header(
     #[cfg(feature = "display-432x514")]
     {
         chaos_ui::watch_header(&backend(), &image_backend(), root, title,
-            (BACK_ICON.as_ptr().cast(), on_back), None)
+            (asset!("nav_back.bin").as_ptr().cast(), on_back), None)
     }
     #[cfg(not(feature = "display-432x514"))]
     {
-        crate::ui::add_image(root, BACK_ICON, 6, 6);
+        crate::ui::add_image(root, asset!("nav_back.bin"), 6, 6);
         chaos_ui::titled_header(&backend(), &crate::ui::overlay_backend(), root, title, on_back)
     }
 }
@@ -49,9 +62,9 @@ pub(crate) unsafe fn home_header(root: *mut c_void) -> chaos_ui::PageHeader {
     header_backdrop(root);
     #[cfg(feature = "display-432x514")]
     {
-        const MORE: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_more.bin\0").as_bytes();
         chaos_ui::watch_header(&backend(), &image_backend(), root, b"Chaos\0",
-            (BACK_ICON.as_ptr().cast(), ui::back_clicked), Some((MORE.as_ptr().cast(), open_settings)))
+            (asset!("nav_back.bin").as_ptr().cast(), ui::back_clicked),
+            Some((asset!("keyboard_more.bin").as_ptr().cast(), open_settings)))
     }
     #[cfg(not(feature = "display-432x514"))]
     {

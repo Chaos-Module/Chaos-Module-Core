@@ -67,7 +67,7 @@ struct ApprovedPackage {
     enabled_path: &'static [u8],
     enabled_stage: &'static [u8],
     /// Installer asset carrying this exact approved archive, when bundled.
-    bundled: Option<&'static [u8]>,
+    bundled: Option<fn() -> &'static [u8]>,
     legacy: &'static [&'static [u8]],
     id: &'static [u8],
     name: &'static [u8],
@@ -1248,7 +1248,7 @@ fn stage_bundle(package: &ApprovedPackage, slot: &mut WorkerSlot) -> Result<(), 
     let Some(path) = package.bundled else {
         return Err(b"delivery_required\n");
     };
-    let fd = open(path, READ);
+    let fd = open(path(), READ);
     if fd < 0 {
         return Err(if missing_file(fd) {
             b"delivery_required\n"

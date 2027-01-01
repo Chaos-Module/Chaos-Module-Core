@@ -9,7 +9,6 @@ use core::{
 };
 
 type Obj = *mut c_void;
-const ICON: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/settings_chaos_icon.bin\0").as_bytes();
 static CONFIGURED: AtomicBool = AtomicBool::new(false);
 static SUPPRESSED: AtomicBool = AtomicBool::new(false);
 static ROW: AtomicU32 = AtomicU32::new(0);
@@ -142,7 +141,7 @@ pub unsafe fn install() -> i32 {
         &components::image_backend(),
         list,
         b"Chaos\0",
-        ICON.as_ptr().cast(),
+        crate::components::asset!("settings_chaos_icon.bin").as_ptr().cast(),
         launch,
     );
     if row.is_null() {

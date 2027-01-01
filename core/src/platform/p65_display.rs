@@ -2,6 +2,27 @@
 //! P65 .031 UI-thread services. Query the live device tree on each use.
 use crate::{generated_symbols::SYMBOLS, platform};
 use core::{ffi::c_void, mem::transmute, ptr};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+static LEGACY_PROJECT: AtomicBool = AtomicBool::new(false);
+
+/// Pin this boot to the same profile slot verified by the installer. Never
+/// interpret file contents as a path or switch a running UI during an update.
+pub(crate) fn select_project() -> bool {
+    let mut slot = [0; 2];
+    let n = unsafe {
+        crate::io::chaos_fs_read(b"/data/chaos/installer.slot\0".as_ptr(), slot.as_mut_ptr(), 2)
+    };
+    if n != 1 || !matches!(slot[0], b'0' | b'1') {
+        return false;
+    }
+    LEGACY_PROJECT.store(slot[0] == b'1', Ordering::Release);
+    true
+}
+
+pub(crate) fn legacy_project() -> bool {
+    LEGACY_PROJECT.load(Ordering::Acquire)
+}
 
 pub(crate) use super::framebuffer::{ioctl, power, seek};
 #[path = "p67_display/cursor.rs"]

@@ -150,7 +150,7 @@ pub(super) unsafe extern "C" fn edition(owner: u32, product: *const u8, version:
     let (Some(name), Some(ver)) = (text(product, 24), text(version, 16)) else {
         return -22;
     };
-    let logo = concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0")
+    let logo = crate::components::asset!("about_logo.bin")
         .as_ptr()
         .cast();
     if chaos_ui::edition_brand_card(

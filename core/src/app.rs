@@ -544,6 +544,8 @@ pub fn register() -> i32 {
         CHOSEN_APP_ID.store(chosen, Ordering::Release);
 
         let app = &mut *core::ptr::addr_of_mut!(APP_DESC);
+        #[cfg(all(chaos_p65, feature = "cube-intake"))]
+        { app.launcher_icon_resource = crate::components::asset!("chaos_icon.bin").as_ptr(); }
         app.app_id = chosen;
         let page = &mut *core::ptr::addr_of_mut!(PAGE_DESC);
         page.app_id = chosen;

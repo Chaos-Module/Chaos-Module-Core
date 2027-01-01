@@ -1437,8 +1437,8 @@ unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u
     value.path[..path.len()].copy_from_slice(path);
     CONFIRMATION=Some(value);
     chaos_ui::delete_confirmation(&components::backend(),&components::image_backend(),SURFACE,
-        concat!(env!("CHAOS_ASSET_DIR"),"/delete_confirm.bin\0").as_ptr().cast(),
-        concat!(env!("CHAOS_ASSET_DIR"),"/delete_symbol.bin\0").as_ptr().cast(),Some(CLICK[frame.count]));
+        crate::components::asset!("delete_confirm.bin").as_ptr().cast(),
+        crate::components::asset!("delete_symbol.bin").as_ptr().cast(),Some(CLICK[frame.count]));
     ACTIONS[frame.count]=Some(action as u16);frame.count+=1;
     // Filename/path is live content below the Figma prompt, making the exact
     // target reviewable even when multiple files have similar names.
@@ -1529,7 +1529,7 @@ unsafe fn cancel_repaint() {
 }
 
 macro_rules! keyboard_icon {
-    ($name:literal) => { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_", $name, ".bin\0").as_ptr().cast() };
+    ($name:literal) => { crate::components::asset!("keyboard_", $name, ".bin").as_ptr().cast() };
 }
 
 #[cfg(feature = "display-432x514")]
@@ -1539,7 +1539,7 @@ unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
     let left: chaos_ui::HeaderAction = if dialog && !DIALOG_COLLAPSED {
         (keyboard_icon!("collapse"), toggle_keyboard)
     } else {
-        (concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_ptr().cast(), back)
+        (crate::components::asset!("nav_back.bin").as_ptr().cast(), back)
     };
     let right: chaos_ui::HeaderAction = if dialog {
         (keyboard_icon!("more"), dialog_options)
@@ -1560,8 +1560,8 @@ unsafe fn input_header(surface: *mut c_void) -> chaos_ui::PageHeader {
     let images = components::image_backend();
     if editor == KeyboardEditor::Dialog {
         components::header_backdrop(surface);
-        ui::add_image(surface, if DIALOG_COLLAPSED { concat!(env!("CHAOS_ASSET_DIR"), "/nav_back.bin\0").as_bytes() }
-            else { concat!(env!("CHAOS_ASSET_DIR"), "/keyboard_collapse.bin\0").as_bytes() }, 6, 6);
+        ui::add_image(surface, if DIALOG_COLLAPSED { crate::components::asset!("nav_back.bin") }
+            else { crate::components::asset!("keyboard_collapse.bin") }, 6, 6);
         let header = chaos_ui::titled_header(&b, &overlay, surface, editor.title(),
             if DIALOG_COLLAPSED { back } else { toggle_keyboard });
         chaos_ui::keyboard_header_action(&b, &images, &overlay, surface, 258, keyboard_icon!("more"), dialog_options);
@@ -1939,8 +1939,8 @@ pub(crate) mod scoped_confirm {
         frame.list_navigation = Some(ListNavigation { depth: 1, back_action: Some(back as u16) });
         chaos_ui::named_delete_confirmation(
             &components::backend(), &components::image_backend(), SURFACE,
-            concat!(env!("CHAOS_ASSET_DIR"), "/delete_confirm.bin\0").as_ptr().cast(),
-            concat!(env!("CHAOS_ASSET_DIR"), "/delete_symbol.bin\0").as_ptr().cast(),
+            crate::components::asset!("delete_confirm.bin").as_ptr().cast(),
+            crate::components::asset!("delete_symbol.bin").as_ptr().cast(),
             Some(CLICK[0]), text, 28,
         );
         ACTIONS[0] = Some(yes as u16);

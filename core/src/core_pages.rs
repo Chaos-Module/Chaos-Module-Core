@@ -14,8 +14,6 @@ pub(crate) const GROUPS_ID: u16 = 9;
 pub(crate) const PURCHASE_ID: u16 = 10;
 pub(crate) const AGREEMENT_ID: u16 = 11;
 const GROUPS_TITLE: &str = "加入QQ群聊\0";
-const PURCHASE_QR: &[u8] = concat!(env!("CHAOS_ASSET_DIR"), "/purchase_qr.bin\0").as_bytes();
-const LOGO:&[u8]=concat!(env!("CHAOS_ASSET_DIR"), "/about_logo.bin\0").as_bytes();
 
 struct State {
     paint: ui::ClockPaint,
@@ -44,7 +42,7 @@ pub(crate) unsafe fn group_entry(b: &chaos_ui::Backend, parent: *mut c_void, y: 
 
 unsafe fn support(b: &chaos_ui::Backend, parent: *mut c_void, purchase: bool) {
     let y = if purchase {
-        chaos_ui::centered_image(b, &components::image_backend(), parent, 103, PURCHASE_QR.as_ptr().cast(), 260);
+        chaos_ui::centered_image(b, &components::image_backend(), parent, 103, crate::components::asset!("purchase_qr.bin").as_ptr().cast(), 260);
         chaos_ui::action_card_with_height(b, parent, 395, 70, "扫码二维码以购买\0".as_bytes(), None);
         chaos_ui::action_card_with_height(b, parent, 473, 70, "QQ群：\0".as_bytes(), None);
         551
@@ -232,7 +230,7 @@ unsafe fn mount(state:&State,id:u16) {
         }
         return;
     }
-    chaos_ui::about_brand_card(&b,&components::image_backend(),content,top+6,LOGO.as_ptr().cast(),
+    chaos_ui::about_brand_card(&b,&components::image_backend(),content,top+6,crate::components::asset!("about_logo.bin").as_ptr().cast(),
         b"Chaos Core\0",about_data::VERSION);
     chaos_ui::info_card(&b,content,chaos_ui::InfoCardSpec {y:top+236,
         title:"编译时间\0".as_bytes(),value:about_data::BUILD_TIME});

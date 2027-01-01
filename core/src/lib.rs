@@ -277,6 +277,12 @@ fn schedule_registration() -> i32 {
     if REGISTRATION_STARTED.swap(true, Ordering::AcqRel) {
         return 0;
     }
+    #[cfg(all(chaos_p65, feature = "cube-intake"))]
+    if !platform::watch_display::select_project() {
+        report_registration(b"invalid_installer_slot\n");
+        REGISTRATION_STARTED.store(false, Ordering::Release);
+        return -22;
+    }
     #[cfg(feature = "p2-probe")]
     chaos_module_resource_monitor::chaos_module_init();
     if !report_registration(b"waiting_ui\n") && cfg!(chaos_elf_entry) {

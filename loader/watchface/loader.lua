@@ -25,6 +25,7 @@ local CORE_VERSION = false -- @CHAOS_CORE_VERSION@
 local CHAOS_DIR = "/data/chaos"
 local CORE_KO_PATH = CHAOS_DIR .. "/chaos_core.ko"
 local ASSETS_DIR = false -- @CHAOS_ASSET_DIR@
+local LEGACY_PROJECT = false -- @CHAOS_LEGACY_PROJECT@
 local PAYLOADS = false -- @CHAOS_PAYLOADS@
 local NATIVE_LOADER = false -- @CHAOS_NATIVE_LOADER@
 local AUTOSTART_SUPPORTED = TARGET_DEVICE == "p67"
@@ -749,7 +750,14 @@ local function deployment_steps()
           if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
         end
 -- @CHAOS_DIRECT_043@
-        if type(SCRIPT_PATH) ~= "string" or SCRIPT_PATH:gsub("/+", "/") ~= ASSETS_DIR .. "/" then
+        local current = type(SCRIPT_PATH) == "string" and SCRIPT_PATH:gsub("/+", "/")
+        if LEGACY_PROJECT and current == LEGACY_PROJECT .. "/" then
+          append_log("使用旧版工程目录")
+          ASSETS_DIR = LEGACY_PROJECT
+          PACKAGE_CORE = ASSETS_DIR .. "/chaos_core.bin"
+        elseif current ~= ASSETS_DIR .. "/" then
+          append_log("实际 " .. tostring(SCRIPT_PATH))
+          append_log("预期 " .. ASSETS_DIR .. "/")
           return false, "安装器目录不匹配"
         end
         exec("mkdir " .. CHAOS_DIR)
@@ -838,6 +846,15 @@ local function deployment_steps()
         end
 -- @CHAOS_COMPAT_END@
         append_log("加载 Chaos Core")
+        if LEGACY_PROJECT then
+          -- The host accepts a closed two-value selector, never a Lua path.
+          local path = CHAOS_DIR .. "/installer.slot"
+          local slot = ASSETS_DIR == LEGACY_PROJECT and "1" or "0"
+          local saved, why = write_file(path, slot)
+          if not saved or read_all(path) ~= slot then
+            return false, why or "无法确认安装器目录选择"
+          end
+        end
         local receipt = CHAOS_DIR .. "/core-registration.state"
         if direct_package then
           local previous, err = read_registration(receipt)
