@@ -24,6 +24,10 @@ pub(super) fn register(path: &'static [u8], ops: &'static FileOperations) -> boo
     }
     type RegisterDriver =
         unsafe extern "C" fn(*const u8, *const FileOperations, u32, *mut c_void) -> i32;
-    let register: RegisterDriver = unsafe { mem::transmute(SYMBOLS.nuttx_register_driver) };
+    #[cfg(chaos_n67)]
+    let address = SYMBOLS.register_driver;
+    #[cfg(not(chaos_n67))]
+    let address = SYMBOLS.nuttx_register_driver;
+    let register: RegisterDriver = unsafe { mem::transmute(address) };
     unsafe { register(path.as_ptr(), ops, 0o600, ptr::null_mut()) == 0 }
 }

@@ -4,8 +4,9 @@
 use super::super::home;
 use super::{
     mapping::{RULES, STEMS},
+    platform, play, read,
     registry::original,
-    platform, play, read, storage, word, S,
+    storage, word, S,
 };
 use core::{ffi::c_void, ptr};
 use platform::directory;
@@ -29,6 +30,8 @@ struct Binding {
     descriptor: bool,
     player: *mut play::Player,
     source: u32,
+    #[cfg(chaos_n67)]
+    converted: u32,
     broken: bool,
 }
 const EMPTY: Binding = Binding {
@@ -38,6 +41,8 @@ const EMPTY: Binding = Binding {
     descriptor: false,
     player: ptr::null_mut(),
     source: 0,
+    #[cfg(chaos_n67)]
+    converted: 0,
     broken: false,
 };
 static mut VIEWS: [Binding; LIMIT] = [EMPTY; LIMIT];
@@ -257,6 +262,8 @@ unsafe fn detach(own: bool) -> Result<(), i32> {
         }
         VIEWS[i] = EMPTY;
         play::release(b.player);
+        #[cfg(chaos_n67)]
+        super::lvgl8::release(b.converted);
     }
     Ok(())
 }
@@ -283,7 +290,7 @@ unsafe fn attach(obj: u32, launcher: bool) {
     let name = &b.original[..len.unwrap_or(0)];
     let index = if launcher {
         let id = super::super::grid::app_id(obj);
-        if cfg!(any(chaos_p67_v4, chaos_p65)) && id == 0 {
+        if cfg!(any(chaos_p67_v4, chaos_p65, chaos_n67)) && id == 0 {
             return;
         }
         if id != 0 && id == crate::app::app_id() as u32 {
@@ -306,6 +313,8 @@ unsafe fn attach(obj: u32, launcher: bool) {
             let mut parts = name.rsplit(|&x| x == b'/');
             let file = parts.next().unwrap_or(&[]);
             let key = file.strip_suffix(b".bin").unwrap_or(file);
+            #[cfg(chaos_n67)]
+            let key = super::super::home::alias(key);
             let group = parts.next().unwrap_or(&[]);
             let Some(i) = STEMS.iter().position(|&s| s == key || s == group) else {
                 return;
@@ -313,9 +322,15 @@ unsafe fn attach(obj: u32, launcher: bool) {
             i
         }
     } else {
+        #[cfg(chaos_n67)]
+        let Some(i) = super::lvgl8::rule(name, RULES) else {
+            return;
+        };
+        #[cfg(not(chaos_n67))]
         if !name.starts_with(b"/resource/") {
             return;
         }
+        #[cfg(not(chaos_n67))]
         let Some(i) = RULES.iter().position(|&(s, _)| s == name) else {
             return;
         };
@@ -335,15 +350,28 @@ unsafe fn attach(obj: u32, launcher: bool) {
             return;
         }
     }
-    if !home::listen(obj, gone, 36) {
+    if !home::listen(obj, gone, if cfg!(chaos_n67) { 35 } else { 36 }) {
         return;
     }
     play::release(VIEWS[n].player);
+    #[cfg(chaos_n67)]
+    super::lvgl8::release(VIEWS[n].converted);
     b.obj = obj;
     b.index = index;
     b.source = src;
     VIEWS[n] = b;
     if index != OWN || APP != 1 {
+        #[cfg(chaos_n67)]
+        {
+            let Ok(image) = super::lvgl8::convert(poster) else {
+                home::unlisten(obj, gone);
+                VIEWS[n] = EMPTY;
+                return;
+            };
+            VIEWS[n].converted = image;
+            platform::lv_image_set_src(obj as _, image as _);
+        }
+        #[cfg(not(chaos_n67))]
         platform::lv_image_set_src(obj as _, poster.as_ptr().cast());
         if VIEWS[n].obj != 0 {
             VIEWS[n].source = home::notice_source(obj).unwrap_or(0)
@@ -373,7 +401,7 @@ unsafe extern "C" fn paint(_timer: *mut c_void) {
     if super::super::power() != 2 || !home::stable() {
         return;
     }
-    #[cfg(not(any(chaos_p67_v4, chaos_p65)))]
+    #[cfg(not(any(chaos_p67_v4, chaos_p65, chaos_n67)))]
     if word(S.launcher_snapshot_slot as u32, 0) != 0 {
         return;
     }
@@ -398,7 +426,7 @@ unsafe extern "C" fn paint(_timer: *mut c_void) {
         }
         let (x, y, w, h) = home::rect(b.obj);
         if home::flags(b.obj) & 1 != 0
-            || word(b.obj, 48) & 0x60 != 0
+            || word(b.obj, if cfg!(chaos_n67) { 32 } else { 48 }) & 0x60 != 0
             || x >= crate::ui::SCREEN_W
             || y >= crate::ui::SCREEN_H
             || x.saturating_add(w) <= 0
@@ -469,6 +497,11 @@ pub(super) unsafe fn maintenance(_now: u32) {
         }
     }
     for i in 0..LIMIT {
+        #[cfg(chaos_n67)]
+        if VIEWS[i].obj == 0 && VIEWS[i].converted != 0 {
+            super::lvgl8::release(VIEWS[i].converted);
+            VIEWS[i].converted = 0;
+        }
         if VIEWS[i].obj == 0 && !VIEWS[i].player.is_null() {
             play::release(VIEWS[i].player);
             VIEWS[i] = EMPTY

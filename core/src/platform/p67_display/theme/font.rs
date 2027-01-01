@@ -5,7 +5,9 @@
 use super::{valid, word, S};
 use core::{ffi::c_void, mem::transmute, ptr};
 const CAP: usize = 113;
-type Body = [u32; 7];
+const DESCRIPTOR: u32 = if cfg!(chaos_n67) { 16 } else { 24 };
+const RECORD: u32 = DESCRIPTOR + 12;
+type Body = [u32; (DESCRIPTOR / 4 + 1) as usize];
 static mut FACES: [u32; CAP] = [0; CAP];
 static mut FAMILY: [u8; 16] = *b"ChaosUI-0000000\0";
 static mut GEN: u32 = 0;
@@ -46,8 +48,8 @@ unsafe fn manager() -> Result<u32, i32> {
     if !valid(fm, 32) {
         return Err(-11);
     }
-    let pm = word(fm, 28);
-    if !valid(pm, 36) || word(pm, 0) != 48 || word(pm, 12) != 40 || word(pm, 24) != 8 {
+    let pm = if cfg!(chaos_n67) { fm } else { word(fm, 28) };
+    if !valid(pm, 36) || word(pm, 0) != 48 || word(pm, 12) != RECORD + 4 || word(pm, 24) != 8 {
         return Err(-11);
     }
     Ok(pm)
@@ -61,7 +63,7 @@ unsafe fn visit(pm: u32, mut each: impl FnMut(u32, u32, u32, usize)) -> Result<(
         if !valid(p, 48) {
             return Err(-22);
         }
-        let r = word(p, 36);
+        let r = word(p, RECORD);
         if valid(r, 48) {
             let face = word(r, 0);
             let size = (word(r, 8) & 65535) as usize;
@@ -69,12 +71,12 @@ unsafe fn visit(pm: u32, mut each: impl FnMut(u32, u32, u32, usize)) -> Result<(
                 each(p, r, face, size - 8);
             }
         }
-        p = word(p, 44);
+        p = word(p, RECORD + 8);
     }
     Err(-22)
 }
 unsafe fn ft(face: u32) -> bool {
-    let d = word(face, 24);
+    let d = word(face, DESCRIPTOR);
     valid(d, 36) && face == d + 4 && word(d, 0) == 0x5f5f4654 && word(face, 12) != 0
 }
 unsafe fn family(r: u32) -> bool {
@@ -99,7 +101,7 @@ pub(super) unsafe fn release() -> Result<(), i32> {
     let mut busy = false;
     visit(pm, |p, _, base, i| {
         let ours = FACES[i];
-        if ours != 0 && p != ours && word(p, 24) == word(ours, 24) {
+        if ours != 0 && p != ours && word(p, DESCRIPTOR) == word(ours, DESCRIPTOR) {
             if ft(base) && body(p) == body(ours) {
                 put(p, body(base))
             } else {
@@ -185,7 +187,11 @@ pub(super) unsafe fn tick() -> Result<bool, i32> {
         repaint();
         return Ok(complete);
     }
-    let open: unsafe extern "C" fn(*const u8, u32, u32) -> u32 = transmute(S.type_open);
+    #[cfg(chaos_n67)]
+    let factory = S.lvx_font_create;
+    #[cfg(not(chaos_n67))]
+    let factory = S.type_open;
+    let open: unsafe extern "C" fn(*const u8, u32, u32) -> u32 = transmute(factory);
     for (i, &required) in need.iter().enumerate() {
         if !required || FACES[i] != 0 {
             continue;
@@ -194,7 +200,7 @@ pub(super) unsafe fn tick() -> Result<bool, i32> {
         if !valid(p, 40) {
             return Err(-22);
         }
-        let r = word(p, 36);
+        let r = word(p, RECORD);
         if !valid(r, 48)
             || !valid(word(r, 0), 36)
             || !ft(word(r, 0))

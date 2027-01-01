@@ -26,6 +26,8 @@ pub extern "C" fn motion(_:u32,_:Option<MotionHandler>)->i32{-95}
 pub(crate) mod dot;
 #[cfg(any(chaos_surface_services, chaos_p65))]
 pub(crate) mod background;
+#[cfg(chaos_n67)]
+pub(crate) use platform::watch_display::scene as background;
 #[cfg(any(chaos_surface_services, chaos_p65))]
 pub use dot::{overlay,shortcut};
 #[cfg(not(any(chaos_surface_services, chaos_p65)))]

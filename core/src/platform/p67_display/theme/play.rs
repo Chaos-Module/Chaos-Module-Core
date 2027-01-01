@@ -133,15 +133,30 @@ pub(super) unsafe fn next(pp: &mut *mut Player, name: &[u8], now: u32) -> Result
     if !decode(bytes, &mut buf.0[PALETTE_BYTES..]) {
         return Err(-22);
     }
-    *d = [
-        0x0a19,
-        96 << 16 | 96,
-        96,
-        buf.0.len() as u32,
-        buf.0.as_ptr() as u32,
-        0,
-        0,
-    ];
+    #[cfg(chaos_n67)]
+    {
+        *d = [
+            10 | 96 << 10 | 96 << 21,
+            buf.0.len() as u32,
+            buf.0.as_ptr() as u32,
+            0,
+            0,
+            0,
+            0,
+        ];
+    }
+    #[cfg(not(chaos_n67))]
+    {
+        *d = [
+            0x0a19,
+            96 << 16 | 96,
+            96,
+            buf.0.len() as u32,
+            buf.0.as_ptr() as u32,
+            0,
+            0,
+        ];
+    }
     home::clean(buf);
     home::clean(d);
     p.active = target;

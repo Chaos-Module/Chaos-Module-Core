@@ -96,3 +96,13 @@ pub(crate) unsafe fn observe_routes(enable: bool) -> i32 {
     slot.write_volatile(table);
     0
 }
+pub(crate) unsafe fn foreground_resource_root() -> u32 {
+    let page = top_page();
+    if page != 0 {
+        let root = word(page, 44);
+        if live_record(root, 36) {
+            return root;
+        }
+    }
+    0
+}

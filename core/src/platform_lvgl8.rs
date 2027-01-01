@@ -23,9 +23,12 @@ use crate::generated_symbols::*;
 mod services {
     pub(crate) mod p67_apps;
     pub(crate) mod p67_health;
+    pub(crate) mod n67_display;
 }
 #[cfg(all(feature="cube-intake", chaos_n67))]
-pub(crate) use services::{p67_apps, p67_health};
+pub(crate) use services::{p67_apps, p67_health, n67_display as watch_display};
+#[cfg(all(feature="cube-intake",chaos_n67))]
+#[path="platform/local_device.rs"] pub(crate) mod local_device;
 
 #[cfg(all(feature="cube-intake", chaos_n67))]
 #[path="platform/n67_view.rs"] pub(crate) mod n67_view;

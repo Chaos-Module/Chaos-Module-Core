@@ -1,24 +1,27 @@
 //! Exact-target type and image backend. Role assignments are tied to the
 //! approved archive, never to a name received from a caller.
-#[cfg_attr(chaos_p65, path = "theme/delivery.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/delivery.rs")]
 mod delivery;
-#[cfg_attr(chaos_p65, path = "theme/font.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/font.rs")]
 mod font;
-#[cfg_attr(chaos_p65, path = "theme/frames.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/frames.rs")]
 mod frames;
-#[cfg_attr(chaos_p65, path = "theme/icons.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/icons.rs")]
 mod icons;
-#[cfg_attr(chaos_p65, path = "theme/indexed.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/indexed.rs")]
 mod indexed;
-#[cfg_attr(chaos_p65, path = "theme/mapping.rs")]
+#[cfg(chaos_n67)]
+#[path = "theme/lvgl8.rs"]
+mod lvgl8;
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/mapping.rs")]
 mod mapping;
-#[cfg_attr(chaos_p65, path = "theme/play.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/play.rs")]
 mod play;
-#[cfg_attr(chaos_p65, path = "theme/registry.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/registry.rs")]
 mod registry;
-#[cfg_attr(chaos_p65, path = "theme/sfnt.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/sfnt.rs")]
 mod sfnt;
-#[cfg_attr(chaos_p65, path = "theme/storage.rs")]
+#[cfg_attr(any(chaos_p65, chaos_n67), path = "theme/storage.rs")]
 pub(super) mod storage;
 use crate::{cube_intake, cube_pages, cube_runtime, generated_symbols::SYMBOLS as S, platform};
 use core::ptr;
@@ -73,11 +76,7 @@ pub(crate) unsafe fn app_page() -> Option<(usize, u32)> {
 }
 
 #[cfg(chaos_application_service)]
-pub(crate) unsafe fn validate_delivery_file(
-    kind: u8,
-    name: &[u8],
-    path: &[u8],
-) -> Result<(), i32> {
+pub(crate) unsafe fn validate_delivery_file(kind: u8, name: &[u8], path: &[u8]) -> Result<(), i32> {
     match kind {
         1 => sfnt::check(path),
         2 if name == b"animations.bin" => icons::validate_delivery_animation(path),
@@ -137,7 +136,10 @@ pub(crate) unsafe fn publish_delivery(
 
 #[cfg(chaos_application_service)]
 unsafe fn remove_delivery_tree(path: &[u8]) {
-    let path_end = path.iter().position(|&byte| byte == 0).unwrap_or(path.len());
+    let path_end = path
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(path.len());
     let path = &path[..path_end];
     let mut rows = [chaos_sdk::DirectoryEntry::EMPTY; 16];
     let mut offset = 0;
@@ -151,14 +153,18 @@ unsafe fn remove_delivery_tree(path: &[u8]) {
             break;
         }
         for row in &rows[..count as usize] {
-            let Some(name) = row.name_bytes() else { continue; };
+            let Some(name) = row.name_bytes() else {
+                continue;
+            };
             let mut child = [0u8; 128];
             let mut n = 0;
             while n < path.len() && path[n] != 0 {
                 child[n] = path[n];
                 n += 1;
             }
-            if n + 1 + name.len() + 1 > child.len() { continue; }
+            if n + 1 + name.len() + 1 > child.len() {
+                continue;
+            }
             child[n] = b'/';
             child[n + 1..n + 1 + name.len()].copy_from_slice(name);
             child[n + 1 + name.len()] = 0;
@@ -169,7 +175,9 @@ unsafe fn remove_delivery_tree(path: &[u8]) {
                 platform::native_modules::unlink_if_present(&child[..=n + name.len() + 1]);
             }
         }
-        if count < rows.len() as i32 { break; }
+        if count < rows.len() as i32 {
+            break;
+        }
         offset += count as u32;
     }
     platform::directory::remove_empty_directory(path);

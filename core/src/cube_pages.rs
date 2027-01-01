@@ -1424,9 +1424,9 @@ unsafe extern "C" fn show_image(owner:u32,path:*const u8,length:u32)->i32 {
     0
 }
 
-#[cfg(any(chaos_surface_services, chaos_p65))]
+#[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
 mod theme_confirm;
-#[cfg(any(chaos_surface_services, chaos_p65))]
+#[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
 pub(crate) use theme_confirm::{theme_permit,theme_prompt};
 
 unsafe extern "C" fn confirm_delete(owner:u32,path:*const u8,length:u32,action:u32)->i32 {
