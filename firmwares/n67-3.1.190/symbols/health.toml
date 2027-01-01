@@ -1,0 +1,11 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "fitness_reload_vigor"
+address = 0x0C2799B5
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(void)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2799B4 loads dated vigor via C164BC4 using a local 380-byte output. C164AE0 pread starts at file byte 24. C164B60 adds pending steps/kcal to +16/+20. C160E52 combines active standing with the +316 hourly flags. C2799F6 publishes kcal to 200A0274+4."

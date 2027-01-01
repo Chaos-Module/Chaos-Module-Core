@@ -22,9 +22,10 @@ use crate::generated_symbols::*;
 #[path="platform"]
 mod services {
     pub(crate) mod p67_apps;
+    pub(crate) mod p67_health;
 }
 #[cfg(all(feature="cube-intake", chaos_n67))]
-pub(crate) use services::p67_apps;
+pub(crate) use services::{p67_apps, p67_health};
 
 pub const LV_ALIGN_TOP_LEFT:u32=1;
 pub const LV_ALIGN_TOP_MID:u32=2;

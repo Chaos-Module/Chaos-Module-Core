@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Synthetic v1 local views. Build with --cfg chaos_p65.
+//! Synthetic v1 local views. Build with --cfg chaos_p65 or --cfg chaos_n67.
 #![allow(dead_code)]
 #[path = "../core/src/platform/p67_health/codec.rs"]
 mod codec;
@@ -15,6 +15,12 @@ const DAY: Day = Day {
     now: 1797048000,
     zone: 32,
 };
+#[cfg(chaos_n67)]
+#[test]
+fn n67_vigor_addresses_match_190_reader() {
+    assert_eq!((HEADER + VIGOR_BASE, HEADER + COUNTS, HEADER + HOUR_FLAGS, HEADER + DELTA),
+               (40, 48, 340, 364));
+}
 #[test]
 fn short_history_and_stages_never_alias_a_neighbour() {
     assert_eq!((MAX_VIEW, MAX_STAGE, VIGOR), (4224, 8785, 404));
@@ -139,33 +145,34 @@ fn first_save_and_interleaved_vigor_edits() {
         assert_eq!(s.files.len(), 1);
         let b = &s.files[VIGOR_FILE];
         assert_eq!(u32_at(b, 8), later.now);
-        assert_eq!(u32_at(b, HEADER + 4), 345);
-        assert_eq!(u32_at(b, HEADER + 8), 30 | (5 << 16));
+        assert_eq!(u32_at(b, HEADER + VIGOR_BASE + 4), 345);
+        assert_eq!(u32_at(b, HEADER + COUNTS), 30 | (5 << 16));
     });
 }
 #[test]
 fn preserve_chart_pending_and_tail_and_never_overwrite_truncated_data() {
     p65::set(DAY, 0, 120).unwrap();
     let mut raw = fs(|s| s.files[VIGOR_FILE].clone());
+    raw[HEADER..HEADER + VIGOR_BASE].fill(0xa5);
     raw[HEADER + COUNTS + 3] = 48;
     raw[HEADER + DELTA] = 70;
     raw[HEADER + DELTA + 2] = 6;
     raw[HEADER + DELTA + 6] = 1;
-    raw[HEADER + 15..HEADER + HOUR_FLAGS].fill(0x5a);
+    raw[HEADER + VIGOR_BASE + 15..HEADER + HOUR_FLAGS].fill(0x5a);
     raw[VIGOR - 16..].fill(0xab);
     put(VIGOR_FILE, &raw);
     assert_eq!(p65::current(DAY), Ok(190));
     assert_eq!(p65::set(DAY, 190, 69), Err(-16));
     assert_eq!(p65::set(DAY, 190, 230), Ok(230));
-    codec::put(&mut raw, HEADER, 160);
+    codec::put(&mut raw, HEADER + VIGOR_BASE, 160);
     let mut edit = p65::activity(DAY, None).unwrap();
     assert_eq!((edit.calories, edit.standing), (6, 1));
     edit.changed = CALORIES | STAND;
     edit.calories = 26;
     edit.standing = 4;
     p65::activity(DAY, Some(edit)).unwrap();
-    codec::put(&mut raw, HEADER + 4, 20);
-    raw[HEADER + 10] = 3;
+    codec::put(&mut raw, HEADER + VIGOR_BASE + 4, 20);
+    raw[HEADER + COUNTS + 2] = 3;
     fs(|s| assert_eq!(s.files[VIGOR_FILE], raw));
     raw.pop();
     put(VIGOR_FILE, &raw);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! P65's fitness task lives on the sensor processor. Only edit the AP's
+//! V1 local views for P65 and N67. Only edit the AP's
 //! dated local presentation. Reload through the stock Vigor file reader so
 //! charts and cached totals come from the same snapshot.
 use super::{
@@ -75,7 +75,7 @@ fn pending(view: &[u8]) -> u32 {
     }
 }
 fn steps(view: &[u8]) -> Result<u32, i32> {
-    u32_at(view, HEADER)
+    u32_at(view, HEADER + VIGOR_BASE)
         .checked_add(pending(view))
         .filter(|&x| x <= 999999)
         .ok_or(INVALID)
@@ -96,7 +96,7 @@ pub(super) fn set(day: Day, before: u32, value: u32) -> Result<u32, i32> {
         return Err(STALE);
     }
     let base = value.checked_sub(pending(&next)).ok_or(-16)?;
-    put(&mut next, HEADER, base);
+    put(&mut next, HEADER + VIGOR_BASE, base);
     publish(day, path, &original, &next)?;
     steps(&next)
 }
@@ -120,7 +120,7 @@ pub(super) fn activity(day: Day, requested: Option<Edit>) -> Result<Edit, i32> {
     wanted.revision = totals.snapshot(day).revision;
     let changed = totals.next(day, wanted)?;
     let [kcal, counts] = changed.stored(u32_at(&next, HEADER + COUNTS));
-    put(&mut next, HEADER + 4, kcal);
+    put(&mut next, HEADER + VIGOR_BASE + 4, kcal);
     put(&mut next, HEADER + COUNTS, counts);
     if read_file(day, &next)? != changed {
         return Err(INVALID);

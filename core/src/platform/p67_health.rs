@@ -4,15 +4,15 @@ mod codec;
 mod details;
 mod vitality;
 pub(crate) use details::Edit;
-#[cfg(not(chaos_p65))]
+#[cfg(not(any(chaos_p65, chaos_n67)))]
 mod guard;
-#[cfg(not(chaos_p65))]
+#[cfg(not(any(chaos_p65, chaos_n67)))]
 mod live;
-#[cfg(chaos_p65)]
+#[cfg(any(chaos_p65, chaos_n67))]
 mod p65;
-#[cfg(chaos_p65)]
+#[cfg(any(chaos_p65, chaos_n67))]
 use p65 as live;
-#[cfg(chaos_p65)]
+#[cfg(any(chaos_p65, chaos_n67))]
 use p65 as steps;
 #[cfg(chaos_p67_v4)]
 mod history_v3;
@@ -22,7 +22,7 @@ mod sleep;
 mod sleep_v3;
 #[cfg(chaos_p67_v4)]
 use sleep_v3 as sleep;
-#[cfg(not(chaos_p65))]
+#[cfg(not(any(chaos_p65, chaos_n67)))]
 mod steps;
 mod storage;
 use crate::{cube_intake, cube_pages, cube_runtime, platform};
@@ -32,11 +32,11 @@ fn today() -> Result<Day, i32> {
     let (t, d) = platform::calendar::snapshot().ok_or(-5)?;
     let now = u32::try_from(t).map_err(|_| -22)?;
     let elapsed = d.hour * 3600 + d.minute * 60 + d.second;
-    #[cfg(not(chaos_p65))]
+    #[cfg(not(any(chaos_p65, chaos_n67)))]
     let offset = unsafe {
         core::ptr::read_volatile(crate::generated_symbols::SYMBOLS.fitness_timezone as *const i32)
     };
-    #[cfg(chaos_p65)]
+    #[cfg(any(chaos_p65, chaos_n67))]
     let offset = {
         // Recover the offset from the same validated local snapshot. This
         // works on either side of UTC midnight and avoids a second RTC read.

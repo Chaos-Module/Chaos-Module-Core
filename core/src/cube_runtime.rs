@@ -109,12 +109,12 @@ struct HostV1 {
     #[cfg(any(chaos_surface_services, chaos_p65))]
     theme:
         unsafe extern "C" fn(u32, u32, u32, u32, *mut platform::watch_display::theme::List) -> i32,
-    #[cfg(any(chaos_surface_services, chaos_p65))]
-    health: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> i32,
-    #[cfg(any(chaos_surface_services, chaos_p65))]
-    health_record: unsafe extern "C" fn(u32, u32, *mut platform::p67_health::Edit, u32) -> i32,
     #[cfg(chaos_n67)]
-    _n67_reserved_surface: [usize; 15],
+    _n67_reserved_surface: [usize; 13],
+    #[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
+    health: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> i32,
+    #[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
+    health_record: unsafe extern "C" fn(u32, u32, *mut platform::p67_health::Edit, u32) -> i32,
     #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     applications: unsafe extern "C" fn(u32, u32, *mut platform::p67_apps::Catalog, u32) -> i32,
     #[cfg(any(chaos_application_service, chaos_p65))]
@@ -161,9 +161,9 @@ const _: () = {
     assert!(mem::offset_of!(HostV1, request_numeric) == 80);
     assert!(mem::offset_of!(HostV1, request_styled_input) == 144);
     assert!(mem::offset_of!(HostV1, local_name) == 152);
-    #[cfg(any(chaos_surface_services, chaos_p65))]
+    #[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
     assert!(mem::offset_of!(HostV1, health) == 236);
-    #[cfg(any(chaos_surface_services, chaos_p65))]
+    #[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
     assert!(mem::offset_of!(HostV1, health_record) == 240);
     #[cfg(all(
         chaos_surface_services,
@@ -316,12 +316,12 @@ impl HostV1 {
             scene_split: crate::cube_development::background::configure_split,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             theme: platform::watch_display::theme::command,
-            #[cfg(any(chaos_surface_services, chaos_p65))]
-            health: platform::p67_health::command,
-            #[cfg(any(chaos_surface_services, chaos_p65))]
-            health_record: platform::p67_health::record,
             #[cfg(chaos_n67)]
-            _n67_reserved_surface: [0; 15],
+            _n67_reserved_surface: [0; 13],
+            #[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
+            health: platform::p67_health::command,
+            #[cfg(any(chaos_surface_services, chaos_p65, chaos_n67))]
+            health_record: platform::p67_health::record,
             #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
             applications: platform::p67_apps::command,
             #[cfg(any(chaos_application_service, chaos_p65))]

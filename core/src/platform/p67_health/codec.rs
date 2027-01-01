@@ -2,9 +2,9 @@
 pub(super) const HEADER: usize = 24;
 // P65 SleepAnalyze reads a short v1 summary and a timeline without the
 // later auxiliary tail. The stage array and its clock offsets are shared.
-const SLEEP_VERSION: u8 = if cfg!(chaos_p65) { 1 } else { 2 };
-pub(super) const RECORD: usize = if cfg!(chaos_p65) { 28 } else { 1192 };
-pub(super) const STAGE: usize = if cfg!(chaos_p65) { 1464 } else { 1488 };
+const SLEEP_VERSION: u8 = if cfg!(any(chaos_p65, chaos_n67)) { 1 } else { 2 };
+pub(super) const RECORD: usize = if cfg!(any(chaos_p65, chaos_n67)) { 28 } else { 1192 };
+pub(super) const STAGE: usize = if cfg!(any(chaos_p65, chaos_n67)) { 1464 } else { 1488 };
 #[cfg(not(chaos_p67_v4))]
 pub(super) const MAX_VIEW: usize = HEADER + RECORD * 150;
 // SleepAnalyze rejects sizes outside 25..=0xf5b8 before allocation.
@@ -27,19 +27,22 @@ mod format {
 mod format {
     pub const DAILY_LAST: u8 = 71;
     pub const ALL_TAGS: &[u8] = &[2, 3, 4, 5, 6, 7, 8, 9, 10];
-    pub const VIGOR_SIZE: usize = if cfg!(chaos_p65) { 380 } else { 364 };
+    pub const VIGOR_SIZE: usize = if cfg!(any(chaos_p65, chaos_n67)) { 380 } else { 364 };
     pub const VIGOR_VERSION: u8 = 1;
     // The LF is part of both v1 filenames.
     pub const VIGOR_SUFFIX: &[u8] = b"_vigor_v1\n\0";
-    pub const COUNTS: usize = 8;
-    pub const HOUR_FLAGS: usize = 0x12c;
-    pub const DELTA: usize = 0x144;
+    // .190 stores a 16-byte prefix *inside* the v1 record. The 24-byte
+    // file header is unchanged. Leave all non-total bytes intact.
+    pub const COUNTS: usize = if cfg!(chaos_n67) { 0x18 } else { 8 };
+    pub const HOUR_FLAGS: usize = COUNTS + 0x124;
+    pub const DELTA: usize = COUNTS + 0x13c;
 }
 pub(super) use format::*;
 pub(super) const DAILY: usize = (36 + DAILY_LAST as usize - 59) * 5;
 pub(super) const ALL_DAY: usize = 9 + ALL_TAGS.len() * 5;
 pub(super) const VIGOR: usize = HEADER + VIGOR_SIZE;
-pub(super) const STEP_FIELDS: [usize; 3] = [15 * 5 + 1, 10, HEADER];
+pub(super) const VIGOR_BASE: usize = if cfg!(chaos_n67) { 16 } else { 0 };
+pub(super) const STEP_FIELDS: [usize; 3] = [15 * 5 + 1, 10, HEADER + VIGOR_BASE];
 pub(super) const INVALID: i32 = -74;
 pub(super) const STALE: i32 = -116;
 
@@ -347,7 +350,7 @@ pub(super) fn write_session(
     b[19] = day.zone as u8;
     b[20] |= 128;
     // Auxiliary readings are separate, explicit edits. Leave them alone here.
-    if cfg!(chaos_p65) {
+    if cfg!(any(chaos_p65, chaos_n67)) {
         // Packed v1 bed minutes, latency, efficiency. A newly generated
         // timeline has no awake time. Preserve the two reserved bytes.
         b[21..23].copy_from_slice(&((seconds / 60) as u16).to_le_bytes());

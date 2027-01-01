@@ -146,6 +146,7 @@ def main():
             ("card_order","tests/card_order.rs",[]),
             ("health_views","tests/health_views.rs",[]),
             ("p65_health","tests/p65_health.rs",[]),
+            ("n67_health","tests/p65_health.rs",[]),
             ("health_views_v3","tests/health_views_v3.rs",[]),
             ("health_storage","tests/health_storage.rs",[]),
             ("scene_memory","tests/scene_memory.rs",[]),
@@ -185,6 +186,8 @@ def main():
             command = ["rustc", "--edition=2021", "--test", source, "-L", f"dependency={out}", "-o", out / name]
             if name == "motion_runtime":
                 command += ["--cfg", 'feature="cube-intake"']
+            if name == "n67_health":
+                command += ["--cfg", "chaos_n67"]
             if name == "p65_health":
                 command += ["--cfg", "chaos_p65"]
             if name == "health_views_v3":

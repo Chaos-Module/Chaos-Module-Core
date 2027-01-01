@@ -19,7 +19,7 @@ impl Totals {
         }
         let minute_kcal = if slot == 0 { 0 } else { delta };
         // P65 v1 and P67 v3 apply the in-progress hour only for a standing minute.
-        let current_hour = if slot == 0 || (cfg!(any(chaos_p65, chaos_p67_v4)) && stand == 0) {
+        let current_hour = if slot == 0 || (cfg!(any(chaos_p65, chaos_n67, chaos_p67_v4)) && stand == 0) {
             0
         } else {
             stand ^ hour
@@ -110,7 +110,7 @@ pub(super) fn read_file(day: Day, buf: &[u8]) -> Result<Totals, i32> {
     }
     let flag = p[HOUR_FLAGS + slot.saturating_sub(1) / 2];
     Totals::read(
-        [u32_at(p, 4), u32_at(p, COUNTS)],
+        [u32_at(p, VIGOR_BASE + 4), u32_at(p, COUNTS)],
         u32_at(p, DELTA) >> 16,
         u32::from(p[DELTA + 6]),
         u32::from(flag),

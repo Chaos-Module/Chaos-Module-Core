@@ -112,7 +112,7 @@ pub(super) fn read_sleep(day: Day, view: &[u8], stages: &[u8]) -> Result<Edit, i
         edit.from = (edit.to + 1440 - 420) % 1440;
         edit.deep = 28;
     }
-    if cfg!(chaos_p65) {
+    if cfg!(any(chaos_p65, chaos_n67)) {
         edit.hrv = u32::MAX;
     }
     Ok(edit)
@@ -123,7 +123,7 @@ pub(super) fn validate_sleep(day: Day, wanted: Edit, revision: u32) -> Result<()
         return Err(STALE);
     }
     let mask = wanted.changed;
-    if cfg!(chaos_p65) && mask & HRV != 0 {
+    if cfg!(any(chaos_p65, chaos_n67)) && mask & HRV != 0 {
         return Err(-95);
     }
     if mask == 0
@@ -193,7 +193,7 @@ pub(super) fn read_measurements(edit: &mut Edit, b: &[u8], hrv: usize) {
     edit.pulse = measurement(b[16]);
     edit.oxygen = measurement(b[17]);
     edit.breathing = measurement(b[18]);
-    #[cfg(chaos_p65)]
+    #[cfg(any(chaos_p65, chaos_n67))]
     if hrv == b.len() {
         return;
     }

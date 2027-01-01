@@ -130,7 +130,7 @@ pub(super) fn pair(
 
 /// V3 keeps the timeline in the history file. Re-check any in-flight native
 /// view before and after publishing, and never roll back over a newer writer.
-#[cfg(any(chaos_p67_v4, chaos_p65, test))]
+#[cfg(any(chaos_p67_v4, chaos_p65, chaos_n67, test))]
 pub(super) fn single(view: View<'_>, ready: impl Fn() -> Result<(), i32>) -> Result<(), i32> {
     view.stage(view.next)?;
     ready()?;
