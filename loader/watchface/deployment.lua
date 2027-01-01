@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 local function exec(cmd)
   print("[chaos-loader] " .. cmd)
-  local rc = os.execute(cmd)
-  return rc == true or rc == 0
+  local rc, kind, code = os.execute(cmd)
+  return rc == true or rc == 0, code or rc, kind
 end
 
 local function remove_file(path)
@@ -238,6 +238,10 @@ local function run_next_step(timer)
   end
   if not active_step then
     ui.action_label:set { text = item.name, text_color = V_TXT }
+    if direct_package then
+      append_log(item.name)
+      refresh_log_label()
+    end
     active_step = coroutine.create(item.body)
     if not active_pipeline.fast then return end
   end
@@ -258,6 +262,7 @@ end
 
 local function start_runner(steps, message, progress)
   if runner then return false, "正在运行" end
+  state.last_result, state.last_message = nil, nil
   active_pipeline = steps
   success_message = message or "已完成"
   active_index = 1

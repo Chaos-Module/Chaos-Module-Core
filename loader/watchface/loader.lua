@@ -705,7 +705,7 @@ end
 -- unavailable, fall back to the complete installer checksum.
 local function check_archive(path, expected)
   local opened, file = pcall(io.open, path, "rb")
-  if not opened or not file then return false end
+  if not opened or not file then return nil end
   local ok, matches = pcall(function()
     local header, err = file:read(4)
     if err or header ~= "PK\003\004" then return false end
@@ -718,6 +718,17 @@ local function check_archive(path, expected)
   if not ok or not closed or not result then return false end
   if matches == nil then return staged_matches(path, expected) end
   return matches
+end
+
+local function registration_text(status)
+  local key = status and status:match("^([a-z_]+)\n$")
+  local reason = {
+    waiting_ui = "等待界面线程", registered = "应用已注册",
+    app_ids_occupied = "应用 ID 已占用", page_rejected = "主页注册被拒绝",
+    registration_rejected = "应用注册被拒绝", timer_unavailable = "无法创建注册定时器",
+    invalid_installer_slot = "安装器目录选择无效",
+  }
+  return key and (reason[key] or key:sub(1, 40)) or "无完整回执"
 end
 
 local function deployment_steps()
@@ -758,20 +769,23 @@ local function deployment_steps()
         elseif current ~= ASSETS_DIR .. "/" then
           append_log("实际 " .. tostring(SCRIPT_PATH))
           append_log("预期 " .. ASSETS_DIR .. "/")
-          return false, "安装器目录不匹配"
+          return false, "安装器目录不匹配，请重新导入原包"
         end
+        append_log("表盘 " .. ASSETS_DIR:match("/market/([^/]+)"))
         exec("mkdir " .. CHAOS_DIR)
         local fresh = not state.loaded and module_loaded() == false
             and read_registration() ~= build_rc()
         for index, name in ipairs(CORE_ASSETS) do
           local expected = PAYLOADS[name]
           local verify = fresh and expected.native_cube and check_archive or staged_matches
-          if not verify(ASSETS_DIR .. "/" .. name, expected) then
-            return false, "资源校验失败 " .. name
+          local valid = verify(ASSETS_DIR .. "/" .. name, expected)
+          if not valid then
+            return false, (valid == nil and "资源不可读 " or "资源校验失败 ") .. name
           end
           if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
           checkpoint(4096)
         end
+        append_log("资源检查通过 " .. #CORE_ASSETS .. " 项")
 -- @CHAOS_COMPAT_END@
         return true
       end },
@@ -819,9 +833,11 @@ local function deployment_steps()
       end },
 -- @CHAOS_DIRECT_043@
     { name = "3 校验核心", percent = 95, body = function()
-        if not staged_matches(PACKAGE_CORE, PAYLOADS["chaos_core.bin"]) then
-          return false, "核心校验失败"
+        local valid = staged_matches(PACKAGE_CORE, PAYLOADS["chaos_core.bin"])
+        if not valid then
+          return false, valid == nil and "chaos_core.bin 不可读" or "chaos_core.bin 校验失败"
         end
+        append_log("核心校验通过 " .. PAYLOADS["chaos_core.bin"].size .. " 字节")
         -- A previously registered startup script still uses the private KO.
         if AUTOSTART_SUPPORTED and read_registration() == build_rc() then return sync_boot_core() end
         return true
@@ -831,6 +847,9 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         local loaded = module_loaded()
+        if TARGET_DEVICE == "p65" and not state.loaded and loaded == nil then
+          return false, "无法确认 /proc/modules，未加载 Core"
+        end
         if state.loaded or loaded ~= false then
           state.loaded, state.update_pending = state.loaded or loaded == true, true
           success_message = "已更新，请重启"
@@ -872,30 +891,43 @@ local function deployment_steps()
 -- @CHAOS_DIRECT_043@
         local background = direct_package and TARGET_DEVICE == "p67"
 -- @CHAOS_COMPAT_END@
-        if not exec(background and command .. " &" or command) then
-          return false, "insmod失败，请查看日志"
+        local started, code, kind = exec(background and command .. " &" or command)
+        if not started then
+          if direct_package then
+            local status = read_registration(receipt)
+            if status then append_log("注册 " .. registration_text(status)) end
+          end
+          return false, "insmod 失败 " .. tostring(kind or "rc") .. "=" .. tostring(code)
         end
         if direct_package then
           -- Registration is asynchronous. Yield between polls, and never
           -- issue a second insmod if the first job's outcome is uncertain.
           state.load_pending = true
+          append_log("insmod 已返回，等待注册")
+          local last, read_error
           local deadline = type(os.time) == "function" and os.time() + 6
           for attempt = 1, 110 do
             local pause = attempt <= 4 and 1 or (attempt <= 12 and 3 or 12)
             for _ = 1, pause do cooperate() end
             -- Core writes this receipt from its UI registration timer. A
             -- successful spawn alone does not mean the launcher has an app.
-            local status = read_registration(receipt)
+            local status, problem = read_registration(receipt)
+            last, read_error = status, problem
             if status == "registered\n" and (TARGET_DEVICE ~= "p65" or module_loaded() == true) then
               state.load_pending = false
+              append_log("注册 " .. registration_text(status))
               break
             end
             if status and status:match("\n$") and status ~= "waiting_ui\n" and status ~= "registered\n" then
-              return false, "应用注册失败，请重启后重试"
+              return false, registration_text(status) .. "，请重启后重试"
             end
             if deadline and os.time() >= deadline then break end
           end
-          if state.load_pending then return false, "加载未确认，请重启后重试" end
+          if state.load_pending then
+            local reason = read_error and "回执读取失败" or last == "registered\n"
+                and "注册已返回，Core 驻留未确认" or registration_text(last)
+            return false, "加载超时 " .. reason .. "，请重启"
+          end
         end
         state.loaded = true
         success_message = "已注入Chaos"
@@ -906,6 +938,9 @@ end
 
 local function install_core()
   if runner then return end
+  if direct_package then
+    append_log(TARGET_DEVICE .. "-" .. state.detected_fw .. " Core " .. CORE_VERSION)
+  end
   if state.load_pending then
     if module_loaded() ~= true then set_status("加载未确认，请重启", V_ERR); return end
     state.load_pending, state.loaded = false, true
@@ -1019,6 +1054,12 @@ else
   state.inject_launcher = read_all(LAUNCHER_CFG) ~= string.char(0)
   local resident = module_loaded()
   state.loaded, state.residency_unknown = resident == true, resident == nil
+  if TARGET_DEVICE == "p65" then
+    append_log("打开安装器时 Core " .. (resident == nil and "驻留未知" or resident and "已驻留" or "未加载"))
+    if resident then
+      append_log("注册 " .. registration_text(read_registration(CHAOS_DIR .. "/core-registration.state")))
+    end
+  end
   if not read_target then state.detected_fw, state.compatible = detect_firmware() end
   if not state.compatible then
     append_log("[WARN] 固件不匹配: " .. state.detected_fw .. "，需要 " .. TARGET_FIRMWARE)

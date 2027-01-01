@@ -76,7 +76,13 @@ end
 
 local function refresh_log_label()
   if not ui.log_body then return end
-  ui.log_body:set_text(#log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志")
+  local text = #log_lines > 0 and table.concat(log_lines, "\n") or "暂无日志"
+  if TARGET_DEVICE == "p65" and #log_lines > 9 and state.last_message then
+    -- The scrollable label opens at the top. Keep the latest result visible
+    -- even after a retry, without discarding the earlier diagnostic steps.
+    text = (state.last_result and "[OK] " or "[ERR] ") .. state.last_message .. "\n" .. text
+  end
+  ui.log_body:set_text(text)
 end
 
 local function log_file_api()
