@@ -17,15 +17,6 @@ static mut TIMER: *mut c_void = ptr::null_mut();
 static mut VISIBLE: bool = false;
 static mut DIRTY: bool = true;
 // Registration lasts for the lifetime of Core, unlike a page mount.
-static mut ANNOUNCED: bool = false;
-static mut NOTICE: *mut c_void = ptr::null_mut();
-static mut NOTICE_TICKS: u8 = 0;
-unsafe fn dismiss_notice() {
-    let notice = NOTICE;
-    NOTICE = ptr::null_mut();
-    NOTICE_TICKS = 0;
-    if !notice.is_null() { platform::lvx_object_delete(notice); }
-}
 #[cfg(chaos_target_generated)]
 static mut GATED: bool = false;
 
@@ -138,14 +129,6 @@ unsafe fn rebuild() {
     let bottom = crate::cube_pages::extension::home(CONTENT, bottom);
     chaos_ui::list_spacer(&b, CONTENT, bottom, 20);
     DIRTY = false;
-    if !ANNOUNCED && !TIMER.is_null() && crate::app::registered() {
-        NOTICE = chaos_ui::floating::chip(&b, ROOT, "Chaos 已注入\0".as_bytes(), 194, false);
-        if !NOTICE.is_null() {
-            (b.object_align)(NOTICE, chaos_ui::ALIGN_CENTER, 0, chaos_ui::THEME.screen_h / 4);
-            ANNOUNCED = true;
-            NOTICE_TICKS = 2;
-        }
-    }
 }
 pub(crate) unsafe fn repaint() {
     paint(true);
@@ -183,10 +166,6 @@ unsafe fn paint(sample_new: bool) {
 unsafe extern "C" fn tick(timer: *mut c_void) {
     if timer.is_null() || timer != TIMER || !VISIBLE {
         return;
-    }
-    if NOTICE_TICKS != 0 {
-        NOTICE_TICKS -= 1;
-        if NOTICE_TICKS == 0 { dismiss_notice(); }
     }
     // /proc sampling competes with motion on the UI thread. Defer only
     // periodic readouts, never initial paint, consent or startup progress.
@@ -255,7 +234,6 @@ unsafe fn resume_home(immediate: bool) {
     }
 }
 pub unsafe fn pause() {
-    dismiss_notice();
     #[cfg(chaos_target_generated)]
     crate::motion::settle();
     VISIBLE = false;

@@ -15,9 +15,9 @@ ui_abi = "lvgl8"
 [installer]
 container_version = 0x00010001
 container_flags = 0x00000800
-watchface_id = "990000000029"
+watchface_id = "979820260926"
 watchface_style = "样式1"
-watchface_title = "N67 Chaos Installer"
+watchface_title = "Chaos 安装器 9p 3.1.190"
 
 [loader]
 type = "n67-staged-owned-buffer"
