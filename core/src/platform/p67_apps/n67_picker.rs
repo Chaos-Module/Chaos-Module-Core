@@ -94,6 +94,7 @@ unsafe fn restore(tile: u32) {
         }
     }
     if is(tile, 0x2c74e6e8) {
+        platform::n67_view::unlisten(tile, gone);
         platform::lv_obj_clear_flag(tile as _, 1)
     }
 }
