@@ -1,0 +1,80 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "theme_registry"
+address = 0x200A1DD0
+isa = "data"
+prototype = "registry"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C4467B4 reads the sentinel here. C2C0144 uses the same owner, table +24."
+
+[[symbol]]
+name = "quickapp_next_id"
+address = 0x200A4A6E
+isa = "data"
+prototype = "uint16_t"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2BE60E reads u16 on miss. C2C50E8 increments after registration."
+
+[[symbol]]
+name = "quickapp_proxy_slot"
+address = 0x200CBB88
+isa = "data"
+prototype = "void **"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C3701F0 loads proxy before walking pointer vector +92..96."
+
+[[symbol]]
+name = "app_launcher_remove"
+address = 0x0C2A47ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(uint16_t)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2C5AE2 loads node +16 u16 before removing launcher entry at C2C5AE4."
+
+[[symbol]]
+name = "quickapp_context"
+address = 0x0C2C0141
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void *(const char *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2C0140 registry +24, package lookup +12 and page list +88. One page yields extra +4."
+
+[[symbol]]
+name = "quickapp_info"
+address = 0x0C3701ED
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(const char *,void *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C3701EC compares package, returns -1 on absence and C36F08C fills 36 bytes, record +32, fingerprint record+268."
+
+[[symbol]]
+name = "quickapp_register"
+address = 0x0C2C4D19
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "int(uint16_t,const void *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C2C51B2 obtains ID, C2C51B8 registers and checks r0. C2C4E14 allocates 160 bytes and copies 36 bytes at +4."
+
+[[symbol]]
+name = "quickapp_uninstall"
+address = 0x0C4B5191
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C4B5198 resolves package context. +55 running, +54 pending. Idle branch C4B51FC calls normal removal."
+
+[[symbol]]
+name = "quickapp_launch"
+address = 0x0C4FB559
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const char *,const uint8_t *)"
+status = "static_recovered"
+evidence = "AP 3e264bc2...f82f. C4FB560 validates package and 20-byte fingerprint via C2C1268 before C44A850. No status return."
