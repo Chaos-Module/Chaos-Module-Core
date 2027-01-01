@@ -77,7 +77,7 @@ def build_release(host, target: str) -> Path:
         for variant in ("core", "full"):
             output = work / variant
             host.build_target(target, False, approved_cubes=paths, bundle_cubes=True,
-                              official_hashes=approved, output_dir=output, catalog_only=variant == "core")
+                              official_hashes=hashes, output_dir=output, catalog_only=variant == "core")
             result = json.loads((output / "build-report.json").read_text())
             packages = result["cube_intake"]["packages"]
             if {p["id"]: p["package_sha256"] for p in packages} != approved:
