@@ -506,6 +506,10 @@ impl Snapshot {
             out.copy_from_slice(if self.deep { b"20" } else { b"21" });
             plan[4] = Some(out);
         }
-        journal::commit_with_record(&self.raw, &plan, record)
+        // Publish the destination before removing a manually hidden entry.
+        let hiding = visibility && self.book().entries().iter().any(|r| {
+            r.source == 0 && r.destination(self.deep) == 1
+        });
+        journal::publish_catalog(&self.raw, &plan, record, hiding)
     }
 }

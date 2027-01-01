@@ -757,3 +757,20 @@ fn pretty_printed_catalog_survives_one_interrupted_read() {
     assert!(matches!(snapshot::Snapshot::listing(), Err(-5)));
     fs(|s| assert!(s.handles.is_empty()));
 }
+
+#[test]
+fn interrupted_hide_publishes_destination_before_removing_source() {
+    use snapshot::Snapshot;
+    let original = br#"{"InstalledApps":[{"package":"com.test"}]}"#;
+    put(A, original);
+    let mut apps = Snapshot::load().unwrap();
+    apps.book_mut().rows[0].entry.flags |= catalog::HIDDEN;
+    fs(|s| s.interrupt_on = Some(A.to_vec()));
+    assert!(std::panic::catch_unwind(|| apps.save(true, false, false)).is_err());
+    fs(|s| {
+        assert_eq!(s.files[A], original);
+        assert!(s.files[B].windows(8).any(|p| p == b"com.test"));
+    });
+    assert!(!Snapshot::load().unwrap().book().rows[0].entry.hidden());
+    fs(|s| assert!(!s.files.contains_key(B)));
+}

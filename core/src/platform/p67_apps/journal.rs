@@ -272,7 +272,9 @@ pub(super) fn recover() -> Result<()> {
         }
         restore |= 1 << i;
     }
-    for (i, p) in PATHS.iter().enumerate().rev() {
+    for slot in (0..PARTICIPANTS).rev() {
+        let i = publication_index(slot, log[6] == 1);
+        let p = &PATHS[i];
         if restore & (1 << i) == 0 {
             continue;
         }
@@ -307,6 +309,17 @@ pub(super) fn commit_with_record(
     files: &Files,
     changes: &[Option<Bytes>; COUNT],
     record: Option<(&[u8], &[u8])>,
+) -> Result<()> {
+    publish_catalog(files, changes, record, false)
+}
+fn publication_index(slot: usize, hidden_first: bool) -> usize {
+    if hidden_first && slot < 2 { slot ^ 1 } else { slot }
+}
+pub(super) fn publish_catalog(
+    files: &Files,
+    changes: &[Option<Bytes>; COUNT],
+    record: Option<(&[u8], &[u8])>,
+    hidden_first: bool,
 ) -> Result<()> {
     if record.is_some() && super::EXTENSION_RECORD.len() < 2 {
         return Err(-13);
@@ -363,6 +376,8 @@ pub(super) fn commit_with_record(
     if mask == 0 {
         return check_all();
     }
+    // AMJ2 reserved byte, covered by the checksum. Undo in reverse order.
+    log[6] = u8::from(hidden_first);
     let checksum = digest(&log[..BODY]);
     log[BODY..].copy_from_slice(&checksum);
     let prepare = (|| {
@@ -388,7 +403,9 @@ pub(super) fn commit_with_record(
     }
     let publish = (|| {
         disk::matches(LOG, &log)?;
-        for (i, p) in paths.iter().enumerate() {
+        for slot in 0..paths.len() {
+            let i = publication_index(slot, hidden_first);
+            let p = &paths[i];
             if mask & (1 << i) != 0 {
                 let next = plan[i].ok_or(BAD)?;
                 disk::matches(p.next, next)?;
