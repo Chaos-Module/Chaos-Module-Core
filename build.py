@@ -1055,6 +1055,8 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
             item.unlink()
     # Approved packages travel verbatim; they are already device-ready archives.
     for name, body in bundled:
+        if name == "purchase_qr.bin" and ui_abi == "lvgl8":
+            body = encode_lvgl8(*decode_for_verify(body))
         (output / name).write_bytes(body)
     return output
 

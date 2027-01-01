@@ -265,6 +265,12 @@ def verify_container(target_dir: Path) -> None:
             CORE_RESOURCES = core_resources(probe, device_id=profile["device_id"]) + [p["bundled_asset"] for p in packages if p.get("bundled_asset")]
             if report.get("cube_intake", {}).get("detached"):
                 CORE_RESOURCES.append("purchase_qr.bin")
+                from build import ASSET_SRC
+                from toolchain.imagegen import decode_for_verify, decode_lvgl8
+                qr = next(r["payload"] for r in records if r["name"].endswith("/purchase_qr.bin"))
+                decoder = decode_lvgl8 if profile["ui_abi"] == "lvgl8" else decode_for_verify
+                check(decoder(qr) == decode_for_verify((ASSET_SRC / "purchase_qr.bin").read_bytes()),
+                      "purchase QR pixels or native image format differ")
             resources = {r["name"].rsplit("/",1)[-1]:r["payload"] for r in records}
             for package in packages:
                 if package.get("bundled_asset"):
