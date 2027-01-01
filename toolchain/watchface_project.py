@@ -33,6 +33,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 UID_BASE = 5_000_000
 PREVIEW_NAME = "样式1亮屏预览图.png"
@@ -148,12 +149,12 @@ def build_project(
     assets: list[tuple[str, bytes]],
     resource_bin: bytes,
     preview_png: Path | None,
-    title: str = "Chaos-installer",
-    pkg: str = "979820260926",
-    device_type: str = "P67",
-    version: str = "2.0.0",
-    width: int = 336,
-    height: int = 480,
+    title: str,
+    pkg: str,
+    device_type: str,
+    version: str,
+    width: int,
+    height: int,
 ) -> dict:
     """Rebuild the whole editor project from one asset list.
 
@@ -164,6 +165,9 @@ def build_project(
         raise SystemExit("Error: only the entry script may be .lua; assets must be .bin, .cube or other payloads")
     if not lua_name.endswith(".lua"):
         raise SystemExit("Error: entry script must be a .lua file")
+    if resource_bin[0x28:0x35] != pkg.encode("ascii") + b"\0":
+        raise ValueError("Editor project ID differs from the watchface header")
+    title = escape(title, {'"': "&quot;"})
 
     root.mkdir(parents=True, exist_ok=True)
     lua_dir = root / "_Lua"
@@ -190,6 +194,7 @@ def build_project(
 
     config = json.loads(json.dumps(EDITOR_CONFIG_TEMPLATE))
     attrs = config["themes"][0]["children"][0]["attrs"]
+    attrs["w"], attrs["h"] = width, height
     attrs["jsFilename"] = lua_rel
     attrs["jsImgNames"] = bin_rels
     (root / "editor.config.json").write_text(

@@ -1261,6 +1261,12 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     copy_assets(project_root, loader_out, "loader.lua", bare_assets)
     project_stats = build_project(
         project_root,
+        title=installer_profile["installer"]["watchface_title"],
+        pkg=installer_profile["installer"]["watchface_id"],
+        device_type=dev_profile["device_id"].upper(),
+        version=report["core_version"],
+        width=display["width"],
+        height=display["height"],
         lua_name="loader.lua",
         assets=bare_assets,
         resource_bin=installer_out.read_bytes(),
