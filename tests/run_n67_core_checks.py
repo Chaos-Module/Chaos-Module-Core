@@ -205,7 +205,7 @@ class Machine:
         if self.variant=='short_file':self.files['/data/chaos/n67-stage1.bin']=resources['n67-stage1.bin'][:-1]
         # The stage verifies the whole bundle with a per-byte Adler loop, so the
         # instruction budget scales with the resident image size.
-        self.call(base, count=12000000)
+        self.call(base, count=3_000_000 + 42 * len(bundle))
         return self.words(base+28,4)
     def click(self,p):
         callback=next(callback for callback,code,_ in self.nodes[p]['events'] if code==7)

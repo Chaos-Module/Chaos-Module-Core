@@ -227,6 +227,10 @@ const struct {
         self.assertEqual(contents[offset:offset + deployed["size_bytes"]], self.cube_bundle)
         self.assertEqual(deployed["sha256"], hashlib.sha256(self.cube_bundle).hexdigest())
         package.write_bytes(contents)
+        # A re-read of an already staged package cannot inherit provenance
+        # from an earlier conversion, even when the deployment bytes match.
+        self.assertEqual(prepared.pop("source_package_sha256"), report["package_sha256"])
+        self.assertNotEqual(report["package_sha256"], prepared["package_sha256"])
         self.assertEqual(prepare_device_package(package, n67), (prepared, contents))
         with self.assertRaisesRegex(ValueError, "firmware or AP fingerprint"):
             inspect_package(package, p67)
