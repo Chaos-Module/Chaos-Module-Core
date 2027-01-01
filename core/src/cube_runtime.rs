@@ -113,7 +113,9 @@ struct HostV1 {
     health: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> i32,
     #[cfg(any(chaos_surface_services, chaos_p65))]
     health_record: unsafe extern "C" fn(u32, u32, *mut platform::p67_health::Edit, u32) -> i32,
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(chaos_n67)]
+    _n67_reserved_surface: [usize; 15],
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     applications: unsafe extern "C" fn(u32, u32, *mut platform::p67_apps::Catalog, u32) -> i32,
     #[cfg(any(chaos_application_service, chaos_p65))]
     local: unsafe extern "C" fn(u32, u32, *mut u8, u32) -> i32,
@@ -139,7 +141,7 @@ struct HostV1 {
     // N67 exposes the verified syslog mask at 252 and scoped files at 256.
     // Reserve the unpublished part of the tail before these two members.
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
-    _n67_reserved_tail: [usize; 17],
+    _n67_reserved_local: usize,
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
     log_mask: unsafe extern "C" fn(u32, i32) -> i32,
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
@@ -208,7 +210,8 @@ const _: () = {
     assert!(mem::size_of::<HostV1>() == 184);
     #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
     assert!(
-        mem::offset_of!(HostV1, log_mask) == 252
+        mem::offset_of!(HostV1, applications) == 244
+            && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::size_of::<HostV1>() == 260
     );
@@ -317,7 +320,9 @@ impl HostV1 {
             health: platform::p67_health::command,
             #[cfg(any(chaos_surface_services, chaos_p65))]
             health_record: platform::p67_health::record,
-            #[cfg(any(chaos_application_service, chaos_p65))]
+            #[cfg(chaos_n67)]
+            _n67_reserved_surface: [0; 15],
+            #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
             applications: platform::p67_apps::command,
             #[cfg(any(chaos_application_service, chaos_p65))]
             local: local::command,
@@ -338,7 +343,7 @@ impl HostV1 {
             #[cfg(chaos_p65)]
             grid_planes: platform::watch_display::grid::planes,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
-            _n67_reserved_tail: [0; 17],
+            _n67_reserved_local: 0,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
             log_mask: n67_log_mask,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
@@ -486,11 +491,11 @@ pub(crate) unsafe fn valid_handler(owner: u32, address: usize) -> bool {
         .and_then(|index| active(index))
         .is_some_and(|(image, _)| image.contains_callback(address))
 }
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(chaos_target_generated)]
 pub(crate) unsafe fn starting(owner: u32) -> bool {
     STARTING.is_some_and(|(_, id)| id == owner)
 }
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(chaos_target_generated)]
 pub(crate) unsafe fn stopping(owner: u32) -> bool {
     STOPPING == owner
 }
@@ -999,7 +1004,7 @@ unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
     }
     #[cfg(chaos_connect_plugin)]
     crate::connect::plugin::settings::tick();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     platform::p67_apps::tick();
     #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
     if let Some(owner) = crate::local_name::poll() {

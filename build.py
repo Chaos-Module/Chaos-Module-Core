@@ -291,7 +291,7 @@ def generate_identity(device: dict, firmware: dict, output: Path) -> None:
     for key,value in fields.items():
         literal=json.dumps(value,ensure_ascii=False)[:-1] + '\\0"'
         lines.append(f"pub const {key}: &[u8] = {literal}.as_bytes();")
-    if device["device_id"] in ("p65", "p67"):
+    if device["device_id"] in ("p65", "p67", "n67"):
         ap_size = firmware.get("ap_size_bytes")
         if type(ap_size) is not int or not 0 < ap_size <= 0x0D000000 - 0x0C0C0000:
             raise ValueError(f"invalid {device['device_id'].upper()} AP size")
@@ -913,7 +913,8 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
         # A caller-supplied path can be bundled alongside the keyboard. Its
         # manifest ID alone must never grant a privileged native service.
         role = 4 if contents is None else 0
-        if bundled and contents is not None and (official_hashes or {}).get(identifier) == metadata["package_sha256"]:
+        source_digest = metadata.get("source_package_sha256", metadata.get("package_sha256"))
+        if bundled and contents is not None and source_digest and (official_hashes or {}).get(identifier) == source_digest:
             role = roles.get(identifier, 0)
             if identifier in home:
                 home_slots[identifier] = len(entries)
@@ -959,7 +960,7 @@ def prepare_cube_intake(firmware: dict, dist: Path, approved: list[Path], *,
                      + f'#[cfg(chaos_connect_plugin)] pub(crate) const CUBE_TARGET: &[u8] = b"{firmware["cube_target"]}";\n'
                      + f'#[cfg(chaos_connect_plugin)] pub(crate) const CUBE_AP: &[u8] = b"{firmware["ap_sha256"]}";\n'
                      + update_spec
-                     + f'#[cfg(any(chaos_application_service, chaos_p65))] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
+                     + f'#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))] pub(crate) const EXTENSION_RECORD: &[u8] = b"{record}\\0";\n'
                      + f"pub(crate) const EXTENSION_PAGES: &[u32] = &{routes};\n"
                      + f"pub(crate) const INITIAL_HOME_TOOLS: &[usize] = &[{initial}];\n", encoding="utf-8")
     return specs, {"operation": "stage-and-manage", "protocol": 1,

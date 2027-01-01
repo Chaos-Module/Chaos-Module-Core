@@ -196,7 +196,7 @@ impl Window {
 /// Use the logical list position instead of rewinding the thumb whenever
 /// the first eight cards are recycled. Until EOF reserve one batch of travel.
 pub(crate) unsafe fn indicator(object: *mut c_void, y: i32, bottom: i32) -> (i32, i32) {
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     status_rows::scrolled(object, y);
     let Some(window) = (&*ptr::addr_of!(PRESENTED))
         .as_ref()
@@ -279,7 +279,7 @@ unsafe extern "C" fn refill(timer: *mut c_void) {
     REFILL = Some(old);
     RENDER = Some(Render {
         owner,
-        #[cfg(any(chaos_application_service, chaos_p65))]
+        #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
         changing_page: false,
         content,
         title: ptr::null_mut(),

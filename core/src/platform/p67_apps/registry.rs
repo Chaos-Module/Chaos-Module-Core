@@ -14,6 +14,10 @@ use crate::{
 };
 use core::{mem::transmute, ptr};
 
+const HIDDEN_OFFSET: u32 = if cfg!(chaos_n67) { 56 } else { 60 };
+const CONTEXT_BYTES: u32 = if cfg!(chaos_n67) { 0xa0 } else { 0xd0 };
+const PENDING: u32 = if cfg!(chaos_n67) { 54 } else { 58 };
+
 #[derive(Clone, Copy)]
 struct Node {
     p: u32,
@@ -47,7 +51,7 @@ unsafe fn walk(mut visit: impl FnMut(Node, u32)) -> Result<u32> {
         if p == head {
             return Ok(signature);
         }
-        if !data(p, 64) {
+        if !data(p, HIDDEN_OFFSET + 4) {
             return Err(BAD);
         }
         let id = half(p, 16);
@@ -106,13 +110,13 @@ unsafe fn lookup(pkg: &Package) -> Result<Option<Node>> {
 }
 impl Node {
     unsafe fn hidden(self) -> bool {
-        ptr::read_volatile((self.p + 60) as *const u8) & 1 != 0
+        ptr::read_volatile((self.p + HIDDEN_OFFSET) as *const u8) & 1 != 0
     }
     unsafe fn set(self, hidden: bool, force: bool) {
         if self.hidden() == hidden && !force {
             return;
         }
-        let flags = (self.p + 60) as *mut u8;
+        let flags = (self.p + HIDDEN_OFFSET) as *mut u8;
         let value = ptr::read_volatile(flags);
         ptr::write_volatile(flags, (value & !1) | u8::from(hidden));
         let remove: unsafe extern "C" fn(u32) = transmute(S.app_launcher_remove);
@@ -172,7 +176,7 @@ unsafe fn context(row: &Row) -> Result<u32> {
     }
     let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
     let ctx = get(row.entry.package.as_ptr());
-    if !data(ctx, 0xd0) || copy_name(word(ctx, 4)) != Some(row.entry.package) {
+    if !data(ctx, CONTEXT_BYTES) || copy_name(word(ctx, 4)) != Some(row.entry.package) {
         return Err(-2);
     }
     Ok(ctx)
@@ -211,6 +215,7 @@ pub(super) unsafe fn visibility(row: &Row, force: bool) -> Result<()> {
 }
 /// Only explicit admission or authenticated removal of the last protection
 /// can request a missing registration. Existing owners are left untouched.
+#[cfg(not(chaos_n67))]
 pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8], hide: bool) -> Result<bool> {
     if row.entry.locked() {
         return Err(-13);
@@ -231,7 +236,14 @@ pub(super) unsafe fn resume(owner: u32, row: &Row, receipt: &[u8], hide: bool) -
 }
 pub(super) unsafe fn launch(row: &Row) -> Result<()> {
     installed(row)?;
+    #[cfg(chaos_n67)]
+    {
+        let launch: unsafe extern "C" fn(*const u8, *const u8) = transmute(S.quickapp_launch);
+        launch(row.entry.package.as_ptr(), row.fingerprint.as_ptr());
+    }
+    #[cfg(not(chaos_n67))]
     let launch: unsafe extern "C" fn(*const u8, *const u8) -> i32 = transmute(S.quickapp_launch);
+    #[cfg(not(chaos_n67))]
     if launch(row.entry.package.as_ptr(), row.fingerprint.as_ptr()) != 0 {
         return Err(-2);
     }
@@ -244,14 +256,21 @@ pub(super) unsafe fn can_uninstall(row: &Row) -> Result<()> {
     installed(row)?;
     lookup(&row.entry.package)?.ok_or(-2)?;
     let ctx = context(row)?;
-    if ptr::read_volatile((ctx + 58) as *const u8) != 0 {
+    if ptr::read_volatile((ctx + PENDING) as *const u8) != 0 {
         return Err(-16);
     }
     Ok(())
 }
 pub(super) unsafe fn uninstall(row: &Row) -> Result<()> {
     can_uninstall(row)?;
+    #[cfg(chaos_n67)]
+    {
+        let remove: unsafe extern "C" fn(*const u8) = transmute(S.quickapp_uninstall);
+        remove(row.entry.package.as_ptr());
+    }
+    #[cfg(not(chaos_n67))]
     let remove: unsafe extern "C" fn(*const u8, *const u8) = transmute(S.quickapp_uninstall);
+    #[cfg(not(chaos_n67))]
     remove(row.entry.package.as_ptr(), row.fingerprint.as_ptr());
     Ok(())
 }
@@ -308,7 +327,7 @@ pub(super) unsafe fn target(id: u32) -> Option<Package> {
         return None;
     }
     let node = platform::app_lookup(id) as u32;
-    if !data(node, 64) || half(node, 16) != id || !valid_registry() {
+    if !data(node, HIDDEN_OFFSET + 4) || half(node, 16) != id || !valid_registry() {
         return None;
     }
     let pkg = copy_name(word(node, 8))?;
@@ -317,19 +336,20 @@ pub(super) unsafe fn target(id: u32) -> Option<Package> {
     }
     let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
     let ctx = get(pkg.as_ptr());
-    if !data(ctx, 0xd0) || copy_name(word(ctx, 4)) != Some(pkg) {
+    if !data(ctx, CONTEXT_BYTES) || copy_name(word(ctx, 4)) != Some(pkg) {
         return None;
     }
     Some(pkg)
 }
 
+#[cfg(not(chaos_n67))]
 pub(super) unsafe fn presented(pkg: &Package, id: u32) -> bool {
     if target(id).as_ref() != Some(pkg) {
         return false;
     }
     let get: unsafe extern "C" fn(*const u8) -> u32 = transmute(S.quickapp_context);
     let ctx = get(pkg.as_ptr());
-    data(ctx, 0xd0) && word(ctx, 0x30) != 0 && ptr::read_volatile((ctx + 0x3b) as *const u8) == 3
+    data(ctx, CONTEXT_BYTES) && word(ctx, 0x30) != 0 && ptr::read_volatile((ctx + 0x3b) as *const u8) == 3
 }
 
 /// Apply only a live launcher override. The caller records whether the bit

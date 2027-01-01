@@ -16,6 +16,16 @@ use crate::generated_symbols::*;
 #[cfg(all(feature="cube-intake", chaos_n67_scoped_files))]
 #[path="platform/n67_radio.rs"] pub(crate) mod n67_radio;
 
+#[cfg(all(feature="cube-intake", chaos_n67))]
+#[path="platform/n67_memory.rs"] pub(crate) mod p67_memory;
+#[cfg(all(feature="cube-intake", chaos_n67))]
+#[path="platform"]
+mod services {
+    pub(crate) mod p67_apps;
+}
+#[cfg(all(feature="cube-intake", chaos_n67))]
+pub(crate) use services::p67_apps;
+
 pub const LV_ALIGN_TOP_LEFT:u32=1;
 pub const LV_ALIGN_TOP_MID:u32=2;
 pub const LV_ALIGN_LEFT_MID:u32=7;

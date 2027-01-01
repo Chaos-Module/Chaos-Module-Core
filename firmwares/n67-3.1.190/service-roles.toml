@@ -2,3 +2,4 @@
 # the verified N67 syslog mask byte.
 cache_management = 8
 log_level = 7
+application_management = 6

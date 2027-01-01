@@ -4,7 +4,7 @@ use crate::page_transition::{PageLayer, PageTransition};
 use chaos_ui::FLAG_HIDDEN;
 use core::{ffi::c_void, ptr};
 
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) mod retire;
 mod touch_back;
 pub(crate) use touch_back::pointer_event;
@@ -76,12 +76,10 @@ static mut TRANSITION: Option<PageTransition> = None;
 
 /// Visual work can wait from the first touch, before a back request or a
 /// horizontal drag has been recognized. A vertical scroll releases this guard.
-#[cfg(not(chaos_lvgl8))]
 pub(crate) unsafe fn pending() -> bool {
     matches!(PENDING, Some(_)) || touch_back::recent_input()
 }
 
-#[cfg(not(chaos_lvgl8))]
 pub(crate) unsafe fn transitioning() -> bool {
     (&*ptr::addr_of!(TRANSITION)).is_some()
 }
@@ -402,10 +400,10 @@ unsafe fn show_layers(upper_visible: bool) {
 unsafe fn pop(hidden: bool) {
     let outgoing = STACK[DEPTH];
     outgoing.pause();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     let retiring = hidden && (*outgoing.descriptor).page_id == crate::core_pages::TOOLS_ID
         && crate::cube_pages::retire_hidden_list(outgoing.layer);
-    #[cfg(not(any(chaos_application_service, chaos_p65)))]
+    #[cfg(not(any(chaos_application_service, chaos_p65, chaos_n67)))]
     let retiring = { let _ = hidden; false };
     // Release Cube timers and input ownership immediately. Only the hidden
     // native controls can outlive this callback.
@@ -462,7 +460,7 @@ pub(crate) unsafe fn pause() -> bool {
     cancel();
     FOLLOW_UP = None;
     finish_transition();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     retire::drain();
     if DEPTH == 0 { return false; }
     STACK[DEPTH].pause();
@@ -470,7 +468,7 @@ pub(crate) unsafe fn pause() -> bool {
 }
 
 pub(crate) unsafe fn destroy() {
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     retire::drain();
     touch_back::cancel();
     cancel();

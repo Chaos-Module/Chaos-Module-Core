@@ -37,6 +37,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(chaos_application_service)");
     println!("cargo:rustc-check-cfg=cfg(chaos_connect_plugin)");
     println!("cargo:rustc-check-cfg=cfg(chaos_scoped_files)");
+    println!("cargo:rustc-check-cfg=cfg(chaos_n67)");
     println!("cargo:rustc-check-cfg=cfg(chaos_n67_scoped_files)");
     println!("cargo:rustc-check-cfg=cfg(chaos_log_mask)");
     println!("cargo:rustc-check-cfg=cfg(chaos_lvgl8)");
@@ -81,6 +82,7 @@ fn main() {
             println!("cargo:rustc-cfg=chaos_scoped_files");
         }
         if n67 {
+            println!("cargo:rustc-cfg=chaos_n67");
             // N67 v1.0 host extension: scoped cache/log cleanup is shared with
             // the existing Cube and uses only the already-bound VFS reads.
             println!("cargo:rustc-cfg=chaos_n67_scoped_files");

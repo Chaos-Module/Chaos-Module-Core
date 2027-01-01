@@ -32,6 +32,8 @@ class ThemeApprovals(unittest.TestCase):
                                     profile, Path(tmp), [Path("fixture")], bundled=bundled,
                                     official_hashes={identifier: "22"*32})
                             expect = role if bundled and target.startswith("p67-") else 0
+                            if target == "n67-3.1.190" and bundled and identifier == "application_management":
+                                expect = 6
                             self.assertIn(f"role: {expect},", specs.read_text())
                             home = bundled and identifier in ("system_appearance", "application_management")
                             self.assertEqual(report["initial_home_tools"], [identifier] if home else [])

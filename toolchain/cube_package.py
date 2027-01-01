@@ -264,7 +264,11 @@ def prepare_device_package(path: Path, firmware: dict, *,
         for entry in source.infolist():
             output.writestr(zipfile.ZipInfo(entry.filename), source.read(entry))
     package = prepared.getvalue()
+    source_digest = report["package_sha256"]
     report, _ = _inspect_contents(package, firmware)
+    # Authorization is pinned to exactly the bytes read above. Only the
+    # validated, freshly derived N67 deployment receives this provenance.
+    report["source_package_sha256"] = source_digest
     return report, package
 
 

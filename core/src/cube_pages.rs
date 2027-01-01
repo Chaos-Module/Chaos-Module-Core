@@ -13,14 +13,14 @@ mod keyboard_motion;
 #[cfg(chaos_target_generated)]
 mod transition;
 
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 mod app_confirm;
 mod cards;
 #[cfg(any(chaos_application_service, chaos_p65))]
 pub(crate) mod provider_route;
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 mod status_rows;
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) use app_confirm::{app_permit, app_prompt};
 #[cfg(chaos_target_generated)]
 pub(crate) mod extension;
@@ -61,10 +61,10 @@ static mut VISIBLE: bool = false;
 static mut DIRTY: bool = false;
 // Passive owner updates must never retire a layer midway through a push.
 // Explicit taps, route changes and module removal still set DIRTY immediately.
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(chaos_target_generated)]
 static mut REFRESH_PENDING: bool = false;
 
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(chaos_target_generated)]
 pub(crate) unsafe fn transitioning() -> bool {
     transition::active() || crate::navigation::transitioning()
 }
@@ -195,7 +195,7 @@ struct Confirmation {owner:u32,path:[u8;DATA_RELATIVE_PATH_BYTES],length:usize,a
 
 struct Render {
     owner: u32,
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     changing_page: bool,
     content: *mut c_void,
     title: *mut c_void,
@@ -303,7 +303,7 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 }
 
 pub(crate) unsafe fn create(root: *mut c_void) {
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     { status_rows::clear(); status_rows::forget_mounted(); }
     #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::invalidate();
@@ -357,12 +357,12 @@ pub(crate) unsafe fn resume() {
         return;
     }
     repaint();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     status_rows::resume();
 }
 
 pub(crate) unsafe fn pause() {
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     status_rows::pause();
     #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
     deferred::invalidate();
@@ -385,7 +385,7 @@ pub(crate) unsafe fn pause() {
 
 /// Transfer only inert native controls to the launcher's bounded cleanup
 /// queue. Images and transient input always use synchronous destruction.
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) unsafe fn retire_hidden_list(layer: crate::page_transition::PageLayer) -> bool {
     if VISIBLE || ROOT != layer.canvas || matches!(IMAGE, Some(_)) || matches!(PAGE_LAYER, None)
         || matches!(CONFIRMATION, Some(_)) || matches!(INPUT_RETURN, Some(_))
@@ -402,7 +402,7 @@ pub(crate) unsafe fn retire_hidden_list(layer: crate::page_transition::PageLayer
 }
 
 pub(crate) unsafe fn destroy() {
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     {
         status_rows::clear();
         status_rows::forget_mounted();
@@ -430,7 +430,7 @@ pub(crate) unsafe fn destroy() {
     }
     CONFIRMATION=None;DELETE_PERMIT=None;
     ROOT = ptr::null_mut();
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(chaos_target_generated)]
     { REFRESH_PENDING = false; }
     PRESENTED = None;
     READING = [None; PAGE_DEPTH + 2];
@@ -446,12 +446,12 @@ pub(crate) unsafe fn destroy() {
 
 // The UI-owner timer can run between an input event and its one-shot
 // redraw. Avoid revalidating the outgoing page in that gap.
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) unsafe fn pending_redraw() -> bool {
     VISIBLE && DIRTY
 }
 
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) unsafe fn on_tools_list() -> bool {
     VISIBLE
         && !DIRTY
@@ -462,7 +462,7 @@ pub(crate) unsafe fn on_tools_list() -> bool {
             .is_some_and(|p| p.route.owner.is_none() && !p.route.input && p.route.page == 0)
 }
 
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) unsafe fn changing_page(owner: u32) -> bool {
     (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r| r.owner == owner && r.changing_page)
 }
@@ -471,7 +471,7 @@ pub(crate) unsafe fn changing_page(owner: u32) -> bool {
 pub(crate) unsafe fn visible_owner(owner:u32) -> bool {
     VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_,id)|id==owner)
 }
-#[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+#[cfg(chaos_target_generated)]
 pub(crate) unsafe fn refresh_owner(owner: u32) {
     if VISIBLE && SELECTED.and_then(active_pages).is_some_and(|(_, id)| id == owner) {
         if transitioning() {
@@ -506,7 +506,7 @@ pub(crate) unsafe fn clock() {
 pub(crate) unsafe fn repaint() {
     input_routes();
     if !VISIBLE || ROOT.is_null() { return; }
-    #[cfg(all(not(chaos_lvgl8), chaos_target_generated))]
+    #[cfg(chaos_target_generated)]
     if REFRESH_PENDING {
         if !DIRTY && transitioning() { return; }
         REFRESH_PENDING = false;
@@ -545,9 +545,9 @@ pub(crate) unsafe fn repaint() {
     let interrupted = transition::finish();
     #[cfg(chaos_target_generated)]
     let previous = ptr::replace(ptr::addr_of_mut!(PRESENTED), None);
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     let changing_page = status_rows::navigating(route, previous.as_ref(), FROM_MANAGER, was_confirmation);
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     status_rows::begin(route, changing_page);
     #[cfg(chaos_target_generated)]
     let previous_choices = {
@@ -663,7 +663,7 @@ pub(crate) unsafe fn repaint() {
         ACTIONS = [None; 96];
         RENDER = Some(Render {
             owner,
-            #[cfg(any(chaos_application_service, chaos_p65))]
+            #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
             changing_page,
             content,
             title: header.title,
@@ -683,7 +683,7 @@ pub(crate) unsafe fn repaint() {
         let api = file_ui(owner, content);
         DELETE_PERMIT = file_permit;
         let status = (resident.render)(number, ptr::addr_of!(api).cast());
-        #[cfg(any(chaos_application_service, chaos_p65))]
+        #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
         {
             platform::p67_apps::finish_render();
             #[cfg(any(chaos_application_service, chaos_p65))]
@@ -816,7 +816,7 @@ pub(crate) unsafe fn repaint() {
     });
     #[cfg(chaos_target_generated)]
     keyboard_motion::finish_render();
-    #[cfg(any(chaos_application_service, chaos_p65))]
+    #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     status_rows::resume();
 }
 

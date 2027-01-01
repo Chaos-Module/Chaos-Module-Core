@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native uninstall call is asynchronous and returns void. Never equate
 //! dispatch with success or release preferences on the strength of a timeout.
+#[cfg(not(chaos_n67))]
 use super::access::snapshot;
+#[cfg(chaos_n67)]
+fn snapshot() -> super::Result<super::Snapshot> { super::Snapshot::load() }
 use super::{bit, catalog::Package, registry, Catalog, LIMIT};
 
 const WAITING: u32 = 8;

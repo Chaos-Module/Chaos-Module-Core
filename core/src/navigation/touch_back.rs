@@ -30,7 +30,6 @@ pub(super) unsafe fn tracking() -> bool {
 // Repeated samples at a stationary finger reset the velocity estimator,
 // but must not hold off visual services indefinitely. This is not a delay
 // on the gesture itself. The next changed coordinate is painted immediately.
-#[cfg(not(chaos_lvgl8))]
 pub(super) unsafe fn recent_input() -> bool {
     let Some(drag) = (&*ptr::addr_of!(DRAG)).as_ref() else { return false; };
     !drag.vertical && drag.moved_at.zip(platform::motion_milliseconds())

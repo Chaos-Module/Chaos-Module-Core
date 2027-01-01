@@ -19,7 +19,7 @@ static mut DIRTY: bool = true;
 #[cfg(chaos_target_generated)]
 static mut GATED: bool = false;
 
-#[cfg(any(chaos_application_service, chaos_p65))]
+#[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) unsafe fn settled() -> bool {
     VISIBLE && !DIRTY && !CONTENT.is_null()
 }
