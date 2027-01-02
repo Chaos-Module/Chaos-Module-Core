@@ -33,8 +33,14 @@ unsafe extern "C" fn post(timer: *mut c_void) {
     } else {
         (5, 7, 80, 21)
     };
-    words[body] = "Chaos-Core已加载，现已可用。\0".as_ptr() as u32;
-    words[icon] = super::APP_DESC.launcher_icon_resource as u32;
+    // N67 draws images at their intrinsic size. Its two-line banner has
+    // room for the 64px settings icon, not the 112px launcher icon.
+    #[cfg(chaos_n67)]
+    let (message, image) = ("Chaos-Core\0", crate::components::asset!("settings_chaos_icon.bin").as_ptr());
+    #[cfg(not(chaos_n67))]
+    let (message, image) = ("Chaos-Core已加载，现已可用。\0", super::APP_DESC.launcher_icon_resource);
+    words[body] = message.as_ptr() as u32;
+    words[icon] = image as u32;
     words[icon + 1] = words[icon];
     words[reminder / 4] = 1 << (8 * (reminder % 4));
     words[context] = ptr::addr_of_mut!(CONTEXT) as u32;
