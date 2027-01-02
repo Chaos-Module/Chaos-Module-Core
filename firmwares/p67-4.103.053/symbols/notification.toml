@@ -1,0 +1,11 @@
+schema = 1
+target_id = "p67-4.103.053"
+
+[[symbol]]
+name = "notification_insert"
+address = 0x0C8A2769
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *message)"
+status = "static_recovered"
+evidence = "lvx_notification_insert_message at C8A2768 calls C8A1E80 (112-byte copy), C8A2330 (insert), tests +101 at C8A2854 then calls C8A269C. C8A2228 clones strings and borrows +104. Subtitle setter C8A2544, body C8A2574, icons C8A2584/2594."

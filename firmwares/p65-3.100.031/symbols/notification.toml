@@ -1,0 +1,11 @@
+schema = 1
+target_id = "p65-3.100.031"
+
+[[symbol]]
+name = "notification_insert"
+address = 0x0CA611B1
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *message)"
+status = "static_recovered"
+evidence = "CA611BE normalizes R0, CA611C4 inserts it. CA611D0 tests +80, CA61238 selects 88 bytes for event 31. CA60DC4 clones strings and CA60E6E borrows +84."

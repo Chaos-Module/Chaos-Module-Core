@@ -518,6 +518,10 @@ unsafe fn launcher_enabled() -> bool {
     }
 }
 
+#[cfg(all(chaos_target_generated, not(chaos_manual_entry)))]
+#[path = "platform/registration_notice.rs"]
+mod registration_notice;
+
 pub fn register() -> i32 {
     if REGISTERED.load(Ordering::Acquire) {
         return 0;
@@ -618,6 +622,8 @@ pub fn register() -> i32 {
             #[cfg(all(feature = "cube-intake", any(chaos_application_service, chaos_p65, chaos_n67)))]
             LAUNCHER_PUBLISHED.store(true, Ordering::Release);
         }
+        #[cfg(all(chaos_target_generated, not(chaos_manual_entry)))]
+        registration_notice::schedule();
         0
     }
 }

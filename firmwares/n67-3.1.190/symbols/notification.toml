@@ -1,0 +1,11 @@
+schema = 1
+target_id = "n67-3.1.190"
+
+[[symbol]]
+name = "notification_insert"
+address = 0x0C4F1F29
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *message)"
+status = "static_recovered"
+evidence = "C4F1F46 normalizes R0, C4F1F4C publishes the list copy, C4F1F5E tests +80 and C4F1FA0 selects 88 bytes."

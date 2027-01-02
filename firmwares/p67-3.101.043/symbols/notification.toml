@@ -1,0 +1,11 @@
+schema = 1
+target_id = "p67-3.101.043"
+
+[[symbol]]
+name = "notification_insert"
+address = 0x0CA9A899
+isa = "thumb"
+calling_convention = "arm-aapcs"
+prototype = "void(const void *message)"
+status = "static_recovered"
+evidence = "CA9A8A6 normalizes R0, CA9A8AC copies into the list, CA9A8B8 tests +80 and CA9A946 allocates 88 bytes for event 32."
