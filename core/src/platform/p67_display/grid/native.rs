@@ -538,6 +538,149 @@ pub(super) unsafe fn begin_transition(grid: u32, event: u32, live: bool) -> bool
     true
 }
 
+// The six recent images sit behind the application grid. They have no click
+// callback, no user data from the launcher, and are not children of its
+// geometry-managed grid. Only native images from THIS draw may supply art.
+#[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+mod outgoing {
+    use super::super::super::home;
+    use super::*;
+    const SLOTS: usize = 6;
+    static mut VIEWS: [u32; SLOTS] = [0; SLOTS];
+    static mut ACTIVE: bool = false;
+    // Numeric source identity only. Never dereference a remembered address.
+    static mut PREPARED: [u32; SLOTS] = [0; SLOTS];
+    unsafe extern "C" fn deleting(event: u32) {
+        let obj = current_target(event);
+        for p in &mut *core::ptr::addr_of_mut!(VIEWS) {
+            if *p == obj {
+                *p = 0;
+            }
+        }
+    }
+    unsafe fn owned(grid: u32, obj: u32) -> bool {
+        if obj == 0 || !obj_is_child_of(parent(grid), obj) {
+            return false;
+        }
+        let d = descriptor(obj, deleting as *const () as u32);
+        d != 0 && word(d, 4) == grid
+    }
+    pub(super) unsafe fn clear(grid: u32) {
+        ACTIVE = false;
+        PREPARED = [0; SLOTS];
+        for i in 0..SLOTS {
+            let obj = VIEWS[i];
+            VIEWS[i] = 0;
+            if owned(grid, obj) {
+                platform::lvx_object_delete(obj as _);
+            }
+        }
+    }
+    unsafe fn make(grid: u32, src: u32) -> u32 {
+        let page = parent(grid);
+        let n = obj_child_count(page);
+        if !(1..=512).contains(&n) {
+            return 0;
+        }
+        let Some(at) = (0..n as u32).find(|&j| obj_get_child(page, j) == grid) else {
+            return 0;
+        };
+        let obj = (crate::components::image_backend().create)(page as _, src as _) as u32;
+        if obj == 0 {
+            return 0;
+        }
+        obj_add_flag(obj, 1 | (1 << 18));
+        if obj_add_event(obj, deleting as *const () as u32, DELETE, grid) == 0 {
+            platform::lvx_object_delete(obj as _);
+            return 0;
+        }
+        let order: unsafe extern "C" fn(u32, i32) = transmute(SYMBOLS.child_move);
+        order(obj, at as i32);
+        obj
+    }
+    pub(super) unsafe fn draw(grid: u32, icons: &[u32], requested: bool, warm: bool) {
+        if !requested && !warm && !ACTIVE {
+            return;
+        }
+        let first = !ACTIVE;
+        ACTIVE = requested;
+        for slot in 0..SLOTS {
+            let mut obj = VIEWS[slot];
+            if obj != 0 && !owned(grid, obj) {
+                VIEWS[slot] = 0;
+                obj = 0;
+            }
+            let mut f = Frame::default();
+            let idx = if requested || warm {
+                super::super::send(18, slot, warm as i32, 0, &mut f)
+            } else {
+                0
+            };
+            let item = icons.get(idx.wrapping_sub(1) as usize).copied();
+            let src = item.and_then(|p| home::notice_source(p)).unwrap_or(0);
+            if warm && src != 0 {
+                if obj == 0 {
+                    obj = make(grid, src);
+                    VIEWS[slot] = obj;
+                } else {
+                    if word(obj, 0x2c) & 1 == 0 {
+                        obj_add_flag(obj, 1);
+                    }
+                    if PREPARED[slot] != src {
+                        platform::lv_image_set_src(obj as _, src as _);
+                    }
+                }
+                PREPARED[slot] = if obj == 0 { 0 } else { src };
+                continue;
+            }
+            if src == 0
+                || !(1..=255).contains(&f.visible)
+                || !(4..=160).contains(&f.diameter)
+                || f.x.unsigned_abs() > 512
+                || f.y.unsigned_abs() > 640
+            {
+                if obj != 0 && word(obj, 0x2c) & 1 == 0 {
+                    obj_add_flag(obj, 1);
+                }
+                continue;
+            }
+            if obj == 0 {
+                obj = make(grid, src);
+                if obj == 0 {
+                    continue;
+                }
+                VIEWS[slot] = obj;
+            } else if PREPARED[slot] != src {
+                platform::lv_image_set_src(obj as _, src as _);
+            }
+            PREPARED[slot] = src;
+            let w = word(obj, 0x44);
+            if !(1..=512).contains(&w) {
+                obj_add_flag(obj, 1);
+                continue;
+            }
+            let zoom = (f.diameter as u32 * 256).div_ceil(w).clamp(1, 512);
+            if first || word(obj, 0x2c) & 1 != 0 || word(obj, 0x50) != zoom {
+                super::super::super::scale_corner(obj as _, zoom as i32);
+            }
+            platform::lvx_object_align(
+                obj as _,
+                platform::LV_ALIGN_TOP_LEFT,
+                f.x - f.diameter / 2,
+                f.y - f.diameter / 2,
+            );
+            home::set(obj, 95, f.visible);
+            if word(obj, 0x2c) & 1 != 0 {
+                obj_clear_flag(obj, 1);
+            }
+        }
+    }
+}
+#[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+pub(super) unsafe fn outgoing_frame(grid: u32, icons: &[u32], requested: bool, warm: bool) {
+    outgoing::draw(grid, icons, requested, warm);
+}
+
 // The native grid commit assumes every child has an icon geometry block.
 // Keep the passive key alongside it, with a delete observer on the grid.
 static mut KEY: Option<chaos_ui::LauncherKey> = None;
@@ -567,6 +710,8 @@ unsafe fn owns_key(grid: u32, root: u32) -> bool {
     d != 0 && word(d, 4) == grid
 }
 unsafe fn drop_key(grid: u32) {
+    #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+    outgoing::clear(grid);
     if let Some(key) = (&mut *core::ptr::addr_of_mut!(KEY)).take() {
         if owns_key(grid, key.root as u32) {
             platform::lvx_object_delete(key.root);

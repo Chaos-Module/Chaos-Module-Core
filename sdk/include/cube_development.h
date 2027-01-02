@@ -107,7 +107,7 @@ enum cube_grid_op {
  * key in launcher coordinates. The grid retains input, including key gestures.
  * FRAME uses index and x = current icon count (0 on older hosts).
  * CANCEL returns 2 to request repaint after dropping transient geometry.
- * N67 190 TICK optionally passes elapsed milliseconds in x for icon-only
+ * P67 043 and N67 190 TICK optionally pass elapsed milliseconds in x for icon-only
  * grids (0 = nominal 16 ms on older hosts). No change to the callback ABI.
  * DRAG and TICK report changes. ROUTE returns 0 local, 1 horizontal, 2 vertical. */
 typedef uint32_t (*cube_grid_model)(uint32_t, uint32_t, int32_t, int32_t, cube_grid_frame *);

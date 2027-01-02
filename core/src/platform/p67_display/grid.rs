@@ -84,12 +84,37 @@ unsafe fn view_frame(index: usize, count: usize) -> Frame {
 // A cancelled drag may have left a transient offset on screen. Legacy
 // providers acknowledge cancellation with 1 and keep their last geometry.
 unsafe fn cancel_input() {
+    #[cfg(chaos_application_service)]
+    {
+        LAST_GRID_FRAME = None;
+    }
     if send(4, 0, 0, 0, ptr::null_mut()) == 2 {
         RENDER_PENDING = true;
     }
 }
+// Only the 043 icon-only grids need a clock. Use monotonic time; RTC
+// changes must not advance a fling. The first callback defaults to 16 ms.
+#[cfg(chaos_application_service)]
+static mut LAST_GRID_FRAME: Option<u32> = None;
+#[cfg(chaos_application_service)]
+unsafe fn frame_elapsed() -> i32 {
+    if !ICON_ONLY || !control(7) {
+        LAST_GRID_FRAME = None;
+        return 0;
+    }
+    let stamp = platform::p67_proxy::monotonic_ms().map(|t| t as u32);
+    let last = core::ptr::replace(core::ptr::addr_of_mut!(LAST_GRID_FRAME), stamp);
+    match (last, stamp) {
+        (Some(a), Some(b)) => b.wrapping_sub(a).clamp(1, 64) as i32,
+        _ => 0,
+    }
+}
 unsafe fn advance() -> bool {
-    let changed = send(6, COUNT, 0, 0, ptr::null_mut()) != 0;
+    #[cfg(chaos_application_service)]
+    let elapsed = frame_elapsed();
+    #[cfg(not(chaos_application_service))]
+    let elapsed = 0;
+    let changed = send(6, COUNT, elapsed, 0, ptr::null_mut()) != 0;
     let returning = control(13) && send(14, now() as usize, 0, 0, ptr::null_mut()) != 0;
     changed || returning
 }
@@ -102,6 +127,10 @@ unsafe fn finish_return() {
 // Camera op 0 also discards the user's pitch and zoom. Only reset the
 // model when starting a new session, not when the native grid is rebuilt.
 unsafe fn stop_motion() {
+    #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+    {
+        PAINTED_FOR = (0, 0, 0);
+    }
     cancel_input();
     control(12);
 }
@@ -301,7 +330,12 @@ unsafe fn configure(owner: u32, curves: *const f32, model: Option<Model>) -> i32
     }
     PROVIDER = owner;
     MODEL = model;
-    let request = send(0, 0, 1, 0, ptr::null_mut());
+    let context = if cfg!(any(chaos_p65, chaos_p67_v4)) {
+        1
+    } else {
+        2
+    };
+    let request = send(0, 0, context, 0, ptr::null_mut());
     CONTEXT = request == 3;
     #[cfg(not(chaos_p65))]
     {
@@ -388,6 +422,30 @@ static mut RENDER_PENDING: bool = false;
 static mut FAULT_PENDING: bool = false;
 static mut HOOK_REVISION: u32 = 0;
 static mut EDIT_GRID: u32 = 0;
+
+// Geometry only: no LVGL node or Cube pointers are kept here. The UI owner
+// serializes draw/layout. A dirty layout must never mix a new model position
+// with the previous frame's zoom. Reuse only the last completed presentation
+// for this exact grid, count and ordered set of current native children.
+#[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+static mut PAINTED: [Frame; MAX_ICONS] = [Frame {
+    x: 0,
+    y: 0,
+    diameter: 1,
+    visible: 0,
+}; MAX_ICONS];
+#[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+static mut PAINTED_FOR: (u32, usize, u32) = (0, 0, 0);
+#[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+unsafe fn same_paint(owner: u32, icons: &[u32]) -> bool {
+    if !ICON_ONLY || PAINTED_FOR.0 != owner || PAINTED_FOR.1 != icons.len() {
+        return false;
+    }
+    let hash = icons
+        .iter()
+        .fold(2166136261u32, |h, &p| h.wrapping_mul(16777619) ^ p);
+    PAINTED_FOR.2 == hash && HOOK_REVISION == hash
+}
 unsafe fn forget_owner() {
     OWNER = 0;
     COUNT = 0;
@@ -443,16 +501,30 @@ unsafe fn draw() {
             }
         }
         let mut key = Frame::default();
-        send(17, n, fw::entry_top(owner), 0, &mut key);
+        let _layers = send(17, n, fw::entry_top(owner), 0, &mut key);
+        #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+        {
+            let warm = _layers == 1 && key.visible == 1 && !moving() && fw::entry_top(owner) == 0;
+            fw::outgoing_frame(owner, &icons[..n], _layers == 2, warm);
+        }
         if !key.valid() || !fw::key_frame(owner, key) {
             DRAWING = false;
             FAULT_PENDING = true;
             return;
         }
     }
+    #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+    {
+        PAINTED_FOR = (0, 0, 0);
+    }
     fw::begin_frame(owner, &icons[..n]);
     for (i, &icon) in icons[..n].iter().enumerate() {
-        if !fw::place(icon, view_frame(i, n)) {
+        let f = view_frame(i, n);
+        #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+        if ICON_ONLY {
+            PAINTED[i] = f;
+        }
+        if !fw::place(icon, f) {
             DRAWING = false;
             FAULT_PENDING = true;
             return;
@@ -460,15 +532,39 @@ unsafe fn draw() {
     }
     fw::present(owner);
     for (i, &icon) in icons[..n].iter().enumerate() {
-        if !fw::geometry_matches(icon, view_frame(i, n)) {
+        #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+        let f = if ICON_ONLY {
+            PAINTED[i]
+        } else {
+            view_frame(i, n)
+        };
+        #[cfg(any(chaos_p65, chaos_p67_v4))]
+        let f = view_frame(i, n);
+        if !fw::geometry_matches(icon, f) {
             DRAWING = false;
             FAULT_PENDING = true;
             return;
         }
     }
-    REVISION = fw::revision(owner);
+    #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+    if ICON_ONLY {
+        PAINTED_FOR = (owner, n, hooks);
+    }
+    // The idle maintenance tick checks the stock revision. No need to hash
+    // every native rectangle again during an owned, advancing motion.
+    #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+    let hot = ICON_ONLY && moving();
+    #[cfg(any(chaos_p65, chaos_p67_v4))]
+    let hot = false;
+    REVISION = if hot { 0 } else { fw::revision(owner) };
     RENDER_PENDING = false;
     DRAWING = false;
+    // PRESENT may start the hub spring without a grid press. Don't wait
+    // for the slower maintenance queue to arm the existing frame timer.
+    #[cfg(not(any(chaos_p65, chaos_p67_v4)))]
+    if CONTEXT && moving() && fw::visible(owner) {
+        fw::frame_timer_active(true);
+    }
 }
 
 /// Layout callbacks must settle: no visibility/zoom/style changes, hooks,
@@ -488,8 +584,14 @@ unsafe extern "C" fn layout_event(object: u32, _data: u32) {
         if n != COUNT {
             RENDER_PENDING = true;
         }
+        #[cfg(not(chaos_p67_v4))]
+        let reuse = same_paint(object, &icons[..n]);
         for (i, &icon) in icons[..n].iter().enumerate() {
-            if !fw::layout_rect(icon, view_frame(i, n)) {
+            #[cfg(not(chaos_p67_v4))]
+            let f = if reuse { PAINTED[i] } else { view_frame(i, n) };
+            #[cfg(chaos_p67_v4)]
+            let f = view_frame(i, n);
+            if !fw::layout_rect(icon, f) {
                 FAULT_PENDING = true;
                 break;
             }
@@ -754,6 +856,10 @@ unsafe extern "C" fn class_event(_class: u32, event: u32) {
     }
     match code {
         1 => {
+            #[cfg(chaos_application_service)]
+            {
+                LAST_GRID_FRAME = None;
+            }
             let p = fw::point(event);
             send(1, 0, p.x, p.y, ptr::null_mut());
             fw::navigation(OWNER, event, 0);

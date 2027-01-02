@@ -53,3 +53,17 @@ pub fn set_time(hour:u32,minute:u32)->i32 {
     let delta=(i64::from(hour)-i64::from(current.hour))*3600+(i64::from(minute)-i64::from(current.minute))*60;
     write_epoch(epoch+delta-i64::from(current.second))
 }
+
+// GNSS uses UTC epoch seconds end-to-end. Apply local offsets only to preview.
+#[cfg(chaos_application_service)]
+pub(crate) fn gnss_local(epoch:i64)->Option<DateTime> {
+    let fields=tm(epoch,true)?;
+    let out=DateTime {year:(fields[5]+1900) as u32,month:(fields[4]+1) as u32,day:fields[3] as u32,
+        hour:fields[2] as u32,minute:fields[1] as u32,second:fields[0] as u32};
+    valid(out).then_some(out)
+}
+#[cfg(chaos_application_service)]
+pub(crate) fn gnss_write(epoch:i64)->i32 {
+    if !(1_704_067_200..4_102_444_800).contains(&epoch) {return -22}
+    write_epoch(epoch)
+}

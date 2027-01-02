@@ -16,6 +16,12 @@ mod transition;
 #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 mod app_confirm;
 mod cards;
+#[cfg(chaos_application_service)]
+pub(crate) mod satellite;
+#[cfg(chaos_application_service)]
+pub(crate) unsafe fn changing_or_rendering_gnss(owner:u32)->bool {
+    (&*ptr::addr_of!(RENDER)).as_ref().is_some_and(|r|r.owner==owner && r.count==0)
+}
 #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) mod provider_route;
 #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
@@ -303,6 +309,8 @@ unsafe extern "C" fn list_window(owner: u32, before: u32, after: u32) -> i32 {
 }
 
 pub(crate) unsafe fn create(root: *mut c_void) {
+    #[cfg(chaos_application_service)]
+    if satellite::detach() { DIRTY = true; }
     #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     { status_rows::clear(); status_rows::forget_mounted(); }
     #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
@@ -362,6 +370,8 @@ pub(crate) unsafe fn resume() {
 }
 
 pub(crate) unsafe fn pause() {
+    #[cfg(chaos_application_service)]
+    if satellite::detach() { DIRTY = true; }
     #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     status_rows::pause();
     #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
@@ -402,6 +412,8 @@ pub(crate) unsafe fn retire_hidden_list(layer: crate::page_transition::PageLayer
 }
 
 pub(crate) unsafe fn destroy() {
+    #[cfg(chaos_application_service)]
+    if satellite::detach() { DIRTY = true; }
     #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     {
         status_rows::clear();
@@ -518,6 +530,8 @@ pub(crate) unsafe fn repaint() {
     if keyboard_motion::closing() { return; }
     #[cfg(chaos_target_generated)]
     editor::unmount();
+    #[cfg(chaos_application_service)]
+    satellite::detach();
     let page = SELECTED.and_then(active_pages);
     #[cfg(chaos_target_generated)]
     let editing_cards = editor::active();
