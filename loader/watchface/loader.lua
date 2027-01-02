@@ -826,6 +826,10 @@ local function deployment_steps()
             local ok, err = deploy_resource(name, CHAOS_DIR .. "/" .. name)
             if not ok then return false, err end
           end
+          if not PAYLOADS["chaos_core.bin"] then
+            append_log("原生核心校验通过，已提交")
+            return true
+          end
         end
         local ok, err = deploy_resource("chaos_core.bin", CORE_KO_PATH)
         if ok then append_log("核心校验通过，已提交") end

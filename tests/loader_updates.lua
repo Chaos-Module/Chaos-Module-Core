@@ -30,10 +30,11 @@ local names={}
 local asset_list=assert(script:match('local CORE_ASSETS = ({[^}]+})'))
 for name in asset_list:gmatch('"([^"]+)"') do names[#names+1]=name end
 assert(#names>=5,"missing runtime asset list")
-local payloads={[package_root..'chaos_core.bin']=disk(root..'/chaos_core.ko')}
+local payloads={}
+if not sliced then payloads[package_root..'chaos_core.bin']=disk(root..'/chaos_core.ko') end
 for _,n in ipairs(names) do payloads[package_root..n]=disk(root..'/assets/'..n) end
 if native then for _,n in ipairs({'n67_backend.bin','n67-stage1.bin','chaos_core.n67b'}) do payloads[package_root..n]=disk(root..'/assets/'..n) end end
-local CORE='/data/chaos/chaos_core.ko'
+local CORE=sliced and '/data/chaos/chaos_core.n67b' or '/data/chaos/chaos_core.ko'
 local RECEIPT='/data/chaos/core-registration.state'
 local RC='/data/rc.d/chaos.sh'
 local BACKUP='/data/chaos/.autorun-chaos.sh.bak'
@@ -175,6 +176,11 @@ local function scenario(options)
       files[path]=key=='ro.build.version' and (options.wrong_firmware and '3.101.044\n' or '3.101.043\n')
         or key=='ro.build.customer_version' and (options.wrong_build and 'OTHER\n' or 'CONBINE_LTALM078_T3.101.043_08041658\n') or ''
       return 0
+    end
+    if native and (cmd=='ls -R /data/app/watchface/market > /data/chaos/market-tree.txt'
+        or cmd=='ls /data/app/watchface/market > /data/chaos/market.lst') then
+      -- The mock mounts only SCRIPT_PATH, without alternate market roots.
+      return 1
     end
     local from,to=cmd:match('^cp ([/%w._-]+) ([/%w._-]+)$')
     if from then
@@ -366,7 +372,8 @@ test('entry switches persist independently across installs and resident updates'
   local s=scenario{}
   assert(s.api.status().inject_launcher and not s.api.status().inject_settings)
   s.click(89);s.click(175);s.click(324)
-  assert(s.loads()==1 and s.files['/data/chaos/settings.cfg']=='\1')
+  assert(s.api.status().loaded and s.loads()==(native and 0 or 1))
+  assert(s.files['/data/chaos/settings.cfg']=='\1')
   assert(s.files['/data/chaos/launcher.cfg']=='\0')
   local update=scenario{loaded=true,settings='\1',launcher='\0'}
   assert(update.api.status().inject_settings and not update.api.status().inject_launcher)
@@ -586,8 +593,9 @@ else
     s.unchanged();assert(not s.api.status().update_pending)
   end)
 test('failed or truncated staging never replaces the resident Core',function()
-  for _,opts in ipairs({{corrupt='chaos_core.bin'},{read_fail=CORE..'.new'},
-      {short_write=CORE..'.new'},{corrupt='chaos_core.bin',same_size=true}}) do
+  local image=sliced and 'chaos_core.n67b' or 'chaos_core.bin'
+  for _,opts in ipairs({{corrupt=image},{read_fail=CORE..'.new'},
+      {short_write=CORE..'.new'},{corrupt=image,same_size=true}}) do
     opts.loaded=true
     local s=scenario(opts);s.click(324);s.unchanged()
     assert(not s.api.status().update_pending and not s.files[CORE..'.new'])
@@ -614,7 +622,8 @@ if native then
   test('N67 packaged installer stages and loads through the owned-memory backend',function()
     local s=scenario();s.click(324)
     assert(s.api.status().loaded and not s.api.status().update_pending)
-    assert(s.files[CORE] and s.files['/data/chaos/chaos_core.n67b'])
+    assert(s.files[CORE] and s.files['/data/chaos/chaos_core.n67b']==payloads[package_root..'chaos_core.n67b'])
+    if sliced then assert(not s.files['/data/chaos/chaos_core.ko']) end
     assert(s.files['/dev/chaos_core']:byte(9)==1,'UI registration was not confirmed')
     assert(s.loads()==0,'N67 used p67 loading command')
     assert(s.files['/data/chaos/native-word.txt'])

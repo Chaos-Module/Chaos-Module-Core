@@ -548,9 +548,13 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         raise ValueError("invalid immutable asset directory or loader template")
     asset_dir = direct_asset_directory(device_id, firmware_version) or asset_dir
     legacy_dir = direct_asset_directory(device_id, firmware_version, legacy=True)
-    required = set(core_resources(legacy_home, bundled, device_id=device_id) + ["chaos_core.bin"])
+    required = set(core_resources(legacy_home, bundled, device_id=device_id))
     if native_loader:
         required.update(["chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"])
+    # Staged N67 releases execute the bundle, never the insmod image.
+    # Development packages can still carry the KO for diagnostics.
+    if not native_loader or "chaos_core.bin" in payloads:
+        required.add("chaos_core.bin")
     if set(payloads) != required:
         raise ValueError("incomplete payload checksums")
     rows=[]
@@ -1257,17 +1261,18 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         for name, body in pages:
             (assets_out / name).write_bytes(body)
         resource_bytes = pages + runtime_assets
+    if not (native_loader and compact_n67):
+        runtime_assets.append(("chaos_core.bin", core_body))
     loader_text = render_loader(
         loader_src.read_text(encoding="utf-8"), report["core_version"], asset_dir,
         {name: {"size": len(body), "adler32": zlib.adler32(body)}
-         for name, body in runtime_assets + [("chaos_core.bin", core_body)]},
+         for name, body in runtime_assets},
         device_id=dev_profile["device_id"], firmware_version=fw_profile["firmware_version"],
         native_loader=native_loader, legacy_home=p2_probe, bundled=bundled_names,
         resource_bytes=embedded_res, artwork=artwork,
     )
     loader_out.write_text(loader_text, encoding="utf-8")
     package_resources = pages + runtime_assets
-    package_resources.append(("chaos_core.bin", core_body))
     if cube_approvals is not None:
         # The linked image decoder ships under its own MIT notice.
         package_resources.append(("stb-image.LICENSE.txt", (ROOT/"third_party/stb/LICENSE").read_bytes()))

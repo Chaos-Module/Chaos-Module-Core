@@ -61,6 +61,11 @@ def verify(target):
         assert {p["id"]: p["package_sha256"] for p in report["cube_intake"]["packages"]} == {
             m["id"]: m["sha256"] for m in manifest["modules"]}
         contents = parse_container(data)
+        if target == "n67-3.1.190" and variant == "full":
+            payload = {Path(r["name"]).name: r["payload"] for r in contents}
+            assert "chaos_core.bin" not in payload
+            for name in ("n67-stage1.bin", "chaos_core.n67b", "n67_backend.bin", "notice_icon.bin"):
+                assert payload[name] == (project.parent / "assets" / name).read_bytes()
         assert not any(r["name"].endswith((".cube", ".ko")) for r in contents)
         records = [r for r in contents if Path(r["name"]).name.startswith("cube-")]
         assert len(records) == (len(files) if variant == "full" else 0)
