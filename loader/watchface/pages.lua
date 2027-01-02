@@ -132,7 +132,7 @@ local function finish_controls()
   end
 end
 
-local function make_hit(parent, x, y, w, h, onClicked)
+local function make_hit(parent, x, y, w, h, onClicked, navigation)
   local o = lvgl.Object(parent, {
     w = w, h = h,
     bg_opa = lvgl.OPA(0), border_width = 0, pad_all = 0,
@@ -156,7 +156,9 @@ local function make_hit(parent, x, y, w, h, onClicked)
       animate_control(track, 0)
     end
     o:onevent(lvgl.EVENT.PRESSED, function()
-      if runner then return end
+      -- Read-only navigation is available during deployment. Keep its touch
+      -- feedback alive without unlocking update, reset or preference writes.
+      if runner and not (TARGET_DEVICE == "n67" and navigation) then return end
       if pressed_control then pressed_control.settle(0) end
       controls[track] = nil
       pressed_control = track
@@ -240,7 +242,7 @@ local function build_ui()
   end
   make_hit(main, 12, 402, SCREEN_W - 24, 70, function()
     show_page(state.manual_only and "log" or "settings")
-  end)
+  end, true)
 
   -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
   local settings, apply_settings_switch, apply_launcher_switch
@@ -319,7 +321,7 @@ local function build_ui()
       show_page("reset")
       reset_pending = true
     end)
-    make_hit(settings, 12, AUTOSTART_SUPPORTED and 429 or 345, SCREEN_W - 24, 70, function() show_page("log") end)
+    make_hit(settings, 12, AUTOSTART_SUPPORTED and 429 or 345, SCREEN_W - 24, 70, function() show_page("log") end, true)
   end
 
   -- ---- 注入日志 ----
@@ -410,7 +412,7 @@ local function build_ui()
     add_back("reset", function() show_page("settings") end)
   else
     for _, page in pairs({ settings, log_page, auto_page }) do
-      make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end)
+      make_hit(page, 0, 0, SCREEN_W, 80, function() show_page("main") end, true)
     end
     if views.reset then
       make_hit(views.reset, 6, 6, 72, 72, function() show_page("settings") end)

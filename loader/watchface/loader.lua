@@ -653,6 +653,10 @@ function staged_matches(path, expected, source)
           active_progress.steps(26 + 69 * (expected.size - left) / expected.size, 100)
         end
         checkpoint(source and 2 * #chunk or #chunk)
+      elseif NATIVE_LOADER and active_pipeline and active_pipeline.fast then
+        -- Reuse checks span many small files. Count the last chunk too:
+        -- resetting the budget per file used to starve input for a whole stage.
+        checkpoint(#chunk)
       elseif left > 0 and processed >= 65536 then cooperate(); processed = 0 end
     end
     if source then

@@ -620,6 +620,46 @@ end)
 
 if native then
   if sliced then
+    test('N67 auto-start yields across file boundaries and leaves navigation usable',function()
+      for _,timed in ipairs({false,true}) do
+        local bytes,peak,t,turns=0,0,0,0
+        local s=scenario{
+          clock=function() return t end,
+          measure=function(n,path)
+            if path==CORE or path:sub(1,#generation)==generation then
+              bytes=bytes+n
+              if timed then t=t+0.008 end
+            end
+          end,
+        }
+        s.files['/data/chaos/boot-inject.cfg']='\1'
+        for _,name in ipairs(names) do s.files[generation..'/'..name]=payloads[package_root..name] end
+        for _,name in ipairs({'n67-stage1.bin','chaos_core.n67b','n67_backend.bin'}) do
+          s.files['/data/chaos/'..name]=payloads[package_root..name]
+        end
+        local visited=false
+        s.drain(function()
+          if bytes>0 then
+            turns=turns+1;peak=math.max(peak,bytes);bytes=0
+            if not visited then
+              visited=true
+              local settings=s.hit(402)
+              settings:send_event(1)
+              local feedback=settings.children[1].props.bg_opa
+              settings:send_event(8);settings:click()
+              assert(s.visible('loader_settings'))
+              s.hit(263):click();assert(s.visible('loader_settings'),'reset must stay locked')
+              s.hit(345):click();assert(s.visible('loader_log'))
+              s.hit(0):click();assert(s.visible('loader_main'))
+              assert(feedback>0,'no navigation feedback while busy')
+            end
+          end
+        end)
+        print('N67 UI budget',timed,peak,turns)
+        assert(visited and turns>1 and peak<=(timed and 2048 or 26623),'UI read slice exceeded')
+        assert(s.api.status().loaded and s.api.status().last_result)
+      end
+    end)
     test('N67 automatic restart reuses only fully verified files and repairs one damaged resource',function()
       for _,damaged in ipairs({false,names[1],'chaos_core.n67b'}) do
         local s=scenario{}
