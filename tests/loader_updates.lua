@@ -619,6 +619,30 @@ test('log retains more than ten lines inside a clipped scrollable viewport',func
 end)
 
 if native then
+  if sliced then
+    test('N67 automatic restart reuses only fully verified files and repairs one damaged resource',function()
+      for _,damaged in ipairs({false,names[1],'chaos_core.n67b'}) do
+        local s=scenario{}
+        s.files['/data/chaos/boot-inject.cfg']='\1'
+        local function seed(name,path)
+          local bytes=payloads[package_root..name]
+          if name==damaged then bytes=string.char((bytes:byte(1)+1)%256)..bytes:sub(2) end
+          s.files[path..'/'..name]=bytes
+        end
+        for _,name in ipairs(names) do seed(name,generation) end
+        for _,name in ipairs({'n67-stage1.bin','chaos_core.n67b','n67_backend.bin'}) do
+          seed(name,'/data/chaos')
+        end
+        s.drain()
+        assert(s.api.status().loaded and s.loads()==0)
+        local copies=0
+        for _,cmd in ipairs(s.commands) do if cmd:match('^cp ') then copies=copies+1 end end
+        assert(copies==(damaged and 1 or 0),'unexpected boot copies: '..copies)
+        assert(s.files[generation..'/'..names[1]]==payloads[package_root..names[1]])
+        assert(s.files[CORE]==payloads[package_root..'chaos_core.n67b'])
+      end
+    end)
+  end
   test('N67 packaged installer stages and loads through the owned-memory backend',function()
     local s=scenario();s.click(324)
     assert(s.api.status().loaded and not s.api.status().update_pending)

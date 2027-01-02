@@ -731,12 +731,15 @@ local function registration_text(status)
   return key and (reason[key] or key:sub(1, 40)) or "无完整回执"
 end
 
-local function deployment_steps()
+local function deployment_steps(boot)
+  -- Only auto-start may reuse a prior deployment. Never trust a directory,
+  -- a file length or a marker alone: run the same full checksum as staging.
+  local reuse = NATIVE_LOADER and boot == true
   if direct_package and (state.detected_fw ~= TARGET_FIRMWARE or not state.compatible) then
     return nil, "固件版本不匹配"
   end
   return {
-    fast = direct_package,
+    fast = direct_package or reuse,
 -- @CHAOS_COMPAT_BEGIN@
     { name = "1 部署独立资源", body = function()
 -- @CHAOS_DIRECT_043@
@@ -751,13 +754,16 @@ local function deployment_steps()
         exec("mkdir " .. CHAOS_DIR .. "/assets")
         exec("mkdir " .. ASSETS_DIR)
         for index, name in ipairs(CORE_ASSETS) do
-          local ok, err
-          if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name] then
-            ok, err = stage_resource(name, ASSETS_DIR .. "/" .. name)
-          else
-            ok, err = deploy_resource(name, ASSETS_DIR .. "/" .. name)
+          local dest = ASSETS_DIR .. "/" .. name
+          if not (reuse and staged_matches(dest, PAYLOADS[name])) then
+            local ok, err
+            if EMBEDDED_RESOURCES and EMBEDDED_RESOURCES[name] then
+              ok, err = stage_resource(name, dest)
+            else
+              ok, err = deploy_resource(name, dest)
+            end
+            if not ok then return false, err end
           end
-          if not ok then return false, err end
           if active_progress then active_progress.steps(index, 4 * #CORE_ASSETS) end
         end
 -- @CHAOS_DIRECT_043@
@@ -793,6 +799,7 @@ local function deployment_steps()
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         -- Existing preferences survive updates unless the user changed a switch.
+        if reuse and not launcher_dirty and not settings_dirty then return true end
         local fresh = not state.loaded and module_loaded() == false
         local function save_launcher()
           if not fresh and not launcher_dirty then return true end
@@ -823,8 +830,11 @@ local function deployment_steps()
         -- Commit last. New KO references only the deployed asset directory.
         if NATIVE_LOADER then
           for _, name in ipairs({"n67-stage1.bin","chaos_core.n67b","n67_backend.bin"}) do
-            local ok, err = deploy_resource(name, CHAOS_DIR .. "/" .. name)
-            if not ok then return false, err end
+            local dest = CHAOS_DIR .. "/" .. name
+            if not (reuse and staged_matches(dest, PAYLOADS[name])) then
+              local ok, err = deploy_resource(name, dest)
+              if not ok then return false, err end
+            end
           end
           if not PAYLOADS["chaos_core.bin"] then
             append_log("原生核心校验通过，已提交")
@@ -940,7 +950,7 @@ local function deployment_steps()
   }
 end
 
-local function install_core()
+local function install_core(boot)
   if runner then return end
   if direct_package then
     append_log(TARGET_DEVICE .. "-" .. state.detected_fw .. " Core " .. CORE_VERSION)
@@ -950,7 +960,7 @@ local function install_core()
     state.load_pending, state.loaded = false, true
   end
   state.loaded = state.loaded or module_loaded()
-  local steps, reason = deployment_steps()
+  local steps, reason = deployment_steps(boot)
   if not steps then set_status(reason, V_ERR); return end
   local ok, err = start_runner(steps)
   if not ok then
@@ -1089,7 +1099,7 @@ if ok and NATIVE_LOADER and state.compatible and state.inject_launcher
       if not state.inject_launcher or read_all(BOOT_INJECT_CFG) ~= string.char(1) then return end
       append_log("[BOOT] 开机自动注入 Chaos")
       refresh_log_label()
-      install_core()
+      install_core(true)
     end,
   }
   if boot_timer then boot_timer:resume() end
