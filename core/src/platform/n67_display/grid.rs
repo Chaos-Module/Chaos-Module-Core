@@ -205,6 +205,7 @@ unsafe extern "C" fn gone(e: *mut c_void) {
 }
 unsafe fn release() {
     stop_timer();
+    layout_button::release();
     let g = GRID;
     if is(g, 0x2c69e840) && live_record(g, 0x890) {
         if let Some(old) = ORIGINAL {
@@ -234,6 +235,10 @@ unsafe fn release() {
     REV = 0;
 }
 pub(super) unsafe fn poll() {
+    // Deletion events may retire both objects between two UI ticks.
+    if GRID == 0 || LAYER == 0 {
+        layout_button::release();
+    }
     if matches!(MODEL, None) && matches!(CURVES, None) {
         return;
     }
@@ -303,6 +308,9 @@ pub(super) unsafe fn poll() {
     if LAYER == 0 {
         return;
     }
+    // Only a replacement honeycomb has a layer. Curve-only layouts keep
+    // the original grid and its native layout selector.
+    layout_button::sync(g, LAYER);
     let mut rev = 0u32;
     for i in 0..n {
         let icon = child(g, i);

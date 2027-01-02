@@ -13,6 +13,7 @@ use crate::{
 use core::{ffi::c_void, mem::transmute, ptr};
 pub(crate) mod grid;
 mod home;
+mod layout_button;
 pub(crate) mod scene;
 mod selector;
 #[path = "p67_display/theme.rs"]
