@@ -19,6 +19,13 @@ local native=script:find('local NATIVE_LOADER = true',1,true)~=nil
 local generation=assert(script:match('local ASSETS_DIR = "([^"]+)"'))
 local direct = generation:match("^/data/app/watchface/market/") ~= nil
 local package_root = direct and generation..'/' or '/package/'
+local sliced=native and script:find('"ui_main.bin"',1,true)~=nil
+local function is_page_asset(n,name)
+  local file = sliced and name:gsub('^loader_', 'ui_') or name
+  -- The red action edge is also reused on the offscreen settings page.
+  return n.kind=='image' and n.props.src==package_root..file..'.bin'
+      and (not sliced or name~='loader_incompatible' or n.props.y==324)
+end
 local names={}
 local asset_list=assert(script:match('local CORE_ASSETS = ({[^}]+})'))
 for name in asset_list:gmatch('"([^"]+)"') do names[#names+1]=name end
@@ -262,7 +269,7 @@ local function scenario(options)
   local function click(y,x) hit(y,x):click();drain() end
   local function visible(image)
     for _,n in ipairs(mock.__tree.nodes) do
-      if n.kind=='image' and n.props.src==package_root..image..'.bin' then
+      if is_page_asset(n,image) then
         return n.parent.props.align.y_ofs==0
       end
     end
@@ -404,7 +411,7 @@ if not native then
       assert(screen.visible(image))
       local root
       for _,n in ipairs(screen.tree.nodes) do
-        if n.props.src==package_root..image..'.bin' then root=n.parent end
+        if is_page_asset(n,image) then root=n.parent end
       end
       assert(root)
       for _,n in ipairs(root.children) do
@@ -435,7 +442,7 @@ if not native then
     assert(s.visible('loader_settings'))
     local page,icon,back,title
     for _,n in ipairs(s.tree.nodes) do
-      if n.props.src==package_root..'loader_settings.bin' then page=n.parent end
+      if is_page_asset(n,'loader_settings') then page=n.parent end
       if n.parent==page and n.props.src==package_root..'nav_back.bin' then icon=n end
       local a=n.props.align
       if page and n.parent==page and n.on_clicked and a then
