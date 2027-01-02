@@ -27,13 +27,13 @@ unsafe extern "C" fn post(timer: *mut c_void) {
     // Local namespace, stable group and one message identity per boot.
     words[..3].copy_from_slice(&[0x4348414f, 0x80004353, 1]);
     words[3] = super::DISPLAY_NAME.as_ptr() as u32;
-    words[4] = "注入成功\0".as_ptr() as u32;
+    words[4] = "加载完成\0".as_ptr() as u32;
     let (body, icon, reminder, context) = if cfg!(chaos_p67_v4) {
         (6, 8, 101, 26)
     } else {
         (5, 7, 80, 21)
     };
-    words[body] = "Chaos 已加载，可打开应用使用。\0".as_ptr() as u32;
+    words[body] = "Chaos-Core已加载，现已可用。\0".as_ptr() as u32;
     words[icon] = super::APP_DESC.launcher_icon_resource as u32;
     words[icon + 1] = words[icon];
     words[reminder / 4] = 1 << (8 * (reminder % 4));
