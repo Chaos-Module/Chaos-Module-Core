@@ -87,4 +87,4 @@ class InstallerPackageTests(unittest.TestCase):
             container = installer.read_bytes()
             self.assertEqual(struct.unpack_from("<II", container), (0x1234A55A, 0x00010001))
             self.assertEqual(container[0x28:0x35], b"979820260926\0")
-            self.assertTrue(container[0x68:].startswith(b"N67 Chaos Installer\0"))
+            self.assertTrue(container[0x68:].startswith("Chaos 安装器 9p 3.1.190\0".encode()))
