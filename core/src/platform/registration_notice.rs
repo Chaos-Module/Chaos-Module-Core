@@ -34,7 +34,7 @@ unsafe extern "C" fn post(timer: *mut c_void) {
         (5, 7, 80, 21)
     };
     words[body] = "Chaos 已加载，可打开应用使用。\0".as_ptr() as u32;
-    words[icon] = super::LAUNCHER_ICON.as_ptr() as u32;
+    words[icon] = super::APP_DESC.launcher_icon_resource as u32;
     words[icon + 1] = words[icon];
     words[reminder / 4] = 1 << (8 * (reminder % 4));
     words[context] = ptr::addr_of_mut!(CONTEXT) as u32;
