@@ -45,6 +45,7 @@ LOADER_RESOURCES = [
 ]
 
 # Resources Chaos Core reads at runtime from /data/chaos/assets/.
+N67_NOTICE_ICON = "notice_icon.bin"
 CORE_RESOURCES = [
     "home_header.bin",
     "nav_back.bin",
@@ -338,6 +339,8 @@ def core_resources(legacy_home: bool = False, bundled: tuple[str, ...] = (), *, 
     # The watch header is composed from live labels and two independent
     # actions. The band-only composite is not referenced by the watch Core.
     common = [name for name in CORE_RESOURCES if device_id != "p65" or name != "home_header.bin"]
+    if device_id == "n67":
+        common.append(N67_NOTICE_ICON)
     return common + (["home_content.bin"] if legacy_home else []) + list(bundled)
 
 
@@ -629,7 +632,7 @@ def ensure_assets(regen: bool) -> list[dict]:
 
 def verify_assets() -> list[str]:
     missing = []
-    for name in LOADER_RESOURCES + CORE_RESOURCES:
+    for name in LOADER_RESOURCES + CORE_RESOURCES + [N67_NOTICE_ICON]:
         if not (ASSET_SRC / name).exists():
             missing.append(str(ASSET_SRC / name))
     return missing
@@ -1030,7 +1033,10 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     if source := os.environ.get("CHAOS_KEYBOARD_SVG_DIR"):
         from toolchain.keyboard_assets import keyboard_exports
         keyboard = keyboard_exports(Path(source))
-    for name in resources + core_resources(legacy_home):
+    # P65 still generates the shared header for its preview, but does not ship it.
+    if device_id == "p65":
+        resources.append("home_header.bin")
+    for name in resources + core_resources(legacy_home, device_id=device_id):
         raw = keyboard[name] if name in keyboard else (ASSET_SRC / name).read_bytes()
         trim_settings = (device_id != "p67" or preview) and name == "loader_settings.bin"
         composite_header = not legacy_home and name == "home_header.bin"

@@ -29,6 +29,19 @@ class TargetIsolationTests(unittest.TestCase):
             self.assertNotIn("loader_autostart.bin", build.loader_resources("n67"))
             self.assertIn("loader_autostart.bin", build.loader_resources("p67"))
 
+    def test_only_n67_ships_the_stock_notification_slot(self):
+        from toolchain.imagegen import decode_lvgl8
+        name = build.N67_NOTICE_ICON
+        for device in ("p65", "p67"):
+            self.assertNotIn(name, build.core_resources(device_id=device))
+        self.assertIn(name, build.core_resources(device_id="n67"))
+        with tempfile.TemporaryDirectory() as directory:
+            out = build.prepare_target_assets("n67-3.1.190", "lvgl8", "n67", dist=Path(directory))
+            for icon, size in [(name, 48), ("settings_chaos_icon.bin", 64), ("chaos_icon.bin", 112)]:
+                pixels, w, h = decode_lvgl8((out / icon).read_bytes())
+                self.assertEqual((w, h), (size, size))
+                self.assertIn(255, pixels[3::4])
+
     def test_both_targets_generate_distinct_bindings_and_exact_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             generated = {}
@@ -83,7 +96,7 @@ class TargetIsolationTests(unittest.TestCase):
 
     def test_n67_installer_requires_the_whole_native_transport(self):
         device, firmware, _ = build.load_target_config("n67-3.1.190")
-        names = build.CORE_RESOURCES + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
+        names = build.core_resources(device_id="n67") + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
         payloads = {name: {"size": 1, "adler32": 1} for name in names}
         source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")
         arguments = (source, "0.1.0", "/data/chaos/assets/" + "a" * 64)
@@ -92,7 +105,7 @@ class TargetIsolationTests(unittest.TestCase):
         self.assertIn('local TARGET_DEVICE = "n67"', rendered)
         self.assertIn('local TARGET_FIRMWARE = "3.1.190"', rendered)
         self.assertIn('local NATIVE_LOADER = true', rendered)
-        for name in names[-3:]:
+        for name in [build.N67_NOTICE_ICON, *names[-3:]]:
             partial = payloads.copy()
             del partial[name]
             with self.assertRaises(ValueError):
@@ -100,7 +113,7 @@ class TargetIsolationTests(unittest.TestCase):
 
     def test_n67_boot_inject_is_loader_opt_in_and_not_an_rc_registration(self):
         device, firmware, _ = build.load_target_config("n67-3.1.190")
-        names = build.CORE_RESOURCES + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
+        names = build.core_resources(device_id="n67") + ["chaos_core.bin", "chaos_core.n67b", "n67-stage1.bin", "n67_backend.bin"]
         payloads = {name: {"size": 1, "adler32": 1} for name in names}
         source = (build.ROOT / "loader/watchface/loader.lua").read_text(encoding="utf-8")
         rendered = build.render_loader(

@@ -33,10 +33,10 @@ unsafe extern "C" fn post(timer: *mut c_void) {
     } else {
         (5, 7, 80, 21)
     };
-    // N67 draws images at their intrinsic size. Its two-line banner has
-    // room for the 64px settings icon, not the 112px launcher icon.
+    // N67 uses the image's intrinsic size at x=23. Both labels start at
+    // x=83, so the stock 48px notification slot leaves a 12px gap.
     #[cfg(chaos_n67)]
-    let (message, image) = ("Chaos-Core\0", crate::components::asset!("settings_chaos_icon.bin").as_ptr());
+    let (message, image) = ("Chaos-Core\0", crate::components::asset!("notice_icon.bin").as_ptr());
     #[cfg(not(chaos_n67))]
     let (message, image) = ("Chaos-Core已加载，现已可用。\0", super::APP_DESC.launcher_icon_resource);
     words[body] = message.as_ptr() as u32;
