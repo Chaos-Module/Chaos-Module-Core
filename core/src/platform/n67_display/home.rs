@@ -98,6 +98,10 @@ pub fn alias(file: &[u8]) -> &[u8] {
 }
 // Absolute LVGL coordinates, with the draw context's native clip left intact.
 pub unsafe fn draw(event: *mut c_void, src: u32, x: i32, y: i32, w: u32, h: u32, zoom: u32) {
+    draw_alpha(event, src, x, y, w, h, zoom, 255)
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn draw_alpha(event: *mut c_void, src: u32, x: i32, y: i32, w: u32, h: u32, zoom: u32, alpha: u8) {
     if src == 0 || w == 0 || h == 0 || w > 512 || h > 512 || zoom == 0 || zoom > 768 {
         return;
     }
@@ -111,6 +115,11 @@ pub unsafe fn draw(event: *mut c_void, src: u32, x: i32, y: i32, w: u32, h: u32,
     init(desc.as_mut_ptr());
     desc[0] = zoom << 16;
     desc[1] = 0;
+    // 3.1.190 appearance.toml: the initialized LVGL 8 image descriptor
+    // stores opacity at byte 13. Only override it on the passive copies.
+    if alpha != 255 {
+        desc.as_mut_ptr().cast::<u8>().add(13).write(alpha);
+    }
     let rect = [
         x as i16,
         y as i16,

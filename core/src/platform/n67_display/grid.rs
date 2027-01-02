@@ -24,6 +24,20 @@ static mut FOREGROUND: u32 = 0;
 static mut DYNAMIC: bool = false;
 static mut REV: u32 = 0;
 static mut TOP: i32 = 480;
+static mut OUTGOING: bool = false;
+static mut LAST_FRAME: Option<u32> = None;
+static mut SPRING: bool = false;
+unsafe fn elapsed() -> i32 {
+    if !SPRING || !action(7) {
+        LAST_FRAME = None;
+        return 0;
+    }
+    let stamp = platform::native_modules::monotonic_ms().map(|v| v as u32);
+    match (ptr::replace(ptr::addr_of_mut!(LAST_FRAME), stamp), stamp) {
+        (Some(a), Some(b)) => b.wrapping_sub(a).clamp(1,64) as i32,
+        _ => 0,
+    }
+}
 unsafe fn send(op: u32, n: u32, x: i32, y: i32, f: *mut Frame) -> u32 {
     MODEL.map_or(0, |cb| cb(op, n, x, y, f))
 }
@@ -51,6 +65,7 @@ pub(super) unsafe fn app_id(p: u32) -> u32 {
     get(p) as u32
 }
 unsafe fn stop_timer() {
+    LAST_FRAME = None;
     if !TIMER.is_null() {
         platform::lv_timer_del(TIMER);
         TIMER = ptr::null_mut()
@@ -58,7 +73,7 @@ unsafe fn stop_timer() {
 }
 unsafe fn start_timer() {
     if TIMER.is_null() {
-        TIMER = platform::lv_timer_create(tick, 20, ptr::null_mut())
+        TIMER = platform::lv_timer_create(tick, if SPRING { 16 } else { 20 }, ptr::null_mut())
     }
 }
 unsafe fn update() {
@@ -68,7 +83,10 @@ unsafe fn update() {
     TOP = coord(parent(GRID), 1);
     if DYNAMIC {
         let mut key = Frame::default();
-        send(17, count(GRID), TOP, 0, &mut key);
+        OUTGOING = send(17, count(GRID), TOP, 0, &mut key) == 2;
+        if TOP == 0 && action(7) {
+            start_timer();
+        }
         if let Some(k) = (&mut *ptr::addr_of_mut!(KEY)).as_mut() {
             k.place(
                 &crate::components::backend(),
@@ -89,7 +107,7 @@ unsafe extern "C" fn tick(_: *mut c_void) {
         stop_timer();
         return;
     }
-    if send(6, count(GRID), 0, 0, ptr::null_mut()) != 0 || TOP != coord(parent(GRID), 1) {
+    if send(6, count(GRID), elapsed(), 0, ptr::null_mut()) != 0 || TOP != coord(parent(GRID), 1) {
         update()
     }
     if !action(7) && matches!(LAST, None) {
@@ -119,6 +137,23 @@ unsafe extern "C" fn on_layer(e: *mut c_void) {
     match code {
         22 => {
             let (x, y, _, _) = home::rect(obj);
+            // These six sprites belong to the outgoing hub. No hit targets,
+            // persistent resource pointers or extra LVGL objects are created.
+            if DYNAMIC && OUTGOING {
+                for slot in 0..6 {
+                    let mut f = Frame::default();
+                    let idx = send(18, slot, 0, 0, &mut f).wrapping_sub(1);
+                    if idx >= n || !(1..=255).contains(&f.visible) || !(4..=160).contains(&f.d)
+                        || f.x.unsigned_abs() > 512 || f.y.unsigned_abs() > 640 { continue; }
+                    let icon = child(GRID, idx);
+                    let Some(src) = home::notice_source(icon) else { continue };
+                    let w = half(icon, 44);
+                    if w > 0 {
+                        home::draw_alpha(e,src,x+f.x-f.d/2,y+f.y-f.d/2,w,half(icon,46),
+                            (f.d as u32 * 256).div_ceil(w),f.visible as u8);
+                    }
+                }
+            }
             for i in 0..n {
                 let Some(f) = frame(i, n) else { continue };
                 let icon = child(GRID, i);
@@ -141,6 +176,7 @@ unsafe extern "C" fn on_layer(e: *mut c_void) {
             }
         }
         1 => {
+            LAST_FRAME = None;
             LAST = platform::touch_point(e);
             if let Some((x, y)) = LAST {
                 send(1, 0, x, y, ptr::null_mut());
@@ -361,7 +397,11 @@ pub(crate) unsafe extern "C" fn register(owner: u32, curves: *const f32, cb: Opt
     release();
     MODEL = cb;
     CURVES = data;
-    DYNAMIC = send(0, 0, 1, 0, ptr::null_mut()) == 3;
+    let request = send(0, 0, 2, 0, ptr::null_mut());
+    DYNAMIC = request == 3;
+    SPRING = matches!(request, 2 | 3);
+    OUTGOING = false;
+    LAST_FRAME = None;
     poll();
     0
 }
