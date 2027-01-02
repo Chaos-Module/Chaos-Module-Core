@@ -858,6 +858,8 @@ local function deployment_steps(boot)
       end },
 -- @CHAOS_COMPAT_END@
     { name = "4 加载或等待重启", body = function()
+        -- Let the loader paint this step before the synchronous load.
+        if reuse then cooperate() end
         local ready, why = ready_for_changes()
         if not ready then return false, why end
         local loaded = module_loaded()
@@ -1091,7 +1093,7 @@ end
 if ok and NATIVE_LOADER and state.compatible and state.inject_launcher
     and not state.loaded and not state.load_pending then
   local boot_timer = optional_timer {
-    period = 1200, repeat_count = -1, paused = true,
+    period = 400, repeat_count = -1, paused = true,
     cb = function(timer)
       timer:delete()
       boot_timer = nil

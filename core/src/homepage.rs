@@ -29,6 +29,11 @@ pub(crate) unsafe fn changed() {
     DIRTY = true;
 }
 
+#[cfg(all(chaos_n67, chaos_target_generated))]
+pub(crate) unsafe fn showing_initialization() -> bool {
+    VISIBLE && GATED && crate::cube_intake::initializing()
+}
+
 // Show the first frame before draining registrations. Background work, repeat
 // launches and Little all keep their original dispatch behaviour.
 #[cfg(chaos_target_generated)]
@@ -38,6 +43,10 @@ pub(crate) unsafe fn activation_budget() -> usize {
     }
     if (*ptr::addr_of!(LOADING)).is_none() {
         0
+    } else if cfg!(chaos_n67) {
+        // The N67 owner polls every 150ms. Drain up to four ready modules
+        // per poll after the first frame, rather than forcing eight polls.
+        4
     } else {
         2
     }
@@ -153,6 +162,8 @@ unsafe fn paint(sample_new: bool) {
         GATED = false;
         CLOCK_PAINT.reset();
         CLOCK = components::home_header(ROOT).clock;
+        #[cfg(chaos_n67)]
+        CLOCK_PAINT.refresh(CLOCK);
     }
     #[cfg(chaos_target_generated)]
     if crate::cube_pages::extension::home_changed() {

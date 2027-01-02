@@ -21,6 +21,12 @@ unsafe extern "C" fn post(timer: *mut c_void) {
     if timer.is_null() {
         return;
     }
+    // The periodic timer is already owned by the UI loop. Let the one
+    // existing timer retry after the visible startup batch, not over it.
+    #[cfg(all(chaos_n67, feature = "cube-intake"))]
+    if crate::homepage::showing_initialization() {
+        return;
+    }
     platform::lv_timer_del(timer);
     let mut record = Record([0; WORDS]);
     let words = &mut record.0;
