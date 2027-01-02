@@ -28,6 +28,7 @@ mod core_pages {
     pub extern "C" fn on_destroy(_: *mut c_void)->i32 {0}
 }
 
+const EXPECTED: u16 = if cfg!(chaos_n67) { 0x4f } else { 0xc8 };
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static ACCEPT_INSTALL: AtomicBool = AtomicBool::new(false);
 static INSTALL_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -40,7 +41,9 @@ mod platform {
 
     pub unsafe fn app_lookup(id: u32) -> *mut c_void {
         // The preferred ID belongs to another app. Never reuse its entry.
-        if id == 0xcd || (id == 0xc8 && INSTALLED.load(Ordering::SeqCst)) {
+        if id == 0xcd || id == 0x50
+            || ((0x4d..=0x4f).contains(&id) && !ACCEPT_INSTALL.load(Ordering::SeqCst))
+            || (id == EXPECTED as u32 && INSTALLED.load(Ordering::SeqCst)) {
             core::ptr::dangling_mut()
         } else {
             core::ptr::null_mut()
@@ -53,7 +56,7 @@ mod platform {
         assert_eq!(count, 4);
         let desc = &*desc.cast::<app::LauncherAppDescriptor>();
         let page = &*(*pages).cast::<app::FirmwarePageDescriptor>();
-        assert_eq!(desc.app_id, 0xc8);
+        assert_eq!(desc.app_id, if ACCEPT_INSTALL.load(Ordering::SeqCst) { EXPECTED } else { 0xc8 });
         assert_eq!(page.app_id, desc.app_id);
         assert_eq!(page.page_id, 0);
         #[cfg(chaos_p67_v4)]
@@ -74,7 +77,7 @@ mod platform {
     }
 
     pub unsafe fn app_launcher_add(id: u16) {
-        assert_eq!(id, 0xc8);
+        assert_eq!(id, EXPECTED);
         assert!(INSTALLED.load(Ordering::SeqCst));
         LAUNCHER_CALLS.fetch_add(1, Ordering::SeqCst);
     }
@@ -93,6 +96,12 @@ mod homepage {
 
 #[test]
 fn registration_acknowledgement_and_page_lifetime() {
+    #[cfg(chaos_n67)]
+    {
+        let candidates = app::APP_ID_CANDIDATES;
+        assert!(candidates[..4].iter().all(|&id| (1..=0x51).contains(&id) && id != 0x2d));
+        assert_eq!(&candidates[4..], &[0xcd, 0xc8, 0xce, 0xcf]);
+    }
     // A refused installation must not publish registration or add a launcher row.
     assert_eq!(app::register(), -1);
     assert!(!app::registered());
@@ -102,7 +111,7 @@ fn registration_acknowledgement_and_page_lifetime() {
     ACCEPT_INSTALL.store(true, Ordering::SeqCst);
     assert_eq!(app::register(), 0);
     assert!(app::registered());
-    assert_eq!(app::app_id(), 0xc8);
+    assert_eq!(app::app_id(), EXPECTED);
     assert_eq!(app::register(), 0);
     assert_eq!(INSTALL_CALLS.load(Ordering::SeqCst), 2);
     assert_eq!(LAUNCHER_CALLS.load(Ordering::SeqCst), 1);

@@ -21,7 +21,14 @@ use crate::platform;
 /// page. So the id is chosen at registration time from the first free slot.
 #[cfg(chaos_manual_entry)]
 use crate::generated_symbols::APP_ID_CANDIDATES;
-#[cfg(not(chaos_manual_entry))]
+// N67 3.1.190: the page manager's transition selector (0x0C44A1C8)
+// calls the registry predicate at 0x0C44671C. IDs above 0x51 skip
+// both animations, even when the page receives both ready callbacks.
+// Use only free slots; 0x2D is the built-in voice app. Keep the old
+// fallbacks so a full native range never prevents registration.
+#[cfg(all(chaos_n67, not(chaos_manual_entry)))]
+pub const APP_ID_CANDIDATES: [u16; 8] = [0x50, 0x4F, 0x4E, 0x4D, 0xCD, 0xC8, 0xCE, 0xCF];
+#[cfg(not(any(chaos_n67, chaos_manual_entry)))]
 pub const APP_ID_CANDIDATES: [u16; 4] = [0xCD, 0xC8, 0xCE, 0xCF];
 
 static CHOSEN_APP_ID: AtomicU16 = AtomicU16::new(0);
