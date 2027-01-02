@@ -1257,11 +1257,14 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
         for name, body in pages:
             (assets_out / name).write_bytes(body)
         resource_bytes = pages + runtime_assets
-    loader_text = render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
-        {name:{"size":len(body),"adler32":zlib.adler32(body)}
-        for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",core_body)]},
-        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names,resource_bytes=embedded_res,artwork=artwork)
-
+    loader_text = render_loader(
+        loader_src.read_text(encoding="utf-8"), report["core_version"], asset_dir,
+        {name: {"size": len(body), "adler32": zlib.adler32(body)}
+         for name, body in runtime_assets + [("chaos_core.bin", core_body)]},
+        device_id=dev_profile["device_id"], firmware_version=fw_profile["firmware_version"],
+        native_loader=native_loader, legacy_home=p2_probe, bundled=bundled_names,
+        resource_bytes=embedded_res, artwork=artwork,
+    )
     loader_out.write_text(loader_text, encoding="utf-8")
     package_resources = pages + runtime_assets
     package_resources.append(("chaos_core.bin", core_body))
