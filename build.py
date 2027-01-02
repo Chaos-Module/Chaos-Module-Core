@@ -423,7 +423,8 @@ def watchface_file_digest() -> str:
     return (ROOT / "loader/watchface/file_digest.lua").read_text("utf-8")
 
 
-def render_presentation(source: str, core_version: str, device_id: str, firmware_version: str) -> str:
+def render_presentation(source: str, core_version: str, device_id: str, firmware_version: str,
+                        *, artwork: dict[str, str] | None = None) -> str:
     marker="false -- @CHAOS_CORE_VERSION@"
     if source.count(marker)!=1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",core_version):
         raise ValueError("invalid Core version or loader template")
@@ -444,7 +445,16 @@ def render_presentation(source: str, core_version: str, device_id: str, firmware
         token = f"-- @CHAOS_{key.upper()}@"
         if source.count(token) != 1:
             raise ValueError(f"missing shared {key} marker")
-        source = source.replace(token, (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8"))
+        template = (ROOT / "loader/watchface" / f"{key}.lua").read_text("utf-8")
+        if key == "pages":
+            for part in ("PAGE", "SETTINGS"):
+                start, end = f"-- @ART_{part}_BEGIN@\n", f"-- @ART_{part}_END@\n"
+                if template.count(start) != 1 or template.count(end) != 1:
+                    raise ValueError(f"Invalid {part} artwork markers")
+                before, tail = template.split(start)
+                default, after = tail.split(end)
+                template = before + (default if artwork is None else artwork[part]) + after
+        source = source.replace(token, template)
     # Only use the package directly on targets with a verified absolute path.
     direct = direct_asset_directory(device_id, firmware_version) is not None
     p67_v4_is_target = (device_id, firmware_version) == ("p67", "4.103.053")
@@ -503,7 +513,7 @@ def direct_asset_directory(device_id: str, firmware_version: str, *, legacy=Fals
     return f"/data/app/watchface/market/{face}/_lua/_Lua"
 
 
-def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = (), resource_bytes: list[tuple[str, bytes]] | None = None) -> str:
+def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict, *, device_id: str = "p67", firmware_version: str = "3.101.043", native_loader: bool = False, legacy_home: bool = False, bundled: tuple[str, ...] = (), resource_bytes: list[tuple[str, bytes]] | None = None, artwork: dict[str, str] | None = None) -> str:
     if source.count("false -- @CHAOS_READ_TARGET@") != 1:
         raise ValueError("missing or duplicate loader identity check")
     # The N67-only fallback must never ship in either P67 image.
@@ -524,7 +534,7 @@ def render_loader(source: str, core_version: str, asset_dir: str, payloads: dict
         source = before + (ROOT / "loader/watchface/p67_v4.lua").read_text("utf-8") + after
     else:
         source = before + after
-    source = render_presentation(source, core_version, device_id, firmware_version)
+    source = render_presentation(source, core_version, device_id, firmware_version, artwork=artwork)
     purge = "local purge_installation = nil"
     if (device_id, firmware_version) == ("p67", "3.101.043"):
         _, profile, _ = load_target_config(f"{device_id}-{firmware_version}")
@@ -1011,13 +1021,15 @@ def loader_boot_inject(device_id: str) -> str:
 
 def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
                           *, dist: Path | None = None, legacy_home: bool = False,
-                          preview: bool = False,
+                          preview: bool = False, compact_n67: bool = False,
                           bundled: tuple[tuple[str, bytes], ...] = ()) -> Path:
     if ui_abi not in ("lvgl8", "lvgl9"):
         raise ValueError("unsupported UI ABI")
     output = (DIST_DIR / target_id if dist is None else dist) / "assets"
     output.mkdir(parents=True, exist_ok=True)
-    from toolchain.imagegen import decode_for_verify, encode_lvgl8, encode_i8
+    from toolchain.imagegen import compact_lvgl8, decode_for_verify, encode_lvgl8, encode_i8
+    if compact_n67 and (target_id, device_id, ui_abi) != ("n67-3.1.190", "n67", "lvgl8"):
+        raise ValueError("Indexed installer artwork requires N67 3.1.190")
     from toolchain.assets import transparent_home_header, without_autostart_row
     display = tomllib.loads((DEVICES_DIR / device_id / "device.toml").read_text())["display"]
     wide = (display["width"], display["height"]) == (432, 514)
@@ -1047,7 +1059,10 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
             if composite_header:
                 rgba = transparent_home_header(rgba, width, height)
             raw = encode_lvgl8(rgba, width, height) if ui_abi == "lvgl8" else encode_i8(rgba, width, height)[0]
-            assert decode_for_verify(raw) == (rgba, width, height)
+            if compact_n67 and name not in resources:
+                raw = compact_lvgl8(raw)
+            if decode_for_verify(raw) != (rgba, width, height):
+                raise ValueError(f"Image round trip failed: {name}")
         if wide:
             from toolchain.wide_display import reflow
             raw = reflow(name, raw)
@@ -1062,7 +1077,12 @@ def prepare_target_assets(target_id: str, ui_abi: str, device_id: str,
     # Approved packages travel verbatim; they are already device-ready archives.
     for name, body in bundled:
         if name == "purchase_qr.bin" and ui_abi == "lvgl8":
-            body = encode_lvgl8(*decode_for_verify(body))
+            image = decode_for_verify(body)
+            body = encode_lvgl8(*image)
+            if compact_n67:
+                body = compact_lvgl8(body)
+                if decode_for_verify(body) != image:
+                    raise ValueError("Purchase image round trip failed")
         (output / name).write_bytes(body)
     return output
 
@@ -1123,7 +1143,9 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     if cube_report and cube_report["detached"]:
         bundle_assets.append(("purchase_qr.bin", (ASSET_SRC / "purchase_qr.bin").read_bytes()))
     bundled_names = tuple(name for name, _ in bundle_assets)
+    compact_n67 = target_id == "n67-3.1.190" and output_dir is not None and bundle_cubes and not p2_probe
     assets_out = prepare_target_assets(target_id, ui_abi, dev_profile["device_id"], dist=dist_target,
+                                       compact_n67=compact_n67,
                                        legacy_home=p2_probe, bundled=tuple(bundle_assets))
     asset_dir = core_asset_directory(target_id, assets_out, legacy_home=p2_probe, bundled=bundled_names)
     display = dev_profile["display"]
@@ -1217,20 +1239,31 @@ def build_target(target_id: str, regen_assets: bool, core_only: bool = False,
     # P65 and P67 extract every asset as a file. Duplicating those bytes as Lua
     # instructions keeps several MiB of script data alive at activation and
     # leaves no contiguous buffer for the 336x480 compositor.
-    embedded_res = [] if dev_profile["device_id"] in ("p65", "p67") else [
+    # N67 release packages also carry every asset as a file. Don't duplicate
+    # those same bytes in the Lua source as thousands of string.char calls.
+    embedded_res = [] if compact_n67 or dev_profile["device_id"] in ("p65", "p67") else [
         (n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES and len(b) <= 65536]
     print(f"[build] Embedding {len(embedded_res)} resources:")
     for name, body in embedded_res:
         print(f"  - {name} ({len(body)} bytes)")
-    loader_out.write_text(render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
-        {name:{"size":len(body),"adler32":zlib.adler32(body)}
-        for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",core_body)]},
-        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names,resource_bytes=embedded_res),encoding="utf-8")
-
     # Loader-visible page images travel under their bare names (the script reads
     # them through SCRIPT_PATH); core assets are deployed to /data/chaos/assets.
-    package_resources = [(n, b) for n, b in resource_bytes if n in LOADER_RESOURCES]
-    package_resources += [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
+    pages = [(n, b) for n, b in resource_bytes if n in LOADER_RESOURCES]
+    runtime_assets = [(n, b) for n, b in resource_bytes if n not in LOADER_RESOURCES]
+    artwork = None
+    if compact_n67:
+        from toolchain.n67_artwork import compose
+        artwork, pages = compose(dict(pages))
+        for name, body in pages:
+            (assets_out / name).write_bytes(body)
+        resource_bytes = pages + runtime_assets
+    loader_text = render_loader(loader_src.read_text(encoding="utf-8"),report["core_version"],asset_dir,
+        {name:{"size":len(body),"adler32":zlib.adler32(body)}
+        for name,body in [(n,b) for n,b in resource_bytes if n not in LOADER_RESOURCES]+[("chaos_core.bin",core_body)]},
+        device_id=dev_profile["device_id"],firmware_version=fw_profile["firmware_version"],native_loader=native_loader,legacy_home=p2_probe,bundled=bundled_names,resource_bytes=embedded_res,artwork=artwork)
+
+    loader_out.write_text(loader_text, encoding="utf-8")
+    package_resources = pages + runtime_assets
     package_resources.append(("chaos_core.bin", core_body))
     if cube_approvals is not None:
         # The linked image decoder ships under its own MIT notice.

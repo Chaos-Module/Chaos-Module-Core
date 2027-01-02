@@ -271,6 +271,8 @@ def encode_lvgl8(rgba: bytes, width: int, height: int) -> bytes:
 
 
 def decode_lvgl8(blob: bytes) -> tuple[bytes, int, int]:
+    if blob and blob[0] in (7, 8, 9, 10):
+        return decode_indexed_lvgl8(blob)
     if len(blob) < 4:
         raise ImageGenError("LVGL8 image too short")
     word, = struct.unpack_from("<I", blob)
@@ -282,9 +284,63 @@ def decode_lvgl8(blob: bytes) -> tuple[bytes, int, int]:
     return bytes(rgba), width, height
 
 
+def compact_lvgl8(blob: bytes) -> bytes:
+    """Choose the smallest lossless N67 file format; never quantize colours."""
+    if not blob or blob[0] != 5:
+        raise ImageGenError("expected native CF5 input")
+    _, width, height = decode_lvgl8(blob)
+    palette = {}
+    indices = bytearray()
+    for pos in range(4, len(blob), 4):
+        slot = palette.setdefault(blob[pos:pos+4], len(palette))
+        if slot >= 256:
+            return blob
+        indices.append(slot)
+    bits = next(b for b in (1, 2, 4, 8) if len(palette) <= 1 << b)
+    stride = (width * bits + 7) // 8
+    if 4 + (4 << bits) + stride * height >= len(blob):
+        return blob
+    # BGRA entries; rows start on byte boundaries, most significant pixel first.
+    cf = {1: 7, 2: 8, 4: 9, 8: 10}[bits]
+    header = struct.pack("<I", cf | width << 10 | height << 21)
+    table = b"".join(palette).ljust(4 << bits, b"\0")
+    if bits == 8:
+        return header + table + indices
+    packed = bytearray(stride * height)
+    for n, slot in enumerate(indices):
+        y, x = divmod(n, width)
+        offset, bit = divmod(x * bits, 8)
+        packed[y * stride + offset] |= slot << (8 - bits - bit)
+    return header + table + packed
+
+
+def decode_indexed_lvgl8(blob: bytes) -> tuple[bytes, int, int]:
+    """Reference decoder for N67 CF7..10, including odd-width row padding."""
+    if len(blob) < 4:
+        raise ImageGenError("truncated indexed LVGL8 header")
+    word, = struct.unpack_from("<I", blob)
+    width, height = (word >> 10) & 2047, word >> 21
+    cf = word & 1023
+    if cf not in (7, 8, 9, 10) or not width or not height:
+        raise ImageGenError("invalid indexed LVGL8 header")
+    bits = 1 << (cf - 7)
+    stride = (width * bits + 7) // 8
+    start = 4 + (4 << bits)
+    if len(blob) != start + stride * height:
+        raise ImageGenError("invalid indexed LVGL8 size")
+    colors = [bytes((blob[i+2], blob[i+1], blob[i], blob[i+3]))
+              for i in range(4, start, 4)]
+    pixels = bytearray()
+    for i in range(start, len(blob), stride):
+        for x in range(width):
+            v = blob[i + x * bits // 8] >> (8 - bits - x * bits % 8)
+            pixels.extend(colors[v & ((1 << bits) - 1)])
+    return bytes(pixels), width, height
+
+
 def decode_for_verify(blob: bytes) -> tuple[bytes, int, int]:
     """Decode an encoded bin back to RGBA so the builder can prove round-trip equality."""
-    if blob and blob[0] == 5:
+    if blob and blob[0] in (5, 7, 8, 9, 10):
         return decode_lvgl8(blob)
     if len(blob) < 12:
         raise ImageGenError("bin too short")

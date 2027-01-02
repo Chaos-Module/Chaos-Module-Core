@@ -67,6 +67,7 @@ local function make_page(root, image_name, offset_y)
   o:clear_flag(lvgl.FLAG.SCROLLABLE)
   o:add_flag(lvgl.FLAG.CLICKABLE)
   o:add_flag(lvgl.FLAG.EVENT_BUBBLE)
+-- @ART_PAGE_BEGIN@
   local ok, img = pcall(function()
     return lvgl.Image(o, {
       x = 0, y = 0,
@@ -83,6 +84,7 @@ local function make_page(root, image_name, offset_y)
     img:add_flag(lvgl.FLAG.CLICKABLE)
     img:add_flag(lvgl.FLAG.EVENT_BUBBLE)
   end
+-- @ART_PAGE_END@
   return o
 end
 
@@ -243,6 +245,7 @@ local function build_ui()
   -- ---- 注入设置（设计稿 517 高，比屏幕多 19px，保留滚动） ----
   local settings, apply_settings_switch, apply_launcher_switch
   if not state.manual_only then
+-- @ART_SETTINGS_BEGIN@
     settings = lvgl.Object(root, {
       w = SCREEN_W, h = SCREEN_H,
       outline_width = 0, border_width = 0, pad_all = 0,
@@ -263,6 +266,7 @@ local function build_ui()
     if ok_img and settings_img then
       settings_img:add_flag(lvgl.FLAG.CLICKABLE)
     end
+-- @ART_SETTINGS_END@
     views.settings = settings
     CLOCK_LABELS[#CLOCK_LABELS + 1] = make_label(settings, L.clock, clock)
 
