@@ -34,6 +34,10 @@ extern "C" fn write(_file:*mut c_void,input:*const u8,length:u32)->i32 {
     if result==0 {unsafe{crate::schedule_settings_entry();}
         crate::touch_palm::restore();
         #[cfg(feature="p2-probe")] unsafe{crate::p2_probe::start();}
+        // The page may mount synchronously, before the worker has picked
+        // its startup batch. Arm first, never on a later launcher resume.
+        #[cfg(all(feature="cube-intake", chaos_target_generated))]
+        crate::cube_intake::arm_initialization();
         #[cfg(feature="cube-intake")] crate::cube_intake::start();
         #[cfg(all(feature="cube-intake", chaos_target_generated))]
         crate::enter_chaos_if_published();

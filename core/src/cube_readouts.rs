@@ -81,7 +81,11 @@ pub(crate) unsafe fn registered(slot:usize)->Option<(usize,HomeCard)> {
 pub(crate) unsafe fn mount_one(slot:usize,parent:*mut c_void,y:i32)->Option<i32> {
     let (owner,spec)=registered(slot)?;
     let progress=spec.progress==1;
-    let view=chaos_ui::home_readout_card(&crate::components::backend(),&crate::ui::overlay_backend(),
+    #[cfg(chaos_n67)]
+    let overlay=n67_readout::backend();
+    #[cfg(not(chaos_n67))]
+    let overlay=crate::ui::overlay_backend();
+    let view=chaos_ui::home_readout_card(&crate::components::backend(),&overlay,
         parent,y,&spec.title,progress);
     let card=(&mut *ptr::addr_of_mut!(CARDS))[slot].as_mut()?;
     if card.owner!=owner || card.spec.key!=spec.key {return None;}
@@ -97,6 +101,9 @@ pub(crate) unsafe fn mount(parent:*mut c_void, top:i32)->i32 {
     if y==top+12 {top+6}else{y+3}
 }
 pub(crate) unsafe fn refresh() {
+    #[cfg(chaos_n67)]
+    let b=n67_readout::samples();
+    #[cfg(not(chaos_n67))]
     let b=crate::ui::overlay_backend();
     for index in 0..LIMIT {
         let Some(card)=(*ptr::addr_of!(CARDS))[index] else{continue;};
@@ -108,6 +115,67 @@ pub(crate) unsafe fn refresh() {
         let valid=status==0 && valid_text(&value.text) && (-1..=100).contains(&value.percent);
         chaos_ui::update_readout(&b,view,if valid {&value.text}else{b"--\0"},
             if valid && value.percent>=0 {Some(value.percent as u32)}else{None});
+    }
+}
+
+// The N67 compositor loses LV_PART_INDICATOR when it snapshots a page.
+// Keep both pieces in the card's native object tree. The firmware still
+// owns the entire app transition; no page animation is started here.
+#[cfg(chaos_n67)]
+mod n67_readout {
+    use core::ffi::c_void;
+    use chaos_ui::{CardSpec, OverlayBackend, FLAG_CLICKABLE, FLAG_HIDDEN, THEME};
+    use chaos_ui::motion::{ONE, Preset};
+
+    const WIDTH: i32 = THEME.card_w - 40;
+    const HEIGHT: i32 = 13;
+
+    pub(super) fn backend() -> OverlayBackend {
+        OverlayBackend { progress_create: create, progress_set: initial, ..crate::ui::overlay_backend() }
+    }
+
+    pub(super) fn samples() -> OverlayBackend {
+        OverlayBackend { progress_set: sample, ..backend() }
+    }
+
+    unsafe extern "C" fn create(parent: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> *mut c_void {
+        if (w, h) != (WIDTH, HEIGHT) { return core::ptr::null_mut(); }
+        let b = crate::components::backend();
+        let track = chaos_ui::card_with_background(&b, parent, CardSpec { x, y, w, h }, THEME.surface_alt);
+        if track.is_null() { return track; }
+        (b.object_clear_flag)(track, FLAG_CLICKABLE);
+        (b.object_set_radius)(track, h / 2);
+        let fill = chaos_ui::card_with_background(&b, track, CardSpec { x: 0, y: 0, w: 1, h }, 0xd9d9d9);
+        if !fill.is_null() {
+            (b.object_clear_flag)(fill, FLAG_CLICKABLE);
+            (b.object_set_radius)(fill, h / 2);
+            (b.object_add_flag)(fill, FLAG_HIDDEN);
+        }
+        fill
+    }
+
+    // The shared card constructor seeds zero before any readings exist.
+    // Don't attach that placeholder to the animation track.
+    unsafe extern "C" fn initial(fill: *mut c_void, percent: u32) {
+        draw(fill, percent.min(100) as i32 * ONE);
+    }
+
+    unsafe extern "C" fn sample(fill: *mut c_void, percent: u32) {
+        let target = percent.min(100) as i32 * ONE;
+        // First sample is exact; only later changes interpolate.
+        crate::motion::value_to(fill, target, target, Preset::Layout, draw);
+    }
+
+    unsafe fn draw(fill: *mut c_void, value: i32) {
+        if fill.is_null() { return; }
+        let b = crate::components::backend();
+        let percent = ((value + ONE / 2) / ONE).clamp(0, 100);
+        if percent == 0 {
+            (b.object_add_flag)(fill, FLAG_HIDDEN);
+        } else {
+            (b.object_set_size)(fill, WIDTH * percent / 100, HEIGHT);
+            (b.object_clear_flag)(fill, FLAG_HIDDEN);
+        }
     }
 }
 unsafe extern "C" fn read_source(field:u32,output:*mut u8,capacity:u32)->i32 {

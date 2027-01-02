@@ -124,8 +124,8 @@ pub(crate) fn initialization_progress(active: impl Fn(usize) -> bool) -> Option<
         return None;
     }
     FIRST_RUN
-        .progress(active)
-        .or_else(|| FIRST_RUN.pending(COUNT.min(u8::MAX as usize) as u8))
+        .pending(COUNT.min(u8::MAX as usize) as u8)
+        .or_else(|| FIRST_RUN.progress(active))
 }
 
 #[cfg(chaos_target_generated)]
@@ -600,6 +600,9 @@ pub fn start() {
         if !timer.is_null() {
             platform::lv_timer_del(timer);
         }
+        // No worker can publish a startup batch on this path.
+        #[cfg(all(chaos_n67, chaos_target_generated))]
+        finish_initialization();
         for state in &WATCH_STATES {
             state.store(ModuleState::Unavailable as u8, Ordering::Release);
         }

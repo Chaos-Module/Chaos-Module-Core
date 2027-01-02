@@ -45,8 +45,10 @@ impl<const N: usize> Batch<N> {
             any |= selected;
             phase.store(if selected { WAITING } else { SKIP }, Relaxed);
         }
-        self.armed.store(false, Release);
         self.visible.store(any, Release);
+        // Never let the UI observe an unarmed, invisible gap while a
+        // non-empty startup batch is handed over to the worker.
+        self.armed.store(false, Release);
         any
     }
 
