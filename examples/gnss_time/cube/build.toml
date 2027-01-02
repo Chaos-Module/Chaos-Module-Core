@@ -1,0 +1,5 @@
+schema = 1
+source = "src/main.c"
+targets = ["p67-3.101.043"]
+[icon]
+shared = "chaos"

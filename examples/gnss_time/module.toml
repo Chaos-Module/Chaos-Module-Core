@@ -1,0 +1,10 @@
+schema = 1
+id = "gnss_time"
+name = "卫星授时"
+version = "0.1.2"
+license = "Apache-2.0"
+entry = "cube_plugin"
+sdk_abi = 1
+host_min_size = 276
+targets = ["p67-3.101.043"]
+capabilities = ["ui.cube.controls", "system.calendar", "gnss.time"]

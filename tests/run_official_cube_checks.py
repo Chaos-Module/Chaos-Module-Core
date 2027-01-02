@@ -71,7 +71,7 @@ class MultiCubeProbe(MotionProbe):
     def on_activate(self,cpu,address,size,data):
         descriptor=next(d for d in self.registrations if self.words(d+20)[0]&~1==address)
         # Core publishes every optional service tail; the 92-byte prefix stays intact.
-        self.expected_host_size=268
+        self.expected_host_size=276 if self.target=='p67-3.101.043' else 268
         return super().on_activate(cpu,address,size,data)
 
 
@@ -89,7 +89,7 @@ def main():
     }
     if report['target_id']=='p67-3.101.043':
         expected.update({'cache_management', 'log_level', 'application_management', 'bluetooth_name', 'quick_app_animation', 'screen_capture',
-                         'floating_dot', 'gyro_pointer', 'system_appearance', 'fps_meter'})
+                         'floating_dot', 'gyro_pointer', 'system_appearance', 'fps_meter', 'gnss_time'})
     assert {item['id'] for item in packages} == expected
     archives={item['id']:(args.build/item['artifact']).read_bytes() for item in packages}
     for item in packages:assert hashlib.sha256(archives[item['id']]).hexdigest()==item['package_sha256']

@@ -91,17 +91,24 @@ enum cube_grid_op {
     CUBE_GRID_CANCEL, CUBE_GRID_CLICKABLE, CUBE_GRID_TICK, CUBE_GRID_MOVING,
     CUBE_GRID_ROUTE, CUBE_GRID_FRAME, CUBE_GRID_RETURN_FROM,
     CUBE_GRID_RETURN_BEGIN, CUBE_GRID_RETURN_CANCEL, CUBE_GRID_RETURN_ACTIVE,
-    CUBE_GRID_RETURN_TICK, CUBE_GRID_IDENTITY, CUBE_GRID_FOREGROUND, CUBE_GRID_PRESENT
+    CUBE_GRID_RETURN_TICK, CUBE_GRID_IDENTITY, CUBE_GRID_FOREGROUND, CUBE_GRID_PRESENT, CUBE_GRID_OUTGOING
 };
 /* op, index/count or timestamp, x/dx or count, y/dy, optional borrowed frame.
  * RESET returns 2 to request icon-only presentation on labelled grids.
  * RESET x >= 1 offers context callbacks. Return 3 for icon-only + context.
+ * RESET x >= 2 offers optional passive outgoing art. PRESENT returns 2 only
+ * during overlap. OUTGOING n = recent slot 0..5, result = source index + 1
+ * (zero skips), frame.visible = opacity 1..255 for this op only. No input.
+ * OUTGOING x=1 while at rest: optional source index + 1 for hidden prewarming;
+ * no frame contents required. x=0 requests the current outgoing pose.
  * IDENTITY sends each index with x = native app ID, y = count on grid rebuild.
  * FOREGROUND n = matching app ID, return nonzero to repaint. PRESENT precedes
  * FRAME with n = count, x = launcher screen top. Fill optional passive all-apps
  * key in launcher coordinates. The grid retains input, including key gestures.
  * FRAME uses index and x = current icon count (0 on older hosts).
  * CANCEL returns 2 to request repaint after dropping transient geometry.
+ * P67 043 TICK optionally passes elapsed milliseconds in x for icon-only
+ * grids (0 = nominal 16 ms on older hosts). No change to the callback ABI.
  * DRAG and TICK report changes. ROUTE returns 0 local, 1 horizontal, 2 vertical. */
 typedef uint32_t (*cube_grid_model)(uint32_t, uint32_t, int32_t, int32_t, cube_grid_frame *);
 typedef struct {

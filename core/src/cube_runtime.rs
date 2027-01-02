@@ -17,6 +17,8 @@ use core::{
 mod local;
 #[cfg(any(chaos_scoped_files, chaos_n67_scoped_files))]
 mod scoped;
+#[cfg(chaos_application_service)]
+pub(crate) mod gnss;
 #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
 pub(crate) use local::installation_tag;
 
@@ -138,6 +140,10 @@ struct HostV1 {
     _reserved_grid_planes: usize,
     #[cfg(chaos_application_service)]
     frame_meter: extern "C" fn(u32, Option<crate::fps::Sample>) -> i32,
+    #[cfg(chaos_application_service)]
+    gnss_tag: u32,
+    #[cfg(chaos_application_service)]
+    gnss_time: unsafe extern "C" fn(u32, u32, *mut gnss::View, u32) -> i32,
     #[cfg(chaos_p65)]
     grid_planes: unsafe extern "C" fn(u32, u32, u32, *const f32) -> i32,
     // N67 exposes the verified syslog mask at 252 and scoped files at 256.
@@ -183,7 +189,9 @@ const _: () = {
             && mem::offset_of!(HostV1, log_mask) == 252
             && mem::offset_of!(HostV1, scoped_files) == 256
             && mem::offset_of!(HostV1, frame_meter) == 264
-            && mem::size_of::<HostV1>() == 268
+            && mem::offset_of!(HostV1, gnss_tag) == 268
+            && mem::offset_of!(HostV1, gnss_time) == 272
+            && mem::size_of::<HostV1>() == 276
     );
     #[cfg(chaos_n67)]
     assert!(mem::offset_of!(HostV1, grid)==208 && mem::offset_of!(HostV1, scene_split)==228 && mem::offset_of!(HostV1, theme)==232);
@@ -344,6 +352,10 @@ impl HostV1 {
             _reserved_grid_planes: 0,
             #[cfg(chaos_application_service)]
             frame_meter: crate::fps::configure,
+            #[cfg(chaos_application_service)]
+            gnss_tag: 0x32544e47,
+            #[cfg(chaos_application_service)]
+            gnss_time: gnss::call,
             #[cfg(chaos_p65)]
             grid_planes: platform::watch_display::grid::planes,
             #[cfg(all(chaos_n67_scoped_files, not(chaos_scoped_files)))]
@@ -827,6 +839,8 @@ extern "C" fn idle_backoff(owner: u32, enabled: u32) -> i32 {
 unsafe fn release_system(owner: u32) {
     #[cfg(chaos_application_service)]
     crate::fps::release(owner);
+    #[cfg(chaos_application_service)]
+    gnss::release(owner);
     #[cfg(any(chaos_application_service, chaos_p65, chaos_n67))]
     platform::p67_apps::release_reader(owner);
     let _ = BACKOFF_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire);
@@ -965,6 +979,8 @@ pub(crate) fn take_result(index: usize) -> Option<Outcome> {
 }
 
 unsafe extern "C" fn dispatch_ui(_timer: *mut c_void) {
+    #[cfg(chaos_application_service)]
+    gnss::tick();
     #[cfg(chaos_target_generated)]
     {
         crate::touch_palm::sync_consent();
